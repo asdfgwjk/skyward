@@ -252,6 +252,10 @@ probe = "http://connectivitycheck.gstatic.cn/generate_204"
 # The chip and its firmware come up while the pages do, so the switch finds
 # the WLAN ready instead of waiting out a minute.
 warm_at_startup = true
+# The stock system asks the modem for the WLAN address; a recovery has no
+# modem, so the chip would make one up afresh on every start. Read this
+# before the interface is taken up, if the phone keeps one there.
+mac = { partition = "persist", path = "wlan_mac.bin" }
 
 # qcom-hv-haptics. Its lra_frequency_hz reads 0 until the stock haptic HAL
 # calibrates the motor, which a recovery never runs; the driver's t_lra_us

@@ -14,7 +14,7 @@ use skyward_net::wlan::{self, Joined, Link, Next, Power, Stage, Traffic, Wlan};
 use skyward_sys::worker::{self, Teller};
 use std::fs;
 use std::net::Ipv4Addr;
-use std::os::fd::RawFd;
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
@@ -735,6 +735,16 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
         ensure!(Instant::now() < until, "the driver made no {} in {} seconds", cfg.interface, INTERFACE_WAIT.as_secs());
         thread::sleep(INTERFACE_POLL);
     }
+    // The address the phone keeps for its WLAN, where the configuration names
+    // where: the stock system asks the modem for it, and a recovery has none.
+    match mac_of_phone(cfg) {
+        Ok(Some(mac)) => match set_mac(&cfg.interface, &mac) {
+            Ok(()) => skyward_sys::kmsg(&format!("the WLAN takes the address the phone keeps: {}", show_mac(&mac)))?,
+            Err(e) => skyward_sys::kmsg(&format!("the WLAN keeps the address it made up: {e:#}"))?,
+        },
+        Ok(None) => {}
+        Err(e) => skyward_sys::kmsg(&format!("the phone's WLAN address could not be read: {e:#}"))?,
+    }
     // The driver makes its interface before it will take it up: on a cold
     // start it is still handing the chip its firmware, and the open answers
     // busy until that ends, seconds after the interface appears. Waiting
@@ -844,6 +854,67 @@ fn unescape(raw: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The WLAN address the phone keeps, where the configuration names where it
+/// keeps it, and none where it names nowhere.
+fn mac_of_phone(cfg: &Config) -> Result<Option<Vec<u8>>> {
+    let Some(mac) = &cfg.mac else { return Ok(None) };
+    let at = Path::new(PARTITIONS).join(&mac.partition);
+    fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
+    skyward_block::mount::mount_ro(&Path::new(skyward_block::BY_NAME).join(&mac.partition), &at)?;
+    let read = fs::read(at.join(&mac.path));
+    skyward_block::mount::umount(&at)?;
+    let bytes = read.with_context(|| format!("read {} on the {} partition", mac.path, mac.partition))?;
+    parse_mac(&bytes).map(Some)
+}
+
+/// Six bytes from the file the phone keeps its address in: as hex with
+/// colons, dashes or spaces between, as plain hex, or as the bytes
+/// themselves, some phones keeping two more of a checksum after them.
+fn parse_mac(bytes: &[u8]) -> Result<Vec<u8>> {
+    let text = std::str::from_utf8(bytes).ok().map(str::trim);
+    if let Some(text) = text {
+        let separators = text.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, ':' | '-' | ' '));
+        let hex: String = text.chars().filter(char::is_ascii_hexdigit).collect();
+        if separators && hex.len() == 12 {
+            let mut out = Vec::with_capacity(6);
+            for pair in 0..6 {
+                out.push(u8::from_str_radix(&hex[pair * 2..pair * 2 + 2], 16).context("read a pair of the address")?);
+            }
+            return Ok(out);
+        }
+    }
+    ensure!(bytes.len() == 6 || bytes.len() == 8, "the file is {} bytes, not an address of six", bytes.len());
+    Ok(bytes[..6].to_vec())
+}
+
+/// The address as the pages write it, `aa:bb:cc:dd:ee:ff`.
+fn show_mac(mac: &[u8]) -> String {
+    mac.iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(":")
+}
+
+/// Give the interface `mac` as its hardware address, before it is taken up.
+fn set_mac(interface: &str, mac: &[u8]) -> Result<()> {
+    #[repr(C)]
+    struct IfRequest {
+        name: [libc::c_char; libc::IFNAMSIZ],
+        address: libc::sockaddr,
+    }
+    ensure!(mac.len() == 6, "an address is six bytes");
+    ensure!(interface.len() < libc::IFNAMSIZ, "{interface} is too long for an interface's name");
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").context("open a socket to set the address")?;
+    let mut request = IfRequest { name: [0; libc::IFNAMSIZ], address: unsafe { std::mem::zeroed() } };
+    for (at, byte) in interface.bytes().enumerate() {
+        request.name[at] = byte as libc::c_char;
+    }
+    request.address.sa_family = libc::ARPHRD_ETHER as libc::sa_family_t;
+    for (at, byte) in mac.iter().enumerate() {
+        request.address.sa_data[at] = *byte as libc::c_char;
+    }
+    let asked = unsafe { libc::ioctl(socket.as_raw_fd(), libc::SIOCSIFHWADDR as _, &request) };
+    ensure!(asked == 0, "the interface refused the address: {}", std::io::Error::last_os_error());
+    Ok(())
 }
 
 /// Put a file the driver asks for where the firmware loader looks. One the

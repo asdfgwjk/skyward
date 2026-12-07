@@ -121,6 +121,16 @@ pub struct Stock {
     pub recovery: String,
 }
 
+/// Where the phone keeps its own WLAN address: a file on one of its
+/// partitions, which the stock system does not need because it asks the modem.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Mac {
+    /// The partition the file is on.
+    pub partition: String,
+    /// Its path from the top of that partition.
+    pub path: String,
+}
+
 /// What brings the phone's WLAN up inside a recovery, which loads none of
 /// it: the driver, what it reads as it starts, and the phone's own
 /// wpa_supplicant, which joins networks.
@@ -157,6 +167,11 @@ pub struct Wlan {
     /// a minute, spent while the pages are still coming up.
     #[serde(default)]
     pub warm_at_startup: bool,
+    /// The phone's own WLAN address, where it keeps one a recovery can read:
+    /// the stock system asks the modem for it, and without one the chip makes
+    /// an address up afresh on every start.
+    #[serde(default)]
+    pub mac: Option<Mac>,
 }
 
 /// A value written to a file, such as a switch in sysfs.
@@ -678,6 +693,16 @@ impl DeviceConfig {
                 stock.recovery
             );
         }
+        if let Some(mac) = cfg.wlan.as_ref().and_then(|w| w.mac.as_ref()) {
+            let plain = |name: &str| !name.is_empty() && !name.contains('/') && !name.chars().any(char::is_whitespace);
+            ensure!(plain(&mac.partition), "[wlan] mac: {} is not a partition's name", mac.partition);
+            ensure!(
+                !mac.path.is_empty() && !mac.path.contains("..") && !mac.path.starts_with('/'),
+                "[wlan] mac: {} is not a path from the top of {}",
+                mac.path,
+                mac.partition
+            );
+        }
         if let Some(wlan) = &cfg.wlan {
             ensure!(wlan.probe.starts_with("http://"), "[wlan] probe: {} is not a plain HTTP address", wlan.probe);
             for file in &wlan.firmware {
@@ -891,6 +916,11 @@ mod tests {
         assert_eq!(wlan.firmware[0].name, "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini");
         assert_eq!(wlan.probe, "http://connectivitycheck.gstatic.cn/generate_204");
         assert!(wlan.warm_at_startup, "the chip is up before the switch is turned");
+        assert_eq!(
+            wlan.mac.as_ref().map(|m| (m.partition.as_str(), m.path.as_str())),
+            Some(("persist", "wlan_mac.bin")),
+            "the address the stock system asks the modem for is kept for a recovery to read"
+        );
         assert!(cfg.stock.is_none(), "the stock image is given to the packer instead");
     }
 
