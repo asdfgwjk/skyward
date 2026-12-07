@@ -68,6 +68,15 @@ enum Cmd {
         /// The monospaced typeface's licence, which goes with it.
         #[arg(long)]
         mono_license: PathBuf,
+        /// A file to put in the ramdisk beside the ones the recovery always
+        /// adds: `host-path:ramdisk-path:mode`, the mode in octal, as
+        /// `./7zz:system/bin/7zz:0755`.
+        #[arg(long = "also", value_name = "HOST:RAMDISK:MODE")]
+        also: Vec<String>,
+        /// A link to add in the ramdisk: `ramdisk-path:target`, as
+        /// `system/bin/7z:7zz`.
+        #[arg(long = "also-link", value_name = "RAMDISK:TARGET")]
+        also_link: Vec<String>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -125,7 +134,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, also, also_link, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -155,6 +164,19 @@ fn main() -> Result<()> {
                 rd.add(paths::TASK_PROFILES, 0o644, TASK_PROFILES.to_vec())?;
             }
             rd.add(paths::MTP_RC, 0o644, MTP_RC.to_vec())?;
+            // What the device's configuration asks to be carried besides,
+            // such as a real 7-Zip an install script calls.
+            for spec in &also {
+                let (host, path, mode) = parse_also(spec)?;
+                let data = std::fs::read(&host).with_context(|| format!("read {}", host.display()))?;
+                println!("also {} ({} bytes) at {path} {mode:o}", host.display(), data.len());
+                rd.add(&path, mode, data)?;
+            }
+            for spec in &also_link {
+                let (path, target) = parse_also_link(spec)?;
+                println!("also link {path} -> {target}");
+                rd.link(&path, &target)?;
+            }
             // OPLUS's stock recovery counts five minutes from its start and
             // then reboots the phone, so that a recovery left waiting does
             // not stay: the stock init starts phoenix_recovery, which runs
@@ -239,6 +261,27 @@ fn take_stock_recovery(stock: &skyward_config::Stock, out: &Path) -> Result<()> 
     std::fs::rename(&image.path, out).with_context(|| format!("move {} to {}", image.path.display(), out.display()))?;
     println!("wrote {} ({} bytes), its SHA-256 the one the configuration names", out.display(), image.size);
     Ok(())
+}
+
+/// `HOST:RAMDISK:MODE`, as `--also` takes it: the file to read, where in the
+/// ramdisk it goes and with what mode, in octal.
+fn parse_also(spec: &str) -> Result<(PathBuf, String, u32)> {
+    let (rest, mode) = spec.rsplit_once(':').with_context(|| format!("{spec} is not host:ramdisk:mode"))?;
+    let (host, path) = rest.rsplit_once(':').with_context(|| format!("{spec} is not host:ramdisk:mode"))?;
+    ensure!(!host.is_empty(), "{spec} names no file to read");
+    ensure!(!path.starts_with('/') && !path.split('/').any(|part| part == ".."), "{path} is not a path from the top of the ramdisk");
+    let mode = u32::from_str_radix(mode, 8).with_context(|| format!("{mode} is not a mode in octal"))?;
+    ensure!(mode <= 0o7777, "{mode:o} is not a file's mode");
+    Ok((PathBuf::from(host), path.to_string(), mode))
+}
+
+/// `RAMDISK:TARGET`, as `--also-link` takes it: the link to make and what it
+/// points at, by a name in the folder it is in.
+fn parse_also_link(spec: &str) -> Result<(String, String)> {
+    let (path, target) = spec.split_once(':').with_context(|| format!("{spec} is not ramdisk:target"))?;
+    ensure!(!path.starts_with('/') && !path.split('/').any(|part| part == ".."), "{path} is not a path from the top of the ramdisk");
+    ensure!(!target.is_empty() && !target.contains('/'), "{target} is not a name in the link's folder");
+    Ok((path.to_string(), target.to_string()))
 }
 
 /// The size of the partition `stock` fills: all of it, as the phone and a
@@ -434,6 +477,23 @@ ro.vendor.build.security_patch=2026-10-01\nro.vendor.build.security_patch_level=
                 assert!(plain.iter().any(|n| n == part), "{} is made of {part}, which is not a profile", a["Name"]);
             }
         }
+    }
+
+    #[test]
+    fn an_extra_file_is_read_as_host_ramdisk_and_mode() {
+        assert_eq!(parse_also("./7zz:system/bin/7zz:0755").unwrap(), (PathBuf::from("./7zz"), "system/bin/7zz".to_string(), 0o755));
+        assert!(parse_also("/etc/passwd:etc/passwd:0644").is_ok(), "an absolute host path is fine");
+        assert!(parse_also("7zz:/system/bin/7zz:0755").is_err(), "an absolute ramdisk path is not");
+        assert!(parse_also("7zz:../7zz:0755").is_err(), "a path out of the ramdisk is not");
+        assert!(parse_also("7zz:system/bin/7zz:999").is_err(), "a mode that is not octal is not");
+        assert!(parse_also("7zz").is_err(), "a file with no place is not");
+    }
+
+    #[test]
+    fn an_extra_link_points_at_a_name_beside_it() {
+        assert_eq!(parse_also_link("system/bin/7z:7zz").unwrap(), ("system/bin/7z".to_string(), "7zz".to_string()));
+        assert!(parse_also_link("system/bin/7z:../recovery").is_err(), "a target in another folder is not");
+        assert!(parse_also_link("/7z:7zz").is_err());
     }
 
     #[test]

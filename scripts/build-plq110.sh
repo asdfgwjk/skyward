@@ -9,6 +9,8 @@
 #   STOCK=/path/to/recovery.img ./scripts/build-plq110.sh     # already out
 #   ANDROID_NDK_HOME=/path/to/android-ndk-r29 ...             # where the NDK is
 #   CHECK_ONLY=1 ... ./scripts/build-plq110.sh                # inputs only
+#   SEVEN_ZIP=/path/to/7zz ./scripts/build-plq110.sh          # carry real 7-Zip
+#   SEVEN_ZIP_LICENSES=/path/with/the/3/texts ./scripts/build-plq110.sh
 #
 # Needs Rust 1.100.0 and the Android NDK r29 (its own clang is the linker),
 # and runs from anywhere inside the checkout.
@@ -115,7 +117,7 @@ say "building the packer"
 cargo build --release -p skyward-pack
 
 say "packing"
-target/release/skyward-pack recovery \
+set -- recovery \
     --stock "$STOCK" \
     --binary target/aarch64-linux-android/release/skyward \
     --system-init target/system-init/aarch64-linux-android/release/system-init \
@@ -124,6 +126,19 @@ target/release/skyward-pack recovery \
     --mono resources/fonts/KirkMono-Regular.ttf \
     --mono-license resources/fonts/KirkMono-OFL.txt \
     --out "$OUT"
+# A real 7-Zip some install scripts call, where the one to carry is given.
+if [ -n "${SEVEN_ZIP:-}" ]; then
+    [ -f "$SEVEN_ZIP" ] || die "SEVEN_ZIP=$SEVEN_ZIP is not a file"
+    set -- "$@" --also "$SEVEN_ZIP:system/bin/7zz:0755" --also-link "system/bin/7z:7zz"
+    say "also: the 7-Zip at $SEVEN_ZIP"
+    if [ -n "${SEVEN_ZIP_LICENSES:-}" ]; then
+        for name in License.txt copying.txt unRarLicense.txt; do
+            [ -f "$SEVEN_ZIP_LICENSES/$name" ] || continue
+            set -- "$@" --also "$SEVEN_ZIP_LICENSES/$name:skyward/licenses/7zip/$name:0644"
+        done
+    fi
+fi
+target/release/skyward-pack "$@"
 
 size=$(wc -c < "$OUT")
 [ "$size" = "104857600" ] || die "$OUT is $size bytes, and the recovery partition holds 104857600"
