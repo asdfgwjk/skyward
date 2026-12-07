@@ -613,6 +613,9 @@ enum Drag {
     /// A press held long enough to have done its work; nothing it does
     /// counts until it lifts.
     Held,
+    /// A tile of the control center's chooser being dragged down or up its
+    /// rows, by the place the pages list its tile in.
+    Tiles { tile: usize },
     Scroll { last: f32 },
     /// Swiping in from a screen edge, the finger now `x` across; the cue
     /// keeps to height `cy`, set by where the swipe began. Past the

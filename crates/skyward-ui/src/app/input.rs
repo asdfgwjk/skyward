@@ -4,6 +4,28 @@
 use super::*;
 
 impl App {
+    /// Drag the tile the rows show at `(x, y)` to the row the finger is on,
+    /// moving it there in the settings' order: the rows above it close up, and
+    /// the tiles after it shift down.
+    fn reorder_tile(&mut self, k: usize, x: f32, y: f32, scroll: f32) {
+        let rows: Vec<Rect> = match &self.frame {
+            Some(fr) => fr.hits.iter().filter_map(|h| matches!(h.action, Action::ToggleTile(_)).then_some(h.rect)).collect(),
+            None => return,
+        };
+        // The row the finger is over now is where the tile goes; the rows
+        // below move down for it. A tile turned off is not on the center, so
+        // there is nowhere for it to go.
+        let Some(target) = rows.iter().position(|rect| rect.contains(x, y + scroll)) else { return };
+        let id = crate::pages::TILES[k].id;
+        let Some(at) = self.state.tiles.iter().position(|tile| tile == id) else { return };
+        let to = target.min(self.state.tiles.len().saturating_sub(1));
+        if to != at {
+            let moved = self.state.tiles.remove(at);
+            self.state.tiles.insert(to, moved);
+            self.refresh();
+        }
+    }
+
     pub fn touch(&mut self, mut ev: Touch, f: &Fonts, now: u64) -> Vec<Effect> {
         // A finger on the dark panel lights nothing, as on the phone's own
         // system, where the power key lights it.
@@ -173,6 +195,19 @@ impl App {
                             self.dirty = true;
                             Drag::Edge { start: x0 + sidebar_w, from_left, armed: false, x: x + sidebar_w, cy: y0 - m.dp(CUE_LIFT_DP) }
                         }
+                        // A tile is dragged along the page that chooses it to
+                        // put it where it goes, rather than scrolling it.
+                        _ if dy.abs() > slop
+                            && matches!(action, Some(Action::ToggleTile(_)))
+                            && self.screen() == Screen::Tiles =>
+                        {
+                            if let Some(Action::ToggleTile(k)) = action {
+                                self.reorder_tile(k, x, y, scroll);
+                                Drag::Tiles { tile: k }
+                            } else {
+                                Drag::Press { x: x0, y: y0, action, edge: at_edge, at }
+                            }
+                        }
                         _ if dy.abs() > slop => {
                             let history = self.frame.as_ref().and_then(|fr| fr.scrollback).filter(|(r, _)| r.contains(x0, y0 + scroll));
                             if let Some((_, pitch)) = history {
@@ -229,6 +264,10 @@ impl App {
                 }
                 Drag::Waking => self.drag = Drag::Waking,
                 Drag::Held => self.drag = Drag::Held,
+                Drag::Tiles { tile } => {
+                    self.reorder_tile(tile, x, y, scroll);
+                    self.drag = Drag::Tiles { tile };
+                }
                 Drag::Idle => {}
             },
             Touch::Up => match std::mem::replace(&mut self.drag, Drag::Idle) {

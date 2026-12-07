@@ -706,4 +706,20 @@ mod control_tests {
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|h| h.action == Action::Open(Screen::Wlan)), "the tile is back in the center");
     }
+
+    #[test]
+    fn a_tile_dragged_down_the_chooser_goes_there() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::Control));
+        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
+        let frame = app.frame(&f, &i);
+        let row = |k: usize| frame.hits.iter().find(|h| h.action == Action::ToggleTile(k)).expect("a tile row").rect;
+        let (from, to) = (row(0).centre(), row(2).centre());
+        app.touch(Touch::Down(from.0, from.1), &f, 0);
+        app.touch(Touch::Move(to.0, to.1), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        let order: Vec<&str> = app.state.tiles.iter().map(String::as_str).take(3).collect();
+        assert_eq!(order, ["install", "backup", "wlan"], "the tile dragged down stays where it was let go");
+    }
 }

@@ -414,11 +414,29 @@ pub fn tiles(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
     let top = t.m.content_top;
-    let rows: Vec<Row> = TILES
+    // The tiles on the center come first, in the order they are shown in, so
+    // one can be dragged to where it goes; the rest follow it, off.
+    let mut order: Vec<(usize, bool)> = Vec::new();
+    for id in &s.tiles {
+        if let Some(k) = TILES.iter().position(|tile| tile.id == id.as_str())
+            && !order.iter().any(|(at, _)| *at == k)
+        {
+            order.push((k, true));
+        }
+    }
+    for k in 0..TILES.len() {
+        if !order.iter().any(|(at, _)| *at == k) {
+            order.push((k, false));
+        }
+    }
+    let rows: Vec<Row> = order
         .iter()
-        .map(|tile| Row::new(tile_name(l, tile.id)).icon(tile.color, tile.icon).trail(Trail::Switch(s.tiles.iter().any(|id| id == tile.id))))
+        .map(|&(k, on)| {
+            let tile = &TILES[k];
+            Row::new(tile_name(l, tile.id)).icon(tile.color, tile.icon).trail(Trail::Switch(on))
+        })
         .collect();
-    let actions: Vec<Action> = (0..TILES.len()).map(Action::ToggleTile).collect();
+    let actions: Vec<Action> = order.iter().map(|&(k, _)| Action::ToggleTile(k)).collect();
     let list = widgets::list(&mut c, t, f, top, &rows);
     let out = hits(&list.rows, &actions);
     Frame::new(t, c.crop_height(fitted(t, list.bottom)), out, l.pick(texts::page::CHOOSE_TILES), top)
