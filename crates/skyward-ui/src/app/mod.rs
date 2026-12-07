@@ -24,7 +24,7 @@ use crate::texts;
 use crate::theme::Theme;
 use crate::widgets::{self, Bar, Bolt, Cap, Layer, WlanMark};
 use skyward_info::DeviceInfo;
-use skyward_install::{Event, ImageKind, Outcome, Reflash, Refusal, Stage};
+use skyward_install::{Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage, Target as FlashTarget};
 use skyward_net::download::{Failure, Progress};
 use skyward_net::github::{Build, Newest};
 use skyward_net::release::{Release, Unanswered};
@@ -43,7 +43,6 @@ mod frame;
 mod input;
 mod install;
 mod keys;
-mod ksu;
 mod manager;
 mod mount;
 mod nav;
@@ -55,11 +54,11 @@ mod scroll;
 mod skyward;
 mod state;
 mod systems;
+mod split;
 mod terminal;
 #[cfg(test)]
 mod testing;
 mod update;
-mod web;
 mod wipe;
 mod wlan;
 
@@ -96,9 +95,6 @@ pub enum Screen {
     /// A place's folders and the files in them that can be installed, to
     /// choose one.
     Choose(Place),
-    /// A place's folders and the zips in them, to choose a KernelSU module
-    /// to install.
-    ChooseModule(Place),
     /// Installing a package, which the computer sends with `adb sideload`
     /// or which is a file chosen in a place, and how it went.
     Installing,
@@ -106,9 +102,6 @@ pub enum Screen {
     Specs,
     /// How long the screen stays on with nothing touched.
     ScreenOff,
-    /// The panel lit again after going dark: the clock, and a swipe up that
-    /// opens the page that was showing when it went.
-    Lock,
     /// Finding a feature or partition by name, typed on the screen's own
     /// keyboard.
     Search,
@@ -144,28 +137,16 @@ pub enum Screen {
     /// started.
     PartWork,
     Language,
+    /// Whether the clock keeps the installed system's time zone, and the
+    /// parts of the world to choose one from.
     TimeZone,
+    /// The time zones of one part of the world.
+    TimeZones(Region),
     /// Saving the logs, as a bug report asks for them.
     Logs,
     /// Where an update the system installed stands, and merging it into
     /// the slot it went to.
     Update,
-    /// The KernelSU modules the data partition holds, and what the system is
-    /// to do with each at the next start.
-    Modules,
-    /// One of them, by its place in [`State::modules`]: what it is, whether
-    /// it is loaded, and whether it is to be taken away.
-    Module(usize),
-    /// A page of the web, read as text.
-    Browser,
-    /// The address to open, typed on the screen's own keyboard.
-    BrowserUrl,
-    /// The guard the wipe page opens behind: what it is for, and the slide
-    /// that opens it, so that a stray touch on the way to it does nothing.
-    WipeGuard,
-    /// A KernelSU module being installed, and what its installer says as it
-    /// goes.
-    ModuleInstalling,
     /// Skyward's newest release, and updating to it: its build for the
     /// phone downloaded and written into the recovery partitions.
     SkywardUpdate,
@@ -227,9 +208,6 @@ pub enum Confirm {
     DeleteEntry,
     /// Delete the backup the restore page shows.
     DeleteBackup,
-    /// The guard before the wipe page: the slide that says this is not a
-    /// stray touch, and opens it.
-    EnterWipe,
     /// Install the update that waits to be agreed to.
     Install,
     /// Install an update that erases all user data after it.
@@ -294,18 +272,6 @@ pub enum Action {
     ScreenOff(usize),
     /// Keep the time zone at this place in [`TIME_ZONES`].
     TimeZone(usize),
-    /// Turn the KernelSU module at this place in [`State::modules`] on or
-    /// off: a module that keeps the system from starting is turned off here.
-    ModuleToggle(usize),
-    /// Tell the system to take the module at this place away at the next
-    /// start, or not to.
-    ModuleRemove { at: usize, remove: bool },
-    /// Open the address typed on the browser's page.
-    BrowserGo,
-    /// Open the link at this place on the page shown.
-    BrowserLink(usize),
-    /// Go back to the page before this one.
-    BrowserBack,
     /// Speak this language.
     Language(Lang),
     /// Tick or untick a part of the backup, by its place in
@@ -476,29 +442,14 @@ pub enum Effect {
     /// Start installing the file at this full path, opened in the file
     /// manager, telling how it goes as [`Effect::Sideload`] does.
     InstallPath(String),
-    /// Write the image the installer holds to `partition` in the slots
-    /// `pick` means.
-    Flash { partition: &'static str, pick: Pick },
+    /// Write the image the installer holds to `partition`, which lies in
+    /// `place`, in the slots `pick` means there.
+    Flash { partition: String, place: FlashPlace, pick: Pick },
     /// Stop waiting for the computer, for where an image goes, or for an
     /// update to be agreed to.
     Cancel,
     /// Read the slot's partitions for the mount page, which has just opened.
     ReadMounts,
-    /// Read the KernelSU modules the data partition holds, telling them with
-    /// [`App::modules_read`].
-    ReadModules,
-    /// Leave the module `id` off the next start, or back on it, by the file
-    /// the module's own program reads.
-    ModuleDisable { id: String, disabled: bool },
-    /// Have the system take `id` away at the next start, or keep it.
-    ModuleRemove { id: String, remove: bool },
-    /// Open `url` and read it, telling what came with
-    /// [`App::browser_loaded`] or [`App::browser_failed`].
-    FetchPage(String),
-    /// Install the KernelSU module the zip at `path`, from the top of
-    /// `place`, holds, telling how it went with [`App::module_installed`] or
-    /// [`App::module_install_failed`].
-    InstallModule { place: Place, path: String },
     /// Read what the boot control holds of the slots, telling it with
     /// [`App::set_boot_slots`].
     ReadSlots,
@@ -605,10 +556,10 @@ pub enum Effect {
     /// a folder of their own in `place`, telling how it goes with
     /// [`App::backup_started`], [`App::backup_plan`], [`App::backup_at`]
     /// and [`App::backup_ended`].
-    Backup { parts: [bool; 4], place: Place, compress: bool, verify: bool },
+    Backup { parts: [bool; 5], place: Place, compress: bool, verify: bool },
     /// Restore the parts ticked of the backup in the folder `name` of
     /// `place`, telling how it goes as a backup does.
-    Restore { place: Place, name: String, parts: [bool; 4] },
+    Restore { place: Place, name: String, parts: [bool; 5] },
     /// Look for backups in the places that can be read, telling what is
     /// found with [`App::set_backups`].
     FindBackups { storage: bool, usb: bool },
@@ -669,10 +620,6 @@ enum Drag {
     /// A finger that landed just after the panel lit; nothing it does
     /// counts until it lifts.
     Waking,
-    /// A finger on the lock's slide bar, from where it came down to where it
-    /// is now: letting go once the knob has gone most of the way left opens
-    /// the page.
-    Unlock { from: f32, to: f32 },
 }
 
 /// Where the keys are on a page.
@@ -687,16 +634,23 @@ enum Focus {
     On(Spot),
 }
 
+/// Which pane of a split view currently holds hardware-key focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pane {
+    Sidebar,
+    Detail,
+}
+
 /// A button held down, and what holding it does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Press {
     /// A volume key, moving the light down the page or up it, and again at
     /// `next`.
     Volume { down: bool, next: u64 },
-    /// The power key on the control lit, from `at`, which it works as it
-    /// comes up; held long enough over an entry of the file manager, it
+    /// The power key on the control lit in `pane`, from `at`, which it works
+    /// as it comes up; held long enough over an entry of the file manager, it
     /// opens what can be done with the entry, as a long press does.
-    Power { spot: Spot, at: u64 },
+    Power { pane: Pane, spot: Spot, at: u64 },
     /// The power key on a swipe-to-confirm control, whose knob slides along
     /// its track at `track` from `at` while the key is held; let go once
     /// it has slid far enough, the control confirms.
@@ -787,6 +741,9 @@ const ABOUT_LOGO_FADE_DP: f32 = 40.0;
 const ABOUT_FIELD_DP: f32 = 389.0;
 /// The field is worked out every this many pixels and filled in between.
 const FIELD_CELL: usize = 24;
+/// Beside the list of pages the field rises out of the page colour over
+/// this much of its pane's width, the list being of that colour.
+const FIELD_RISE: f32 = 0.3;
 /// Before the panel goes off it stays dim this long, in milliseconds, or
 /// a fifth of the screen-off time when that is shorter.
 const DIM_MS: u64 = 7000;
@@ -807,10 +764,6 @@ const BACKLIGHT_STEP_MS: u64 = 8;
 /// second tap of a wake habit, or the hand reaching for a phone whose
 /// screen an install just lit, should not act. Android's double-tap window.
 const WAKE_GUARD_MS: u64 = 400;
-/// How far along the lock's slide bar the knob goes before letting go opens
-/// the page, as a share of its travel: far enough that a brush does not,
-/// short enough to reach with a thumb.
-const UNLOCK_SLIDE: f32 = 0.85;
 /// A volume key held this long moves the light again, then once every
 /// [`REPEAT_MS`], as the system repeats a key held.
 const REPEAT_DELAY_MS: u64 = 400;
@@ -840,10 +793,7 @@ const NEAR_SCREENS: f32 = 0.5;
 /// slowing as the cube of the time left, from black over 520 ms slowing as
 /// its square.
 const DARKEN: Ease = Ease::Out(365, 3);
-/// The content coming up as the panel lights. It used to take half a second,
-/// which is long enough that a hand reaching for the lock finds the glass
-/// still dark under it; short enough now to be a flicker and no more.
-const BRIGHTEN: Ease = Ease::Out(320, 2);
+const BRIGHTEN: Ease = Ease::Out(520, 2);
 /// The charging screen comes over the page as the phone's own does, over
 /// 420 ms slowing as the square of the time left, shows this long from
 /// when the cable went in, and goes in 300 ms.
@@ -1200,23 +1150,6 @@ pub struct App {
     /// while other pages show.
     term: Option<Term>,
     display_on: bool,
-    /// The page that was showing when the panel went dark and the lock came
-    /// up: what a swipe on the lock opens.
-    before_lock: Screen,
-    /// That page as it was drawn, kept while the lock is up. Drawing it again
-    /// on the way back would take as long as drawing it the first time, and
-    /// the finger that opened the lock would wait through it.
-    held: Option<Frame>,
-    /// How far down that page was scrolled, for the same reason: the lock
-    /// shows from its top, and the page comes back where it was left.
-    held_scroll: f32,
-    /// The screen lock kept from the last start, with the user it belongs
-    /// to: a start that finds the same user waiting opens their files with
-    /// it rather than asking again.
-    remembered: Option<(u32, String)>,
-    /// The kept screen lock is to be sent at the next tick: the page has
-    /// just been told what waits, and nothing is sent from there.
-    auto_unlock: bool,
     /// When the screen was last touched or a key pressed; set on the first
     /// tick, so the time before the UI started does not count.
     active: Option<u64>,
@@ -1269,6 +1202,8 @@ pub struct App {
     cols: u32,
     /// The canvas the last page left was drawn on, to draw the next on.
     backdrop: Option<Canvas>,
+    /// Split-pane state, when the panel is wide enough for a sidebar.
+    split: Option<split::Split>,
     /// How round the screen's corners are, in pixels.
     corners: f32,
     dirty: bool,
@@ -1279,9 +1214,16 @@ pub struct App {
 
 impl App {
     pub fn new(start: Screen, w: u32, h: u32, px_per_dp: f32) -> Self {
+        let split = crate::theme::is_split(w, h, px_per_dp).then(|| split::Split::new(w, h, px_per_dp));
+        let stack = if split.is_some() && start == Screen::Home {
+            vec![(Screen::Home, 0.0, Focus::Unset), (Screen::About, 0.0, Focus::Unset)]
+        } else {
+            vec![(start, 0.0, Focus::Unset)]
+        };
+        let hero = stack.last().expect("stack non-empty").0 == Screen::About;
         App {
             state: State::default(),
-            stack: vec![(start, 0.0, Focus::Unset)],
+            stack,
             frame: None,
             spots: None,
             // The touchscreen may run from the partitions fastboot leaves
@@ -1310,17 +1252,12 @@ impl App {
             pull: 0.0,
             bounce: None,
             cue: None,
-            title: title_fade(start == Screen::About),
-            bar: bar_fade(start == Screen::About),
+            title: title_fade(hero),
+            bar: bar_fade(hero),
             snap: false,
             glow: None,
             term: None,
             display_on: true,
-            before_lock: start,
-            held: None,
-            held_scroll: 0.0,
-            remembered: None,
-            auto_unlock: false,
             active: None,
             woke_at: None,
             bright: full_brightness(),
@@ -1341,12 +1278,82 @@ impl App {
             stale: Vec::new(),
             cols: 0,
             backdrop: None,
+            split,
             corners: 0.0,
             dirty: true,
             w,
             h,
             px_per_dp,
         }
+    }
+
+    /// Whether the UI is currently presenting the split view.
+    pub(super) fn split_active(&self) -> bool {
+        self.split.is_some() && self.stack[0].0 == Screen::Home
+    }
+
+    /// Width of the active detail page canvas (`detail_w` in split view, `self.w` otherwise).
+    pub(super) fn pane_w(&self) -> u32 {
+        match &self.split {
+            Some(sp) if self.stack[0].0 == Screen::Home => sp.detail_w,
+            _ => self.w,
+        }
+    }
+
+    /// How far in from its left edge, in pixels, the About page's field
+    /// rises out of the page colour: beside the list of pages, a part of
+    /// its pane; on a page that fills the screen, not at all.
+    pub(super) fn field_rise(&self) -> usize {
+        match &self.split {
+            Some(sp) if self.split_active() => (sp.detail_w as f32 * FIELD_RISE).round() as usize,
+            _ => 0,
+        }
+    }
+
+    /// Minimum stack depth in the current layout mode (`2` in split view, `1` otherwise).
+    pub(super) fn min_stack(&self) -> usize {
+        if self.split_active() { 2 } else { 1 }
+    }
+
+    /// Whether an edge-swipe back gesture can leave the current page.
+    pub(super) fn can_edge_back(&self) -> bool {
+        self.stack.len() > self.min_stack() || (self.split_active() && self.screen() == Screen::Search)
+    }
+
+    /// Drop width-dependent rendering caches when switching between fullscreen and split view.
+    pub(super) fn reset_split_caches(&mut self) {
+        self.dither = None;
+        self.backdrop = None;
+        self.layer = None;
+        self.turn = None;
+        self.drawn.clear();
+        self.spare.clear();
+        self.chip = None;
+        self.button_chip = None;
+        self.titles = None;
+        self.search_words = None;
+    }
+
+    /// Transition to the root recovery view (`[Home, About]` on split, `[Home]` on phone).
+    pub(super) fn go_home(&mut self) {
+        if self.split.is_some() {
+            let outgoing = (!self.split_active()).then(|| self.snapshot_turn(true)).flatten();
+            let sp = self.split.as_mut().expect("checked above");
+            sp.stop_motion();
+            sp.invalidate_frame();
+            sp.active = Some(Screen::About);
+            sp.before_search = None;
+            sp.scroll = 0.0;
+            sp.key_pane = Pane::Sidebar;
+            sp.turn = outgoing;
+            sp.snap = true;
+            self.stack = vec![(Screen::Home, 0.0, Focus::Unset), (Screen::About, 0.0, Focus::Unset)];
+            self.reset_split_caches();
+        } else {
+            self.stack = vec![(Screen::Home, 0.0, Focus::Unset)];
+        }
+        self.settle_page();
+        self.refresh();
     }
 
     /// The screen's corners are rounded to `radius` pixels: so are the
@@ -1356,10 +1363,11 @@ impl App {
     }
 
     pub fn theme(&self) -> Theme {
+        let w = self.pane_w();
         if self.state.dark {
-            Theme::dark(self.w, self.h, self.px_per_dp)
+            Theme::dark(w, self.h, self.px_per_dp)
         } else {
-            Theme::light(self.w, self.h, self.px_per_dp)
+            Theme::light(w, self.h, self.px_per_dp)
         }
     }
 
@@ -1413,12 +1421,16 @@ impl App {
         };
         let repeat = match self.button {
             Some((_, Press::Volume { next, .. })) => Some(next),
-            Some((_, Press::Power { spot: Spot { stop: Stop::Hit(Action::OpenEntry(_)), .. }, at })) => Some(at + LONG_PRESS_MS),
+            Some((_, Press::Power { spot: Spot { stop: Stop::Hit(Action::OpenEntry(_)), .. }, at, .. })) => Some(at + LONG_PRESS_MS),
             _ => None,
         };
         let blink = self.blink_at(now).filter(|_| self.display_on).map(|(_, next)| next);
         let chord = self.chord.map(|(_, at)| at + CHORD_MS);
-        [self.toast.as_ref().map(|t| t.1), easing, self.idle_due(), held, repeat, blink, darkens, chord].into_iter().flatten().min()
+        let sidebar = self.split.as_ref().filter(|_| self.split_active()).and_then(|sp| sp.has_deadline(now));
+        [self.toast.as_ref().map(|t| t.1), easing, self.idle_due(), held, repeat, blink, darkens, chord, sidebar]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// Whether a text field's cursor shows at `now`, and when it next turns;
@@ -1445,15 +1457,6 @@ impl App {
     /// deadline goes away.
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
-        // A screen lock kept from the last start, sent as soon as the page
-        // knows whose files wait on it: the page sets the flag, and nothing
-        // is sent from there.
-        if std::mem::take(&mut self.auto_unlock)
-            && let Some((user, code)) = self.remembered.clone()
-            && matches!(self.state.data, Data::Locked { user: waiting, .. } if waiting == user)
-        {
-            fx.extend(self.unlock(code));
-        }
         // The key waiting for its partner in a screenshot, left alone long
         // enough, does what it does alone.
         if self.chord.is_some_and(|(_, at)| now >= at + CHORD_MS) {
@@ -1468,7 +1471,7 @@ impl App {
             self.drag = Drag::Held;
             fx.extend(self.held_entry(i));
         }
-        if let Some((key, Press::Power { spot: Spot { stop: Stop::Hit(Action::OpenEntry(i)), .. }, at })) = self.button
+        if let Some((key, Press::Power { spot: Spot { stop: Stop::Hit(Action::OpenEntry(i)), .. }, at, .. })) = self.button
             && now >= at + LONG_PRESS_MS
         {
             self.button = Some((key, Press::Spent));
@@ -1521,25 +1524,12 @@ impl App {
                 self.dirty = true;
             }
         }
-        if let Some(fling) = self.fling {
-            let (y, done) = fling.at(now);
-            let next = y.clamp(0.0, self.max_scroll());
-            let top = self.top_mut();
-            if next != top.1 {
-                top.1 = next;
-                self.dirty = true;
-            }
-            if next != y {
-                // The glide ran into an end: the speed it had left throws
-                // the page past it, and it springs back.
-                let speed = fling.velocity(now);
-                let period = if speed.abs() <= self.theme().m.dp(HARD_BOUNCE_DP) { 0.4 } else { 0.55 };
-                self.bounce = Some(Spring::new(now, 0.0, speed, period));
-                self.fling = None;
-            } else if done {
-                self.fling = None;
-                self.settle_fold(now);
-            }
+        let max = self.max_scroll();
+        let hard_bounce = self.theme().m.dp(HARD_BOUNCE_DP);
+        let mut s = self.top().1;
+        if scroll::tick(&mut s, &mut self.fling, &mut self.bounce, &mut self.seek, self.frame.as_ref(), max, hard_bounce, now) {
+            self.top_mut().1 = s;
+            self.dirty = true;
         }
         if let Some((glide, pitch, scrolled)) = self.glide {
             let (y, done) = glide.at(now);
@@ -1548,24 +1538,6 @@ impl App {
                 self.scroll_rows(rows - scrolled);
             }
             self.glide = if done { None } else { Some((glide, pitch, rows)) };
-        }
-        if let Some(b) = self.bounce {
-            self.dirty = true;
-            if b.at(now).1 {
-                self.bounce = None;
-            }
-        }
-        if let Some((target, spring)) = self.seek {
-            let (off, done) = spring.at(now);
-            let at = if done { target } else { (target + off).clamp(0.0, self.max_scroll()) };
-            let top = self.top_mut();
-            if top.1 != at {
-                top.1 = at;
-                self.dirty = true;
-            }
-            if done {
-                self.seek = None;
-            }
         }
         // The power key held on a swipe-to-confirm control slides its knob.
         if let Some((_, Press::Slide { which, track, at })) = self.button {
@@ -1580,7 +1552,7 @@ impl App {
         // last moved on has been drawn.
         if let Some((key, Press::Volume { down, next })) = self.button
             && now >= next
-            && self.frame.is_some()
+            && self.pane_frame(self.focus_pane()).is_some()
         {
             self.button = Some((key, Press::Volume { down, next: now + REPEAT_MS }));
             fx.extend(self.volume(down, now));
@@ -1602,6 +1574,9 @@ impl App {
             }
         }
         self.follow_scroll(now);
+        if self.split_active() {
+            self.tick_sidebar(now);
+        }
         fx
     }
 
@@ -1615,16 +1590,8 @@ impl App {
     /// once the content slides under it. On the About page both come once
     /// the version has faded out.
     fn bar_wanted(&self) -> Option<(bool, bool)> {
-        let fr = self.frame.as_ref()?;
         let t = self.theme();
-        let scroll = self.top().1;
-        Some(if fr.hero.is_some() {
-            let gone = scroll >= t.m.dp(ABOUT_LOGO_DP) - widgets::bar_bottom(&t);
-            (gone, gone)
-        } else {
-            let under = (fr.content_top - widgets::bar_bottom(&t) - t.m.dp(20.0)).max(0.0);
-            (fr.header && fr.title_lift(scroll) >= t.m.dp(TITLE_FADE_DP), scroll > under)
-        })
+        scroll::bar_wanted(self.frame.as_ref(), self.top().1, &t)
     }
 
     /// Bring the bar and its title in or out as the page scrolls.
@@ -1640,11 +1607,7 @@ impl App {
     /// How far past its end the page shows at `now`: negative past the
     /// top, positive past the bottom.
     fn overscroll(&self, now: u64) -> f32 {
-        if self.pull != 0.0 {
-            motion::rubber(self.pull, self.h as f32)
-        } else {
-            self.bounce.map_or(0.0, |b| b.at(now).0)
-        }
+        scroll::overscroll(self.pull, self.bounce, self.h, now)
     }
 
     /// Something laid over the page changed (the clock): compose again.
@@ -1682,6 +1645,9 @@ impl App {
         self.shown = None;
         self.layer = None;
         self.spare.extend(self.drawn.drain(..).map(|(_, c)| c));
+        if let Some(sp) = &mut self.split {
+            sp.invalidate_frame();
+        }
         self.dirty = true;
     }
 

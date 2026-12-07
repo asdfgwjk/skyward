@@ -133,42 +133,8 @@ fn kept(n: usize) -> Vec<u8> {
     kept.unwrap_or_else(|| Vec::with_capacity(n))
 }
 
-/// A canvas held by a page's state, as the pages compare what they show: two
-/// canvases are the same when they hold the same pixels in the same place.
-impl PartialEq for Canvas {
-    fn eq(&self, other: &Self) -> bool {
-        (self.w, self.h, self.top, self.bottom, self.left, self.span) == (other.w, other.h, other.top, other.bottom, other.left, other.span)
-            && self.data == other.data
-    }
-}
-
-impl std::fmt::Debug for Canvas {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Canvas").field("w", &self.w).field("h", &self.h).finish_non_exhaustive()
-    }
-}
-
-/// `src`, `sw` × `sh` of straight-alpha RGBA8, scaled to `w` × `h` by taking/// the nearest pixel: a page shows a picture at the width it gives it, and
-/// what a picture is worth looking at in a recovery does not want a filter
-/// that costs more than the fetch did.
-pub fn scaled(src: &[u8], sw: u32, sh: u32, w: u32, h: u32) -> Vec<u8> {
-    let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
-    if sw == 0 || sh == 0 || w == 0 || h == 0 || src.len() < (sw as usize) * (sh as usize) * 4 {
-        return out;
-    }
-    for y in 0..h as usize {
-        let sy = (y as u64 * sh as u64 / h as u64).min(sh as u64 - 1) as usize;
-        for x in 0..w as usize {
-            let sx = (x as u64 * sw as u64 / w as u64).min(sw as u64 - 1) as usize;
-            let from = (sy * sw as usize + sx) * 4;
-            let to = (y * w as usize + x) * 4;
-            out[to..to + 4].copy_from_slice(&src[from..from + 4]);
-        }
-    }
-    out
-}
-
-// Drawing primitives take geometry plus style as plain arguments.#[allow(clippy::too_many_arguments)]
+// Drawing primitives take geometry plus style as plain arguments.
+#[allow(clippy::too_many_arguments)]
 impl Canvas {
     pub fn new(w: u32, h: u32) -> Self {
         Self::filled(w, h, Rgba { r: 0, g: 0, b: 0, a: 0 })
@@ -177,13 +143,6 @@ impl Canvas {
     /// A canvas every pixel of which is `color`.
     pub fn filled(w: u32, h: u32, color: Rgba) -> Self {
         Self::band(w, h, 0..h, 0..w, color)
-    }
-
-    /// A canvas of `w` × `h` holding `data`, straight-alpha RGBA8, row by
-    /// row: a picture decoded, ready to be laid on a page.
-    pub fn from_rgba(w: u32, h: u32, data: Vec<u8>) -> Canvas {
-        assert_eq!(data.len(), (w as usize) * (h as usize) * 4, "an image's pixels are four a pixel");
-        Canvas { w, h, data, top: 0, bottom: h, left: 0, span: w }
     }
 
     /// A canvas `w` × `h` that holds only rows `rows` of it, and of those
@@ -224,7 +183,7 @@ impl Canvas {
     /// first canvases drawn on to take without the kernel mapping it a page
     /// at a time as they are.
     pub fn keep_ready(w: u32, h: u32, n: usize) {
-        let canvases: Vec<Canvas> = (0..n).map(|_| Canvas::new(w, h)).collect();
+        let canvases = Vec::from_fn(n, |_| Canvas::new(w, h));
         drop(canvases);
     }
 
@@ -286,6 +245,22 @@ impl Canvas {
         for y in rows.0..rows.1.min(band.held().end as i32) {
             let (to, from) = (self.at(cols.0, y), band.at(cols.0, y));
             self.data[to..to + n].copy_from_slice(&band.data[from..from + n]);
+        }
+    }
+
+    /// Copy the whole `src` canvas into this canvas with its top-left at `(dst_x, dst_y)`.
+    pub fn blit_at(&mut self, src: &Canvas, dst_x: u32, dst_y: u32) {
+        assert!(self.whole() && src.whole(), "blit_at requires whole canvases");
+        if dst_x >= self.w || dst_y >= self.h || src.w == 0 || src.h == 0 {
+            return;
+        }
+        let copy_w = src.w.min(self.w - dst_x) as usize;
+        let copy_h = src.h.min(self.h - dst_y);
+        let row_bytes = copy_w * 4;
+        for row in 0..copy_h {
+            let from = (row * src.w) as usize * 4;
+            let to = (((dst_y + row) * self.w + dst_x) as usize) * 4;
+            self.data[to..to + row_bytes].copy_from_slice(&src.data[from..from + row_bytes]);
         }
     }
 
@@ -1489,6 +1464,18 @@ mod tests {
         let part = src.crop(1, 2, 1, 3);
         assert_eq!((part.w, part.h), (1, 3));
         assert_eq!(part.data.chunks(4).map(|p| p[0]).collect::<Vec<_>>(), [2, 3, 4]);
+    }
+
+    #[test]
+    fn blit_at_copies_rows_into_offset_pane() {
+        let mut dst = Canvas::filled(6, 4, Rgba::rgb(0, 0, 0));
+        let src = Canvas::filled(2, 2, Rgba::rgb(90, 120, 150));
+        dst.blit_at(&src, 3, 1);
+        let at = |x: usize, y: usize| (y * 6 + x) * 4;
+        assert_eq!(dst.data[at(3, 0)], 0);
+        assert_eq!(dst.data[at(3, 1)..at(3, 1) + 4], [90, 120, 150, 255]);
+        assert_eq!(dst.data[at(4, 2)..at(4, 2) + 4], [90, 120, 150, 255]);
+        assert_eq!(dst.data[at(5, 2)], 0);
     }
 }
 

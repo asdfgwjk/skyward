@@ -1,0 +1,131 @@
+#!/bin/sh
+# Build the Skyward recovery image for the OnePlus Ace 6 (PLQ110 / OP6113L1)
+# in one go: take the stock recovery out of a full update package (a local
+# zip or an HTTPS URL), check the fonts that travel in the image, build the
+# two Android programs and the packer, and pack the image.
+#
+#   OTA=/path/to/PL110_17.0.1.200.zip ./scripts/build-plq110.sh
+#   OTA=https://example/PL110_17.0.1.200.zip ./scripts/build-plq110.sh
+#   STOCK=/path/to/recovery.img ./scripts/build-plq110.sh     # already out
+#   ANDROID_NDK_HOME=/path/to/android-ndk-r29 ...             # where the NDK is
+#   CHECK_ONLY=1 ... ./scripts/build-plq110.sh                # inputs only
+#
+# Needs Rust 1.100.0 and the Android NDK r29 (its own clang is the linker),
+# and runs from anywhere inside the checkout.
+API=${API:-30}
+set -eu
+
+# The recovery the image is built on: the one in PL110_17.0.1.200(CN01),
+# whose SHA-256 the packer checks the package's own recovery against.
+STOCK_SHA=315f4aac8c30c9989ad59ec1021aba0cb338235f00eb9522c8c9f70560e01887
+# The two typefaces that go into the ramdisk, as this tree carries them.
+MISANS_SHA=0ddef90648998900175cfdca9a6f087a2544c182f130b0ad4f7e94a03a115e79
+KIRKMONO_SHA=91f87957434d381a03f52c5d8348f22ba676ca6232730b5a106387ba75b18264
+
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+cd "$REPO"
+BUILD=${BUILD:-$REPO/.build}
+STOCK=${STOCK:-$BUILD/stock-recovery-plq110.img}
+OUT=${OUT:-$REPO/skyward-plq110-0.5.2.img}
+
+say() { printf '%s\n' "$*" >&2; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+hash_of() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+    else shasum -a 256 "$1" | cut -d' ' -f1
+    fi
+}
+
+check_fonts() {
+    for font in MiSansVF.ttf KirkMono-Regular.ttf KirkMono-OFL.txt; do
+        [ -f "resources/fonts/$font" ] || die "resources/fonts/$font is missing"
+    done
+    actual=$(hash_of resources/fonts/MiSansVF.ttf)
+    [ "$actual" = "$MISANS_SHA" ] || die "resources/fonts/MiSansVF.ttf is $actual, not $MISANS_SHA"
+    actual=$(hash_of resources/fonts/KirkMono-Regular.ttf)
+    [ "$actual" = "$KIRKMONO_SHA" ] || die "resources/fonts/KirkMono-Regular.ttf is $actual, not $KIRKMONO_SHA"
+    say "fonts: MiSansVF.ttf and KirkMono-Regular.ttf check out"
+}
+
+resolve_stock() {
+    if [ -f "$STOCK" ]; then
+        actual=$(hash_of "$STOCK")
+        [ "$actual" = "$STOCK_SHA" ] || die "$STOCK is $actual, not the $STOCK_SHA this port is built on"
+        say "stock recovery: $STOCK"
+        return
+    fi
+    [ -n "${OTA:-}" ] || die "no stock recovery at $STOCK and no OTA=... given.
+Download the full package PL110_17.0.1.200(CN01) and run again with
+  OTA=/path/to/PL110_17.0.1.200.zip $0
+or point STOCK= at a recovery.img that hashes to $STOCK_SHA."
+    mkdir -p "$BUILD"
+    say "taking the recovery partition out of $OTA"
+    python3 scripts/ota-recovery.py --ota "$OTA" --out "$STOCK" --expect-sha256 "$STOCK_SHA"
+    actual=$(hash_of "$STOCK")
+    [ "$actual" = "$STOCK_SHA" ] || die "$STOCK is $actual, not $STOCK_SHA"
+}
+
+check_tools() {
+    command -v cargo >/dev/null 2>&1 || die "cargo is not on PATH"
+    version=$(rustc --version | cut -d' ' -f2)
+    case "$version" in
+        1.100.*) ;;
+        *) say "warning: this tree is made for Rust 1.100.0, and $version is on PATH" ;;
+    esac
+    command -v cc >/dev/null 2>&1 || die "no host C compiler (cc) for the build scripts"
+    NDK=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}
+    [ -n "$NDK" ] || die "set ANDROID_NDK_HOME to the Android NDK r29 folder"
+    [ -f "$NDK/source.properties" ] || die "$NDK does not look like an NDK (no source.properties)"
+    case "$(uname -m)" in
+        aarch64|arm64) host=linux-arm64 ;;
+        x86_64|amd64) host=linux-x86_64 ;;
+        *) die "no NDK toolchain for a $(uname -m) host" ;;
+    esac
+    toolchain=$NDK/toolchains/llvm/prebuilt/$host/bin
+    clang=$toolchain/aarch64-linux-android${API}-clang
+    [ -x "$clang" ] || die "$clang is missing from $NDK"
+    export CC_aarch64_linux_android=$clang
+    export CXX_aarch64_linux_android=$clang++
+    export AR_aarch64_linux_android=$toolchain/llvm-ar
+    export RANLIB_aarch64_linux_android=$toolchain/llvm-ranlib
+    export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$clang
+    say "NDK: $NDK (API $API, host $host)"
+}
+
+check_fonts
+resolve_stock
+
+if [ "${CHECK_ONLY:-0}" = "1" ]; then
+    say "check only: inputs are ready; the image would be $OUT"
+    exit 0
+fi
+
+check_tools
+
+say "building the recovery service"
+cargo build --release -p skyward --target aarch64-linux-android
+
+say "building the second system's first program"
+RUSTFLAGS="-C target-feature=+crt-static" \
+    cargo build --release -p skyward-system-init \
+    --target aarch64-linux-android --target-dir target/system-init
+
+say "building the packer"
+cargo build --release -p skyward-pack
+
+say "packing"
+target/release/skyward-pack recovery \
+    --stock "$STOCK" \
+    --binary target/aarch64-linux-android/release/skyward \
+    --system-init target/system-init/aarch64-linux-android/release/system-init \
+    --config devices/PLQ110.toml \
+    --font resources/fonts/MiSansVF.ttf \
+    --mono resources/fonts/KirkMono-Regular.ttf \
+    --mono-license resources/fonts/KirkMono-OFL.txt \
+    --out "$OUT"
+
+size=$(wc -c < "$OUT")
+[ "$size" = "104857600" ] || die "$OUT is $size bytes, and the recovery partition holds 104857600"
+say "wrote $OUT ($size bytes)"
+hash_of "$OUT" | tee "$OUT.sha256"

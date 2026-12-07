@@ -8,7 +8,7 @@ impl App {
         let l = self.state.lang;
         match action {
             Action::Open(s) => {
-                if s == Screen::Search && self.screen() == Screen::Home {
+                if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a
                     // page easing there for the keys gets there at once.
                     if let Some((rest, _)) = self.seek.take() {
@@ -23,14 +23,22 @@ impl App {
             }
             Action::OpenData => return self.open_data(),
             Action::Skip => {
-                self.leave(true);
-                if self.stack.len() > 1 {
+                if self.stack.len() > self.min_stack() {
+                    self.leave(true);
                     self.stack.pop();
+                    self.settle_page();
+                    self.refresh();
+                } else if self.split_active() {
+                    self.leave(true);
+                    *self.top_mut() = (Screen::About, 0.0, Focus::Unset);
+                    self.settle_page();
+                    self.refresh();
                 } else {
-                    *self.top_mut() = (Screen::Home, 0.0, Focus::Unset);
+                    if self.split.is_none() {
+                        self.leave(true);
+                    }
+                    self.go_home();
                 }
-                self.settle_page();
-                self.refresh();
             }
             Action::Back | Action::CloseSearch => return self.back(now),
             Action::Theme { dark } => {
@@ -48,6 +56,17 @@ impl App {
                 self.refresh();
                 return vec![Effect::Wlan(on)];
             }
+            // The zone the system's gave the clock stays as the one chosen,
+            // where it is one the pages list.
+            Action::Toggle(Switch::SystemTimeZone) => {
+                if self.state.follow_system_zone
+                    && let Some(at) = self.state.zone_listed()
+                {
+                    self.state.time_zone = at;
+                }
+                self.state.follow_system_zone.toggle();
+                self.refresh();
+            }
             Action::Toggle(switch) => {
                 let on = match switch {
                     Switch::Vibrate => &mut self.state.vibrate,
@@ -57,7 +76,7 @@ impl App {
                     Switch::Signature => &mut self.state.check_signature,
                     Switch::KeepRecovery => &mut self.state.keep_recovery,
                     Switch::ShowPassword => &mut self.state.show_password,
-                    Switch::Wlan => unreachable!("the WLAN switch is turned above"),
+                    Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
                 };
                 *on = !*on;
                 let now_on = *on;
@@ -139,9 +158,7 @@ impl App {
             Action::RebootTo(target) => return vec![Effect::Reboot(target)],
             Action::EnterRecovery => return vec![Effect::EnterRecovery],
             Action::Dismiss => {
-                self.stack = vec![(Screen::Home, 0.0, Focus::Unset)];
-                self.settle_page();
-                self.refresh();
+                self.go_home();
                 return vec![Effect::Dismiss];
             }
             Action::PickEntry(op) => {
@@ -241,20 +258,16 @@ impl App {
             }
             Action::TimeZone(k) => {
                 self.state.time_zone = k;
+                self.state.follow_system_zone = false;
                 self.refresh();
             }
-            Action::ModuleToggle(at) => return self.module_toggle(at),
-            Action::ModuleRemove { at, remove } => return self.module_remove(at, remove),
-            Action::BrowserGo => return self.browser_go(now),
-            Action::BrowserLink(at) => return self.browser_link(at),
-            Action::BrowserBack => return self.browser_back(),
             Action::Language(l) => {
                 self.state.lang = l;
                 self.state.language_chosen = true;
                 self.refresh();
             }
             Action::BackupPart(k) => {
-                self.state.backup[k] = !self.state.backup[k];
+                self.state.backup[k].toggle();
                 self.refresh();
             }
             Action::BackupTo(place) => {
@@ -264,14 +277,14 @@ impl App {
             // All a backup holds is ticked to restore at first.
             Action::OpenBackup(i) => {
                 let entry = self.state.backups[i].clone();
-                let parts = entry.held.as_ref().map_or([false; 4], |h| h.parts);
+                let parts = entry.held.as_ref().map_or([false; 5], |h| h.parts);
                 self.state.restore = Some((entry, parts));
                 self.state.asking_delete = false;
                 self.open(Screen::RestoreBackup);
             }
             Action::RestorePart(k) => {
                 let (_, parts) = self.state.restore.as_mut().expect("the restore page shows a backup");
-                parts[k] = !parts[k];
+                parts[k].toggle();
                 self.refresh();
             }
             Action::StopBackup => {
@@ -283,7 +296,7 @@ impl App {
                 }
             }
             Action::LogPart(k) => {
-                self.state.logs[k] = !self.state.logs[k];
+                self.state.logs[k].toggle();
                 self.refresh();
             }
             Action::LogsTo(k) => {
@@ -370,14 +383,7 @@ impl App {
             }
             Action::ChooseEntry(i) => {
                 let screen = self.screen();
-                // A module is chosen from the same folders an install
-                // package is, and what is done with the file is what the
-                // page that asked for it decides.
-                let (place, module) = match screen {
-                    Screen::Choose(place) => (place, false),
-                    Screen::ChooseModule(place) => (place, true),
-                    other => unreachable!("{other:?} chooses no entry"),
-                };
+                let Screen::Choose(place) = screen else { unreachable!("only a place's folder is chosen in") };
                 let folder = self.state.folder(screen);
                 let entry = folder.entry(i).clone();
                 let path = folder.inside(&entry.name);
@@ -387,12 +393,7 @@ impl App {
                         self.state.folder_mut(screen).leave(scroll);
                         return vec![Effect::ReadPlace(place, path)];
                     }
-                    FileKind::File | FileKind::Link { folder: false, .. } => {
-                        return match module {
-                            true => self.install_module(place, path, entry.size, now),
-                            false => self.install_file(place, path, entry.size, now),
-                        };
-                    }
+                    FileKind::File | FileKind::Link { folder: false, .. } => return self.install_file(place, path, entry.size, now),
                     FileKind::Special => unreachable!("a place lists no special files"),
                 }
             }
@@ -400,7 +401,7 @@ impl App {
                 let screen = self.screen();
                 if let Some(path) = self.state.folder(screen).ancestor(depth) {
                     return vec![match screen {
-                        Screen::Choose(place) | Screen::ChooseModule(place) => Effect::ReadPlace(place, path),
+                        Screen::Choose(place) => Effect::ReadPlace(place, path),
                         _ => Effect::ReadDir(path),
                     }];
                 }
@@ -588,7 +589,6 @@ impl App {
             Screen::Decrypt => &mut self.state.code,
             Screen::Rename => &mut self.state.new_name,
             Screen::WlanPassword => &mut self.state.password,
-            Screen::BrowserUrl => &mut self.state.browser_url,
             Screen::WlanAdd => {
                 let a = self.state.adding.as_mut().expect("the page adds a network");
                 match a.field {
@@ -631,9 +631,6 @@ impl App {
                         return self.act(Action::Open(first.screen), now);
                     }
                 }
-                // The address goes as it is typed: the page that reads it
-                // says whether it could be opened.
-                Screen::BrowserUrl => return self.browser_go(now),
                 Screen::Decrypt if self.state.code.is_empty() => self.say(l.pick(texts::toast::ENTER_LOCK), now),
                 Screen::Decrypt => {
                     let code = std::mem::take(&mut self.state.code);
@@ -718,8 +715,6 @@ impl App {
         let (l, mut fx) = (self.state.lang, Vec::new());
         match which {
             Confirm::Reboot => fx.push(Effect::Reboot(TARGETS[self.state.reboot])),
-            // The guard opens the page it guards, and does nothing else.
-            Confirm::EnterWipe => self.open(Screen::Wipe),
             Confirm::Wipe => {
                 let chosen: Vec<Wipe> = WIPES.iter().zip(self.state.wipe).filter(|(_, on)| *on).map(|(&w, _)| w).collect();
                 match chosen.is_empty() {
@@ -745,7 +740,7 @@ impl App {
                 let s = &self.state;
                 let refused = if !s.backup.contains(&true) {
                     Some(texts::toast::CHOOSE_BACKUP)
-                } else if s.backup[2] && s.data != Data::Open {
+                } else if (s.backup[DATA_PART] || s.backup[MEDIA_PART]) && s.data != Data::Open {
                     Some(texts::toast::DECRYPT_TO_BACK_UP)
                 } else if s.place_open(s.backup_to) {
                     None
@@ -766,9 +761,15 @@ impl App {
             Confirm::Restore => {
                 let (entry, parts) = self.state.restore.as_ref().expect("the restore page shows a backup");
                 let restore = Effect::Restore { place: entry.place, name: entry.name.clone(), parts: *parts };
+                // The files of the data partition and of internal storage go
+                // back into a data partition that is open: one erased is
+                // made again by the system, as it next starts.
+                let files = parts[DATA_PART] || parts[MEDIA_PART];
                 if !parts.contains(&true) {
                     self.say(l.pick(texts::toast::CHOOSE_RESTORE), now);
-                } else if parts[2] && self.state.data != Data::Open {
+                } else if files && self.state.data == Data::Erased {
+                    self.say(l.pick(texts::toast::RESTORE_ONCE_MADE), now);
+                } else if files && self.state.data != Data::Open {
                     self.say(l.pick(texts::toast::DECRYPT_TO_RESTORE), now);
                 } else {
                     fx.push(restore);
@@ -813,9 +814,9 @@ impl App {
             }
             Confirm::Flash => {
                 if let Install::Choosing(choice) = &self.state.install {
-                    let partition = choice.partitions[choice.partition];
-                    fx.push(Effect::Flash { partition, pick: choice.pick });
-                    self.state.install = Install::Flashing { partition, stage: None };
+                    let FlashTarget { name, place } = choice.partitions[choice.partition].clone();
+                    fx.push(Effect::Flash { partition: name.clone(), place, pick: choice.pick });
+                    self.state.install = Install::Flashing { partition: name, stage: None };
                     self.refresh();
                 }
             }

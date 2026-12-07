@@ -15,3 +15,8 @@ NOTES.md
 TODO.md
 *.draft.md
 notes/
+
+scripts/__pycache__/
+
+skyward-plq110-*.img
+skyward-plq110-*.img.sha256
