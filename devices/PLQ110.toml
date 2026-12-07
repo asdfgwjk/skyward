@@ -61,15 +61,18 @@ corner_radius = 134
 
 [modules]
 sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
-# The touchscreen: Synaptics S3910 over SPI, driven by OPLUS's TouchComm
-# driver, whose input device carries positions itself. The vibration motor:
+# The touchscreen: Synaptics S3910 over SPI, driven by OPLUS's hbp layer's
+# own TouchComm driver, which takes the interrupt up by itself; the older
+# synaptics_tcm2 driver reached through /dev/hbp0 needs the ioctl the
+# recovery sends, and both work, but the hbp driver is what the newer ports
+# of this phone run. The vibration motor:
 # qcom-hv-haptics, which makes the force-feedback device the click is played
 # through. The NFC chip: NXP's NCI driver makes /dev/nq-nci, which the
 # secure element's service opens to power the eSE on before it talks to its
 # app in the secure world; OPLUS's layer and the ST54's GPIO node are there
 # for the chip's own way in, which this phone's service does not take.
 load = [
-    "oplus_bsp_synaptics_tcm2",
+    "oplus_bsp_tp_hbp_syna_s3910",
     "qcom-hv-haptics",
     "nxp-nci",
 ]
@@ -239,7 +242,7 @@ interface = "wlan0"
 supplicant = "/vendor/bin/hw/wpa_supplicant"
 libraries = ["/system/lib64", "/vendor/lib64"]
 service = "android.hardware.wifi.supplicant.ISupplicant/default"
-probe = "http://connect.rom.miui.com/generate_204"
+probe = "http://connectivitycheck.gstatic.cn/generate_204"
 
 # qcom-hv-haptics. Its lra_frequency_hz reads 0 until the stock haptic HAL
 # calibrates the motor, which a recovery never runs; the driver's t_lra_us
