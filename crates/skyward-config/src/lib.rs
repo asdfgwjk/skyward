@@ -145,6 +145,12 @@ pub struct Wlan {
     /// The page the stock system asks over plain HTTP to tell whether a
     /// network reaches the internet, which answers 204 with nothing.
     pub probe: String,
+    /// Whether the chip is powered up as the recovery starts, so that the
+    /// switch finds it ready rather than waiting out the firmware load:
+    /// the modules, the firmware and the handshake take the better part of
+    /// a minute, spent while the pages are still coming up.
+    #[serde(default)]
+    pub warm_at_startup: bool,
 }
 
 /// A value written to a file, such as a switch in sysfs.
@@ -847,8 +853,8 @@ mod tests {
         assert_eq!((cfg.display.width, cfg.display.height, cfg.display.corner_radius), (1272, 2800, 134));
         assert_eq!(
             cfg.modules.load,
-            ["oplus_bsp_synaptics_tcm2", "qcom-hv-haptics", "nxp-nci"],
-            "the USB port's own modules are left to the phone, as the OnePlus 13 port leaves them"
+            ["oplus_bsp_tp_hbp_syna_s3910", "qcom-hv-haptics", "nxp-nci"],
+            "the touchscreen is driven through OPLUS's hbp layer, whose driver takes its own interrupt"
         );
         assert_eq!(cfg.partitions.mounted, ["persist"]);
         assert!(cfg.owners.is_empty(), "this phone's NFC is driven by TMS, so the node the shared rules name is never made");
@@ -862,6 +868,8 @@ mod tests {
         let wlan = cfg.wlan.expect("its WLAN is brought up");
         assert_eq!(wlan.modules, ["rfkill", "cfg80211", "qca_cld3_kiwi_v2"]);
         assert_eq!(wlan.firmware[0].name, "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini");
+        assert_eq!(wlan.probe, "http://connectivitycheck.gstatic.cn/generate_204");
+        assert!(wlan.warm_at_startup, "the chip is up before the switch is turned");
         assert!(cfg.stock.is_none(), "the stock image is given to the packer instead");
     }
 

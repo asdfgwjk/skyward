@@ -1579,6 +1579,14 @@ impl<'a> Pages<'a> {
                 None
             });
             self.wlan = Some(wlan::Worker::start(w.clone(), modules, libraries, self.servers.clone())?);
+            // The switch finds the chip ready where the configuration asks
+            // for it, rather than waiting out the firmware load after it is
+            // turned.
+            if w.warm_at_startup
+                && let Some(worker) = &self.wlan
+            {
+                worker.send(wlan::Command::Prepare);
+            }
         }
         self.scanned_at = Instant::now();
         self.app.state.update_server = cfg.update.is_some();

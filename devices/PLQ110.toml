@@ -243,6 +243,9 @@ supplicant = "/vendor/bin/hw/wpa_supplicant"
 libraries = ["/system/lib64", "/vendor/lib64"]
 service = "android.hardware.wifi.supplicant.ISupplicant/default"
 probe = "http://connectivitycheck.gstatic.cn/generate_204"
+# The chip and its firmware come up while the pages do, so the switch finds
+# the WLAN ready instead of waiting out a minute.
+warm_at_startup = true
 
 # qcom-hv-haptics. Its lra_frequency_hz reads 0 until the stock haptic HAL
 # calibrates the motor, which a recovery never runs; the driver's t_lra_us

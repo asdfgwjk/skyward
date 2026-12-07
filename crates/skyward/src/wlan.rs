@@ -74,9 +74,7 @@ pub enum Command {
     /// Power the chip up now and leave the WLAN off: the modules, the
     /// firmware and the handshake that makes the interface take the better
     /// part of a minute, done while the pages are still coming up rather
-    /// than after the switch is turned. Nothing sends it in this build: the
-    /// upstream UI warms the WLAN when its page opens instead.
-    #[allow(dead_code)]
+    /// than after the switch is turned.
     Prepare,
 }
 
