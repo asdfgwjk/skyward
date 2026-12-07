@@ -735,5 +735,11 @@ mod control_tests {
         app.touch(Touch::Move(W as f32 / 2.0, 40.0), &f, 0);
         app.touch(Touch::Up, &f, 0);
         assert_eq!(app.screen(), Screen::Home, "dragging it up closes it");
+        // It comes down over any page, from its status bar.
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.touch(Touch::Down(W as f32 / 2.0, 40.0), &f, 0);
+        app.touch(Touch::Move(W as f32 / 2.0, 900.0), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        assert_eq!(app.screen(), Screen::Control, "over the settings too");
     }
 }

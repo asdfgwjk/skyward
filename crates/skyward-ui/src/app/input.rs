@@ -195,9 +195,12 @@ impl App {
                             self.dirty = true;
                             Drag::Edge { start: x0 + sidebar_w, from_left, armed: false, x: x + sidebar_w, cy: y0 - m.dp(CUE_LIFT_DP) }
                         }
-                        // Dragging down from the top of the pages opens the
-                        // control center, as the phone's own opens it.
-                        _ if self.screen() == Screen::Home && y0 < m.dp(120.0) && dy > slop && dy > dx.abs() => {
+                        // Dragging down from the status bar of any page opens
+                        // the control center, as the phone's own opens it.
+                        _ if self.screen() != Screen::Control
+                            && y0 < m.dp(48.0)
+                            && dy > slop
+                            && dy > dx.abs() => {
                             self.act(Action::Open(Screen::Control), now);
                             Drag::Idle
                         }
