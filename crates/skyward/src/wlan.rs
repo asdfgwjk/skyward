@@ -280,6 +280,17 @@ impl Station {
             }
             Command::Off => self.off(),
             Command::Scan => {
+                // A WLAN turned on as the recovery starts, before the data
+                // partition is open, read none of the system's networks: read
+                // them again here, where a scan is asked for once the page
+                // shows and the data it keeps them in is open.
+                if self.saved.is_empty() {
+                    self.saved = saved_networks();
+                    if !self.saved.is_empty() {
+                        let _ = skyward_sys::kmsg(&format!("the system saved {} networks a recovery can join", self.saved.len()));
+                        self.tried_saved = false;
+                    }
+                }
                 if let Some(r) = &self.running {
                     // A scan under way answers FAIL-BUSY, and its results
                     // come all the same.
