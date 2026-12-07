@@ -34,12 +34,12 @@ pub struct Found {
 /// `libraries` is where the libraries the phone's partitions were built
 /// against are opened, on a phone that carries them as a bundle of their
 /// own: each of its programs is given the folder among its own.
-pub fn found(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Found> {
-    let mut phone = read(slot, libraries)?;
+pub fn found(slot: skyward_vab::Slot, libraries: Option<&Path>, leave_out: &[String]) -> Result<Found> {
+    let mut phone = read(slot, libraries, leave_out)?;
     let unnamed = naming::steps(&phone)?;
     if !unnamed.is_empty() {
         name(&unnamed)?;
-        phone = read(slot, libraries)?;
+        phone = read(slot, libraries, leave_out)?;
     }
     Ok(Found { described: phone.told_of(), steps: secure::steps(&phone) })
 }
@@ -49,7 +49,7 @@ pub fn found(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Found>
 /// bootloader's, with those the recovery has set beside them as the
 /// phone's init sets them, and the installed build's. `libraries` is as
 /// [`found`] takes it.
-fn read(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Phone> {
+fn read(slot: skyward_vab::Slot, libraries: Option<&Path>, leave_out: &[String]) -> Result<Phone> {
     let properties = skyward_info::installed_props(slot)?;
     let mounted = skyward_vab::mounted_partitions(slot)?;
     let mut partitions = Vec::new();
@@ -58,7 +58,12 @@ fn read(slot: skyward_vab::Slot, libraries: Option<&Path>) -> Result<Phone> {
         let partition = mounted.iter().find(|m| m.partition == named).with_context(|| format!("{named} is not mounted"))?;
         partitions.push(Partition::mounted(name, &partition.mount_point));
     }
-    Phone::read(partitions, properties, libraries)
+    let mut phone = Phone::read(partitions, properties, libraries)?;
+    // The services the configuration leaves alone are not described to the
+    // steps that start the phone's key programs, so the programs behind them
+    // are not looked for.
+    phone.services.retain(|service| !leave_out.iter().any(|prefix| service.described.package.starts_with(prefix)));
+    Ok(phone)
 }
 
 /// Do what the phone's init does to name the builds its partitions

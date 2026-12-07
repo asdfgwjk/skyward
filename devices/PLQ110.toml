@@ -137,6 +137,12 @@ partition = "modem"
 # though this phone's vendor image links to a file its own persist does not
 # hold, so the chip falls back to its own. The secure world keeps its files
 # there as well.
+# The phone's NFC is TMS's, so Android's secure element service and the
+# weaver are services it does not describe; leaving them out skips the wait
+# for programs that will not come.
+[keys]
+leave_out = ["android.hardware.secure_element.", "android.hardware.weaver."]
+
 [partitions]
 mounted = ["persist"]
 

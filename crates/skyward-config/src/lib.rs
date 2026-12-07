@@ -61,6 +61,12 @@ pub struct DeviceConfig {
     pub firmware: Option<FirmwarePartition>,
     #[serde(default, rename = "service")]
     pub services: Vec<Service>,
+    /// The phone's secure services the recovery leaves alone, by the start
+    /// of their package's name: a phone with no weaver, or with no secure
+    /// element's own service, need not wait for programs that will not
+    /// come.
+    #[serde(default)]
+    pub keys: Keys,
     /// The phone's own processors to start, by the name their remoteproc
     /// carries after its address: `adsp` for `3000000.remoteproc-adsp`. They
     /// are started once the firmware they boot from is reachable, and before
@@ -312,6 +318,13 @@ pub struct Names {
     pub hans: String,
     pub hant: String,
     pub en: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Keys {
+    /// Package prefixes, such as `android.hardware.weaver.`.
+    #[serde(default)]
+    pub leave_out: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -636,6 +649,9 @@ impl DeviceConfig {
                 ensure!(from_the_top(path) && plain && path.file_name().is_some(), "[libraries] paths: {library} is not an absolute path to a file");
             }
         }
+        for prefix in &cfg.keys.leave_out {
+            ensure!(!prefix.is_empty() && !prefix.contains(char::is_whitespace), "[keys] leave_out: {prefix:?} is not the start of a package's name");
+        }
         for owners in &cfg.owners {
             for name in [&owners.user, &owners.group] {
                 ensure!(!name.is_empty() && !name.contains(char::is_whitespace), "[[owners]] {name:?} is not an account's name");
@@ -857,6 +873,11 @@ mod tests {
             "the touchscreen is driven through OPLUS's hbp layer, whose driver takes its own interrupt"
         );
         assert_eq!(cfg.partitions.mounted, ["persist"]);
+        assert_eq!(
+            cfg.keys.leave_out,
+            ["android.hardware.secure_element.", "android.hardware.weaver."],
+            "this phone has neither an eSE service of its own nor a weaver"
+        );
         assert!(cfg.owners.is_empty(), "this phone's NFC is driven by TMS, so the node the shared rules name is never made");
         // The phone's own partitions say what its keys need, so only the one
         // program the recovery runs itself is here: the one that settles the
