@@ -37,8 +37,8 @@ use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
     FileRow, FileTask, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
-    RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION, DOWNLOADS,
-    INSTALL_UNFINISHED, USB_DRIVE,
+    Key, RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, Touch, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION,
+    DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
 };
 use skyward_ui::fmt::TimeZone;
 use skyward_ui::settings::Keeper;
@@ -1133,6 +1133,11 @@ pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, r
 /// next: the panel and what is drawn on it, what the phone tells of
 /// itself, the request from misc, and the work under way, each on a thread
 /// of its own.
+/// How long after a tap a second one is the double tap that lights the dark
+/// panel: the phone's own system takes two inside 300 ms, with the second
+/// allowed a little after that.
+const DOUBLE_TAP_MS: u64 = 350;
+
 struct Pages<'a> {
     cfg: &'a DeviceConfig,
     /// The phone's own programs that the recovery keeps running.
@@ -1173,6 +1178,9 @@ struct Pages<'a> {
     blanked: bool,
     /// When the panel gone dark began to rest.
     rested_at: Option<Instant>,
+    /// When the dark panel was last tapped, for the second tap that lights
+    /// it again.
+    last_tap: Option<u64>,
     /// Started for fastboot, the port goes to the phone's own fastbootd. The
     /// page says whether it came up and how far a computer has the port;
     /// why it did not come up goes to the kernel log and on screen.
@@ -1425,6 +1433,7 @@ impl<'a> Pages<'a> {
             asked: None,
             blanked: false,
             rested_at: None,
+            last_tap: None,
             fastboot,
             port_at,
             transfer,
@@ -2482,6 +2491,30 @@ impl Pages<'_> {
     /// Hand the pages what came in since the last turn: the first page
     /// showing, a USB drive plugged in or pulled out, what programs asked on
     /// the recovery socket, each answered as the recovery stands when its
+    /// Two taps on the dark panel light it again, where the configuration
+    /// asks for it: the first is kept, and the second, inside the window a
+    /// double tap is made in, wakes the screen as the power key does. Every
+    /// touch while it is dark is taken here, so none reaches a page the
+    /// panel is not showing.
+    fn double_tap(&mut self, touch: Touch, now: u64) -> Option<Vec<Effect>> {
+        if !self.cfg.touch.double_tap || self.app.panel(now).is_some() {
+            return None;
+        }
+        Some(match touch {
+            Touch::Down(_, _) => match self.last_tap {
+                Some(previous) if now.saturating_sub(previous) <= DOUBLE_TAP_MS => {
+                    self.last_tap = None;
+                    self.app.key(Key::Power, now)
+                }
+                _ => {
+                    self.last_tap = Some(now);
+                    Vec::new()
+                }
+            },
+            Touch::Move(_, _) | Touch::Up => Vec::new(),
+        })
+    }
+
     /// turn comes, and touches and keys. What the pages ask for is done in
     /// the order they ask.
     fn take_in(&mut self, drive_told: Option<Option<UsbDrive>>, now: u64) -> Result<()> {
@@ -2504,7 +2537,10 @@ impl Pages<'_> {
                     skyward_sys::kmsg(&format!("asked on the recovery socket: {asked:?}"))?;
                     answer(asked, self.fastboot)
                 }
-                Incoming::Input(Event::Touch(t, at)) => self.app.touch(t, &self.fonts, at),
+                Incoming::Input(Event::Touch(t, at)) => match self.double_tap(t, now) {
+                    Some(effects) => effects,
+                    None => self.app.touch(t, &self.fonts, at),
+                },
                 Incoming::Input(Event::Key(k, true)) => self.app.key(k, now),
                 Incoming::Input(Event::Key(k, false)) => self.app.key_up(k, now),
             };
@@ -2662,7 +2698,12 @@ impl Pages<'_> {
             Effect::CheckSkyward => {
                 ensure!(self.skyward_checker.is_none(), "GitHub is being asked already");
                 let probe = cfg.wlan.as_ref().context("the phone's WLAN is not brought up")?.probe.clone();
-                let task = updates::Task::CheckSkyward { probe, codename: cfg.device.codename.clone() };
+                let repo = cfg
+                    .update
+                    .as_ref()
+                    .and_then(|u| u.skyward.clone())
+                    .unwrap_or_else(|| skyward_net::github::DEFAULT_REPO.to_string());
+                let task = updates::Task::CheckSkyward { probe, codename: cfg.device.codename.clone(), repo };
                 self.skyward_checker = Some(updates::Worker::start(task, self.servers.clone())?);
             }
             // The zip goes into the recovery's own folder, which is

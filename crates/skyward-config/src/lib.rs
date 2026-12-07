@@ -219,6 +219,11 @@ pub struct Firmware {
 pub struct Update {
     /// Where the questions are sent.
     pub server: String,
+    /// Where Skyward's newest release is asked for, as `owner/repo` on
+    /// GitHub: the port's own repository unless the configuration names
+    /// another.
+    #[serde(default)]
+    pub skyward: Option<String>,
 }
 
 /// What a backup takes in and leaves out beyond what every Android phone
@@ -278,6 +283,14 @@ pub struct Haptics {
     /// swings at one million divided by it a second.
     #[serde(default)]
     pub period_us: Option<String>,
+    /// The frequency in hertz, where the driver keeps none a recovery can
+    /// read before the phone's own HAL has set it, as the Ace 6's does.
+    #[serde(default)]
+    pub frequency_hz: Option<u32>,
+    /// The number the `resonance` file holds is in hertz, not in tenths of
+    /// one.
+    #[serde(default)]
+    pub resonance_in_hertz: bool,
     pub strength: Strength,
     /// Whether the strength goes into the samples made, each made that
     /// share of itself and played at the driver's full magnitude, on
@@ -414,6 +427,10 @@ pub struct Touch {
     /// step of starting the controller.
     #[serde(default)]
     pub writes: Vec<Write>,
+    /// Whether two taps on the dark panel light it again, as on the phone's
+    /// own system.
+    #[serde(default)]
+    pub double_tap: bool,
 }
 
 /// Partitions as the phone itself mounts them.
@@ -638,7 +655,11 @@ impl DeviceConfig {
         if let Some(haptics) = &cfg.haptics {
             let named = [("resonance", haptics.resonance.as_deref()), ("period_us", haptics.period_us.as_deref())];
             let count = named.iter().filter(|(_, file)| file.is_some()).count();
-            ensure!(count == 1, "[haptics]: name the motor's resonant frequency or its period, one of them");
+            ensure!(count <= 1, "[haptics]: name one of the motor's files, not both of them");
+            ensure!(
+                count == 1 || haptics.frequency_hz.is_some(),
+                "[haptics]: name the motor's resonant frequency or its period, or its frequency itself"
+            );
             for (field, file) in named {
                 if let Some(file) = file {
                     ensure!(from_the_top(Path::new(file)), "[haptics] {field}: {file} is not an absolute path");
@@ -692,6 +713,19 @@ impl DeviceConfig {
                 "[stock] recovery: {} is not a SHA-256 in lowercase hex",
                 stock.recovery
             );
+        }
+        if let Some(repo) = cfg.update.as_ref().and_then(|u| u.skyward.as_deref()) {
+            let parts = repo.split('/').collect::<Vec<_>>();
+            ensure!(
+                parts.len() == 2
+                    && parts.iter().all(|part| {
+                        !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                    }),
+                "[update] skyward: {repo} is not owner/repo on GitHub"
+            );
+        }
+        if let Some(hz) = cfg.haptics.as_ref().and_then(|h| h.frequency_hz) {
+            ensure!(hz > 0, "[haptics] frequency_hz: the motor swings at more than none");
         }
         if let Some(mac) = cfg.wlan.as_ref().and_then(|w| w.mac.as_ref()) {
             let plain = |name: &str| !name.is_empty() && !name.contains('/') && !name.chars().any(char::is_whitespace);
@@ -885,6 +919,40 @@ mod tests {
     }
 
     #[test]
+    fn the_wlan_may_be_warmed_as_the_recovery_starts() {
+        let base = "[device]\ncodename = \"x\"\n[wlan]\nmodules = [\"m\"]\ninterface = \"wlan0\"\n\
+supplicant = \"/vendor/bin/hw/wpa_supplicant\"\nservice = \"a.b\"\nprobe = \"http://p/generate_204\"\n";
+        assert!(!DeviceConfig::parse(base).unwrap().wlan.unwrap().warm_at_startup);
+        let warm = format!("{base}warm_at_startup = true\n");
+        assert!(DeviceConfig::parse(&warm).unwrap().wlan.unwrap().warm_at_startup);
+        let wrong = format!("{base}warm_at_startup = 3\n");
+        assert!(DeviceConfig::parse(&wrong).is_err(), "a number is not whether");
+    }
+
+    #[test]
+    fn the_motor_records_its_frequency_as_it_is_given() {
+        let base = "[device]\ncodename = \"x\"\n[haptics]\nstrength = { lightest = 0.4, strongest = 1.0 }\n\
+period_us = \"/sys/p\"\n";
+        assert!(DeviceConfig::parse(base).unwrap().haptics.unwrap().frequency_hz.is_none());
+        let with = format!("{base}frequency_hz = 235\n");
+        assert_eq!(DeviceConfig::parse(&with).unwrap().haptics.unwrap().frequency_hz, Some(235));
+        let wrong = format!("{base}frequency_hz = 0\n");
+        assert!(DeviceConfig::parse(&wrong).is_err(), "a motor swinging at none is not a motor");
+        let alone = "[device]\ncodename = \"x\"\n[haptics]\nstrength = { lightest = 0.4, strongest = 1.0 }\nfrequency_hz = 170\n";
+        assert_eq!(DeviceConfig::parse(alone).unwrap().haptics.unwrap().frequency_hz, Some(170));
+    }
+
+    #[test]
+    fn the_newest_release_is_asked_of_the_repository_named() {
+        let base = "[device]\ncodename = \"x\"\n[update]\nserver = \"https://example\"\n";
+        assert!(DeviceConfig::parse(base).unwrap().update.unwrap().skyward.is_none());
+        let with = format!("{base}skyward = \"someone/skyward\"\n");
+        assert_eq!(DeviceConfig::parse(&with).unwrap().update.unwrap().skyward.as_deref(), Some("someone/skyward"));
+        assert!(DeviceConfig::parse(&format!("{base}skyward = \"someone\"\n")).is_err(), "a repository is owner and name");
+        assert!(DeviceConfig::parse(&format!("{base}skyward = \"a/b/c\"\n")).is_err());
+    }
+
+    #[test]
     fn parses_plq110() {
         let cfg = DeviceConfig::parse(include_str!("../../../devices/PLQ110.toml")).unwrap();
         assert_eq!(cfg.device.codename, "PLQ110");
@@ -917,6 +985,7 @@ mod tests {
         assert_eq!(wlan.firmware[0].name, "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini");
         assert_eq!(wlan.probe, "http://connectivitycheck.gstatic.cn/generate_204");
         assert!(wlan.warm_at_startup, "the chip is up before the switch is turned");
+        assert!(cfg.touch.double_tap, "a double tap on the dark panel lights it again");
         assert_eq!(
             wlan.mac.as_ref().map(|m| (m.partition.as_str(), m.path.as_str())),
             Some(("persist", "wlan_mac.bin")),

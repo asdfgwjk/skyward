@@ -267,6 +267,10 @@ mac = { partition = "persist", path = "wlan_mac.bin" }
 # 170.0 Hz. The click is made from samples at that frequency, and the
 # strengths are the ones the Xiaomi phones play at three quarters and a
 # quarter, which the same driver gives.
+[touch]
+# Two taps on the dark panel light it again, as the phone's own system does.
+double_tap = true
+
 [haptics]
 period_us = "/sys/class/qcom-haptics/t_lra_us"
 strength = { lightest = 0.25, strongest = 0.75 }
@@ -312,6 +316,12 @@ logs = [
     "/data/ramdump",
     "/data/miuilog",
 ]
+
+# Where Skyward's newest release is asked for, and where the stock system's
+# update server is: the port's releases, unless a repository is named here.
+# [update]
+# server = "https://…"
+# skyward = "liuyimeng1024-ui/skyward-for-oneplusace6"
 
 # The stock build the recovery is made on is ColorOS 16.1, whose factory
 # package names itself PKG110_11.F.53_2530_202606082356. Its

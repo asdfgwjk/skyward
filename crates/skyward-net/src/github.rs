@@ -4,13 +4,16 @@
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 
-/// Where GitHub answers which release of Skyward is the newest.
-///
-/// This port's own releases, not upstream's: upstream publishes for other
-/// phones, and none of its zips is for this one, so asking it would offer an
-/// update that can never be installed. The port's releases carry this
-/// phone's build, and its tags carry the port's own suffix.
-pub const LATEST: &str = "https://api.github.com/repos/liuyimeng1024-ui/skyward-for-oneplusace6/releases/latest";
+/// The repository Skyward asks for its newest release where the device's
+/// configuration names none: this port's own, not upstream's, whose zips are
+/// for other phones.
+pub const DEFAULT_REPO: &str = "liuyimeng1024-ui/skyward-for-oneplusace6";
+
+/// Where GitHub answers which release of Skyward is the newest, in the
+/// repository `repo` names as `owner/repo`.
+pub fn latest(repo: &str) -> String {
+    format!("https://api.github.com/repos/{repo}/releases/latest")
+}
 
 /// The version of GitHub's API the answer is read as.
 const API_VERSION: &str = "2022-11-28";
@@ -74,7 +77,7 @@ struct Message {
     message: String,
 }
 
-/// The newest release that `answer`, GitHub's answer at [`LATEST`], tells
+/// The newest release that `answer`, GitHub's answer at [`latest`], tells
 /// of, and its zip for the phone `codename` names, as the build of version
 /// `running` sees it.
 pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
@@ -114,16 +117,17 @@ pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
 
 /// Ask GitHub for Skyward's newest release, and its zip for the phone
 /// `codename` names, as the build of version `running`.
-pub fn ask(agent: &ureq::Agent, codename: &str, running: &str) -> Result<Newest> {
+pub fn ask(agent: &ureq::Agent, repo: &str, codename: &str, running: &str) -> Result<Newest> {
+    let url = latest(repo);
     let mut response = agent
-        .get(LATEST)
+        .get(&url)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", API_VERSION)
         .header("User-Agent", format!("Skyward/{running}"))
         .call()
-        .with_context(|| format!("ask {LATEST}"))?;
+        .with_context(|| format!("ask {url}"))?;
     let status = response.status();
-    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {LATEST}"))?;
+    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {url}"))?;
     if !status.is_success() {
         bail!(refusal(status, &body));
     }
