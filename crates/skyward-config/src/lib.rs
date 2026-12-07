@@ -892,6 +892,7 @@ mod tests {
         assert!(!cfg.device.mtp, "MTP beside adb resets this phone's port, so only adb is offered");
         assert!(cfg.device.selinux_permissive, "the recovery domain cannot reach the tee nodes");
         assert_eq!((cfg.display.width, cfg.display.height, cfg.display.corner_radius), (1272, 2800, 134));
+        assert_eq!(cfg.display.density, 560, "the density the stock system sets for this panel");
         assert_eq!(
             cfg.modules.load,
             ["oplus_bsp_tp_hbp_syna_s3910", "qcom-hv-haptics", "nxp-nci"],
