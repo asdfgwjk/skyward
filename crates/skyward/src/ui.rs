@@ -2497,7 +2497,7 @@ impl Pages<'_> {
     /// touch while it is dark is taken here, so none reaches a page the
     /// panel is not showing.
     fn double_tap(&mut self, touch: Touch, now: u64) -> Option<Vec<Effect>> {
-        if !self.cfg.touch.double_tap || self.app.panel(now).is_some() {
+        if !self.app.state.double_tap || self.app.panel(now).is_some() {
             return None;
         }
         Some(match touch {

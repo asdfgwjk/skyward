@@ -31,6 +31,8 @@ pub enum Switch {
     Wlan,
     /// Show the password typed rather than a dot for each character.
     ShowPassword,
+    /// Two taps on the dark panel light it again.
+    DoubleTap,
     /// Keep the time zone the installed system is set to.
     SystemTimeZone,
 }
@@ -687,8 +689,7 @@ mod control_tests {
     #[test]
     fn the_control_center_lists_the_tiles_chosen_and_the_page_chooses_them() {
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        tap(&mut app, &f, &i, Action::Open(Screen::Control));
+        let mut app = App::new(Screen::Control, W, H, PPD);
         assert_eq!(app.screen(), Screen::Control);
         assert_eq!(app.state.tiles.len(), crate::pages::TILES.len(), "every tile starts shown");
         // A tile turned off on the chooser leaves the center.
@@ -710,8 +711,7 @@ mod control_tests {
     #[test]
     fn a_tile_dragged_down_the_chooser_goes_there() {
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        tap(&mut app, &f, &i, Action::Open(Screen::Control));
+        let mut app = App::new(Screen::Control, W, H, PPD);
         tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
         let frame = app.frame(&f, &i);
         let row = |k: usize| frame.hits.iter().find(|h| h.action == Action::ToggleTile(k)).expect("a tile row").rect;
@@ -721,5 +721,19 @@ mod control_tests {
         app.touch(Touch::Up, &f, 0);
         let order: Vec<&str> = app.state.tiles.iter().map(String::as_str).take(3).collect();
         assert_eq!(order, ["install", "backup", "wlan"], "the tile dragged down stays where it was let go");
+    }
+
+    #[test]
+    fn the_control_center_opens_by_dragging_down_and_closes_by_dragging_up() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.touch(Touch::Down(W as f32 / 2.0, 40.0), &f, 0);
+        app.touch(Touch::Move(W as f32 / 2.0, 900.0), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        assert_eq!(app.screen(), Screen::Control, "dragging down the top opens it");
+        app.touch(Touch::Down(W as f32 / 2.0, 300.0), &f, 0);
+        app.touch(Touch::Move(W as f32 / 2.0, 40.0), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        assert_eq!(app.screen(), Screen::Home, "dragging it up closes it");
     }
 }

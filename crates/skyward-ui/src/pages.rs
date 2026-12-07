@@ -344,10 +344,9 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     out.extend(hits(&tools.rows, &tool_screens.map(Action::Open)));
     y = tools.bottom + t.m.card_gap;
     let target = l.pick(REBOOT_TARGETS[cx.state.reboot].0);
-    let system_screens = [Screen::Control, Screen::Wipe, Screen::Advanced, Screen::Settings, Screen::Reboot];
+    let system_screens = [Screen::Wipe, Screen::Advanced, Screen::Settings, Screen::Reboot];
     let system_active = active.and_then(|a| system_screens.iter().position(|&s| s == a));
     let system = widgets::list_active(&mut c, t, f, y, &[
-        Row::new(l.pick(texts::page::CONTROL_CENTER)).icon(SLATE, Icon::More),
         Row::new(l.pick(texts::page::WIPE)).icon(RED, Icon::Wipe),
         Row::new(l.pick(texts::page::ADVANCED)).icon(SLATE, Icon::More),
         Row::new(l.pick(texts::page::SETTINGS)).icon(SLATE, Icon::Gear),
@@ -388,23 +387,86 @@ fn update_value(cx: &Ctx) -> &'static str {
     fmt::update_value(l, &s.update)
 }
 
-/// The control center: the tiles chosen, in the order they were chosen in,
-/// each opening its page, and the way to the page that chooses them.
+/// The control center, as the phone's own opens: the time and date, the tiles
+/// that are on or off and the pages they open, four to a row, the brightness
+/// under them and the phone's state below. It opens by dragging down from the
+/// top of the pages, and closes by dragging up.
 pub fn control(cx: &Ctx) -> Frame {
-    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
+    let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
+    let m = &t.m;
     let mut c = long_page(cx);
-    let top = t.m.content_top;
-    let shown = shown_tiles(cx.state);
-    let mut rows: Vec<Row> = shown
-        .iter()
-        .map(|tile| Row::new(tile_name(l, tile.id)).icon(tile.color, tile.icon).trail(Trail::Arrow))
-        .collect();
-    let mut actions: Vec<Action> = shown.iter().map(|tile| Action::Open(tile.screen)).collect();
-    rows.push(Row::new(l.pick(texts::page::CHOOSE_TILES)).icon(SLATE, Icon::Gear).trail(Trail::Arrow));
-    actions.push(Action::Open(Screen::Tiles));
-    let list = widgets::list(&mut c, t, f, top, &rows);
-    let out = hits(&list.rows, &actions);
-    Frame::new(t, c.crop_height(fitted(t, list.bottom)), out, l.pick(texts::page::CONTROL_CENTER), top)
+    let mut out = Vec::new();
+    let zone = s.zone();
+    let top = m.content_top;
+    let mut y = top + m.dp(10.0);
+    c.text_top(&f.title, &fmt::clock(s.now, &zone), m.margin, y, m.title_px, t.pal.text, None);
+    y += m.title_px + m.dp(6.0);
+    c.text_top(&f.body, &fmt::date(l, s.now, &zone), m.margin, y, m.sub_px, t.pal.subtitle, None);
+    y += m.sub_px + m.dp(18.0);
+    // The way to the page that chooses the tiles, at the top right.
+    let edit = l.pick(texts::page::CONTROL_EDIT);
+    let ew = c.text_width(&f.value, edit, m.sub_px) + m.dp(28.0);
+    let (ex, eh) = (m.w as f32 - m.margin - ew, m.dp(34.0));
+    let ey = top + m.dp(8.0);
+    c.fill_round_rect(ex, ey, ew, eh, eh / 2.0, t.pal.card);
+    c.text_center(&f.value, edit, ex + ew / 2.0, ey + eh / 2.0, m.sub_px, t.pal.text);
+    out.push(Hit { rect: Rect::new(ex, ey, ew, eh), action: Action::Open(Screen::Tiles) });
+
+    // Four to a row: the switches first, then the pages the center holds.
+    let (left, right) = (m.margin, m.w as f32 - m.margin);
+    let cell = (right - left) / 4.0;
+    let radius = m.dp(26.0);
+    let label = m.sub_px;
+    let pitch = radius * 2.0 + label + m.dp(20.0);
+    let grid_top = y;
+    let mut at = 0usize;
+    let mut place = |c: &mut Canvas, icon: Icon, on: bool, name: &str, action: Action, out: &mut Vec<Hit>| {
+        let row = (at / 4) as f32;
+        let col = (at % 4) as f32;
+        at += 1;
+        let cx0 = left + cell * col + cell / 2.0;
+        let cy = grid_top + row * pitch + radius;
+        let ink = if on {
+            c.fill_circle(cx0, cy, radius, t.pal.accent);
+            Rgba::rgb(0xff, 0xff, 0xff)
+        } else {
+            c.fill_circle(cx0, cy, radius, t.pal.track);
+            t.pal.text
+        };
+        icons::glyph(c, icon, cx0, cy, radius * 1.05, ink);
+        c.text_center(&f.body, name, cx0, cy + radius + label * 0.95 + m.dp(2.0), label, t.pal.text);
+        out.push(Hit { rect: Rect::new(cx0 - cell / 2.0, cy - radius, cell, radius * 2.0 + label + m.dp(26.0)), action });
+    };
+    if let Some(w) = &s.wlan {
+        place(&mut c, Icon::Wlan, w.power == Power::On, l.pick(texts::page::WLAN), Action::Toggle(Switch::Wlan), &mut out);
+    }
+    place(&mut c, Icon::Phone, s.vibrate, l.pick(texts::settings::TOUCH_VIBRATION), Action::Toggle(Switch::Vibrate), &mut out);
+    place(&mut c, Icon::Usb, s.file_transfer, l.pick(same("MTP")), Action::Toggle(Switch::FileTransfer), &mut out);
+    place(&mut c, Icon::More, s.double_tap, l.pick(texts::page::DOUBLE_TAP), Action::Toggle(Switch::DoubleTap), &mut out);
+    for tile in shown_tiles(s) {
+        place(&mut c, tile.icon, true, tile_name(l, tile.id), Action::Open(tile.screen), &mut out);
+    }
+    let rows = at.div_ceil(4);
+    y = grid_top + rows as f32 * pitch + m.dp(10.0);
+
+    // The brightness under the tiles.
+    let slider = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.pick(texts::settings::BRIGHTNESS), s.brightness, None);
+    out.push(Hit { rect: slider.track, action: Action::Slider(Slider::Brightness) });
+    y = slider.bottom + m.card_gap;
+
+    // What the phone is doing, under it.
+    let mut parts = vec![fmt::data(l, &s.data).to_string()];
+    if let Some(slot) = i.slot {
+        parts.push(format!("{slot:?}"));
+    }
+    if let Some(battery) = &i.battery {
+        parts.push(format!("{}%", battery.level));
+        if let Some(temp) = battery.temp {
+            parts.push(format!("{:.1} C", temp as f32 / 10.0));
+        }
+    }
+    let status = widgets::device_card_active(&mut c, t, f, y, l.pick(texts::page::CONTROL_STATUS), &parts.join(" · "), &[], None);
+    Frame { back: true, header: false, ..Frame::new(t, fit(c, t, status.bottom), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 
 /// The page that chooses the control center's tiles, and the order they

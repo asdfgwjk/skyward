@@ -35,6 +35,8 @@ pub struct State {
     /// pages tell how far each zone is from UTC.
     pub now: i64,
     pub vibrate: bool,
+    /// Two taps on the dark panel light it again.
+    pub double_tap: bool,
     /// How strongly the motor taps, from 0 at the slider's left end to 1
     /// at its right.
     pub vibration: f32,
@@ -213,6 +215,7 @@ impl Default for State {
             system_zone: None,
             now: 0,
             vibrate: true,
+            double_tap: true,
             vibration: SLIDER_START,
             file_transfer: true,
             reboot: 0,

@@ -195,6 +195,17 @@ impl App {
                             self.dirty = true;
                             Drag::Edge { start: x0 + sidebar_w, from_left, armed: false, x: x + sidebar_w, cy: y0 - m.dp(CUE_LIFT_DP) }
                         }
+                        // Dragging down from the top of the pages opens the
+                        // control center, as the phone's own opens it.
+                        _ if self.screen() == Screen::Home && y0 < m.dp(120.0) && dy > slop && dy > dx.abs() => {
+                            self.act(Action::Open(Screen::Control), now);
+                            Drag::Idle
+                        }
+                        // Dragging up the control center closes it.
+                        _ if self.screen() == Screen::Control && dy < -slop && dy.abs() > dx.abs() => {
+                            self.act(Action::Back, now);
+                            Drag::Idle
+                        }
                         // A tile is dragged along the page that chooses it to
                         // put it where it goes, rather than scrolling it.
                         _ if dy.abs() > slop
