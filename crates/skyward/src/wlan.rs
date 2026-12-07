@@ -860,6 +860,12 @@ fn unescape(raw: &str) -> String {
 /// keeps it, and none where it names nowhere.
 fn mac_of_phone(cfg: &Config) -> Result<Option<Vec<u8>>> {
     let Some(mac) = &cfg.mac else { return Ok(None) };
+    // The partition may be mounted already, where the phone's own table
+    // mounts it at a start, as persist is: read it there.
+    if let Some(at) = mounted_by_name(&mac.partition) {
+        let bytes = fs::read(at.join(&mac.path)).with_context(|| format!("read {} on the {} partition", mac.path, mac.partition))?;
+        return parse_mac(&bytes).map(Some);
+    }
     let at = Path::new(PARTITIONS).join(&mac.partition);
     fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
     skyward_block::mount::mount_ro(&Path::new(skyward_block::BY_NAME).join(&mac.partition), &at)?;
@@ -867,6 +873,17 @@ fn mac_of_phone(cfg: &Config) -> Result<Option<Vec<u8>>> {
     skyward_block::mount::umount(&at)?;
     let bytes = read.with_context(|| format!("read {} on the {} partition", mac.path, mac.partition))?;
     parse_mac(&bytes).map(Some)
+}
+
+/// Where the partition `name` is mounted, as the kernel lists the mounts.
+fn mounted_by_name(name: &str) -> Option<PathBuf> {
+    let device = format!("/dev/block/by-name/{name}");
+    let mounts = fs::read_to_string("/proc/self/mounts").ok()?;
+    mounts.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        let (dev, at) = (words.next()?, words.next()?);
+        (dev == device).then(|| PathBuf::from(at.replace("\\040", " ")))
+    })
 }
 
 /// Six bytes from the file the phone keeps its address in: as hex with
