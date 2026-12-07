@@ -555,6 +555,8 @@ remove = "Geser untuk hapus"
 
 [page]
 home = "Beranda"
+control_center = "Pusat kontrol"
+choose_tiles = "Pilih ubin"
 wlan = "Wi-Fi"
 decrypt = "Dekripsi"
 advanced = "Lanjutan"
@@ -1371,3 +1373,4 @@ none = "Tidak ada yang dapat diinstal di sini"
 no_usb_drive = "Tidak ada drive USB"
 connect_usb_drive = "Hubungkan drive USB melalui OTG untuk melihat filenya di sini."
 usb_drive_format = "Gunakan drive USB berformat FAT32 atau exFAT. {why}"
+

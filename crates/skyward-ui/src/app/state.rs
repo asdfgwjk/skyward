@@ -8,6 +8,9 @@ use super::*;
 pub struct State {
     /// The language the pages speak.
     pub lang: Lang,
+    /// The control center's tiles, by their names, in the order they are
+    /// shown in: the ones chosen there, and only those.
+    pub tiles: Vec<String>,
     /// The language was chosen on the language page, now or at an earlier
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
@@ -199,6 +202,7 @@ impl Default for State {
     fn default() -> Self {
         State {
             lang: Lang::Hans,
+            tiles: crate::pages::TILES.iter().map(|tile| tile.id.to_string()).collect(),
             language_chosen: false,
             dark: false,
             brightness: SLIDER_START,

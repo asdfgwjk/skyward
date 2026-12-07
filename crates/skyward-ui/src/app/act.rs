@@ -85,6 +85,16 @@ impl App {
                     return vec![Effect::FileTransfer(now_on)];
                 }
             }
+            Action::ToggleTile(i) => {
+                let id = crate::pages::TILES[i].id;
+                match self.state.tiles.iter().position(|tile| tile == id) {
+                    Some(at) => {
+                        self.state.tiles.remove(at);
+                    }
+                    None => self.state.tiles.push(id.to_string()),
+                }
+                self.refresh();
+            }
             Action::MountToggle(i) => {
                 if self.state.mount_failure.take().is_some() {
                     self.refresh();

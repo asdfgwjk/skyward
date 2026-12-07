@@ -36,6 +36,61 @@ const SLATE: Rgba = Rgba::rgb(0x8c, 0x9d, 0xb0);
 const ORANGE: Rgba = Rgba::rgb(0xff, 0x69, 0x00);
 const RED: Rgba = Rgba::rgb(0xfa, 0x38, 0x2e);
 
+/// A tile of the control center: the page it opens, and how the page that
+/// chooses the tiles names and draws it.
+pub(crate) struct Tile {
+    pub id: &'static str,
+    pub screen: Screen,
+    pub icon: Icon,
+    pub color: Rgba,
+}
+
+/// The tiles the control center offers, in the order they are offered in
+/// until the page that chooses them puts them in another.
+pub(crate) const TILES: &[Tile] = &[
+    Tile { id: "wlan", screen: Screen::Wlan, icon: Icon::Wlan, color: BLUE },
+    Tile { id: "install", screen: Screen::Install, icon: Icon::Install, color: GREEN },
+    Tile { id: "backup", screen: Screen::Backup, icon: Icon::Backup, color: BLUE },
+    Tile { id: "restore", screen: Screen::Restore, icon: Icon::Restore, color: PURPLE },
+    Tile { id: "mount", screen: Screen::Mount, icon: Icon::Mount, color: SLATE },
+    Tile { id: "decrypt", screen: Screen::Decrypt, icon: Icon::Lock, color: BLUE },
+    Tile { id: "wipe", screen: Screen::Wipe, icon: Icon::Wipe, color: RED },
+    Tile { id: "advanced", screen: Screen::Advanced, icon: Icon::More, color: SLATE },
+    Tile { id: "settings", screen: Screen::Settings, icon: Icon::Gear, color: SLATE },
+    Tile { id: "reboot", screen: Screen::Reboot, icon: Icon::Power, color: ORANGE },
+];
+
+/// What the chooser calls tile `id`.
+fn tile_name(l: Lang, id: &str) -> &'static str {
+    l.pick(match id {
+        "wlan" => texts::page::WLAN,
+        "install" => texts::page::INSTALL,
+        "backup" => texts::page::BACKUP,
+        "restore" => texts::page::RESTORE,
+        "mount" => texts::page::MOUNT,
+        "decrypt" => texts::page::DECRYPT,
+        "wipe" => texts::page::WIPE,
+        "advanced" => texts::page::ADVANCED,
+        "settings" => texts::page::SETTINGS,
+        "reboot" => texts::page::REBOOT,
+        _ => texts::page::CONTROL_CENTER,
+    })
+}
+
+/// The tiles the control center shows, in their order: the ones the state
+/// holds, each once and only as one the pages offer.
+pub(crate) fn shown_tiles(state: &State) -> Vec<&'static Tile> {
+    let mut out: Vec<&'static Tile> = Vec::new();
+    for id in &state.tiles {
+        if let Some(tile) = TILES.iter().find(|t| t.id == id.as_str())
+            && !out.iter().any(|t| t.id == tile.id)
+        {
+            out.push(tile);
+        }
+    }
+    out
+}
+
 /// What every page draws from: style, typefaces, the device readings, and
 /// what the pages hold, from the choices made on them to where the data
 /// partition stands.
@@ -64,6 +119,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Decrypt => decrypt(cx),
         Screen::Home => home(cx),
         Screen::Settings => settings(cx),
+        Screen::Control => control(cx),
+        Screen::Tiles => tiles(cx),
         Screen::Reboot => reboot(cx),
         Screen::Wipe => wipe(cx),
         Screen::Mount => mount(cx),
@@ -287,9 +344,10 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     out.extend(hits(&tools.rows, &tool_screens.map(Action::Open)));
     y = tools.bottom + t.m.card_gap;
     let target = l.pick(REBOOT_TARGETS[cx.state.reboot].0);
-    let system_screens = [Screen::Wipe, Screen::Advanced, Screen::Settings, Screen::Reboot];
+    let system_screens = [Screen::Control, Screen::Wipe, Screen::Advanced, Screen::Settings, Screen::Reboot];
     let system_active = active.and_then(|a| system_screens.iter().position(|&s| s == a));
     let system = widgets::list_active(&mut c, t, f, y, &[
+        Row::new(l.pick(texts::page::CONTROL_CENTER)).icon(SLATE, Icon::More),
         Row::new(l.pick(texts::page::WIPE)).icon(RED, Icon::Wipe),
         Row::new(l.pick(texts::page::ADVANCED)).icon(SLATE, Icon::More),
         Row::new(l.pick(texts::page::SETTINGS)).icon(SLATE, Icon::Gear),
@@ -328,6 +386,42 @@ fn update_value(cx: &Ctx) -> &'static str {
         return l.pick(texts::update::NEW_VERSION);
     }
     fmt::update_value(l, &s.update)
+}
+
+/// The control center: the tiles chosen, in the order they were chosen in,
+/// each opening its page, and the way to the page that chooses them.
+pub fn control(cx: &Ctx) -> Frame {
+    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let shown = shown_tiles(cx.state);
+    let mut rows: Vec<Row> = shown
+        .iter()
+        .map(|tile| Row::new(tile_name(l, tile.id)).icon(tile.color, tile.icon).trail(Trail::Arrow))
+        .collect();
+    let mut actions: Vec<Action> = shown.iter().map(|tile| Action::Open(tile.screen)).collect();
+    rows.push(Row::new(l.pick(texts::page::CHOOSE_TILES)).icon(SLATE, Icon::Gear).trail(Trail::Arrow));
+    actions.push(Action::Open(Screen::Tiles));
+    let list = widgets::list(&mut c, t, f, top, &rows);
+    let out = hits(&list.rows, &actions);
+    Frame::new(t, c.crop_height(fitted(t, list.bottom)), out, l.pick(texts::page::CONTROL_CENTER), top)
+}
+
+/// The page that chooses the control center's tiles, and the order they
+/// are shown in: one with the switch on is on the center, and the order
+/// here is the order there.
+pub fn tiles(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let rows: Vec<Row> = TILES
+        .iter()
+        .map(|tile| Row::new(tile_name(l, tile.id)).icon(tile.color, tile.icon).trail(Trail::Switch(s.tiles.iter().any(|id| id == tile.id))))
+        .collect();
+    let actions: Vec<Action> = (0..TILES.len()).map(Action::ToggleTile).collect();
+    let list = widgets::list(&mut c, t, f, top, &rows);
+    let out = hits(&list.rows, &actions);
+    Frame::new(t, c.crop_height(fitted(t, list.bottom)), out, l.pick(texts::page::CHOOSE_TILES), top)
 }
 
 /// Preferences, opening with the stock「显示与亮度」theme previews.

@@ -87,6 +87,11 @@ pub enum Screen {
     Decrypt,
     Home,
     Settings,
+    /// The tiles that open the pages the control center holds.
+    Control,
+    /// The page that chooses which tiles the control center holds, and in
+    /// which order.
+    Tiles,
     Reboot,
     Wipe,
     /// Mounting and unmounting the slot's partitions.
@@ -254,6 +259,8 @@ pub enum Action {
     Confirm(Confirm),
     /// The pattern grid on the unlock page.
     Pattern,
+    /// Show or hide the tile at that place in [`crate::pages::TILES`].
+    ToggleTile(usize),
     /// Start receiving a package over USB.
     Sideload,
     /// Send the image to one of the partitions it fits.

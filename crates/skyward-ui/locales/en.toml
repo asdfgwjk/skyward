@@ -641,6 +641,8 @@ remove = "Slide to remove"
 # titles.
 [page]
 home = "Home"
+control_center = "Control center"
+choose_tiles = "Choose tiles"
 wlan = "Wi-Fi"
 decrypt = "Decrypt"
 advanced = "Advanced"
@@ -1544,3 +1546,4 @@ none = "Nothing here to install"
 no_usb_drive = "No USB drive"
 connect_usb_drive = "Connect a USB drive through OTG to see its files here."
 usb_drive_format = "Use a USB drive formatted as FAT32 or exFAT. {why}"
+

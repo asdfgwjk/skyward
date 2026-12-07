@@ -555,6 +555,8 @@ remove = "滑动以删除"
 
 [page]
 home = "主页"
+control_center = "控制中心"
+choose_tiles = "选择磁贴"
 wlan = "WLAN"
 decrypt = "解密"
 advanced = "高级"
@@ -1371,3 +1373,4 @@ none = "暂无可安装的文件"
 no_usb_drive = "未连接 U 盘"
 connect_usb_drive = "通过 OTG 连接 U 盘后，将在此显示其中的文件。"
 usb_drive_format = "请使用 FAT32 或 exFAT 格式的 U 盘。{why}"
+

@@ -58,6 +58,16 @@ pub struct Settings {
     pub install: Install,
     pub backup: Backup,
     pub logs: Logs,
+    /// The control center's tiles, by their names, in the order they are
+    /// shown in.
+    #[serde(default = "every_tile")]
+    pub tiles: Vec<String>,
+}
+
+/// The tiles every control center starts with, in the order the pages
+/// offer them.
+fn every_tile() -> Vec<String> {
+    crate::pages::TILES.iter().map(|tile| tile.id.to_string()).collect()
 }
 
 /// The install page's options.
@@ -146,6 +156,7 @@ impl Settings {
                 verify: state.verify,
             },
             logs: Logs { kinds: names(&state.logs, &LOGS), to: LOG_PLACES[state.logs_to].to_string() },
+            tiles: state.tiles.clone(),
         }
     }
 
@@ -196,6 +207,13 @@ impl Settings {
             state.vibration = self.vibration;
         }
         state.file_transfer = self.file_transfer;
+        let mut tiles: Vec<String> = Vec::new();
+        for id in &self.tiles {
+            if crate::pages::TILES.iter().any(|tile| tile.id == id.as_str()) && !tiles.contains(id) {
+                tiles.push(id.clone());
+            }
+        }
+        state.tiles = tiles;
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
         state.backup = picked(&self.backup.parts, &PARTS);

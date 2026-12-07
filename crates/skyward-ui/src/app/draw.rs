@@ -763,6 +763,8 @@ mod tests {
             Screen::Decrypt,
             Screen::Home,
             Screen::Settings,
+            Screen::Control,
+            Screen::Tiles,
             Screen::Reboot,
             Screen::Wipe,
             Screen::Mount,

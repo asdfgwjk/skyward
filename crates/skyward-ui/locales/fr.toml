@@ -565,6 +565,8 @@ remove = "Glisser pour supprimer"
 
 [page]
 home = "Accueil"
+control_center = "Centre de contrôle"
+choose_tiles = "Choisir les tuiles"
 wlan = "Wi-Fi"
 decrypt = "Déchiffrement"
 advanced = "Avancé"
@@ -1385,3 +1387,4 @@ none = "Rien à installer ici"
 no_usb_drive = "Aucune clé USB"
 connect_usb_drive = "Connectez une clé USB via OTG pour voir ses fichiers ici."
 usb_drive_format = "Utilisez une clé USB formatée en FAT32 ou exFAT. {why}"
+

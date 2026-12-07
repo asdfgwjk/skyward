@@ -555,6 +555,8 @@ remove = "滑動以刪除"
 
 [page]
 home = "主頁"
+control_center = "控制中心"
+choose_tiles = "選擇磚塊"
 wlan = "Wi-Fi"
 decrypt = "解密"
 advanced = "進階"
@@ -1371,3 +1373,4 @@ none = "沒有可安裝的檔案"
 no_usb_drive = "未連接 USB 隨身碟"
 connect_usb_drive = "透過 OTG 連接 USB 隨身碟後，將在此顯示其中的檔案。"
 usb_drive_format = "請使用 FAT32 或 exFAT 格式的 USB 隨身碟。{why}"
+

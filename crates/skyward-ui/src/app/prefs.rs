@@ -678,3 +678,32 @@ mod tests {
         assert!(!app.display_on());
     }
 }
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    use crate::app::testing::*;
+
+    #[test]
+    fn the_control_center_lists_the_tiles_chosen_and_the_page_chooses_them() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::Control));
+        assert_eq!(app.screen(), Screen::Control);
+        assert_eq!(app.state.tiles.len(), crate::pages::TILES.len(), "every tile starts shown");
+        // A tile turned off on the chooser leaves the center.
+        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
+        tap(&mut app, &f, &i, Action::ToggleTile(0));
+        assert!(!app.state.tiles.iter().any(|id| id == "wlan"));
+        app.act(Action::Back, 0);
+        assert_eq!(app.screen(), Screen::Control);
+        let frame = app.frame(&f, &i);
+        assert!(!frame.hits.iter().any(|h| h.action == Action::Open(Screen::Wlan)), "the tile is gone from the center");
+        // Turned on again, it comes back.
+        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
+        tap(&mut app, &f, &i, Action::ToggleTile(0));
+        app.act(Action::Back, 0);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::Open(Screen::Wlan)), "the tile is back in the center");
+    }
+}

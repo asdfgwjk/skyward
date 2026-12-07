@@ -560,6 +560,8 @@ remove = "Trượt để gỡ"
 
 [page]
 home = "Trang chủ"
+control_center = "Trung tâm điều khiển"
+choose_tiles = "Chọn thẻ"
 wlan = "Wi-Fi"
 decrypt = "Giải mã"
 advanced = "Nâng cao"
@@ -1378,3 +1380,4 @@ none = "Không có gì để cài ở đây"
 no_usb_drive = "Không có ổ USB"
 connect_usb_drive = "Kết nối ổ USB qua OTG để xem các tệp của nó tại đây."
 usb_drive_format = "Hãy dùng ổ USB định dạng FAT32 hoặc exFAT. {why}"
+
