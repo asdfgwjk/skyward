@@ -92,6 +92,8 @@ pub enum Screen {
     /// The page that chooses which tiles the control center holds, and in
     /// which order.
     Tiles,
+    /// The modules the phone's root keeps in its data partition.
+    RootModules,
     Reboot,
     Wipe,
     /// Mounting and unmounting the slot's partitions.
@@ -261,6 +263,9 @@ pub enum Action {
     Pattern,
     /// Show or hide the tile at that place in [`crate::pages::TILES`].
     ToggleTile(usize),
+    /// Turn the root module at that place on, writing or removing the file
+    /// that disables it.
+    ToggleModule(usize),
     /// Start receiving a package over USB.
     Sideload,
     /// Send the image to one of the partitions it fits.

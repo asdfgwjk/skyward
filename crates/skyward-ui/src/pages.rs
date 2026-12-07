@@ -1,3 +1,4 @@
+use anyhow::Context;
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, Keys, Pick, Place, Region, Rows,
@@ -25,7 +26,8 @@ use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Network, Power, Stage as Joining};
 use skyward_systems::{Held, Who};
 use skyward_vab::{Slot, Standing};
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 // The colours the stock Settings fills its icons' tiles with, the same in
 // light and dark mode.
@@ -58,6 +60,7 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "advanced", screen: Screen::Advanced, icon: Icon::More, color: SLATE },
     Tile { id: "settings", screen: Screen::Settings, icon: Icon::Gear, color: SLATE },
     Tile { id: "reboot", screen: Screen::Reboot, icon: Icon::Power, color: ORANGE },
+    Tile { id: "root", screen: Screen::RootModules, icon: Icon::Layers, color: GREEN },
 ];
 
 /// What the chooser calls tile `id`.
@@ -73,6 +76,7 @@ fn tile_name(l: Lang, id: &str) -> &'static str {
         "advanced" => texts::page::ADVANCED,
         "settings" => texts::page::SETTINGS,
         "reboot" => texts::page::REBOOT,
+        "root" => texts::page::ROOT_MODULES,
         _ => texts::page::CONTROL_CENTER,
     })
 }
@@ -121,6 +125,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Settings => settings(cx),
         Screen::Control => control(cx),
         Screen::Tiles => tiles(cx),
+        Screen::RootModules => root_modules(cx),
         Screen::Reboot => reboot(cx),
         Screen::Wipe => wipe(cx),
         Screen::Mount => mount(cx),
@@ -385,6 +390,82 @@ fn update_value(cx: &Ctx) -> &'static str {
         return l.pick(texts::update::NEW_VERSION);
     }
     fmt::update_value(l, &s.update)
+}
+
+/// A module the phone's root keeps in its data partition, as its folder and
+/// its `module.prop` say it.
+pub(crate) struct Module {
+    pub dir: PathBuf,
+    pub name: String,
+    pub note: String,
+    /// Whether the module runs: a `disable` file beside it says it does not.
+    pub enabled: bool,
+}
+
+/// The root modules installed, by name.
+pub(crate) fn root_modules_list() -> anyhow::Result<Vec<Module>> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(ROOT_MODULES).context("read /data/adb/modules")? {
+        let dir = entry?.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let prop = fs::read_to_string(dir.join("module.prop")).unwrap_or_default();
+        let field = |key: &str| {
+            prop.lines()
+                .find_map(|line| line.strip_prefix(key).and_then(|rest| rest.strip_prefix('=')).map(|value| value.trim().to_string()))
+        };
+        let name = field("name").or_else(|| dir.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+        let (description, version) = (field("description").unwrap_or_default(), field("version").unwrap_or_default());
+        let note = match (description.is_empty(), version.is_empty()) {
+            (false, false) => format!("{description} · {version}"),
+            (false, true) => description,
+            (true, false) => version,
+            (true, true) => String::new(),
+        };
+        out.push(Module { enabled: !dir.join("disable").exists(), name, note, dir });
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
+}
+
+/// Where the phone's root keeps its modules.
+const ROOT_MODULES: &str = "/data/adb/modules";
+
+/// The root modules: what the installed system's root has, each with the
+/// switch that turns it off or on, which writes or takes away the file the
+/// module is disabled by.
+pub fn root_modules(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    let out = Vec::new();
+    let title = l.pick(texts::page::ROOT_MODULES);
+    if s.data != Data::Open {
+        let y = widgets::paragraph(&mut c, t, f, top, l.pick(texts::decrypt::NEEDED));
+        return Frame::new(t, fit(c, t, y), out, title, top);
+    }
+    match root_modules_list() {
+        Ok(list) if list.is_empty() => {
+            let y = widgets::paragraph(&mut c, t, f, top, l.pick(texts::page::ROOT_NONE));
+            Frame::new(t, fit(c, t, y), out, title, top)
+        }
+        Ok(list) => {
+            let rows: Vec<Row> = list
+                .iter()
+                .map(|module| Row::new(&module.name).subtitle(&module.note).trail(Trail::Switch(module.enabled)))
+                .collect();
+            let block = widgets::list(&mut c, t, f, top, &rows);
+            let actions: Vec<Action> = (0..list.len()).map(Action::ToggleModule).collect();
+            let out = hits(&block.rows, &actions);
+            Frame::new(t, fit(c, t, block.bottom), out, title, top)
+        }
+        Err(e) => {
+            eprintln!("the root modules were not read: {e:#}");
+            let y = widgets::paragraph(&mut c, t, f, top, l.pick(texts::page::ROOT_FAILED));
+            Frame::new(t, fit(c, t, y), out, title, top)
+        }
+    }
 }
 
 /// The control center, as the phone's own opens: the time and date, the tiles
@@ -2074,6 +2155,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
         Row::new(l.pick(texts::page::FILESYSTEMS)).icon(RED, Icon::Mount),
         Row::new(l.pick(texts::page::LOGS)).icon(ORANGE, Icon::Log),
+        Row::new(l.pick(texts::page::ROOT_MODULES)).icon(GREEN, Icon::Layers),
         Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
     ]);
     let out = hits(&tools.rows, &[
@@ -2082,6 +2164,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Action::Open(Screen::Relabel),
         Action::Open(Screen::Filesystems),
         Action::Open(Screen::Logs),
+        Action::Open(Screen::RootModules),
         Action::Open(Screen::Update),
     ]);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)

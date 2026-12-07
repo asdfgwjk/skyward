@@ -96,6 +96,18 @@ impl App {
                 }
                 self.refresh();
             }
+            Action::ToggleModule(k) => {
+                if let Ok(list) = crate::pages::root_modules_list()
+                    && let Some(module) = list.get(k)
+                {
+                    let disable = module.dir.join("disable");
+                    let done = if module.enabled { std::fs::write(&disable, b"") } else { std::fs::remove_file(&disable) };
+                    if let Err(e) = done {
+                        eprintln!("the root module {} was not turned: {e}", module.name);
+                    }
+                }
+                self.refresh();
+            }
             Action::MountToggle(i) => {
                 if self.state.mount_failure.take().is_some() {
                     self.refresh();

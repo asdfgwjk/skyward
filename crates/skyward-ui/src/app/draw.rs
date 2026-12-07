@@ -765,6 +765,7 @@ mod tests {
             Screen::Settings,
             Screen::Control,
             Screen::Tiles,
+            Screen::RootModules,
             Screen::Reboot,
             Screen::Wipe,
             Screen::Mount,

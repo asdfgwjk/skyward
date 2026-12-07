@@ -31,7 +31,8 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::Filesystems
         | Screen::Filesystem
         | Screen::PartWork
-        | Screen::Logs => Some(Screen::Advanced),
+        | Screen::Logs
+        | Screen::RootModules => Some(Screen::Advanced),
         Screen::Control | Screen::Tiles => Some(Screen::Control),
         Screen::Settings
         | Screen::ScreenOff
