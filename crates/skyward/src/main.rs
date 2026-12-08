@@ -962,6 +962,17 @@ fn recovery() -> Result<()> {
 /// reason goes to the kernel log instead.
 #[cfg(target_os = "android")]
 fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_config::Service>> {
+    // The by-name links are made by ueventd once the kernel has named every
+    // partition. A recovery started early enough finds none of them, and
+    // every partition then reads as missing, the table among them: it waits
+    // for them, then mounts once.
+    let by_name = std::path::Path::new("/dev/block/by-name");
+    for _ in 0..40 {
+        if by_name.read_dir().map(|mut entries| entries.next().is_some()).unwrap_or(false) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(125));
+    }
     match skyward_vab::mount_partitions(slot) {
         Ok(mounts) => {
             for d in &mounts.damaged {
