@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 2968dd80bc0dfe683bbc71fb853cf544c0f7a8f9f0cdbf69690396913ccb51b4
+sha256 697cdcff367772bb4ea07b048fb3dc4c1eac2830130d56676463f9763c5cf2ae
 ```
 
-ramdisk 86,597,154 B，`system/bin/recovery` 20,750,792 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,590,052 B，`system/bin/recovery` 20,740,264 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -60,8 +60,8 @@ ramdisk 86,597,154 B，`system/bin/recovery` 20,750,792 B（含 8 个 KMI + ksud
 
 首台测试机（PLQ110，ColorOS 17 / Android 17，内核 6.6.163）刷入后：
 
-- 能进 Skyward，解密、WLAN、截图、录屏、控制中心均正常；`recovery.log` 依次记录
-  mount、decrypt、WLAN 起来、截图保存、录屏目录。
+- 能进 Skyward，解密、WLAN、截图、控制中心均正常；`recovery.log` 依次记录
+  mount、decrypt、WLAN 起来、截图保存。录屏与其设置已在后续版本整体移除。
 - 该机内核**已内置 KernelSU v1.8.1（LingLuo 构建）**，recovery 启动时它就在
   `do_initcalls` 里跑；`/data/adb/ksud post-fs-data` 在 recovery 里因 /data 还没解密
   会报“找不到”，随后 Skyward 解密 /data 后正常。此类机器再往 boot/init_boot 写
@@ -112,8 +112,8 @@ ramdisk 86,597,154 B，`system/bin/recovery` 20,750,792 B（含 8 个 KMI + ksud
 
 ## 从 Skyward-Extra 搬来的锁屏与电源键
 
-按 `echoskies-works/skyward-extra` 的录屏/AVB/锁屏/分区/电源键对比，录屏、AVB、分区已
-对齐（录屏我们还多一个设置入口），真正缺的是锁屏和电源键：
+按 `echoskies-works/skyward-extra` 的录屏/AVB/锁屏/分区/电源键对比：录屏已按要求整体
+移除；AVB、分区已对齐；真正缺的是锁屏和电源键：
 
 - **电源菜单**：电源键短按仍是熄/亮屏；按住 600ms 打开菜单，电源+音量上也可打开。
   菜单四行：关机、重启、挂起、取消。关机/重启会再问一次；重启的第二问含「重启到
@@ -145,3 +145,6 @@ ramdisk 86,597,154 B，`system/bin/recovery` 20,750,792 B（含 8 个 KMI + ksud
 - 控制中心面板可以跟着手指收回：在面板上向上拖，整块面板 1:1 上移、下面那页逐渐露出；
   松手超过面板高度 20% 或速度超过 1.2 屏/秒就继续滑走（260ms），否则弹回。
   点击图标的短按仍照常触发，不会误拖。
+
+- 录屏功能已整体移除：设置里的开关、`Action::ToggleRecord`、`Effect::Record`、`State.recording`、
+  后端 `Recorder` 与逐帧 PNG 写入、15 种语言的 `page.record_screen` 全部删除。

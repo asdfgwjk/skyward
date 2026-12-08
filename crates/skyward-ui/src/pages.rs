@@ -1079,9 +1079,8 @@ pub fn settings(cx: &Ctx) -> Frame {
     y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::DEBUGGING));
     let debug = widgets::list(&mut c, t, f, y, &[
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
-        Row::new(l.pick(texts::page::RECORD_SCREEN)).icon(SLATE, Icon::Layers).trail(Trail::Switch(s.recording)),
-    ]);
-    out.extend(hits(&debug.rows, &[Action::Open(Screen::Terminal), Action::ToggleRecord]));
+        ]);
+    out.extend(hits(&debug.rows, &[Action::Open(Screen::Terminal)]));
     y = widgets::section(&mut c, t, f, debug.bottom, l.pick(texts::settings::ABOUT));
     let mut rows = vec![Row::new(l.pick(texts::page::ABOUT)).trail(Trail::Value(VERSION))];
     let mut opens = vec![Action::Open(Screen::About)];

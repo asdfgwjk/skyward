@@ -301,8 +301,6 @@ pub enum Action {
     ImePick(usize),
     /// Show or hide the tile at that place in [`crate::pages::TILES`].
     ToggleTile(usize),
-    /// Start or stop writing the screen out frame by frame.
-    ToggleRecord,
     /// Choose which root patches a new slot's boot: 0 none, 1 KernelSU, 2 Magisk.
     AutoRoot(usize),
     /// Take the screen as it is into the gallery's screenshots.
@@ -502,8 +500,6 @@ pub enum Shot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Reboot(Target),
-    /// Start or stop writing the screen out frame by frame.
-    Record(bool),
     /// How the WLAN joins and keeps what it joins with.
     WlanSettings { auto_join: bool, remember: bool },
     /// A short tap of the vibration motor.

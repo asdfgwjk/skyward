@@ -39,8 +39,6 @@ pub struct State {
     pub double_tap: bool,
     /// Keep the lock screen's password for the starts that follow.
     pub remember_password: bool,
-    /// Whether the screen is being written out frame by frame.
-    pub recording: bool,
     /// Whether the WLAN joins the saved networks it finds in reach.
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
@@ -263,7 +261,6 @@ impl Default for State {
             vibrate: true,
             double_tap: true,
             remember_password: false,
-            recording: false,
             wlan_auto: true,
             wlan_remember: true,
             composing: String::new(),

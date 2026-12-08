@@ -1166,14 +1166,6 @@ struct Sheet {
     closing: bool,
 }
 
-/// The frames the screen is written out as, while it is recording: where
-/// they go and the next one's number.
-struct Recorder {
-    dir: std::path::PathBuf,
-    next: u32,
-    at: Instant,
-}
-
 struct Pages<'a> {
     cfg: &'a DeviceConfig,
     /// The phone's own programs that the recovery keeps running.
@@ -1224,7 +1216,6 @@ struct Pages<'a> {
     /// panel is pushed back up.
     under: Option<Canvas>,
     /// The frames the screen is being written out as, while it records.
-    recorder: Option<Recorder>,
     /// The password typed on the unlock page, to be kept once it opens what
     /// it was typed for, where the user asked it to be.
     pending_code: Option<Vec<u8>>,
@@ -1504,7 +1495,6 @@ impl<'a> Pages<'a> {
             last_tap: None,
             sheet: None,
             under: None,
-            recorder: None,
             pending_code: None,
             remember_tried: false,
             fastboot,
@@ -1866,18 +1856,6 @@ impl<'a> Pages<'a> {
                     }
                 }
                 self.surface.present(&self.screen)?;
-                if let Some(rec) = &mut self.recorder
-                    && rec.at.elapsed() >= std::time::Duration::from_millis(120)
-                {
-                    let path = rec.dir.join(format!("frame-{:04}.png", rec.next));
-                    match std::fs::File::create(&path).and_then(|file| self.screen.write_png(file).map_err(std::io::Error::other)) {
-                        Ok(()) => {
-                            rec.next += 1;
-                            rec.at = Instant::now();
-                        }
-                        Err(e) => eprintln!("write {}: {e}", path.display()),
-                    }
-                }
                 eprintln!("frame {:?} in {} ms", self.app.screen(), t0.elapsed().as_millis());
                 if let Some(path) = self.dump {
                     fs::write(path, &self.screen.data).with_context(|| format!("write {}", path.display()))?;
@@ -3069,25 +3047,6 @@ impl Pages<'_> {
             }
             Effect::WlanSettings { auto_join, remember } => {
                 wlan_worker(&self.wlan)?.send(wlan::Command::Settings { auto_join, remember });
-            }
-            Effect::Record(on) => {
-                if on {
-                    let at = self.app.state.now;
-                    let dir = std::path::PathBuf::from(format!("/sdcard/Skyward/recording-{at}"));
-                    match std::fs::create_dir_all(&dir) {
-                        Ok(()) => {
-                            skyward_sys::kmsg(&format!("the screen is written out frame by frame into {}", dir.display()))?;
-                            self.recorder = Some(Recorder { dir, next: 0, at: Instant::now() });
-                        }
-                        Err(e) => {
-                            skyward_sys::kmsg(&format!("the screen cannot be written out: {e:#}"))?;
-                            self.app.state.recording = false;
-                            self.app.refresh();
-                        }
-                    }
-                } else {
-                    self.recorder = None;
-                }
             }
             Effect::ForgetPassword => {
                 credential::clear()?;

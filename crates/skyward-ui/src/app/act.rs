@@ -241,11 +241,6 @@ impl App {
                 return vec![Effect::Ticks];
             }
             Action::Slider(Slider::LockBlur) => {}
-            Action::ToggleRecord => {
-                self.state.recording = !self.state.recording;
-                self.refresh();
-                return vec![Effect::Record(self.state.recording)];
-            }
             Action::MountToggle(i) => {
                 if self.state.mount_failure.take().is_some() {
                     self.refresh();
