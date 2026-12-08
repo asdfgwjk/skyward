@@ -92,6 +92,9 @@ pub enum Screen {
     /// The page that chooses which tiles the control center holds, and in
     /// which order.
     Tiles,
+    /// The lock screen the recovery opens on: the time, the date, the
+    /// battery, and a swipe up to the page that opens the data partition.
+    Lock,
     /// The modules the phone's root keeps in its data partition.
     RootModules,
     Reboot,
@@ -1350,6 +1353,23 @@ impl App {
     }
 
     /// Transition to the root recovery view (`[Home, About]` on split, `[Home]` on phone).
+    /// The lock screen is done once the data partition is open: the page
+    /// behind it becomes the home page, so leaving the page that opened the
+    /// data goes home rather than back to a lock that has nothing to lock.
+    pub fn data_opened(&mut self) {
+        if !matches!(self.state.data, Data::Open | Data::Erased) {
+            return;
+        }
+        let Some(first) = self.stack.first_mut() else { return };
+        if first.0 != Screen::Lock {
+            return;
+        }
+        *first = (Screen::Home, 0.0, Focus::Unset);
+        if self.stack.len() == 1 {
+            self.refresh();
+        }
+    }
+
     pub(super) fn go_home(&mut self) {
         if self.split.is_some() {
             let outgoing = (!self.split_active()).then(|| self.snapshot_turn(true)).flatten();

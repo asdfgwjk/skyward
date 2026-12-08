@@ -6,6 +6,8 @@ use super::*;
 /// Which sidebar root entry owns `screen`, for highlighting the active item.
 pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Screen> {
     match screen {
+        // The lock screen is no sidebar entry: it is closed before one shows.
+        Screen::Lock => None,
         Screen::About | Screen::Specs | Screen::License | Screen::FontLicense => Some(Screen::About),
         Screen::Update => Some(Screen::Update),
         Screen::Slot => Some(Screen::Slot),

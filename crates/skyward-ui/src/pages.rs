@@ -125,6 +125,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Settings => settings(cx),
         Screen::Control => control(cx),
         Screen::Tiles => tiles(cx),
+        Screen::Lock => lock(cx),
         Screen::RootModules => root_modules(cx),
         Screen::Reboot => reboot(cx),
         Screen::Wipe => wipe(cx),
@@ -466,6 +467,43 @@ pub fn root_modules(cx: &Ctx) -> Frame {
             Frame::new(t, fit(c, t, y), out, title, top)
         }
     }
+}
+
+/// The lock screen: the time and the date, what the battery is doing, and a
+/// swipe up to the page that opens the data partition. Drawn as the phone's
+/// own lock screens are, without the page title.
+pub fn lock(cx: &Ctx) -> Frame {
+    let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let zone = s.zone();
+    let w = m.w as f32;
+    // The lock, over the clock as the phone's own shows it.
+    let lock_y = m.content_top + m.dp(26.0);
+    icons::glyph(&mut c, Icon::Lock, w / 2.0, lock_y + m.dp(14.0), m.dp(24.0), t.pal.text);
+    // The time, large, in the middle.
+    let clock = fmt::clock(s.now, &zone);
+    let clock_px = m.title_px * 2.4;
+    let cy = m.h as f32 * 0.42;
+    c.text_center(&f.title, &clock, w / 2.0, cy, clock_px, t.pal.text);
+    let date = fmt::date(l, s.now, &zone);
+    c.text_center(&f.body, &date, w / 2.0, cy + clock_px * 0.85, m.sub_px * 1.25, t.pal.subtitle);
+    // What the battery is doing under the date.
+    if let Some(battery) = &i.battery {
+        let line = match battery.plugged {
+            true => format!("{}% · {}", battery.level, fmt::charge(l, battery.charge)),
+            false => format!("{}%", battery.level),
+        };
+        c.text_center(&f.body, &line, w / 2.0, cy + clock_px * 0.85 + m.sub_px * 1.9, m.sub_px * 1.1, t.pal.subtitle);
+    }
+    // The swipe up, at the bottom, and the way it takes.
+    let hint = l.pick(texts::page::SWIPE_UP_UNLOCK);
+    let hy = m.h as f32 - m.dp(90.0);
+    let hw = c.text_width(&f.body, hint, m.sub_px * 1.1);
+    c.text_center(&f.body, hint, w / 2.0, hy, m.sub_px * 1.1, t.pal.subtitle);
+    out.push(Hit { rect: Rect::new(w / 2.0 - hw / 2.0 - m.dp(24.0), hy - m.dp(30.0), hw + m.dp(48.0), m.dp(60.0)), action: Action::Open(Screen::Decrypt) });
+    Frame { back: false, header: false, ..Frame::new(t, c, out, l.pick(texts::page::SWIPE_UP_UNLOCK), m.content_top) }
 }
 
 /// The control center, as the phone's own opens: the time and date, the tiles

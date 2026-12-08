@@ -195,6 +195,12 @@ impl App {
                             self.dirty = true;
                             Drag::Edge { start: x0 + sidebar_w, from_left, armed: false, x: x + sidebar_w, cy: y0 - m.dp(CUE_LIFT_DP) }
                         }
+                        // Swiping up the lock screen leads to the page that
+                        // opens the data partition.
+                        _ if self.screen() == Screen::Lock && dy < -slop => {
+                            self.act(Action::Open(Screen::Decrypt), now);
+                            Drag::Idle
+                        }
                         // Dragging down from the status bar of any page opens
                         // the control center, as the phone's own opens it.
                         _ if self.screen() != Screen::Control

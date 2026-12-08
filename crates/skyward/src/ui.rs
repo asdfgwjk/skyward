@@ -1309,6 +1309,10 @@ impl<'a> Pages<'a> {
             | Work::SwitchSystem { .. }
             | Work::SystemStopped => start,
         };
+        // The recovery opens on its lock screen, as the phone opens on its
+        // own: the data partition is not open yet, and the swipe up leads to
+        // the page that opens it.
+        let first = if matches!(request.work, Work::Menu) && first == Screen::Home { Screen::Lock } else { first };
         let mut app = App::new(first, w, h, cfg.display.density as f32 / 160.0);
         app.set_screen_corners(cfg.display.corner_radius as f32);
         // The settings kept from the starts before are back before the first
@@ -1661,6 +1665,7 @@ impl<'a> Pages<'a> {
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
+        self.app.data_opened();
         self.offer_storage(now)
     }
 
