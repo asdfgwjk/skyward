@@ -729,11 +729,14 @@ pub fn settings(cx: &Ctx) -> Frame {
         out.push(Hit { rect: r, action: Action::Open(Screen::ScreenOff) });
     }
     y = widgets::section(&mut c, t, f, slider.bottom, l.pick(texts::settings::LOCK_SCREEN));
-    let lock = widgets::list(&mut c, t, f, y, &[
-        Row::new(l.pick(texts::page::DOUBLE_TAP)).icon(SLATE, Icon::Phone).trail(Trail::Switch(s.double_tap)),
-    ]);
-    out.extend(hits(&lock.rows, &[Action::Toggle(Switch::DoubleTap)]));
-    y = widgets::section(&mut c, t, f, lock.bottom, l.pick(texts::settings::VIBRATION));
+    let below = Row::new(l.pick(texts::page::DOUBLE_TAP)).trail(Trail::Switch(s.double_tap));
+    let blur = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.pick(texts::settings::LOCK_BLUR), s.lock_blur, Some(below));
+    out.push(Hit { rect: blur.track, action: Action::Slider(Slider::LockBlur) });
+    if let Some(row) = blur.below {
+        out.push(Hit { rect: row, action: Action::Toggle(Switch::DoubleTap) });
+    }
+    y = widgets::section(&mut c, t, f, blur.bottom, l.pick(texts::settings::VIBRATION));
+
     let below = Row::new(l.pick(texts::settings::TOUCH_VIBRATION)).trail(Trail::Switch(s.vibrate));
     let vibration = widgets::slider_card(&mut c, t, f, y, Caption::Vibrate, l.pick(texts::settings::VIBRATION_INTENSITY), s.vibration, Some(below));
     out.push(Hit { rect: vibration.track, action: Action::Slider(Slider::Vibration) });
@@ -751,8 +754,11 @@ pub fn settings(cx: &Ctx) -> Frame {
     out.extend(hits(&usb.rows, &[Action::Toggle(Switch::FileTransfer)]));
     y = widgets::footnote(&mut c, t, f, usb.bottom, l.pick(texts::settings::FILE_TRANSFER_NOTE));
     y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::DEBUGGING));
-    let debug = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal)]);
-    out.extend(hits(&debug.rows, &[Action::Open(Screen::Terminal)]));
+    let debug = widgets::list(&mut c, t, f, y, &[
+        Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
+        Row::new(l.pick(texts::page::RECORD_SCREEN)).icon(SLATE, Icon::Layers).trail(Trail::Switch(s.recording)),
+    ]);
+    out.extend(hits(&debug.rows, &[Action::Open(Screen::Terminal), Action::ToggleRecord]));
     y = widgets::section(&mut c, t, f, debug.bottom, l.pick(texts::settings::ABOUT));
     let mut rows = vec![Row::new(l.pick(texts::page::ABOUT)).trail(Trail::Value(VERSION))];
     let mut opens = vec![Action::Open(Screen::About)];

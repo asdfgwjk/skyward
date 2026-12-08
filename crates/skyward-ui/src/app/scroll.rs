@@ -405,13 +405,13 @@ mod tests {
     fn dragging_scrolls_and_does_not_tap() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
-        let (x, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Vibrate));
+        let (x, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::DoubleTap));
         assert!(y < H as f32, "the switch is on the first screen");
         app.touch(Touch::Down(x, y), &f, 0);
         app.touch(Touch::Move(x, y - 100.0), &f, 0);
         app.touch(Touch::Move(x, y - 300.0), &f, 0);
         app.touch(Touch::Up, &f, 0);
-        assert!(app.state.vibrate, "the switch was not flipped");
+        assert!(app.state.double_tap, "the switch was not flipped");
         assert_eq!(app.top().1, 300.0);
     }
 
@@ -520,13 +520,13 @@ mod tests {
         app.tick(lift + 30);
         assert!(app.fling.is_some(), "the page is gliding");
         let held = app.top().1;
-        let (x, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Vibrate));
+        let (x, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::DoubleTap));
         assert!(y > 0.0 && y < H as f32, "the switch is on screen");
         app.touch(Touch::Down(x, y), &f, lift + 40);
         app.tick(lift + 500);
         assert_eq!(app.top().1, held, "the page stopped under the finger");
         app.touch(Touch::Up, &f, lift + 520);
-        assert!(app.state.vibrate, "the switch was not flipped");
+        assert!(app.state.double_tap, "the switch was not flipped");
         assert!(app.fling.is_none());
     }
 

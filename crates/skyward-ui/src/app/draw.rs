@@ -357,7 +357,14 @@ impl App {
             let cx = Ctx { t: &pressed, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
             let down = pages::render(screen, &cx).canvas;
             assert_eq!((down.w, down.h), (page.w, page.h), "a page held down is laid out as it was");
-            self.row_art = Some((page.crop(x, y, rw, rh), down.crop(x, y, rw, rh)));
+            // A row the page does not hold, such as one scrolled out of the
+            // band it was drawn in, has nothing to lift.
+            let inside = |c: &Canvas| {
+                c.cols().start <= x && x + rw <= c.cols().end && c.held().start <= y && y + rh <= c.held().end
+            };
+            if inside(page) && inside(&down) {
+                self.row_art = Some((page.crop(x, y, rw, rh), down.crop(x, y, rw, rh)));
+            }
         }
         let view = View {
             scroll,

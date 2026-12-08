@@ -653,10 +653,10 @@ mod tests {
         let t = Theme::light(W, H, PPD);
         let mut app = App::new(Screen::Settings, W, H, PPD);
         let mut c = Canvas::new(W, H);
-        let row = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Toggle(Switch::Vibrate)).expect("on the settings page").rect;
+        let row = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Toggle(Switch::DoubleTap)).expect("on the settings page").rect;
         let (x, y) = (W as f32 * 0.6, row.y + row.h / 2.0);
-        tap_at(&mut app, &f, &i, Action::Toggle(Switch::Vibrate), 1000);
-        assert!(!app.state.vibrate, "the tap worked the switch");
+        tap_at(&mut app, &f, &i, Action::Toggle(Switch::DoubleTap), 1000);
+        assert!(!app.state.double_tap, "the tap worked the switch");
         app.compose(&mut c, &f, &i, "12:00", 1040);
         let held = grey_at(&c, x, y);
         assert!(held < t.pal.card.r, "held from the lift: {held}");
