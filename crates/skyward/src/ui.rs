@@ -3000,6 +3000,13 @@ impl Pages<'_> {
             // saved; one that cannot be is the page's to report.
             Effect::Screenshot { storage } => {
                 let t0 = Instant::now();
+                // A page that changed for the picture, such as the control
+                // center going away as its tile took it, is drawn before it
+                // is saved; otherwise the picture would be of the page that
+                // was on the panel a moment ago.
+                if self.app.take_dirty() {
+                    self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
+                }
                 let saved = save_screenshot(&self.screen, storage, self.app.state.zone()).map_err(|e| format!("{e:#}"));
                 eprintln!("screenshot {saved:?} in {} ms", t0.elapsed().as_millis());
                 self.app.screenshot_saved(saved, now);

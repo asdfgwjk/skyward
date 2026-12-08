@@ -211,7 +211,17 @@ impl App {
                 }
             }
             Action::InstallAsModule => return vec![Effect::ModuleInstall { path: self.entry_path() }],
-            Action::Shot => return vec![Effect::Screenshot { storage: self.state.place_open(Place::Storage) }],
+            // Taking the screen from the control center puts the center
+            // away first, as the phone's own does, so the picture is of the
+            // page under it.
+            Action::Shot => {
+                let mut fx = Vec::new();
+                if self.screen() == Screen::Control {
+                    fx.extend(self.act(Action::Back, now));
+                }
+                fx.push(Effect::Screenshot { storage: self.state.place_open(Place::Storage) });
+                return fx;
+            }
             Action::Sleep => return self.key(Key::Power, now),
             Action::Slider(Slider::LockBlur) => {}
             Action::ToggleRecord => {

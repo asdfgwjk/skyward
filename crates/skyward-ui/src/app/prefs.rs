@@ -460,6 +460,16 @@ mod tests {
     }
 
     #[test]
+    fn taking_a_screenshot_from_the_control_center_closes_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::Open(Screen::Control), 0);
+        assert_eq!(app.screen(), Screen::Control);
+        assert_eq!(tap(&mut app, &f, &i, Action::Shot), vec![Effect::Screenshot { storage: false }]);
+        assert_eq!(app.screen(), Screen::Home, "the center goes away as the picture is taken");
+    }
+
+    #[test]
     fn the_control_centers_brightness_follows_the_finger_even_on_the_knob() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);

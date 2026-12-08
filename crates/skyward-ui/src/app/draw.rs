@@ -248,7 +248,9 @@ impl App {
             }
             let full_t = self.full_theme();
             self.draw_back_cue(out, &full_t, now);
-            widgets::status_bar(out, &full_t, f, &self.bar(clock, info), full_t.pal.status);
+            if self.screen() != Screen::Control {
+                widgets::status_bar(out, &full_t, f, &self.bar(clock, info), full_t.pal.status);
+            }
             if let Some((text, _)) = &self.toast {
                 widgets::toast(out, &full_t, f, text);
             }
@@ -277,7 +279,11 @@ impl App {
         self.compose_detail(out, f, info, now);
         let t = self.theme();
         self.draw_back_cue(out, &t, now);
-        widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        // The control center covers the whole panel, its own clock at the
+        // top: the status bar goes with the page under it.
+        if self.screen() != Screen::Control {
+            widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        }
         if let Some((text, _)) = &self.toast {
             widgets::toast(out, &t, f, text);
         }
@@ -691,7 +697,9 @@ impl App {
         draw_faded(out, disc, 0.0, 0.0, t.pal.search, shown, blur);
         draw_faded(out, cross, 0.0, 0.0, t.pal.text, shown, blur);
         self.morph = Some(morph);
-        widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        if self.screen() != Screen::Control {
+            widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        }
         if let Some((text, _)) = &self.toast {
             widgets::toast(out, &t, f, text);
         }

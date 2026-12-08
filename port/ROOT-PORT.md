@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 b95c60b9cb2d1fb709e578cbd0f2d19e366d44e65b27f6d401d7a78b59b1cd28
+sha256 92479aea0974a63268abc724126cb797d94cf68dd697fe00cd2aaf54739dc312
 ```
 
-ramdisk 86,582,286 B，`system/bin/recovery` 20,726,488 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,582,450 B，`system/bin/recovery` 20,727,064 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -91,3 +91,9 @@ ramdisk 86,582,286 B，`system/bin/recovery` 20,726,488 B（含 8 个 KMI + ksud
   按在滑枕上不动、拖到哪滑枕到哪。
 - 控制中心顶部原先留一条只有返回箭头的空条，和参考图不一致。现在去掉空条和
   返回箭头，从状态栏下直接是时间、日期、网络名（关闭仍可上滑，或按返回键）。
+
+- 控制中心里的「截图」原先只是拍图，面板不收回。现在先收起控制中心，重画下面那一页后再保存，
+  照片是下面那一页；电源+音量下键的截图不受影响。
+- 控制中心完全拉下后状态栏原先仍压在最上面。现在 `Screen::Control` 显示时不画状态栏
+  （时钟、日期、网络名由控制中心自己从顶部写），部分下拉时仍保留，松手进入控制中心
+  后隐藏。
