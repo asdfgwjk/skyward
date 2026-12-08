@@ -373,6 +373,10 @@ pub struct Device {
     pub brand: String,
     #[serde(default)]
     pub model: String,
+    /// The names a package may call this phone by besides its device, such
+    /// as the product code in its build fingerprint.
+    #[serde(default)]
+    pub aliases: Vec<String>,
     #[serde(default = "default_true")]
     pub ab: bool,
     /// SoC marketing name shown on the About page.

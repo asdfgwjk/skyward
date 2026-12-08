@@ -968,6 +968,14 @@ fn recovery() -> Result<()> {
 /// reason goes to the kernel log instead.
 #[cfg(target_os = "android")]
 fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_config::Service>> {
+    // The installer reads the phone's names from properties; keep the ones
+    // its packages may use, which a ColorOS manifest partition carries but
+    // this recovery does not mount.
+    if !cfg.device.aliases.is_empty() {
+        let aliases = cfg.device.aliases.join(",");
+        let _ = skyward_sys::set_prop("persist.skyward.aliases", &aliases);
+        let _ = std::fs::write("/tmp/skyward-aliases", aliases);
+    }
     // The by-name links are made by ueventd once the kernel has named every
     // partition. A recovery started early enough finds none of them, and
     // every partition then reads as missing, the table among them: it waits

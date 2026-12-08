@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 94f6708afe7724f90a74a6924cab05a9a1a08b1bd6a7599e878b982fa996309c
+sha256 888f67bed389767f8f0bea6a2a7e03efb330343806fd5a96fb2c684bc56ea57c
 ```
 
-ramdisk 86,613,879 B，`system/bin/recovery` 20,783,048 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,614,857 B，`system/bin/recovery` 20,784,024 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -184,3 +184,7 @@ ramdisk 86,613,879 B，`system/bin/recovery` 20,783,048 B（含 8 个 KMI + ksud
   链接。分区管理页现在把 `/etc/recovery.fstab`、`/vendor/etc/fstab.qcom`、
   `/odm/etc/fstab.qcom` 里的分区也并进列表，by-name 的 `_a/_b` 归并到基名，所以列表能
   像 Extra 那样显示全部 logical 分区；physical 分区的大小仍从块设备读。
+
+- 安装包的别名改为**配置驱动**：`devices/PLQ110.toml` 的 `[device] aliases = ["OP6113L1", "PLQ110"]`，
+  recovery 启动时写 `/tmp/skyward-aliases` 并设同名 persist 属性，`phone()` 读到后并入别名。
+  这样不依赖 ColorOS 的 my_manifest 是否挂载；OP6113L1 的包会被接受，别的机型仍拒绝。

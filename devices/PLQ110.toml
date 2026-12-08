@@ -20,6 +20,10 @@ subsystems = ["adsp"]
 codename = "PLQ110"
 brand = "OnePlus"
 model = "OnePlus Ace 6"
+# Packages name the phone by its product as well as its device: the build
+# fingerprint is OnePlus/PLQ110/OP6113L1, and some full packages carry only
+# the product in pre-device.
+aliases = ["OP6113L1", "PLQ110"]
 ab = true
 # File transfer over the port, and adb, one at a time. The stock recovery's
 # USB setup carries adb and fastboot only, and offering MTP beside them resets

@@ -708,6 +708,14 @@ fn phone(slot: Slot) -> Result<Phone> {
     {
         aliases.push(product.to_string());
     }
+    let extra = std::fs::read_to_string("/tmp/skyward-aliases").ok().or_else(|| prop("persist.skyward.aliases"));
+    if let Some(extra) = extra {
+        for alias in extra.split(',').map(str::trim).filter(|alias| !alias.is_empty()) {
+            if alias != device && !aliases.iter().any(|value| value == alias) {
+                aliases.push(alias.to_string());
+            }
+        }
+    }
     Ok(Phone {
         device,
         aliases,
