@@ -2715,14 +2715,26 @@ pub fn partitions(cx: &Ctx) -> Frame {
         }
         Some(Ok(rows)) if rows.is_empty() => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::filesystems::NONE)).trail(Trail::None)]).bottom,
         Some(Ok(rows)) => {
-            let subs: Vec<String> = rows
+            let subs: Vec<Option<String>> = rows
                 .iter()
-                .map(|r| match &r.filesystem {
-                    Some(filesystem) => format!("{filesystem} · {}", fmt::bytes(r.size)),
-                    None => fmt::bytes(r.size),
+                .map(|r| match (&r.filesystem, r.size) {
+                    (Some(filesystem), _) => Some(format!("{filesystem} · {}", fmt::bytes(r.size))),
+                    (None, size) if size > 0 => Some(fmt::bytes(size)),
+                    _ => None,
                 })
                 .collect();
-            let shown: Vec<Row> = rows.iter().zip(&subs).map(|(r, sub)| Row::new(&r.name).subtitle(sub)).collect();
+            let shown: Vec<Row> = rows
+                .iter()
+                .zip(&subs)
+                .map(|(r, sub)| {
+                    let row = Row::new(&r.name);
+                    if let Some(sub) = sub {
+                        row.subtitle(sub)
+                    } else {
+                        row
+                    }
+                })
+                .collect();
             let list = widgets::list(&mut c, t, f, y, &shown);
             if choosing {
                 let actions: Vec<Action> = (0..rows.len()).map(Action::ExportPartition).collect();

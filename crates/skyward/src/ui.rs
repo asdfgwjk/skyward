@@ -837,7 +837,21 @@ impl Pages<'_> {
 /// Every partition the phone names, with its block device's size and, for
 /// the ones the recovery knows without reading them, its filesystem.
 fn read_partitions() -> Result<Vec<skyward_ui::app::PartRow>> {
-    let mut rows = Vec::new();
+    use std::collections::BTreeMap;
+    let mut rows: BTreeMap<String, skyward_ui::app::PartRow> = BTreeMap::new();
+    // The recovery's own table and the installed system's between them name
+    // the logical partitions that have no by-name link, as my_bigball does.
+    for file in ["/etc/recovery.fstab", "/vendor/etc/fstab.qcom", "/odm/etc/fstab.qcom"] {
+        let Ok(text) = std::fs::read_to_string(file) else { continue };
+        for entry in fstab::entries(&text) {
+            let Some(name) = Path::new(&entry.device).file_name().and_then(|n| n.to_str()) else { continue };
+            if name == "by-name" || name.is_empty() {
+                continue;
+            }
+            let filesystem = (!matches!(entry.filesystem.as_str(), "auto" | "emmc")).then(|| entry.filesystem.clone());
+            rows.entry(name.to_string()).or_insert(skyward_ui::app::PartRow { name: name.to_string(), size: 0, filesystem });
+        }
+    }
     for entry in std::fs::read_dir(skyward_block::BY_NAME).with_context(|| format!("read {}", skyward_block::BY_NAME))? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -847,10 +861,15 @@ fn read_partitions() -> Result<Vec<skyward_ui::app::PartRow>> {
             "metadata" => probe::filesystem(&entry.path())?,
             _ => None,
         };
-        rows.push(skyward_ui::app::PartRow { name, size, filesystem });
+        // A by-name link carries the slot suffix the table leaves off.
+        let base = name.strip_suffix("_a").or_else(|| name.strip_suffix("_b")).unwrap_or(&name);
+        let row = rows.entry(base.to_string()).or_insert(skyward_ui::app::PartRow { name: base.to_string(), size: 0, filesystem: None });
+        row.size = row.size.max(size);
+        if row.filesystem.is_none() {
+            row.filesystem = filesystem;
+        }
     }
-    rows.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(rows)
+    Ok(rows.into_values().collect())
 }
 
 /// The AVB slots as the page shows them.

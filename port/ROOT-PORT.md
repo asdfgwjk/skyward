@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 fc0e5cdce038468b2e14ca685464b4f916eea563b171b33887300637426b472f
+sha256 94f6708afe7724f90a74a6924cab05a9a1a08b1bd6a7599e878b982fa996309c
 ```
 
-ramdisk 86,613,225 B，`system/bin/recovery` 20,782,664 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,613,879 B，`system/bin/recovery` 20,783,048 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -178,3 +178,9 @@ ramdisk 86,613,225 B，`system/bin/recovery` 20,782,664 B（含 8 个 KMI + ksud
   `ro.product.product.name`、`ro.product.system/vendor/odm.name`，并从
   `ro.build.fingerprint` 的第二、三段取产品名（PLQ110 的机器因此接受 OP6113L1 的包）；
   真正别的机型的包仍然拒绝。
+
+- 用户给了 `recovery.fstab`：my_bigball / my_carrier / my_company / my_engineering / my_heytap /
+  my_preload / my_product / my_region / my_stock 等是 super 里的 logical 分区，没有 by-name
+  链接。分区管理页现在把 `/etc/recovery.fstab`、`/vendor/etc/fstab.qcom`、
+  `/odm/etc/fstab.qcom` 里的分区也并进列表，by-name 的 `_a/_b` 归并到基名，所以列表能
+  像 Extra 那样显示全部 logical 分区；physical 分区的大小仍从块设备读。
