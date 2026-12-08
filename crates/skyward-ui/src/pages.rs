@@ -921,13 +921,11 @@ pub fn control(cx: &Ctx) -> Frame {
     y += m.title_px * 1.4 + m.dp(4.0);
     c.text_top(&f.body, &fmt::date(l, s.now, zone), m.margin, y, m.sub_px * 1.1, t.pal.subtitle, None);
     y += m.sub_px * 1.1 + m.dp(6.0);
-    let net = s.wlan.as_ref().and_then(|w| w.joined.as_ref().map(|joined| joined.name.clone()));
-    if let Some(name) = &net {
-        c.text_top(&f.body, name, m.margin, y, m.sub_px * 1.15, t.pal.subtitle, None);
-        y += m.sub_px * 1.15 + m.dp(14.0);
-    } else {
-        y += m.dp(12.0);
-    }
+    // The recovery's own name under the day, not the network joined: the
+    // network is on its tile, and a long name there was squeezed out of the
+    // card.
+    c.text_top(&f.body, "Skyward", m.margin, y, m.sub_px * 1.15, t.pal.subtitle, None);
+    y += m.sub_px * 1.15 + m.dp(14.0);
     // The tiles, four to a row, in the card they sit in.
     let (left, right) = (m.margin, m.w as f32 - m.margin);
     let cell = (right - left) / 4.0;
@@ -964,7 +962,7 @@ pub fn control(cx: &Ctx) -> Frame {
     };
     for tile in &shown {
         let (on, name) = match tile.id {
-            "wlan" => (s.wlan.as_ref().is_some_and(|w| w.power == Power::On), net.clone().unwrap_or_else(|| tile_name(l, tile.id).to_string())),
+            "wlan" => (s.wlan.as_ref().is_some_and(|w| w.power == Power::On), tile_name(l, tile.id).to_string()),
             "transfer" => (s.file_transfer, tile_name(l, tile.id).to_string()),
             _ => (false, tile_name(l, tile.id).to_string()),
         };

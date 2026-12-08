@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 0e113b066dbccf7fc171dac0a3b84d88dc819be096ebb71e802176515ca08ffc
+sha256 fb9181b4cc2e37cc4d417b2b17cc920103f6a459fb370c0ef0854f609319d205
 ```
 
-ramdisk 86,596,196 B，`system/bin/recovery` 20,748,008 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,596,612 B，`system/bin/recovery` 20,749,704 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -136,3 +136,8 @@ ramdisk 86,596,196 B，`system/bin/recovery` 20,748,008 B（含 8 个 KMI + ksud
   现在只有锁屏**直接压在尚未打开的 Decrypt 上**时才清栈，唤醒锁屏保留。
 - 顺带修了控制中心「熄屏」tile：它原来走 `key(Power)` 的 chord，没有 key_up，
   600ms 后会打开电源菜单而不是熄屏；现在直接 `sleep`。
+
+- 控制中心顶部：日期下面那行由所连 WLAN 名改成固定的 `Skyward`；WLAN 图标的文字
+  也固定为「WLAN」，不再被长 SSID 挤出卡片。
+- 控制中心改成浮层面板：只画到设备状态卡下沿，底部两角按卡片圆角裁切，下面是拉起
+  控制中心时那一页（只渲染一次并缓存）。不再留一大片空白到底部。

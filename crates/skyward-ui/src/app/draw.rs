@@ -239,6 +239,10 @@ impl App {
             self.compose_lock(out, f, info, now);
             return;
         }
+        if self.screen() == Screen::Control && self.control_under.is_some() {
+            self.compose_control_panel(out, f, info);
+            return;
+        }
         if self.split_active() {
             self.morph = None;
             self.compose_sidebar(f, info, now);

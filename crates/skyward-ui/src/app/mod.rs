@@ -34,6 +34,7 @@ use skyward_systems::{Overview, Who};
 use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 
 mod act;
+mod control_panel;
 mod backup;
 mod decrypt;
 mod draw;
@@ -1214,6 +1215,10 @@ pub struct App {
     /// carrying it once the finger lets go.
     lock_under: Option<(Screen, f32)>,
     lock_under_canvas: Option<Canvas>,
+    /// The page the control center's panel lies over, at its scroll, and its
+    /// drawn canvas.
+    control_under: Option<(Screen, f32)>,
+    control_under_canvas: Option<Canvas>,
     lock_away: f32,
     lock_drag: Option<f32>,
     lock_last: Option<(u64, f32)>,
@@ -1370,6 +1375,8 @@ impl App {
             power_blur: None,
             lock_under: None,
             lock_under_canvas: None,
+            control_under: None,
+            control_under_canvas: None,
             lock_away: 0.0,
             lock_drag: None,
             lock_last: None,
@@ -1497,6 +1504,9 @@ impl App {
         if self.screen() == screen {
             return;
         }
+        if screen == Screen::Control {
+            self.arm_control();
+        }
         self.stack.push((screen, 0.0, Focus::Unset));
         self.settle_page();
         self.refresh();
@@ -1570,6 +1580,7 @@ impl App {
         } else {
             self.stack = vec![(Screen::Home, 0.0, Focus::Unset)];
         }
+        self.clear_control();
         self.settle_page();
         self.refresh();
     }

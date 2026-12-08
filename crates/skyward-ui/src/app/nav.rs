@@ -17,6 +17,9 @@ impl App {
     }
 
     pub(super) fn push(&mut self, screen: Screen) {
+        if screen == Screen::Control {
+            self.arm_control();
+        }
         self.stack.push((screen, 0.0, Focus::Unset));
         self.settle_page();
         self.refresh();
