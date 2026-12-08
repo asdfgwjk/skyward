@@ -23,6 +23,49 @@ mod ffs;
 #[cfg(target_os = "android")]
 mod run;
 
+
+/// The AVB flags the recovery's AVB page reads and turns off.
+pub mod avb {
+    use std::io;
+    use std::path::Path;
+
+    /// One slot's vbmeta file and whether its two checks are on.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Slot {
+        pub suffix: String,
+        pub verity: bool,
+        pub verification: bool,
+    }
+
+    /// The slots that have a vbmeta image, and the state of each.
+    pub fn slots() -> io::Result<Vec<Slot>> {
+        let mut out = Vec::new();
+        for suffix in ["_a", "_b"] {
+            let name = format!("vbmeta{suffix}");
+            if !Path::new(skyward_block::BY_NAME).join(&name).exists() {
+                continue;
+            }
+            let (verity, verification) = super::commands::avbctl::state_of(suffix)?;
+            out.push(Slot { suffix: suffix.into(), verity, verification });
+        }
+        if out.is_empty() {
+            let (verity, verification) = super::commands::avbctl::state_of("")?;
+            out.push(Slot { suffix: String::new(), verity, verification });
+        }
+        Ok(out)
+    }
+
+    /// Turn both checks on or off in a slot's vbmeta image.
+    pub fn set(suffix: &str, verity: bool, verification: bool) -> io::Result<()> {
+        super::commands::avbctl::set_both(suffix, verity, verification)
+    }
+
+    /// Keep the slot's vbmeta image at `to`, returning the bytes written.
+    pub fn backup(suffix: &str, to: &Path) -> io::Result<u64> {
+        super::commands::avbctl::backup(suffix, to)
+    }
+}
+
 pub use image::{Filesystem, ImageKind, Place, Ramdisk, Target};
 #[cfg(target_os = "android")]
 pub use run::{Detach, Installer};

@@ -30,6 +30,7 @@ use skyward_sys::control::{Control, Request};
 use skyward_sys::Power;
 use skyward_files::Ownership;
 use skyward_block::usb::{self, Drive};
+use crate::partition;
 use skyward_net::download::{self, Failure};
 use skyward_net::http::Servers;
 use skyward_net::release::{Installed, Release, Unanswered};
@@ -805,6 +806,41 @@ fn part_stop(stop: partwork::Stop) -> PartStop {
 /// it, and where the table lists one, it is that. /metadata keeps the key
 /// the data partition opens with, which making it afresh would lose, so it
 /// is offered no other.
+impl Pages<'_> {
+    /// What the partition copy has to say: how far it has come, and how it
+    /// ended.
+    fn export_told(&mut self) {
+        let Some(exporter) = &self.exporter else { return };
+        let mut last = None;
+        while let Some(event) = exporter.poll() {
+            last = Some(event);
+        }
+        match last {
+            Some(partition::Event::Progress { done, total }) => self.app.part_export_progress(done, total),
+            Some(partition::Event::Done { bytes }) => {
+                self.app.part_export_ended(Ok(bytes));
+                self.exporter = None;
+            }
+            Some(partition::Event::Stopped) => {
+                self.app.part_export_ended(Err("stopped".into()));
+                self.exporter = None;
+            }
+            Some(partition::Event::Failed(why)) => {
+                self.app.part_export_ended(Err(why));
+                self.exporter = None;
+            }
+            None => {}
+        }
+    }
+}
+
+/// The AVB slots as the page shows them.
+fn read_avb() -> Result<Vec<skyward_ui::app::AvbSlot>, String> {
+    skyward_install::avb::slots()
+        .map(|slots| slots.into_iter().map(|s| skyward_ui::app::AvbSlot { suffix: s.suffix, verity: s.verity, verification: s.verification }).collect())
+        .map_err(|e| format!("{e:#}"))
+}
+
 fn read_filesystems() -> Result<Vec<FsRow>> {
     let mut rows = Vec::new();
     for (name, point) in [(DATA_PARTITION, "/data"), ("metadata", "/metadata"), ("cache", "/cache")] {
@@ -1190,6 +1226,7 @@ struct Pages<'a> {
     haptics: Option<Haptics>,
     backlight: Backlight,
     keeper: Keeper,
+    exporter: Option<partition::Exporter>,
     shown_clock: String,
     /// The page shown first, until it has been told it shows.
     arriving: Option<Incoming>,
@@ -1485,6 +1522,7 @@ impl<'a> Pages<'a> {
             haptics,
             backlight,
             keeper,
+            exporter: None,
             shown_clock: String::new(),
             arriving: Some(Incoming::Arrived),
             readings,
@@ -1741,6 +1779,7 @@ impl<'a> Pages<'a> {
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
+        self.export_told();
         self.app.data_opened();
         self.offer_storage(now)
     }
@@ -3132,6 +3171,28 @@ impl Pages<'_> {
             Effect::StopRelabel => self.relabeler.as_ref().context("there is no relabeling to stop")?.stop(),
             // Partitions that cannot be read are the page's to say.
             Effect::ReadFilesystems => self.app.set_filesystems(read_filesystems().map_err(|e| format!("{e:#}"))),
+            Effect::ReadAvb => self.app.set_avb(read_avb()),
+            Effect::SetAvb { verity, verification, usb } => self.set_avb(verity, verification, usb, now)?,
+            Effect::ExportPartition(name) => {
+                ensure!(self.exporter.is_none(), "a partition is being copied out already");
+                let path = std::path::PathBuf::from(format!("/sdcard/Skyward/partitions/{name}.img"));
+                match partition::Exporter::start(name.clone(), path) {
+                    Ok(exporter) => self.exporter = Some(exporter),
+                    Err(e) => self.app.part_export_ended(Err(format!("{e:#}"))),
+                }
+            }
+            Effect::StopExport => {
+                if let Some(exporter) = &self.exporter {
+                    exporter.stop();
+                }
+            }
+            Effect::EjectUsb => {
+                let at = std::path::Path::new("/mnt/usb");
+                match mount::umount(at) {
+                    Ok(()) => self.app.say("已弹出 U 盘，可以拔出", now),
+                    Err(e) => self.app.say(&format!("无法弹出 U 盘：{e:#}"), now),
+                }
+            }
             Effect::Filesystem { name, action } => self.filesystem(&name, action, now)?,
             Effect::Backup { parts, place, compress, verify } => self.back_up(parts, place, compress, verify, now)?,
             Effect::Restore { place, name, parts } => self.restore(place, &name, parts, now)?,
@@ -3417,6 +3478,37 @@ impl Pages<'_> {
     /// reset, as the system asks for one; the rest is work on one
     /// partition. Opening the data partition and working on it are not to
     /// cross, and file transfer lets internal storage go first.
+    /// Keep the current slot's vbmeta where asked, then set both checks in
+    /// both slots as the page's switches asked.
+    fn set_avb(&mut self, verity: bool, verification: bool, usb: bool, now: u64) -> Result<()> {
+        let result = (|| -> Result<std::path::PathBuf> {
+            let slots = skyward_install::avb::slots().map_err(|e| anyhow!("{e:#}"))?;
+            let current = skyward_sys::prop("ro.boot.slot_suffix").unwrap_or_default();
+            let suffix = if slots.iter().any(|s| s.suffix == current) { current.clone() } else { slots.first().map(|s| s.suffix.clone()).unwrap_or_default() };
+            let dir = if usb { std::path::PathBuf::from("/mnt/usb/Skyward/avb") } else { std::path::PathBuf::from("/sdcard/Skyward/avb") };
+            std::fs::create_dir_all(&dir).with_context(|| format!("make {}", dir.display()))?;
+            let name = format!("vbmeta{}-{}.img", suffix, self.app.state.now);
+            let copy = dir.join(name);
+            skyward_install::avb::backup(&suffix, &copy).map_err(|e| anyhow!("{e:#}"))?;
+            for slot in &slots {
+                skyward_install::avb::set(&slot.suffix, verity, verification).map_err(|e| anyhow!("{e:#}"))?;
+            }
+            Ok(copy)
+        })();
+        match result {
+            Ok(copy) => {
+                skyward_sys::kmsg(&format!("the vbmeta is kept at {}, and both checks are set", copy.display()))?;
+                self.app.set_avb(read_avb());
+                self.app.say(&format!("已备份到 {} 并更新两个槽位", copy.display()), now);
+            }
+            Err(e) => {
+                skyward_sys::kmsg(&format!("the vbmeta change failed: {e:#}"))?;
+                self.app.say(&format!("{e:#}"), now);
+            }
+        }
+        Ok(())
+    }
+
     fn filesystem(&mut self, name: &str, action: FsAction, now: u64) -> Result<()> {
         ensure!(self.eraser.is_none() && self.part_worker.is_none(), "work on partitions is under way already");
         if name == DATA_PARTITION && self.decryptor.is_some() {

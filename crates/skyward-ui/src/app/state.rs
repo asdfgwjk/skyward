@@ -179,6 +179,15 @@ pub struct State {
     /// folder of it a file to install is chosen in, its path from the top
     /// of the drive.
     pub usb_drive: Option<UsbDrive>,
+    /// The AVB page: the slots read, which checks its switches would turn
+    /// off, and where the vbmeta copy goes.
+    pub avb: Option<Result<Vec<crate::app::AvbSlot>, String>>,
+    pub avb_off: [bool; 2],
+    pub avb_usb: bool,
+    /// The partition copied out, while it is being copied and once it ends,
+    /// and whether the page is asking which one to copy.
+    pub part_export: Option<crate::app::PartExport>,
+    pub export_choosing: bool,
     pub drive: Folder,
     /// The entry the file page describes.
     pub file: Option<FileRow>,
@@ -320,6 +329,11 @@ impl Default for State {
             files: Folder::new("/"),
             storage: Folder::new(""),
             usb_drive: None,
+            avb: None,
+            avb_off: [true, true],
+            avb_usb: false,
+            part_export: None,
+            export_choosing: false,
             drive: Folder::new(""),
             file: None,
             fastboot: Fastboot { running: false, link: UsbLink::Unplugged },

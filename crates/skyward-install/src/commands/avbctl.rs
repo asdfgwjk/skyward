@@ -53,7 +53,7 @@ whose vbmeta image has been changed. Run with --force to change it all the same.
 
 /// What avbctl turns on and off.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Check {
+pub(crate) enum Check {
     Verity,
     Verification,
 }
@@ -215,6 +215,34 @@ fn flags(header: &[u8; HEADER_LEN]) -> u32 {
 /// `e`, saying which partition it came from.
 fn about(path: &Path, e: io::Error) -> io::Error {
     io::Error::new(e.kind(), format!("{}: {e}", path.display()))
+}
+
+
+/// Whether verity and verification are on in `suffix`'s vbmeta image.
+pub(crate) fn state_of(suffix: &str) -> io::Result<(bool, bool)> {
+    let phone = Phone { by_name: Path::new(skyward_block::BY_NAME), suffix, locked: false };
+    Ok((is_on(&phone, Check::Verity)?, is_on(&phone, Check::Verification)?))
+}
+
+/// Turn both checks on or off in `suffix`'s vbmeta image, as the page that
+/// backs it up and disables it asks. A locked bootloader refuses: it would
+/// not boot the changed image.
+pub(crate) fn set_both(suffix: &str, verity: bool, verification: bool) -> io::Result<()> {
+    let locked = skyward_sys::prop("ro.boot.vbmeta.device_state").as_deref() == Some("locked");
+    if locked {
+        return Err(io::Error::new(ErrorKind::PermissionDenied, "the bootloader is locked"));
+    }
+    let phone = Phone { by_name: Path::new(skyward_block::BY_NAME), suffix, locked };
+    set(&phone, Check::Verity, verity)?;
+    set(&phone, Check::Verification, verification)
+}
+
+/// Write the whole of `suffix`'s top-level vbmeta partition, or the boot
+/// partition holding it, to `to`.
+pub(crate) fn backup(suffix: &str, to: &Path) -> io::Result<u64> {
+    let phone = Phone { by_name: Path::new(skyward_block::BY_NAME), suffix, locked: false };
+    let (path, _) = top_level(&phone)?;
+    std::fs::copy(&path, to).map_err(|e| about(&path, e))
 }
 
 #[cfg(test)]

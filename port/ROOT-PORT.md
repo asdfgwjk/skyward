@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 8133ab9eb574cff39cc1f3c4133216e10ec2e96c99da8693ff72b4e07d976a31
+sha256 d2a742031cb5c8c2f0a06d88eaddff34f35d5af4e036339895b6b6d29b6a9ab7
 ```
 
-ramdisk 86,590,040 B，`system/bin/recovery` 20,740,264 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,610,454 B，`system/bin/recovery` 20,775,560 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -149,3 +149,18 @@ ramdisk 86,590,040 B，`system/bin/recovery` 20,740,264 B（含 8 个 KMI + ksud
 
 - 录屏功能已整体移除：设置里的开关、`Action::ToggleRecord`、`Effect::Record`、`State.recording`、
   后端 `Recorder` 与逐帧 PNG 写入、15 种语言的 `page.record_screen` 全部删除。
+
+## 高级页：Root 管理器、分区管理、AVB、U 盘管理
+
+- 高级页的「Root 模块」改为「Root 管理器」，打开 Root 页；KernelSU / Magisk / 模块
+  三个入口都在 Root 管理器里，高级页不再单列模块。主页的 Root 图标也改名。
+- 新增「分区管理」：刷入分区镜像、导出单分区镜像、文件系统管理、挂载管理四行，下面
+  是分区列表（名称、文件系统、大小）。选「导出单分区镜像」后点分区，后台把
+  `/dev/block/by-name/<name>` 复制成 `/sdcard/Skyward/partitions/<name>.img`，页面显示
+  进度，可停止。
+- 新增「AVB 校验」：逐块校验 / 启动校验两个开关（默认都关，即滑到底会关闭这两项），
+  两个槽位当前 vbmeta 状态；备份位置可选内部存储或 U 盘；滑到底先备份当前槽位的
+  vbmeta 到 `Skyward/avb/`，再把有 vbmeta 的槽位的两项校验按开关设置。bootloader 锁着
+  时写 vbmeta 会失败并提示。
+- 新增「U 盘管理」：显示是否连接/无法读取，打开文件管理（`/mnt/usb`），安全弹出
+  （umount `/mnt/usb`）。

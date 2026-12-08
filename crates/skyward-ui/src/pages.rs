@@ -82,7 +82,7 @@ fn tile_name(l: Lang, id: &str) -> &'static str {
         "mount" => texts::page::MOUNT,
         "settings" => texts::page::SETTINGS,
         "apps" => texts::page::APP_MANAGEMENT,
-        "root" => texts::page::ROOT_MODULES,
+        "root" => texts::page::ROOT_MANAGER,
         "partitions" => texts::page::PARTITION_MANAGEMENT,
         "about" => texts::page::ABOUT,
         _ => texts::page::CONTROL_CENTER,
@@ -165,6 +165,10 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Relabel => relabel(cx),
         Screen::Filesystems => filesystems(cx),
         Screen::Filesystem => filesystem(cx),
+        Screen::Avb => avb(cx),
+        Screen::Partitions => partitions(cx),
+        Screen::PartExport => part_export(cx),
+        Screen::Usb => usb_page(cx),
         Screen::PartWork => part_work(cx),
         Screen::Language => language(cx),
         Screen::TimeZone => time_zone(cx),
@@ -195,6 +199,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
 pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
     use texts::confirm;
     let (label, danger) = match which {
+        Confirm::Avb => (confirm::AVB, false),
         Confirm::Filesystem => match s.fs_action {
             FsAction::Repair => (confirm::REPAIR, true),
             FsAction::Remake(_) => (confirm::CHANGE, true),
@@ -2645,8 +2650,11 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
         Row::new(l.pick(texts::page::FILESYSTEMS)).icon(RED, Icon::Mount),
+        Row::new(l.pick(texts::page::PARTITION_MANAGEMENT)).icon(RED, Icon::Mount),
+        Row::new(l.pick(texts::page::AVB)).icon(RED, Icon::Shield),
+        Row::new(l.pick(texts::page::USB_MANAGEMENT)).icon(BLUE, Icon::UsbDrive),
         Row::new(l.pick(texts::page::LOGS)).icon(ORANGE, Icon::Log),
-        Row::new(l.pick(texts::page::ROOT_MODULES)).icon(GREEN, Icon::Layers),
+        Row::new(l.pick(texts::page::ROOT_MANAGER)).icon(GREEN, Icon::Shield),
         Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
     ]);
     let out = hits(&tools.rows, &[
@@ -2654,11 +2662,182 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Action::Open(Screen::Terminal),
         Action::Open(Screen::Relabel),
         Action::Open(Screen::Filesystems),
+        Action::Open(Screen::Partitions),
+        Action::Open(Screen::Avb),
+        Action::Open(Screen::Usb),
         Action::Open(Screen::Logs),
-        Action::Open(Screen::Modules),
+        Action::Open(Screen::Root),
         Action::Open(Screen::Update),
     ]);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
+}
+
+/// Partition management: ways into flashing a partition image, reading one
+/// out, filesystems and mounts, then the partitions themselves.
+pub fn partitions(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let rows = [
+        Row::new(l.pick(texts::partition::FLASH)).icon(GREEN, Icon::Install).subtitle(l.pick(texts::partition::FLASH_NOTE)),
+        Row::new(l.pick(texts::partition::EXPORT)).icon(BLUE, Icon::Backup).subtitle(l.pick(texts::partition::EXPORT_NOTE)),
+        Row::new(l.pick(texts::partition::FILESYSTEM)).icon(RED, Icon::Mount).subtitle(l.pick(texts::partition::FILESYSTEM_NOTE)),
+        Row::new(l.pick(texts::partition::MOUNT)).icon(PURPLE, Icon::Mount).subtitle(l.pick(texts::partition::MOUNT_NOTE)),
+    ];
+    let list = widgets::list(&mut c, t, f, top, &rows);
+    out.extend(hits(&list.rows, &[
+        Action::Open(Screen::Install),
+        Action::ChooseExport,
+        Action::Open(Screen::Filesystems),
+        Action::Open(Screen::Mount),
+    ]));
+    let mut y = widgets::section(&mut c, t, f, list.bottom, l.pick(texts::mount::PARTITIONS));
+    let choosing = s.export_choosing;
+    if choosing {
+        y = widgets::footnote(&mut c, t, f, y, l.pick(texts::partition::CHOOSE));
+    }
+    let bottom = match &s.filesystems {
+        None => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::filesystems::READING)).trail(Trail::None)]).bottom,
+        Some(Err(why)) => {
+            let y = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::mount::UNREADABLE)).trail(Trail::None)]).bottom;
+            widgets::footnote(&mut c, t, f, y, why)
+        }
+        Some(Ok(rows)) if rows.is_empty() => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::filesystems::NONE)).trail(Trail::None)]).bottom,
+        Some(Ok(rows)) => {
+            let subs: Vec<String> = rows
+                .iter()
+                .map(|r| format!("{} · {}", fs_held(l, r, &s.data), fmt::bytes(r.size)))
+                .collect();
+            let shown: Vec<Row> = rows.iter().zip(&subs).map(|(r, sub)| Row::new(&r.name).subtitle(sub)).collect();
+            let list = widgets::list(&mut c, t, f, y, &shown);
+            if choosing {
+                let actions: Vec<Action> = (0..rows.len()).map(Action::ExportPartition).collect();
+                out.extend(hits(&list.rows, &actions));
+            }
+            list.bottom
+        }
+    };
+    Frame::new(t, fit(c, t, bottom), out, l.pick(texts::page::PARTITION_MANAGEMENT), top)
+}
+
+/// One partition being copied out: how far it has come, and a way to stop it
+/// or to put the page away once it has ended.
+pub fn part_export(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let Some(job) = &s.part_export else {
+        return Frame::new(t, { let mut c = long_page(cx); let y = widgets::paragraph(&mut c, t, f, t.m.content_top, l.pick(texts::partition::NOTHING)); fit(c, t, y) }, Vec::new(), l.pick(texts::page::PARTITION_MANAGEMENT), t.m.content_top);
+    };
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let (title, detail, done) = match &job.end {
+        None => {
+            let done = if job.total == 0 { 0.0 } else { job.done as f32 / job.total as f32 };
+            (l.pick(texts::partition::EXPORTING).to_string(), format!("{} · {}", job.name, fmt::bytes(job.done)), Some(done))
+        }
+        Some(Ok(bytes)) => (l.pick(texts::partition::EXPORTED).to_string(), format!("{} · {}", job.path, fmt::bytes(*bytes)), Some(1.0)),
+        Some(Err(why)) => (l.pick(texts::partition::EXPORT_FAILED).to_string(), why.clone(), None),
+    };
+    let y = widgets::progress_card(&mut c, t, f, top, &title, &detail, done);
+    let label = l.pick(if job.end.is_some() { texts::common::DONE } else { texts::common::STOP });
+    let row = widgets::list(&mut c, t, f, y + t.m.dp(16.0), &[Row::new(label).trail(Trail::None)]);
+    out.push(Hit {
+        rect: row.rows[0],
+        action: if job.end.is_some() { Action::CloseExport } else { Action::StopExport },
+    });
+    Frame::new(t, fit(c, t, row.bottom), out, l.pick(texts::page::PARTITION_MANAGEMENT), top)
+}
+
+/// The USB drive: whether one is in, what it holds, and the ways to its
+/// files or out of the port.
+pub fn usb_page(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let state = match &s.usb_drive {
+        Some(UsbDrive::Shown) => l.pick(texts::usb::CONNECTED),
+        Some(UsbDrive::Unreadable(_)) => l.pick(texts::usb::UNREADABLE),
+        None => l.pick(texts::usb::UNPLUGGED),
+    };
+    let mut y = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.pick(texts::usb::TITLE)).icon(BLUE, Icon::UsbDrive).subtitle(state),
+    ]).bottom;
+    match &s.usb_drive {
+        None => {
+            y = widgets::footnote(&mut c, t, f, y, l.pick(texts::usb::PLUG));
+        }
+        Some(UsbDrive::Unreadable(why)) => {
+            y = widgets::footnote(&mut c, t, f, y, why);
+            y = widgets::footnote(&mut c, t, f, y, l.pick(texts::usb::FORMAT));
+        }
+        Some(UsbDrive::Shown) => {
+            let rows = [
+                Row::new(l.pick(texts::usb::OPEN_FILES)).icon(BLUE, Icon::Folder),
+                Row::new(l.pick(texts::usb::EJECT)).icon(ORANGE, Icon::UsbDrive).subtitle(l.pick(texts::usb::EJECT_NOTE)),
+            ];
+            let list = widgets::list(&mut c, t, f, y, &rows);
+            out.extend(hits(&list.rows, &[Action::OpenUsbFiles, Action::EjectUsb]));
+            y = list.bottom;
+        }
+    }
+    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::USB_MANAGEMENT), top)
+}
+
+/// Verified boot: what each slot checks, the two checks a slide turns off,
+/// where the vbmeta copy goes, and the slide itself.
+pub fn avb(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let off = s.avb_off;
+    let rows = [
+        Row::new(l.pick(texts::avb::VERITY)).icon(RED, Icon::Shield).trail(Trail::Switch(!off[0])),
+        Row::new(l.pick(texts::avb::VERIFICATION)).icon(RED, Icon::Shield).trail(Trail::Switch(!off[1])),
+    ];
+    let list = widgets::list(&mut c, t, f, top, &rows);
+    out.extend(hits(&list.rows, &[Action::ToggleAvb(0), Action::ToggleAvb(1)]));
+    let mut y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::avb::WHAT));
+    y = widgets::section(&mut c, t, f, y, l.pick(texts::avb::CURRENT));
+    y = match &s.avb {
+        None => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::avb::READING)).trail(Trail::None)]).bottom,
+        Some(Err(why)) => {
+            let y = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::avb::UNREADABLE)).trail(Trail::None)]).bottom;
+            widgets::footnote(&mut c, t, f, y, why)
+        }
+        Some(Ok(slots)) if slots.is_empty() => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::avb::NONE)).trail(Trail::None)]).bottom,
+        Some(Ok(slots)) => {
+            let subs: Vec<String> = slots
+                .iter()
+                .map(|slot| {
+                    let (on, off) = (l.pick(texts::avb::ON), l.pick(texts::avb::OFF));
+                    format!(
+                        "{} {} · verification {}",
+                        l.pick(texts::avb::DM_VERITY),
+                        if slot.verity { on } else { off },
+                        if slot.verification { on } else { off }
+                    )
+                })
+                .collect();
+            // The row's title is the partition, its subtitle the two checks.
+            let names: Vec<String> = slots.iter().map(|s| if s.suffix.is_empty() { "vbmeta".into() } else { format!("vbmeta{}", s.suffix) }).collect();
+            let shown: Vec<Row> = names.iter().zip(&subs).map(|(name, sub)| Row::new(name).subtitle(sub)).collect();
+            widgets::list(&mut c, t, f, y, &shown).bottom
+        }
+    };
+    y = widgets::section(&mut c, t, f, y, l.pick(texts::avb::BACKUP_AT));
+    let places = [
+        Row::new(l.pick(texts::avb::INTERNAL)).trail(Trail::Check(!s.avb_usb)),
+        Row::new(l.pick(texts::avb::USB)).trail(Trail::Check(s.avb_usb)),
+    ];
+    let list = widgets::list(&mut c, t, f, y, &places);
+    out.extend(hits(&list.rows, &[Action::AvbPlace(false), Action::AvbPlace(true)]));
+    let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::avb::BACKUP_NOTE));
+    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), l.pick(texts::confirm::AVB), false, s.confirm);
+    out.push(Hit { rect: track, action: Action::Confirm(Confirm::Avb) });
+    Frame::new(t, fit(c, t, track.y + track.h), out, l.pick(texts::page::AVB), top)
 }
 
 /// Giving the data partition's files the SELinux labels the installed

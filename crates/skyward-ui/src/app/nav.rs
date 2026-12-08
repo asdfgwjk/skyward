@@ -355,6 +355,9 @@ impl App {
                 vec![Effect::ReadKoPlace(place, self.state.folder(s).path.clone())]
             }
             Screen::Filesystems => vec![Effect::ReadFilesystems],
+            Screen::Avb => vec![Effect::ReadAvb],
+            Screen::Partitions => vec![Effect::ReadFilesystems],
+            Screen::Usb => Vec::new(),
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],
             Screen::Restore => vec![self.find_backups()],

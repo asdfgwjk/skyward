@@ -24,6 +24,8 @@ mod merge;
 #[cfg(any(target_os = "android", test))]
 mod modules;
 #[cfg(target_os = "android")]
+mod partition;
+#[cfg(target_os = "android")]
 mod partwork;
 #[cfg(target_os = "android")]
 mod pty;

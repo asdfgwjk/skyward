@@ -34,6 +34,10 @@ use skyward_systems::{Overview, Who};
 use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 
 mod act;
+mod avb;
+mod partition;
+pub use avb::AvbSlot;
+pub use partition::PartExport;
 mod control_panel;
 mod backup;
 mod decrypt;
@@ -169,6 +173,16 @@ pub enum Screen {
     /// One of them: what it holds, and what to do to it, with a swipe to
     /// do it.
     Filesystem,
+    /// Verified boot: what each slot checks, and a slide that keeps the
+    /// vbmeta before turning both checks off.
+    Avb,
+    /// Partition management: the ways into flashing, filesystems and
+    /// mounts, and the partitions themselves.
+    Partitions,
+    /// One partition being copied out into an image.
+    PartExport,
+    /// The USB drive: whether one is in, and what may be done with it.
+    Usb,
     /// Work on whole partitions under way, and how it ended: the
     /// filesystem page's, or what the system asked for before the recovery
     /// started.
@@ -258,6 +272,8 @@ pub enum Confirm {
     Relabel,
     /// Do to the partition the filesystem page shows what it chose.
     Filesystem,
+    /// Keep the vbmeta and turn both checks off in both slots.
+    Avb,
     /// Switch to the system picked on the systems page, and restart into
     /// it.
     SwitchSystem,
@@ -398,6 +414,15 @@ pub enum Action {
     StopRelabel,
     /// Open the page of the filesystem page's partition at this place.
     OpenFilesystem(usize),
+    ToggleAvb(usize),
+    AvbPlace(bool),
+    /// Ask which partition to copy out, then copy it.
+    ChooseExport,
+    ExportPartition(usize),
+    StopExport,
+    CloseExport,
+    OpenUsbFiles,
+    EjectUsb,
     /// Choose what to do to the partition that page shows.
     ChooseFs(FsChoice),
     /// Stop copying, moving or deleting.
@@ -655,6 +680,11 @@ pub enum Effect {
     /// Read the partitions for the filesystem page, which has just opened,
     /// telling them with [`App::set_filesystems`].
     ReadFilesystems,
+    ReadAvb,
+    SetAvb { verity: bool, verification: bool, usb: bool },
+    ExportPartition(String),
+    StopExport,
+    EjectUsb,
     /// Do `action` to the filesystem page's partition by its name, telling
     /// how it goes with [`App::part_work_started`], [`App::part_listed`],
     /// [`App::part_at`], [`App::part_ended`] and [`App::part_work_ended`];

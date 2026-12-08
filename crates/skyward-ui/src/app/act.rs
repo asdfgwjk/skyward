@@ -134,6 +134,30 @@ impl App {
                     return vec![Effect::ForgetPassword];
                 }
             }
+            Action::OpenUsbFiles => {
+                self.state.files = Folder::new("/mnt/usb");
+                self.open(Screen::Files);
+                return Vec::new();
+            }
+            Action::EjectUsb => return vec![Effect::EjectUsb],
+            Action::ChooseExport => {
+                self.choose_partition();
+                return Vec::new();
+            }
+            Action::ExportPartition(at) => return self.export_partition(at),
+            Action::StopExport => return vec![Effect::StopExport],
+            Action::CloseExport => {
+                self.close_export();
+                return self.act(Action::Back, now);
+            }
+            Action::ToggleAvb(which) => {
+                self.toggle_avb(which);
+                return Vec::new();
+            }
+            Action::AvbPlace(usb) => {
+                self.avb_place(usb);
+                return Vec::new();
+            }
             Action::ToggleTile(i) => {
                 let id = crate::pages::TILES[i].id;
                 match self.state.tiles.iter().position(|tile| tile == id) {
@@ -991,6 +1015,7 @@ impl App {
                 }
             }
             Confirm::DeleteEntry => fx.push(Effect::Delete(self.entry_path())),
+            Confirm::Avb => fx.extend(self.apply_avb()),
             // The partition has to be open; whether its users have unlocked
             // their own files makes no difference.
             Confirm::Relabel => match self.state.data {
