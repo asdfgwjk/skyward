@@ -876,6 +876,14 @@ fn address_for_phone(cfg: &Config) -> Option<Vec<u8>> {
     if !cfg.mac_from_serial {
         return None;
     }
+    // One the user saved from the system's own reading of it, in the
+    // folder the recovery keeps its own in.
+    if let Ok(bytes) = fs::read("/sdcard/Skyward/wlan_mac.txt")
+        && let Ok(mac) = parse_mac(&bytes)
+    {
+        let _ = skyward_sys::kmsg(&format!("the WLAN address is the one saved in Skyward/wlan_mac.txt: {}", show_mac(&mac)));
+        return Some(mac);
+    }
     let found = macs_in_persist();
     for (mac, at) in &found {
         let _ = skyward_sys::kmsg(&format!("a WLAN address on persist, {}: {}", at.display(), show_mac(mac)));
