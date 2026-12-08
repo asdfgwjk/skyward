@@ -675,8 +675,21 @@ fn phone(slot: Slot) -> Result<Phone> {
         }),
         _ => None,
     };
+    // A package may name the phone by its model code rather than its
+    // device: the names the installed system gives it are taken beside it.
+    let device = prop("ro.product.device").context("ro.product.device is unset")?;
+    let mut aliases = Vec::new();
+    for name in ["ro.product.model", "ro.product.name", "ro.product.odm.model", "ro.product.vendor.device", "ro.product.odm.device"] {
+        if let Some(value) = props.get(name).cloned().or_else(|| prop(name)).filter(|value| !value.is_empty())
+            && value != device
+            && !aliases.contains(&value)
+        {
+            aliases.push(value);
+        }
+    }
     Ok(Phone {
-        device: prop("ro.product.device").context("ro.product.device is unset")?,
+        device,
+        aliases,
         serial: prop("ro.serialno").unwrap_or_default(),
         installed,
     })
