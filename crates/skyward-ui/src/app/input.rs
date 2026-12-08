@@ -219,7 +219,14 @@ impl App {
                             fx.extend(self.act(Action::Open(Screen::Control), now));
                             Drag::Idle
                         }
-                        // Dragging up the control center closes it.
+                        // Dragging up the control center's panel carries it
+                        // with the finger; let go far enough, it goes.
+                        _ if self.screen() == Screen::Control && self.control_under.is_some() && dy < -slop && dy.abs() > dx.abs() => {
+                            self.control_pull(y0, y, now);
+                            Drag::ControlPanel { y0 }
+                        }
+                        // A control center with no page under it still goes
+                        // at a swipe.
                         _ if self.screen() == Screen::Control && dy < -slop && dy.abs() > dx.abs() => {
                             fx.extend(self.act(Action::Back, now));
                             Drag::Idle
@@ -293,6 +300,10 @@ impl App {
                 }
                 Drag::Waking => self.drag = Drag::Waking,
                 Drag::Held => self.drag = Drag::Held,
+                Drag::ControlPanel { y0 } => {
+                    self.control_pull(y0, y, now);
+                    self.drag = Drag::ControlPanel { y0 };
+                }
                 Drag::Tiles { tile } => {
                     self.reorder_tile(tile, x, y, scroll);
                     self.drag = Drag::Tiles { tile };
@@ -300,6 +311,7 @@ impl App {
                 Drag::Idle => {}
             },
             Touch::Up => match std::mem::replace(&mut self.drag, Drag::Idle) {
+                Drag::ControlPanel { .. } => self.control_release(now),
                 Drag::Press { action: Some(a), .. } => {
                     if let Some(p) = &mut self.row_press {
                         p.lift(now);

@@ -814,9 +814,10 @@ mod control_tests {
         app.touch(Touch::Move(W as f32 / 2.0, 900.0), &f, 0);
         app.touch(Touch::Up, &f, 0);
         assert_eq!(app.screen(), Screen::Control, "dragging down the top opens it");
-        app.touch(Touch::Down(W as f32 / 2.0, 300.0), &f, 0);
-        app.touch(Touch::Move(W as f32 / 2.0, 40.0), &f, 0);
+        app.touch(Touch::Down(W as f32 / 2.0, 2000.0), &f, 0);
+        app.touch(Touch::Move(W as f32 / 2.0, 200.0), &f, 0);
         app.touch(Touch::Up, &f, 0);
+        app.tick(400);
         assert_eq!(app.screen(), Screen::Home, "dragging it up closes it");
         // It comes down over any page, from its status bar.
         let mut app = App::new(Screen::Settings, W, H, PPD);

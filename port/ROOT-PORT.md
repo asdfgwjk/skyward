@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 fb9181b4cc2e37cc4d417b2b17cc920103f6a459fb370c0ef0854f609319d205
+sha256 2968dd80bc0dfe683bbc71fb853cf544c0f7a8f9f0cdbf69690396913ccb51b4
 ```
 
-ramdisk 86,596,612 B，`system/bin/recovery` 20,749,704 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,597,154 B，`system/bin/recovery` 20,750,792 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -141,3 +141,7 @@ ramdisk 86,596,612 B，`system/bin/recovery` 20,749,704 B（含 8 个 KMI + ksud
   也固定为「WLAN」，不再被长 SSID 挤出卡片。
 - 控制中心改成浮层面板：只画到设备状态卡下沿，底部两角按卡片圆角裁切，下面是拉起
   控制中心时那一页（只渲染一次并缓存）。不再留一大片空白到底部。
+
+- 控制中心面板可以跟着手指收回：在面板上向上拖，整块面板 1:1 上移、下面那页逐渐露出；
+  松手超过面板高度 20% 或速度超过 1.2 屏/秒就继续滑走（260ms），否则弹回。
+  点击图标的短按仍照常触发，不会误拖。

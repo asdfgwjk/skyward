@@ -8,6 +8,7 @@ impl App {
         let l = self.state.lang;
         match action {
             Action::Open(s) if s == Screen::Control && self.screen() != Screen::Control => {
+                self.arm_control();
                 self.stack.push((s, 0.0, Focus::Unset));
                 self.settle_page();
                 self.refresh();

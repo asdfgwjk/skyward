@@ -740,6 +740,9 @@ enum Drag {
     /// A finger that landed just after the panel lit; nothing it does
     /// counts until it lifts.
     Waking,
+    /// The control center's panel dragged up by a finger that came down at
+    /// `y0`: it follows the finger and goes or comes back when let go.
+    ControlPanel { y0: f32 },
 }
 
 /// Where the keys are on a page.
@@ -1219,6 +1222,11 @@ pub struct App {
     /// drawn canvas.
     control_under: Option<(Screen, f32)>,
     control_under_canvas: Option<Canvas>,
+    /// How far up the panel has been dragged, the finger that last moved it,
+    /// and the slide carrying it once the finger lets go.
+    control_away: f32,
+    control_last: Option<(u64, f32)>,
+    control_slide: Option<control_panel::PanelSlide>,
     lock_away: f32,
     lock_drag: Option<f32>,
     lock_last: Option<(u64, f32)>,
@@ -1377,6 +1385,9 @@ impl App {
             lock_under_canvas: None,
             control_under: None,
             control_under_canvas: None,
+            control_away: 0.0,
+            control_last: None,
+            control_slide: None,
             lock_away: 0.0,
             lock_drag: None,
             lock_last: None,
@@ -1636,6 +1647,7 @@ impl App {
                 || self.turn.is_some()
                 || self.lock_slide.is_some()
                 || self.power_menu_moving(now)
+                || self.control_slide.is_some()
                 || self.row_press.is_some_and(|p| p.changing(now) || p.gone(now))
                 || self.glowing());
         // The content going dark or coming up, and the charging screen's
@@ -1659,7 +1671,7 @@ impl App {
         // The power key waits for volume down as long as any key does, and
         // only then waits on for the power menu; a volume key alone waits
         // out its pairing and does what it does.
-        if self.lock_slide.is_some() || self.power_menu_moving(now) {
+        if self.lock_slide.is_some() || self.control_slide.is_some() || self.power_menu_moving(now) {
             return Some(0);
         }
         let chord = self.chord.map(|(key, at)| {
@@ -1698,6 +1710,9 @@ impl App {
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
         if self.lock_tick(now) {
+            self.dirty = true;
+        }
+        if self.control_tick(now) {
             self.dirty = true;
         }
         // The power key held on opens the power menu; a volume key waiting
