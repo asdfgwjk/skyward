@@ -512,6 +512,26 @@ impl Station {
             }
         }
         let Some((saved, signal)) = best else {
+            // A network saved by the phone's own system that the scan does
+            // not show may keep its name to itself. The newest one is tried
+            // by name, once, before leaving the WLAN unjoined; a hidden
+            // access point answers only a scan that names it.
+            let hidden = self.running.as_ref().is_some_and(|r| r.found.iter().any(|bss| bss.ssid.is_empty()));
+            if hidden
+                && let Some(saved) = self.saved.first().filter(|s| !matches!(s.security, Security::Open))
+            {
+                self.tried_saved = true;
+                let _ = skyward_sys::kmsg(&format!(
+                    "joining {}, the last saved network, though the scan did not show it",
+                    saved.name
+                ));
+                return self.command(Command::Join {
+                    ssid: saved.ssid.clone(),
+                    name: saved.name.clone(),
+                    security: saved.security,
+                    password: saved.password.clone(),
+                });
+            }
             return self.join_remembered();
         };
         self.tried_saved = true;
@@ -1169,8 +1189,12 @@ fn start_supplicant(cfg: &Config, libraries: Option<&Path>) -> Result<Child> {
     std::os::unix::fs::chown(&sockets, Some(WIFI), Some(WIFI)).with_context(|| format!("give {} to the supplicant", sockets.display()))?;
     fs::set_permissions(&sockets, fs::Permissions::from_mode(0o770)).with_context(|| format!("keep {} to the supplicant", sockets.display()))?;
     let settings = home.join("wpa_supplicant.conf");
-    fs::write(&settings, format!("ctrl_interface={}\nupdate_config=0\np2p_disabled=1\npmf=1\nsae_pwe=2\n", sockets.display()))
-        .with_context(|| format!("write {}", settings.display()))?;
+    let mut contents =
+        format!("ctrl_interface={}\nupdate_config=0\np2p_disabled=1\npmf=1\nsae_pwe=2\n", sockets.display());
+    if let Some(country) = &cfg.country {
+        contents.push_str(&format!("country={country}\n"));
+    }
+    fs::write(&settings, contents).with_context(|| format!("write {}", settings.display()))?;
     fs::set_permissions(&settings, fs::Permissions::from_mode(0o644)).with_context(|| format!("open {} to the supplicant", settings.display()))?;
     let socket = sockets.join(&cfg.interface);
     // One an earlier run left would answer nothing.

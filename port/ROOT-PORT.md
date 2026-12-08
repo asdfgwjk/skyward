@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 92479aea0974a63268abc724126cb797d94cf68dd697fe00cd2aaf54739dc312
+sha256 f8f4f9edfe9db365194229fd590d71d1ce58dabaee8eb1dc55c457b65cf0ab8c
 ```
 
-ramdisk 86,582,450 B，`system/bin/recovery` 20,727,064 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,583,153 B，`system/bin/recovery` 20,728,168 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -97,3 +97,15 @@ ramdisk 86,582,450 B，`system/bin/recovery` 20,727,064 B（含 8 个 KMI + ksud
 - 控制中心完全拉下后状态栏原先仍压在最上面。现在 `Screen::Control` 显示时不画状态栏
   （时钟、日期、网络名由控制中心自己从顶部写），部分下拉时仍保留，松手进入控制中心
   后隐藏。
+
+- 控制中心的图标卡片原先左右各比下面的亮度条/设备状态卡多 6dp，三张卡的边对不齐。
+  现在图标卡片与它们同用 `margin` 左右边；标记 1、2 的横线等长。
+- WLAN：系统能连、recovery 扫不到的那个 `CMCC-301-5G` 是隐藏 SSID 或走 DFS 信道。
+  两处改动一起上：
+  1. `devices/PLQ110.toml` 增加 `[wlan] country = "CN"`，`wpa_supplicant.conf` 写入
+     `country=CN`。系统是从 modem 拿到国家码才打开 5GHz DFS/149-165 信道的，recovery
+     原先没有这一步，只剩世界域。
+  2. 扫描里出现空 SSID（隐藏网络）且没有任何已保存网络在列表里时，按名字尝试最近使用
+     的已保存网络（`scan_ssid=1`），不再要求它先出现在扫描结果中。
+  这两项都还没上机确认；若仍扫不到，recovery 的 adb 里跑
+  `wpa_cli -i wlan0 -p /tmp/skyward/wifi/sockets scan_results` 和 `iw reg get` 发我。

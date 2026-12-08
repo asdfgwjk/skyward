@@ -937,7 +937,9 @@ pub fn control(cx: &Ctx) -> Frame {
     let grid_top = y;
     let shown = shown_tiles(s);
     let rows = shown.len().div_ceil(4) as f32;
-    c.fill_round_rect(left - m.dp(6.0), grid_top - m.dp(8.0), right - left + m.dp(12.0), rows * pitch + m.dp(8.0), m.card_radius, t.pal.card);
+    // The same left and right edges as the brightness and the phone's
+    // state under it: one card wider than the others read as a mistake.
+    c.fill_round_rect(left, grid_top - m.dp(8.0), right - left, rows * pitch + m.dp(8.0), m.card_radius, t.pal.card);
     let mut at = 0usize;
     let mut place = |c: &mut Canvas, tile: &Tile, on: bool, name: &str, out: &mut Vec<Hit>| {
         let cx0 = left + cell * (at % 4) as f32 + cell / 2.0;

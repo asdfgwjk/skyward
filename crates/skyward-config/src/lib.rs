@@ -167,6 +167,12 @@ pub struct Wlan {
     /// a minute, spent while the pages are still coming up.
     #[serde(default)]
     pub warm_at_startup: bool,
+    /// The country whose rules the driver keeps its channels to, as two
+    /// capital letters. The installed system learns it from its modem; a
+    /// recovery has none, and a driver left without one may keep its 5 GHz
+    /// channels shut.
+    #[serde(default)]
+    pub country: Option<String>,
     /// The phone's own WLAN address, where it keeps one a recovery can read:
     /// the stock system asks the modem for it, and without one the chip makes
     /// an address up afresh on every start.

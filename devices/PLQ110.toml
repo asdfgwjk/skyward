@@ -250,6 +250,10 @@ firmware = [
 ]
 interface = "wlan0"
 supplicant = "/vendor/bin/hw/wpa_supplicant"
+# Where the phone is sold: CN01. The stock system takes the country for the
+# chip from its modem; a recovery tells the supplicant instead, so the 5 GHz
+# channels the phone's own system uses are not left shut.
+country = "CN"
 libraries = ["/system/lib64", "/vendor/lib64"]
 service = "android.hardware.wifi.supplicant.ISupplicant/default"
 probe = "http://connectivitycheck.gstatic.cn/generate_204"
