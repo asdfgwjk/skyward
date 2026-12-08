@@ -1358,6 +1358,18 @@ impl App {
     /// The lock screen is done once the data partition is open: the page
     /// behind it becomes the home page, so leaving the page that opened the
     /// data goes home rather than back to a lock that has nothing to lock.
+    /// Open `screen` at once over the page shown, with nothing sliding
+    /// across: the page that opens it draws what it reveals itself, as the
+    /// control center does under a finger.
+    pub fn open_over(&mut self, screen: Screen) {
+        if self.screen() == screen {
+            return;
+        }
+        self.stack.push((screen, 0.0, Focus::Unset));
+        self.settle_page();
+        self.refresh();
+    }
+
     pub fn data_opened(&mut self) {
         if !matches!(self.state.data, Data::Open | Data::Erased) {
             return;

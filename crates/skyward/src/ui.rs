@@ -1139,6 +1139,13 @@ pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, r
 /// allowed a little after that.
 const DOUBLE_TAP_MS: u64 = 350;
 
+/// The control center pulled down from the status bar under a finger: where
+/// the finger came down, and how far the panel has come with it.
+struct Sheet {
+    start_y: f32,
+    offset: f32,
+}
+
 struct Pages<'a> {
     cfg: &'a DeviceConfig,
     /// The phone's own programs that the recovery keeps running.
@@ -1182,6 +1189,9 @@ struct Pages<'a> {
     /// When the dark panel was last tapped, for the second tap that lights
     /// it again.
     last_tap: Option<u64>,
+    /// The control center pulled down from the status bar, while the finger
+    /// holds it.
+    sheet: Option<Sheet>,
     /// The password typed on the unlock page, to be kept once it opens what
     /// it was typed for, where the user asked it to be.
     pending_code: Option<Vec<u8>>,
@@ -1447,6 +1457,7 @@ impl<'a> Pages<'a> {
             blanked: false,
             rested_at: None,
             last_tap: None,
+            sheet: None,
             pending_code: None,
             remember_tried: false,
             fastboot,
@@ -1771,6 +1782,24 @@ impl<'a> Pages<'a> {
             if self.app.take_dirty() || !self.surface.is_on() {
                 let t0 = Instant::now();
                 self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
+                if let Some(sheet) = &self.sheet
+                    && sheet.offset > 0.0
+                    && self.app.screen() != Screen::Control
+                {
+                    let theme = self.app.theme();
+                    let rows = (sheet.offset.round() as u32).min(theme.m.h);
+                    let band = skyward_ui::pages::Band { rows: (0, rows), cols: (0, theme.m.w) };
+                    let cx = skyward_ui::pages::Ctx {
+                        t: &theme,
+                        f: &self.fonts,
+                        info: &self.info,
+                        state: &self.app.state,
+                        term: None,
+                        band: Some(band),
+                    };
+                    let frame = skyward_ui::pages::render(Screen::Control, &cx);
+                    self.screen.blit_at(&frame.canvas, 0, 0);
+                }
                 self.surface.present(&self.screen)?;
                 eprintln!("frame {:?} in {} ms", self.app.screen(), t0.elapsed().as_millis());
                 if let Some(path) = self.dump {
@@ -2564,6 +2593,44 @@ impl Pages<'_> {
         })
     }
 
+    /// A touch on the status bar pulls the control center down with the
+    /// finger, and lets it go up again where it was let go: the page drawn
+    /// under it is the one the pull reveals. Gives whether the touch was the
+    /// pull's.
+    fn sheet_holds(&mut self, ev: &Event) -> bool {
+        if self.app.screen() == Screen::Control {
+            return false;
+        }
+        let m = self.app.theme().m;
+        match ev {
+            Event::Touch(Touch::Down(_, y), _) if self.sheet.is_none() && *y < m.dp(48.0) => {
+                self.sheet = Some(Sheet { start_y: *y, offset: 0.0 });
+                self.app.refresh();
+                true
+            }
+            Event::Touch(Touch::Move(_, y), _) => match &mut self.sheet {
+                Some(sheet) => {
+                    sheet.offset = (y - sheet.start_y).clamp(0.0, m.h as f32);
+                    self.app.refresh();
+                    true
+                }
+                None => false,
+            },
+            Event::Touch(Touch::Up, _) => match self.sheet.take() {
+                Some(sheet) => {
+                    let offset = sheet.offset;
+                    if offset > m.h as f32 * 0.15 {
+                        self.app.open_over(Screen::Control);
+                    }
+                    self.app.refresh();
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
     /// turn comes, and touches and keys. What the pages ask for is done in
     /// the order they ask.
     fn take_in(&mut self, drive_told: Option<Option<UsbDrive>>, now: u64) -> Result<()> {
@@ -2579,6 +2646,11 @@ impl Pages<'_> {
             .chain(requests.into_iter().map(Incoming::Asked))
             .chain(self.inputs.read()?.into_iter().map(Incoming::Input));
         for came in incoming {
+            if let Incoming::Input(ev) = &came
+                && self.sheet_holds(ev)
+            {
+                continue;
+            }
             let effects = match came {
                 Incoming::Arrived => self.app.arrive(),
                 Incoming::Drive(drive) => self.app.set_usb_drive(drive),
