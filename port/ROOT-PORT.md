@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 d2a742031cb5c8c2f0a06d88eaddff34f35d5af4e036339895b6b6d29b6a9ab7
+sha256 4ae775b330bf00c33765615c19c06910706f02475c7a604ed91aac049fd7d065
 ```
 
-ramdisk 86,610,454 B，`system/bin/recovery` 20,775,560 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,610,873 B，`system/bin/recovery` 20,776,136 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -164,3 +164,6 @@ ramdisk 86,610,454 B，`system/bin/recovery` 20,775,560 B（含 8 个 KMI + ksud
   时写 vbmeta 会失败并提示。
 - 新增「U 盘管理」：显示是否连接/无法读取，打开文件管理（`/mnt/usb`），安全弹出
   （umount `/mnt/usb`）。
+
+- 解密成功页也加了「已记住密码」开关：data 分区已打开 / 已重建后，标题和说明下面
+  直接切换，和输密码页用的是同一个设置。

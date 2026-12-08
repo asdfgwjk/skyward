@@ -91,3 +91,19 @@ mod advanced_tests {
         assert!(!acts.contains(&Action::Open(Screen::Modules)), "the modules moved into the root manager");
     }
 }
+
+#[cfg(test)]
+mod decrypt_tests {
+    use super::*;
+    use crate::app::testing::*;
+
+    #[test]
+    fn the_open_data_page_keeps_the_remember_switch() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.state.data = Data::Open;
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let acts: Vec<Action> = app.frame.as_ref().unwrap().hits.iter().map(|h| h.action).collect();
+        assert!(acts.contains(&Action::Toggle(Switch::RememberPassword)), "the switch is on the page once the data is open");
+    }
+}

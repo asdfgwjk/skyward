@@ -1395,6 +1395,16 @@ fn data_status(cx: &Ctx, mut c: Canvas, icon: Icon, title: &str, note: Option<&s
         let again = widgets::button(&mut c, t, f, m.h as f32 * 0.62, l.pick(texts::common::TRY_AGAIN));
         out.push(Hit { rect: again, action: Action::OpenData });
     }
+    // Once the partition is open, the password may still be kept or let go:
+    // the switch stands under what the page says, as it does while the lock
+    // is being answered.
+    if matches!(cx.state.data, Data::Open | Data::Erased) {
+        let note = if note.is_some() { m.dp(98.0) + more + m.sub_pitch } else { m.dp(64.0) + more };
+        let row = widgets::list(&mut c, t, f, sign_cy + note + m.dp(28.0), &[
+            Row::new(l.pick(texts::page::REMEMBER_PASSWORD)).icon(PURPLE, Icon::Lock).trail(Trail::Switch(cx.state.remember_password)),
+        ]);
+        out.extend(hits(&row.rows, &[Action::Toggle(Switch::RememberPassword)]));
+    }
     let leave_cy = m.h as f32 - m.dp(64.0);
     let leave = l.pick(if matches!(cx.state.data, Data::Open | Data::Erased) { texts::common::DONE } else { texts::decrypt::NOT_NOW });
     c.text_center(&f.heading, leave, x, leave_cy, m.row_title_px, t.pal.accent);
