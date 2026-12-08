@@ -460,6 +460,25 @@ mod tests {
     }
 
     #[test]
+    fn the_control_centers_brightness_follows_the_finger_even_on_the_knob() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::Open(Screen::Control), 0);
+        app.state.brightness = 0.5;
+        app.refresh();
+        let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::Brightness)).unwrap().rect;
+        let y = track.centre().1 - app.top().1;
+        let x_at = |level: f32| track.x + track.h / 2.0 + (track.w - track.h) * level;
+        // A finger on the knob must not pull it aside.
+        app.touch(Touch::Down(x_at(0.5), y), &f, 0);
+        assert!((app.state.brightness - 0.5).abs() < 1e-5, "the knob stays under the finger");
+        // Dragged, the knob is where the finger is.
+        app.touch(Touch::Move(x_at(0.75), y), &f, 10);
+        assert!((app.state.brightness - 0.75).abs() < 1e-5);
+        app.touch(Touch::Up, &f, 20);
+    }
+
+    #[test]
     fn the_strength_slider_taps_the_motor_as_strongly_as_it_is_let_go() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);

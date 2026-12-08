@@ -331,4 +331,30 @@ mod tests {
         assert_eq!(fr.hit(round.x + round.w / 2.0, round.y + round.h / 2.0).map(|h| h.action), Some(Action::NetworkDetails(1)));
         assert_eq!(fr.hit(row.x + row.w / 3.0, row.y + row.h / 2.0).map(|h| h.action), Some(Action::JoinNetwork(1)));
     }
+
+    #[test]
+    fn a_long_wlan_list_reaches_its_last_row() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let networks: Vec<Network> = (0..60).map(|k| network(&format!("Network-{k:02}"), -35 - k, Security::Psk)).collect();
+        app.state.wlan = Some(Wlan { power: Power::On, networks, joined: None });
+        app.act(Action::Open(Screen::Wlan), 0);
+        let (height, add) = {
+            let fr = app.frame(&f, &i);
+            let add = fr.hits.iter().find(|h| h.action == Action::AddNetwork).expect("the add row").rect;
+            (fr.canvas.h, add)
+        };
+        let max = app.max_scroll();
+        assert!(add.y + add.h <= height as f32, "the last row is drawn inside the page");
+        assert!(max >= add.y + add.h - H as f32, "the page scrolls far enough to show it");
+        // Drag the page up to its end, as a finger does.
+        for k in 0..8 {
+            let at = 100 * k;
+            app.touch(Touch::Down(W as f32 / 2.0, H as f32 * 0.75), &f, at);
+            app.touch(Touch::Move(W as f32 / 2.0, H as f32 * 0.25), &f, at + 50);
+            app.touch(Touch::Up, &f, at + 60);
+            app.tick(at + 200);
+        }
+        assert_eq!(app.top().1, max, "the page reaches its end");
+    }
 }

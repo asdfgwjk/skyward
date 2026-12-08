@@ -908,18 +908,19 @@ pub fn control(cx: &Ctx) -> Frame {
     let mut c = long_page(cx);
     let mut out = Vec::new();
     let zone = s.zone();
-    let top = m.content_top;
-    let mut y = top + m.dp(10.0);
-    // The clock, large, with the battery beside it, as the phone's own shows
-    // them at the top of its control center.
+    // The clock, the date and the network, from the top of the page as the
+    // phone's own control center has them, with no bar above the clock.
+    let top = m.status_cy + m.dp(18.0);
+    let mut y = top;
     c.text_top(&f.title, &fmt::clock(s.now, zone), m.margin, y, m.title_px * 1.4, t.pal.text, None);
     if let Some(battery) = &i.battery {
         let text = format!("{}%", battery.level);
         let wide = c.text_width(&f.value, &text, m.sub_px * 1.2);
         c.text_top(&f.value, &text, m.w as f32 - m.margin - wide, y + m.dp(4.0), m.sub_px * 1.2, t.pal.subtitle, None);
     }
-    y += m.title_px * 1.4 + m.dp(8.0);
-    // The network the WLAN is on, under it.
+    y += m.title_px * 1.4 + m.dp(4.0);
+    c.text_top(&f.body, &fmt::date(l, s.now, zone), m.margin, y, m.sub_px * 1.1, t.pal.subtitle, None);
+    y += m.sub_px * 1.1 + m.dp(6.0);
     let net = s.wlan.as_ref().and_then(|w| w.joined.as_ref().map(|joined| joined.name.clone()));
     if let Some(name) = &net {
         c.text_top(&f.body, name, m.margin, y, m.sub_px * 1.15, t.pal.subtitle, None);
@@ -974,8 +975,13 @@ pub fn control(cx: &Ctx) -> Frame {
     let edit_w = c.text_width(&f.value, edit, m.sub_px) + m.dp(34.0);
     c.fill_round_rect(left, y, right - left, bar, bar / 2.0, t.pal.card);
     let track_w = (right - left) - edit_w - m.dp(20.0);
-    widgets::slider(&mut c, t, left + m.dp(10.0), y + (bar - m.slider_h) / 2.0, track_w, s.brightness);
-    out.push(Hit { rect: Rect::new(left, y, track_w + m.dp(10.0), bar), action: Action::Slider(Slider::Brightness) });
+    // The track is drawn inside the card, and the touch finds exactly it:
+    // a hit rect that started at the card's edge put the knob beside the
+    // finger by the inset and the knob's own half.
+    let track_x = left + m.dp(10.0);
+    let track_y = y + (bar - m.slider_h) / 2.0;
+    widgets::slider(&mut c, t, track_x, track_y, track_w, s.brightness);
+    out.push(Hit { rect: Rect::new(track_x, track_y, track_w, m.slider_h), action: Action::Slider(Slider::Brightness) });
     c.text_center(&f.value, edit, right - edit_w / 2.0, y + bar / 2.0, m.sub_px, t.pal.text);
     out.push(Hit { rect: Rect::new(right - edit_w, y, edit_w, bar), action: Action::Open(Screen::Tiles) });
     y += bar + m.card_gap;
@@ -991,7 +997,7 @@ pub fn control(cx: &Ctx) -> Frame {
         }
     }
     let status = widgets::device_card_active(&mut c, t, f, y, l.pick(texts::page::CONTROL_STATUS), &parts.join(" · "), &[], None);
-    Frame { back: true, header: false, ..Frame::new(t, fit(c, t, status.bottom), out, l.pick(texts::page::CONTROL_CENTER), top) }
+    Frame { back: false, header: false, ..Frame::new(t, fit(c, t, status.bottom), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 
 /// The page that chooses the control center's tiles, and the order they
@@ -3194,9 +3200,25 @@ fn skyward_online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
 /// The WLAN switch; then the network chosen and how joining it goes, and
 /// the networks in range, strongest first.
 pub fn wlan(cx: &Ctx) -> Frame {
+    let (t, l) = (cx.t, cx.state.lang);
+    // A dense place can report more networks than three screens hold; the
+    // page is laid out again at the height it takes when that happens, so
+    // its last rows stay reachable.
+    let (canvas, out, bottom) = wlan_page(cx, t.m.h * 3);
+    let need = fitted(t, bottom);
+    let (canvas, out) = if need > canvas.h {
+        let (canvas, out, _) = wlan_page(cx, need);
+        (canvas, out)
+    } else {
+        (canvas, out)
+    };
+    Frame::new(t, canvas.crop_height(need), out, l.pick(texts::page::WLAN), t.m.content_top)
+}
+
+fn wlan_page(cx: &Ctx, height: u32) -> (Canvas, Vec<Hit>, f32) {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let w = s.wlan.as_ref().expect("the WLAN page shows on a phone whose WLAN is brought up");
-    let mut c = long_page(cx);
+    let mut c = sheet(cx, height, t.pal.bg);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let on = !matches!(w.power, Power::Off | Power::Failed(_));
@@ -3277,7 +3299,7 @@ pub fn wlan(cx: &Ctx) -> Frame {
             y = list.bottom;
         }
     }
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::WLAN), top)
+    (c, out, y)
 }
 
 /// The password of the network chosen: its name, what is typed, a switch

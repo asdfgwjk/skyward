@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 9bcc04bb3051d11f06aadd817002bc8f453970ecab5331c278130ce432d8582f
+sha256 b95c60b9cb2d1fb709e578cbd0f2d19e366d44e65b27f6d401d7a78b59b1cd28
 ```
 
-ramdisk 86,581,972 B，`system/bin/recovery` 20,725,656 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,582,286 B，`system/bin/recovery` 20,726,488 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -82,3 +82,12 @@ ramdisk 86,581,972 B，`system/bin/recovery` 20,725,656 B（含 8 个 KMI + ksud
 - WLAN MAC 仍读不到 `/persist/wlan_mac.bin`，退回按序列号生成的
   `02:cf:7f:55:be:b1`（本地管理地址）。保存的 `CMCC-301-5G` 当时不在扫描结果里，
   列表中有其它 5G 网络，暂按“路由器不在范围/DFS 信道”处理，未改代码。
+
+- WLAN 列表在密集环境里会超过原来三屏高的画布，底部几项画不出来也滚不到。现在
+  页面先按三屏布局量出内容高度，超过时按实际高度重排一次；60 个网络的列表已验证
+  能滚到最后一行和「添加网络」。
+- 控制中心亮度条的触摸区原先从卡片左缘起，比实际滑轨宽一个内缩、且把卡片高度
+  当成滑枕直径，拖动时滑枕和手指错位。触摸区改成和画出的滑轨逐像素重合后，
+  按在滑枕上不动、拖到哪滑枕到哪。
+- 控制中心顶部原先留一条只有返回箭头的空条，和参考图不一致。现在去掉空条和
+  返回箭头，从状态栏下直接是时间、日期、网络名（关闭仍可上滑，或按返回键）。
