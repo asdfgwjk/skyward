@@ -95,6 +95,8 @@ pub enum Screen {
     /// The lock screen the recovery opens on: the time, the date, the
     /// battery, and a swipe up to the page that opens the data partition.
     Lock,
+    /// The root the phone runs, and which one patches a new slot's boot.
+    Root,
     /// The modules the phone's root keeps in its data partition.
     RootModules,
     Reboot,
@@ -271,6 +273,8 @@ pub enum Action {
     ToggleModule(usize),
     /// Start or stop writing the screen out frame by frame.
     ToggleRecord,
+    /// Choose which root patches a new slot's boot: 0 none, 1 KernelSU, 2 Magisk.
+    AutoRoot(usize),
     /// Take the screen as it is into the gallery's screenshots.
     Shot,
     /// Turn the panel off at once, as the power key does.
@@ -444,6 +448,8 @@ pub enum Effect {
     Reboot(Target),
     /// Start or stop writing the screen out frame by frame.
     Record(bool),
+    /// How the WLAN joins and keeps what it joins with.
+    WlanSettings { auto_join: bool, remember: bool },
     /// A short tap of the vibration motor.
     Haptic,
     /// The motor's two quick ticks as the power key turns the screen off,

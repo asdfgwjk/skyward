@@ -35,6 +35,10 @@ pub enum Switch {
     DoubleTap,
     /// Keep the lock screen's password for the starts that follow.
     RememberPassword,
+    /// Join the saved networks found in reach by itself.
+    WlanAuto,
+    /// Keep the passwords typed for networks, to join them another time.
+    WlanRemember,
     /// Keep the time zone the installed system is set to.
     SystemTimeZone,
 }
@@ -701,13 +705,13 @@ mod control_tests {
         app.act(Action::Back, 0);
         assert_eq!(app.screen(), Screen::Control);
         let frame = app.frame(&f, &i);
-        assert!(!frame.hits.iter().any(|h| h.action == Action::Open(Screen::Wlan)), "the tile is gone from the center");
+        assert!(!frame.hits.iter().any(|h| h.action == Action::Toggle(Switch::Wlan)), "the tile is gone from the center");
         // Turned on again, it comes back.
         tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
         tap(&mut app, &f, &i, Action::ToggleTile(0));
         app.act(Action::Back, 0);
         let frame = app.frame(&f, &i);
-        assert!(frame.hits.iter().any(|h| h.action == Action::Open(Screen::Wlan)), "the tile is back in the center");
+        assert!(frame.hits.iter().any(|h| h.action == Action::Toggle(Switch::Wlan)), "the tile is back in the center");
     }
 
     #[test]
@@ -722,7 +726,7 @@ mod control_tests {
         app.touch(Touch::Move(to.0, to.1), &f, 0);
         app.touch(Touch::Up, &f, 0);
         let order: Vec<&str> = app.state.tiles.iter().map(String::as_str).take(3).collect();
-        assert_eq!(order, ["install", "backup", "wlan"], "the tile dragged down stays where it was let go");
+        assert_eq!(order, ["shot", "sleep", "wlan"], "the tile dragged down stays where it was let go");
     }
 
     #[test]

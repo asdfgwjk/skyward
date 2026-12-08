@@ -92,6 +92,8 @@ impl App {
                     Switch::ShowPassword => &mut self.state.show_password,
                     Switch::DoubleTap => &mut self.state.double_tap,
                     Switch::RememberPassword => &mut self.state.remember_password,
+                    Switch::WlanAuto => &mut self.state.wlan_auto,
+                    Switch::WlanRemember => &mut self.state.wlan_remember,
                     Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
                 };
                 *on = !*on;
@@ -99,6 +101,9 @@ impl App {
                 self.refresh();
                 if switch == Switch::FileTransfer {
                     return vec![Effect::FileTransfer(now_on)];
+                }
+                if matches!(switch, Switch::WlanAuto | Switch::WlanRemember) {
+                    return vec![Effect::WlanSettings { auto_join: self.state.wlan_auto, remember: self.state.wlan_remember }];
                 }
                 if switch == Switch::RememberPassword && !now_on {
                     return vec![Effect::ForgetPassword];
@@ -112,6 +117,10 @@ impl App {
                     }
                     None => self.state.tiles.push(id.to_string()),
                 }
+                self.refresh();
+            }
+            Action::AutoRoot(which) => {
+                self.state.auto_root = which;
                 self.refresh();
             }
             Action::Shot => return vec![Effect::Screenshot { storage: self.state.place_open(Place::Storage) }],

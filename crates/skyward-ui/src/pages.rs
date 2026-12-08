@@ -38,45 +38,55 @@ const SLATE: Rgba = Rgba::rgb(0x8c, 0x9d, 0xb0);
 const ORANGE: Rgba = Rgba::rgb(0xff, 0x69, 0x00);
 const RED: Rgba = Rgba::rgb(0xfa, 0x38, 0x2e);
 
-/// A tile of the control center: the page it opens, and how the page that
-/// chooses the tiles names and draws it.
+/// What a tile of the control center does when it is touched.
+pub(crate) enum TileAction {
+    Screen(Screen),
+    Toggle(Switch),
+    Shot,
+    Sleep,
+}
+
+/// A tile of the control center: how the page that chooses the tiles names
+/// and draws it, and what it does.
 pub(crate) struct Tile {
     pub id: &'static str,
-    pub screen: Screen,
     pub icon: Icon,
     pub color: Rgba,
+    pub action: TileAction,
 }
 
 /// The tiles the control center offers, in the order they are offered in
 /// until the page that chooses them puts them in another.
 pub(crate) const TILES: &[Tile] = &[
-    Tile { id: "wlan", screen: Screen::Wlan, icon: Icon::Wlan, color: BLUE },
-    Tile { id: "install", screen: Screen::Install, icon: Icon::Install, color: GREEN },
-    Tile { id: "backup", screen: Screen::Backup, icon: Icon::Backup, color: BLUE },
-    Tile { id: "restore", screen: Screen::Restore, icon: Icon::Restore, color: PURPLE },
-    Tile { id: "mount", screen: Screen::Mount, icon: Icon::Mount, color: SLATE },
-    Tile { id: "decrypt", screen: Screen::Decrypt, icon: Icon::Lock, color: BLUE },
-    Tile { id: "wipe", screen: Screen::Wipe, icon: Icon::Wipe, color: RED },
-    Tile { id: "advanced", screen: Screen::Advanced, icon: Icon::More, color: SLATE },
-    Tile { id: "settings", screen: Screen::Settings, icon: Icon::Gear, color: SLATE },
-    Tile { id: "reboot", screen: Screen::Reboot, icon: Icon::Power, color: ORANGE },
-    Tile { id: "root", screen: Screen::RootModules, icon: Icon::Layers, color: GREEN },
+    Tile { id: "wlan", icon: Icon::Wlan, color: BLUE, action: TileAction::Toggle(Switch::Wlan) },
+    Tile { id: "shot", icon: Icon::Layers, color: SLATE, action: TileAction::Shot },
+    Tile { id: "sleep", icon: Icon::Phone, color: SLATE, action: TileAction::Sleep },
+    Tile { id: "reboot", icon: Icon::Power, color: ORANGE, action: TileAction::Screen(Screen::Reboot) },
+    Tile { id: "transfer", icon: Icon::Globe, color: BLUE, action: TileAction::Toggle(Switch::FileTransfer) },
+    Tile { id: "files", icon: Icon::Folder, color: BLUE, action: TileAction::Screen(Screen::Files) },
+    Tile { id: "mount", icon: Icon::Mount, color: PURPLE, action: TileAction::Screen(Screen::Mount) },
+    Tile { id: "settings", icon: Icon::Gear, color: SLATE, action: TileAction::Screen(Screen::Settings) },
+    Tile { id: "apps", icon: Icon::Layers, color: SLATE, action: TileAction::Screen(Screen::Advanced) },
+    Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
+    Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Filesystems) },
+    Tile { id: "about", icon: Icon::Phone, color: PURPLE, action: TileAction::Screen(Screen::About) },
 ];
 
 /// What the chooser calls tile `id`.
 fn tile_name(l: Lang, id: &str) -> &'static str {
     l.pick(match id {
         "wlan" => texts::page::WLAN,
-        "install" => texts::page::INSTALL,
-        "backup" => texts::page::BACKUP,
-        "restore" => texts::page::RESTORE,
-        "mount" => texts::page::MOUNT,
-        "decrypt" => texts::page::DECRYPT,
-        "wipe" => texts::page::WIPE,
-        "advanced" => texts::page::ADVANCED,
-        "settings" => texts::page::SETTINGS,
+        "shot" => texts::page::SCREENSHOT,
+        "sleep" => texts::page::SCREEN_OFF_NOW,
         "reboot" => texts::page::REBOOT,
+        "transfer" => texts::page::WIRELESS_TRANSFER,
+        "files" => texts::page::FILES,
+        "mount" => texts::page::MOUNT,
+        "settings" => texts::page::SETTINGS,
+        "apps" => texts::page::APP_MANAGEMENT,
         "root" => texts::page::ROOT_MODULES,
+        "partitions" => texts::page::PARTITION_MANAGEMENT,
+        "about" => texts::page::ABOUT,
         _ => texts::page::CONTROL_CENTER,
     })
 }
@@ -126,6 +136,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Control => control(cx),
         Screen::Tiles => tiles(cx),
         Screen::Lock => lock(cx),
+        Screen::Root => root(cx),
         Screen::RootModules => root_modules(cx),
         Screen::Reboot => reboot(cx),
         Screen::Wipe => wipe(cx),
@@ -433,6 +444,54 @@ pub(crate) fn root_modules_list() -> anyhow::Result<Vec<Module>> {
 /// Where the phone's root keeps its modules.
 const ROOT_MODULES: &str = "/data/adb/modules";
 
+/// The root the phone runs, how many modules it keeps, and which root
+/// patches a new slot's boot after a system update.
+pub fn root(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let out = Vec::new();
+    let title = l.pick(texts::page::ROOT_MODULES);
+    let ksu = installed("kernelsu");
+    let magisk = installed("magisk");
+    let not = l.pick(texts::page::NOT_INSTALLED).to_string();
+    let ksu_value = ksu.clone().unwrap_or_else(|| not.clone());
+    let magisk_value = magisk.clone().unwrap_or_else(|| not.clone());
+    let modules = root_modules_list().map(|list| list.len()).unwrap_or(0).to_string();
+    let rows = [
+        Row::new("KernelSU").trail(Trail::Value(&ksu_value)),
+        Row::new("Magisk").trail(Trail::Value(&magisk_value)),
+        Row::new(l.pick(texts::page::ROOT_MODULES)).trail(Trail::Value(&modules)).trail(Trail::Arrow),
+    ];
+    let mut out = out;
+    let list = widgets::list(&mut c, t, f, top, &rows[..2]);
+    // The modules are the page that lists them.
+    let below = widgets::list(&mut c, t, f, list.bottom + t.m.card_gap, &rows[2..]);
+    out.extend(hits(&below.rows, &[Action::Open(Screen::RootModules)]));
+    let y = widgets::section(&mut c, t, f, below.bottom + t.m.card_gap, l.pick(texts::page::AUTO_PATCH));
+    let choices = [
+        Row::new(l.pick(texts::page::AUTO_PATCH_OFF)).trail(Trail::Check(s.auto_root == 0)),
+        Row::new("KernelSU").trail(Trail::Check(s.auto_root == 1)),
+        Row::new("Magisk").trail(Trail::Check(s.auto_root == 2)),
+    ];
+    let patch = widgets::list(&mut c, t, f, y, &choices);
+    out.extend(hits(&patch.rows, &[Action::AutoRoot(0), Action::AutoRoot(1), Action::AutoRoot(2)]));
+    let y = widgets::footnote(&mut c, t, f, patch.bottom, l.pick(texts::page::AUTO_PATCH_NOTE));
+    Frame { header: true, ..Frame::new(t, fit(c, t, y), out, title, top) }
+}
+
+/// Which root is installed, and its version where one is kept in a file.
+fn installed(which: &str) -> Option<String> {
+    let (marks, version) = match which {
+        "kernelsu" => ("/data/adb/ksud", "/data/adb/ksu/version"),
+        _ => ("/data/adb/magisk", "/data/adb/magisk/version"),
+    };
+    if !std::path::Path::new(marks).exists() && !std::path::Path::new(version).parent().is_some_and(|at| at.exists()) {
+        return None;
+    }
+    std::fs::read_to_string(version).ok().map(|text| text.trim().to_string())
+}
+
 /// The root modules: what the installed system's root has, each with the
 /// switch that turns it off or on, which writes or takes away the file the
 /// module is disabled by.
@@ -518,33 +577,38 @@ pub fn control(cx: &Ctx) -> Frame {
     let zone = s.zone();
     let top = m.content_top;
     let mut y = top + m.dp(10.0);
-    c.text_top(&f.title, &fmt::clock(s.now, &zone), m.margin, y, m.title_px, t.pal.text, None);
-    y += m.title_px + m.dp(6.0);
-    c.text_top(&f.body, &fmt::date(l, s.now, &zone), m.margin, y, m.sub_px, t.pal.subtitle, None);
-    y += m.sub_px + m.dp(18.0);
-    // The way to the page that chooses the tiles, at the top right.
-    let edit = l.pick(texts::page::CONTROL_EDIT);
-    let ew = c.text_width(&f.value, edit, m.sub_px) + m.dp(28.0);
-    let (ex, eh) = (m.w as f32 - m.margin - ew, m.dp(34.0));
-    let ey = top + m.dp(8.0);
-    c.fill_round_rect(ex, ey, ew, eh, eh / 2.0, t.pal.card);
-    c.text_center(&f.value, edit, ex + ew / 2.0, ey + eh / 2.0, m.sub_px, t.pal.text);
-    out.push(Hit { rect: Rect::new(ex, ey, ew, eh), action: Action::Open(Screen::Tiles) });
-
-    // Four to a row: the switches first, then the pages the center holds.
+    // The clock, large, with the battery beside it, as the phone's own shows
+    // them at the top of its control center.
+    c.text_top(&f.title, &fmt::clock(s.now, &zone), m.margin, y, m.title_px * 1.4, t.pal.text, None);
+    if let Some(battery) = &i.battery {
+        let text = format!("{}%", battery.level);
+        let wide = c.text_width(&f.value, &text, m.sub_px * 1.2);
+        c.text_top(&f.value, &text, m.w as f32 - m.margin - wide, y + m.dp(4.0), m.sub_px * 1.2, t.pal.subtitle, None);
+    }
+    y += m.title_px * 1.4 + m.dp(8.0);
+    // The network the WLAN is on, under it.
+    let net = s.wlan.as_ref().and_then(|w| w.joined.as_ref().map(|joined| joined.name.clone()));
+    if let Some(name) = &net {
+        c.text_top(&f.body, name, m.margin, y, m.sub_px * 1.15, t.pal.subtitle, None);
+        y += m.sub_px * 1.15 + m.dp(14.0);
+    } else {
+        y += m.dp(12.0);
+    }
+    // The tiles, four to a row, in the card they sit in.
     let (left, right) = (m.margin, m.w as f32 - m.margin);
     let cell = (right - left) / 4.0;
-    let radius = m.dp(26.0);
-    let label = m.sub_px;
-    let pitch = radius * 2.0 + label + m.dp(20.0);
+    let radius = m.dp(24.0);
+    let label = m.sub_px * 0.95;
+    let pitch = radius * 2.0 + label + m.dp(18.0);
     let grid_top = y;
+    let shown = shown_tiles(s);
+    let rows = shown.len().div_ceil(4) as f32;
+    c.fill_round_rect(left - m.dp(6.0), grid_top - m.dp(8.0), right - left + m.dp(12.0), rows * pitch + m.dp(8.0), m.card_radius, t.pal.card);
     let mut at = 0usize;
-    let mut place = |c: &mut Canvas, icon: Icon, on: bool, name: &str, action: Action, out: &mut Vec<Hit>| {
-        let row = (at / 4) as f32;
-        let col = (at % 4) as f32;
+    let mut place = |c: &mut Canvas, tile: &Tile, on: bool, name: &str, out: &mut Vec<Hit>| {
+        let cx0 = left + cell * (at % 4) as f32 + cell / 2.0;
+        let cy = grid_top + (at / 4) as f32 * pitch + radius;
         at += 1;
-        let cx0 = left + cell * col + cell / 2.0;
-        let cy = grid_top + row * pitch + radius;
         let ink = if on {
             c.fill_circle(cx0, cy, radius, t.pal.accent);
             Rgba::rgb(0xff, 0xff, 0xff)
@@ -552,34 +616,36 @@ pub fn control(cx: &Ctx) -> Frame {
             c.fill_circle(cx0, cy, radius, t.pal.track);
             t.pal.text
         };
-        icons::glyph(c, icon, cx0, cy, radius * 1.05, ink);
-        c.text_center(&f.body, name, cx0, cy + radius + label * 0.95 + m.dp(2.0), label, t.pal.text);
-        out.push(Hit { rect: Rect::new(cx0 - cell / 2.0, cy - radius, cell, radius * 2.0 + label + m.dp(26.0)), action });
+        icons::glyph(c, tile.icon, cx0, cy, radius * 1.1, ink);
+        c.text_center(&f.body, name, cx0, cy + radius + label * 0.9 + m.dp(2.0), label, t.pal.text);
+        let action = match tile.action {
+            TileAction::Screen(screen) => Action::Open(screen),
+            TileAction::Toggle(switch) => Action::Toggle(switch),
+            TileAction::Shot => Action::Shot,
+            TileAction::Sleep => Action::Sleep,
+        };
+        out.push(Hit { rect: Rect::new(cx0 - cell / 2.0, cy - radius, cell, radius * 2.0 + label + m.dp(24.0)), action });
     };
-    if let Some(w) = &s.wlan {
-        place(&mut c, Icon::Wlan, w.power == Power::On, l.pick(texts::page::WLAN), Action::Toggle(Switch::Wlan), &mut out);
+    for tile in &shown {
+        let (on, name) = match tile.id {
+            "wlan" => (s.wlan.as_ref().is_some_and(|w| w.power == Power::On), net.clone().unwrap_or_else(|| tile_name(l, tile.id).to_string())),
+            "transfer" => (s.file_transfer, tile_name(l, tile.id).to_string()),
+            _ => (false, tile_name(l, tile.id).to_string()),
+        };
+        place(&mut c, tile, on, &name, &mut out);
     }
-    place(&mut c, Icon::Phone, s.vibrate, l.pick(texts::settings::TOUCH_VIBRATION), Action::Toggle(Switch::Vibrate), &mut out);
-    place(&mut c, Icon::Usb, s.file_transfer, l.pick(same("MTP")), Action::Toggle(Switch::FileTransfer), &mut out);
-    place(&mut c, Icon::More, s.double_tap, l.pick(texts::page::DOUBLE_TAP), Action::Toggle(Switch::DoubleTap), &mut out);
-    place(&mut c, Icon::Layers, s.recording, l.pick(texts::page::RECORD_SCREEN), Action::ToggleRecord, &mut out);
-    place(&mut c, Icon::Layers, false, l.pick(texts::page::SCREENSHOT), Action::Shot, &mut out);
-    place(&mut c, Icon::Phone, false, l.pick(texts::page::SCREEN_OFF_NOW), Action::Sleep, &mut out);
-    place(&mut c, Icon::Power, false, l.pick(texts::page::REBOOT), Action::Open(Screen::Reboot), &mut out);
-    place(&mut c, Icon::Folder, false, l.pick(texts::page::APP_MANAGEMENT), Action::Open(Screen::Advanced), &mut out);
-    place(&mut c, Icon::Mount, false, l.pick(texts::page::PARTITION_MANAGEMENT), Action::Open(Screen::Filesystems), &mut out);
-    place(&mut c, Icon::More, false, l.pick(texts::page::ABOUT), Action::Open(Screen::About), &mut out);
-    for tile in shown_tiles(s) {
-        place(&mut c, tile.icon, true, tile_name(l, tile.id), Action::Open(tile.screen), &mut out);
-    }
-    let rows = at.div_ceil(4);
-    y = grid_top + rows as f32 * pitch + m.dp(10.0);
-
-    // The brightness under the tiles.
-    let slider = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.pick(texts::settings::BRIGHTNESS), s.brightness, None);
-    out.push(Hit { rect: slider.track, action: Action::Slider(Slider::Brightness) });
-    y = slider.bottom + m.card_gap;
-
+    y = grid_top + rows * pitch + m.dp(16.0);
+    // The brightness, with the way to choose the tiles at its right.
+    let bar = m.dp(46.0);
+    let edit = l.pick(texts::page::CONTROL_EDIT);
+    let edit_w = c.text_width(&f.value, edit, m.sub_px) + m.dp(34.0);
+    c.fill_round_rect(left, y, right - left, bar, bar / 2.0, t.pal.card);
+    let track_w = (right - left) - edit_w - m.dp(20.0);
+    widgets::slider(&mut c, t, left + m.dp(10.0), y + (bar - m.slider_h) / 2.0, track_w, s.brightness);
+    out.push(Hit { rect: Rect::new(left, y, track_w + m.dp(10.0), bar), action: Action::Slider(Slider::Brightness) });
+    c.text_center(&f.value, edit, right - edit_w / 2.0, y + bar / 2.0, m.sub_px, t.pal.text);
+    out.push(Hit { rect: Rect::new(right - edit_w, y, edit_w, bar), action: Action::Open(Screen::Tiles) });
+    y += bar + m.card_gap;
     // What the phone is doing, under it.
     let mut parts = vec![fmt::data(l, &s.data).to_string()];
     if let Some(slot) = i.slot {
@@ -592,9 +658,7 @@ pub fn control(cx: &Ctx) -> Frame {
         }
     }
     let status = widgets::device_card_active(&mut c, t, f, y, l.pick(texts::page::CONTROL_STATUS), &parts.join(" · "), &[], None);
-    let export = widgets::button(&mut c, t, f, status.bottom + m.dp(18.0), l.pick(texts::page::LOGS));
-    out.push(Hit { rect: export, action: Action::Open(Screen::Logs) });
-    Frame { back: true, header: false, ..Frame::new(t, fit(c, t, export.y + export.h), out, l.pick(texts::page::CONTROL_CENTER), top) }
+    Frame { back: true, header: false, ..Frame::new(t, fit(c, t, status.bottom), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 
 /// The page that chooses the control center's tiles, and the order they
@@ -2773,8 +2837,16 @@ pub fn wlan(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = t.m.content_top;
     let on = !matches!(w.power, Power::Off | Power::Failed(_));
-    let switch = widgets::list(&mut c, t, f, top, &[Row::new(l.pick(texts::page::WLAN)).trail(Trail::Switch(on))]);
-    out.extend(hits(&switch.rows, &[Action::Toggle(Switch::Wlan)]));
+    let switch = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.pick(texts::page::WLAN)).trail(Trail::Switch(on)),
+        Row::new(l.pick(texts::page::AUTO_CONNECT)).trail(Trail::Switch(s.wlan_auto)),
+        Row::new(l.pick(texts::page::REMEMBER_WIFI)).trail(Trail::Switch(s.wlan_remember)),
+    ]);
+    out.extend(hits(&switch.rows, &[
+        Action::Toggle(Switch::Wlan),
+        Action::Toggle(Switch::WlanAuto),
+        Action::Toggle(Switch::WlanRemember),
+    ]));
     let mut y = switch.bottom;
     match &w.power {
         Power::Off => y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wlan::TURN_ON_NOTE)),

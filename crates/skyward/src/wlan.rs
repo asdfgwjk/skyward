@@ -76,6 +76,9 @@ pub enum Command {
     /// part of a minute, done while the pages are still coming up rather
     /// than after the switch is turned.
     Prepare,
+    /// How the WLAN joins the saved networks, and whether it keeps the
+    /// passwords typed for them.
+    Settings { auto_join: bool, remember: bool },
 }
 
 /// What comes to the thread: a command, how asking for an address went,
@@ -117,7 +120,22 @@ impl Worker {
         let (inbox, asked) = worker::telling().context("make the WLAN thread's inbox")?;
         let back = inbox.clone();
         let worker = worker::Worker::start("wlan", move |tell| {
-            let mut s = Station { cfg, modules, libraries, servers, state: Wlan::default(), running: None, back, tell, saved: Vec::new(), tried_saved: false };
+            let mut s = Station {
+                cfg,
+                modules,
+                libraries,
+                servers,
+                state: Wlan::default(),
+                running: None,
+                back,
+                tell,
+                saved: Vec::new(),
+                tried_saved: false,
+                auto_join: true,
+                remember: true,
+                remembered: remembered_read(),
+                pending: None,
+            };
             s.run(&asked);
         })?;
         Ok(Worker { inbox, worker })
@@ -222,6 +240,14 @@ struct Station {
     /// The saved network has been looked for once since the WLAN was turned
     /// on: a password that no longer works is not tried again every scan.
     tried_saved: bool,
+    /// Whether the saved networks in reach are joined by themselves.
+    auto_join: bool,
+    /// Whether the passwords typed for networks are kept.
+    remember: bool,
+    /// The passwords kept, by the network's name.
+    remembered: Vec<(Vec<u8>, String)>,
+    /// What was last asked to join, to be kept once it is connected.
+    pending: Option<(Vec<u8>, String)>,
 }
 
 impl Station {
@@ -279,6 +305,10 @@ impl Station {
                 }
             }
             Command::Off => self.off(),
+            Command::Settings { auto_join, remember } => {
+                self.auto_join = auto_join;
+                self.remember = remember;
+            }
             Command::Scan => {
                 // A WLAN turned on as the recovery starts, before the data
                 // partition is open, read none of the system's networks: read
@@ -300,6 +330,9 @@ impl Station {
                 }
             }
             Command::Join { ssid, name, security, password } => {
+                if self.remember && !password.is_empty() {
+                    self.pending = Some((ssid.clone(), password.clone()));
+                }
                 self.unaddress();
                 let mut joined = Joined { ssid, name, security, stage: Stage::Joining };
                 if let Err(e) = self.join(&joined, &password) {
@@ -465,7 +498,7 @@ impl Station {
     /// no longer opens the network is not tried again on every scan, which
     /// would keep the page saying it is joining something that refuses it.
     fn join_saved(&mut self) {
-        if self.tried_saved || self.state.joined.is_some() {
+        if !self.auto_join || self.tried_saved || self.state.joined.is_some() {
             return;
         }
         let mut best: Option<(&Saved, i32)> = None;
@@ -478,7 +511,9 @@ impl Station {
                 best = Some((saved, network.signal));
             }
         }
-        let Some((saved, signal)) = best else { return };
+        let Some((saved, signal)) = best else {
+            return self.join_remembered();
+        };
         self.tried_saved = true;
         let _ = skyward_sys::kmsg(&format!("joining {}, the strongest saved network in reach at {signal} dBm", saved.name));
         self.command(Command::Join {
@@ -487,6 +522,21 @@ impl Station {
             security: saved.security,
             password: saved.password.clone(),
         });
+    }
+
+    /// Join a network whose password was kept, where a scan finds it in
+    /// reach and the phone's own system has none saved for it.
+    fn join_remembered(&mut self) {
+        let found = self.remembered.iter().find_map(|(ssid, password)| {
+            let network = self.state.networks.iter().find(|network| network.ssid == *ssid)?;
+            (!matches!(network.security, Security::Open)).then(|| {
+                (ssid.clone(), network.name.clone(), network.security, password.clone(), network.signal)
+            })
+        });
+        let Some((ssid, name, security, password, signal)) = found else { return };
+        self.tried_saved = true;
+        let _ = skyward_sys::kmsg(&format!("joining {name}, a password kept from an earlier join, in reach at {signal} dBm"));
+        self.command(Command::Join { ssid, name, security, password });
     }
 
     fn joining(&mut self, told: &Told) {
@@ -584,6 +634,15 @@ impl Station {
         r.lease = Some(Held { lease, at: Instant::now(), phase: 0 });
         if let Some(j) = &mut self.state.joined {
             j.stage = Stage::Connected(link);
+        }
+        // The password that opened the network is kept, where the page says
+        // to keep them.
+        if let Some((ssid, password)) = self.pending.take()
+            && self.remember
+            && !self.remembered.iter().any(|(kept, _)| kept == &ssid)
+        {
+            self.remembered.push((ssid, password));
+            remembered_write(&self.remembered);
         }
         if let Some(dns) = look {
             self.probe(dns);
@@ -787,6 +846,44 @@ struct Saved {
 /// The networks the system has saved, the one it used last first, as far as
 /// a recovery can join them: a login of each user's own and WEP are left
 /// out, since a recovery has no account to log in with and does not do WEP.
+/// Where the passwords typed for networks are kept.
+const REMEMBERED: &str = "/metadata/skyward/wlan.json";
+
+/// The passwords kept, by the network's name.
+fn remembered_read() -> Vec<(Vec<u8>, String)> {
+    let Ok(text) = fs::read_to_string(REMEMBERED) else { return Vec::new() };
+    text.lines()
+        .filter_map(|line| {
+            let (ssid, password) = line.split_once(':')?;
+            let password = String::from_utf8(hex_decode(password)?).ok()?;
+            Some((hex_decode(ssid)?, password))
+        })
+        .collect()
+}
+
+fn remembered_write(list: &[(Vec<u8>, String)]) {
+    let _ = crate::settings::with_metadata(|| {
+        let text: Vec<String> = list.iter().map(|(ssid, password)| format!("{}:{}", hex(ssid), hex(password.as_bytes()))).collect();
+        fs::create_dir_all("/metadata/skyward")?;
+        fs::write(REMEMBERED, text.join("\n"))?;
+        Ok(())
+    });
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn hex_decode(text: &str) -> Option<Vec<u8>> {
+    let digits = text.as_bytes();
+    if digits.len() % 2 != 0 {
+        return None;
+    }
+    (0..digits.len() / 2)
+        .map(|at| u8::from_str_radix(std::str::from_utf8(&digits[at * 2..at * 2 + 2]).ok()?, 16).ok())
+        .collect()
+}
+
 fn saved_networks() -> Vec<Saved> {
     let Some(text) = SAVED.iter().find_map(|path| fs::read_to_string(path).ok()) else { return Vec::new() };
     let mut out: Vec<(u32, Saved)> = Vec::new();

@@ -55,6 +55,13 @@ pub struct Settings {
     pub double_tap: bool,
     /// Keep the lock screen's password for the starts that follow.
     pub remember_password: bool,
+    /// Whether the WLAN joins the saved networks it finds in reach.
+    pub wlan_auto: bool,
+    /// Whether the passwords typed for networks are kept.
+    pub wlan_remember: bool,
+    /// Which root patches a new slot's boot after an update: none, KernelSU
+    /// or Magisk.
+    pub auto_root: String,
     /// The vibration slider's place, from 0 at its left end to 1.
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
@@ -148,6 +155,9 @@ impl Settings {
             vibrate: state.vibrate,
             double_tap: state.double_tap,
             remember_password: state.remember_password,
+            wlan_auto: state.wlan_auto,
+            wlan_remember: state.wlan_remember,
+            auto_root: ["off", "kernelsu", "magisk"].get(state.auto_root).copied().unwrap_or("off").to_string(),
             vibration: state.vibration,
             file_transfer: state.file_transfer,
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
@@ -211,6 +221,13 @@ impl Settings {
         state.vibrate = self.vibrate;
         state.double_tap = self.double_tap;
         state.remember_password = self.remember_password;
+        state.wlan_auto = self.wlan_auto;
+        state.wlan_remember = self.wlan_remember;
+        state.auto_root = match self.auto_root.as_str() {
+            "kernelsu" => 1,
+            "magisk" => 2,
+            _ => 0,
+        };
         if (0.0..=1.0).contains(&self.vibration) {
             state.vibration = self.vibration;
         }
@@ -220,6 +237,11 @@ impl Settings {
             if crate::pages::TILES.iter().any(|tile| tile.id == id.as_str()) && !tiles.contains(id) {
                 tiles.push(id.clone());
             }
+        }
+        if tiles.is_empty() {
+            // A list this version does not know, such as one kept before the
+            // tiles were renamed, starts again from every tile offered.
+            tiles = crate::pages::TILES.iter().map(|tile| tile.id.to_string()).collect();
         }
         state.tiles = tiles;
         state.check_signature = self.install.check_signature;

@@ -41,6 +41,13 @@ pub struct State {
     pub remember_password: bool,
     /// Whether the screen is being written out frame by frame.
     pub recording: bool,
+    /// Whether the WLAN joins the saved networks it finds in reach.
+    pub wlan_auto: bool,
+    /// Whether the passwords typed for networks are kept.
+    pub wlan_remember: bool,
+    /// Which root patches a new slot's boot after a system update: 0 none,
+    /// 1 KernelSU, 2 Magisk.
+    pub auto_root: usize,
     /// How strongly the motor taps, from 0 at the slider's left end to 1
     /// at its right.
     pub vibration: f32,
@@ -222,6 +229,9 @@ impl Default for State {
             double_tap: true,
             remember_password: false,
             recording: false,
+            wlan_auto: true,
+            wlan_remember: true,
+            auto_root: 0,
             vibration: SLIDER_START,
             file_transfer: true,
             reboot: 0,

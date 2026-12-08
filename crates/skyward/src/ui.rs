@@ -1638,6 +1638,9 @@ impl<'a> Pages<'a> {
                 None
             });
             self.wlan = Some(wlan::Worker::start(w.clone(), modules, libraries, self.servers.clone())?);
+            if let Some(worker) = &self.wlan {
+                worker.send(wlan::Command::Settings { auto_join: self.app.state.wlan_auto, remember: self.app.state.wlan_remember });
+            }
             // The switch finds the chip ready where the configuration asks
             // for it, rather than waiting out the firmware load after it is
             // turned.
@@ -2807,6 +2810,9 @@ impl Pages<'_> {
                 self.pending_code = Some(code.as_bytes().to_vec());
                 let job = decrypt::Job::Unlock { closed: self.closed.clone(), user, credential: code.into_bytes() };
                 self.decryptor = Some(Decryptor::start(job)?);
+            }
+            Effect::WlanSettings { auto_join, remember } => {
+                wlan_worker(&self.wlan)?.send(wlan::Command::Settings { auto_join, remember });
             }
             Effect::Record(on) => {
                 if on {
