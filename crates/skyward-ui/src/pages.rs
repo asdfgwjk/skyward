@@ -459,14 +459,19 @@ pub fn root(cx: &Ctx) -> Frame {
     let magisk_value = magisk.clone().unwrap_or_else(|| not.clone());
     let modules = root_modules_list().map(|list| list.len()).unwrap_or(0).to_string();
     let rows = [
-        Row::new("KernelSU").trail(Trail::Value(&ksu_value)),
-        Row::new("Magisk").trail(Trail::Value(&magisk_value)),
+        Row::new("KernelSU").trail(Trail::Arrow),
+        Row::new("Magisk").trail(Trail::Arrow),
         Row::new(l.pick(texts::page::ROOT_MODULES)).trail(Trail::Value(&modules)).trail(Trail::Arrow),
     ];
     let mut out = out;
     let list = widgets::list(&mut c, t, f, top, &rows[..2]);
+    // Writing one starts from the image the user picked: the page that
+    // chooses a file leads to the one that chooses its partition.
+    out.extend(hits(&list.rows, &[Action::Open(Screen::Choose(Place::Storage)), Action::Open(Screen::Choose(Place::Storage))]));
+    let _ = (&ksu_value, &magisk_value);
+    let list_note = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::page::ROOT_WRITE_NOTE));
     // The modules are the page that lists them.
-    let below = widgets::list(&mut c, t, f, list.bottom + t.m.card_gap, &rows[2..]);
+    let below = widgets::list(&mut c, t, f, list_note + t.m.card_gap, &rows[2..]);
     out.extend(hits(&below.rows, &[Action::Open(Screen::RootModules)]));
     let y = widgets::section(&mut c, t, f, below.bottom + t.m.card_gap, l.pick(texts::page::AUTO_PATCH));
     let choices = [
