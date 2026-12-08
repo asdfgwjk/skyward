@@ -726,6 +726,15 @@ mod control_tests {
     }
 
     #[test]
+    fn the_screen_may_be_recorded_or_stopped() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        assert_eq!(app.act(Action::ToggleRecord, 0), vec![Effect::Record(true)]);
+        assert!(app.state.recording);
+        assert_eq!(app.act(Action::ToggleRecord, 0), vec![Effect::Record(false)]);
+        assert!(!app.state.recording);
+    }
+
+    #[test]
     fn the_password_may_be_kept_or_taken_away() {
         let mut app = App::new(Screen::Home, W, H, PPD);
         assert!(!app.state.remember_password, "nothing is kept until asked");

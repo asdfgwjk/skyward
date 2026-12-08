@@ -562,6 +562,7 @@ pub fn control(cx: &Ctx) -> Frame {
     place(&mut c, Icon::Phone, s.vibrate, l.pick(texts::settings::TOUCH_VIBRATION), Action::Toggle(Switch::Vibrate), &mut out);
     place(&mut c, Icon::Usb, s.file_transfer, l.pick(same("MTP")), Action::Toggle(Switch::FileTransfer), &mut out);
     place(&mut c, Icon::More, s.double_tap, l.pick(texts::page::DOUBLE_TAP), Action::Toggle(Switch::DoubleTap), &mut out);
+    place(&mut c, Icon::Layers, s.recording, l.pick(texts::page::RECORD_SCREEN), Action::ToggleRecord, &mut out);
     for tile in shown_tiles(s) {
         place(&mut c, tile.icon, true, tile_name(l, tile.id), Action::Open(tile.screen), &mut out);
     }

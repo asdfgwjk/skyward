@@ -1144,6 +1144,17 @@ const DOUBLE_TAP_MS: u64 = 350;
 struct Sheet {
     start_y: f32,
     offset: f32,
+    /// Whether the panel is being pushed back up, over the page it opened
+    /// from.
+    closing: bool,
+}
+
+/// The frames the screen is written out as, while it is recording: where
+/// they go and the next one's number.
+struct Recorder {
+    dir: std::path::PathBuf,
+    next: u32,
+    at: Instant,
 }
 
 struct Pages<'a> {
@@ -1192,6 +1203,11 @@ struct Pages<'a> {
     /// The control center pulled down from the status bar, while the finger
     /// holds it.
     sheet: Option<Sheet>,
+    /// The page the control center opened from, drawn under it while the
+    /// panel is pushed back up.
+    under: Option<Canvas>,
+    /// The frames the screen is being written out as, while it records.
+    recorder: Option<Recorder>,
     /// The password typed on the unlock page, to be kept once it opens what
     /// it was typed for, where the user asked it to be.
     pending_code: Option<Vec<u8>>,
@@ -1458,6 +1474,8 @@ impl<'a> Pages<'a> {
             rested_at: None,
             last_tap: None,
             sheet: None,
+            under: None,
+            recorder: None,
             pending_code: None,
             remember_tried: false,
             fastboot,
@@ -1782,25 +1800,44 @@ impl<'a> Pages<'a> {
             if self.app.take_dirty() || !self.surface.is_on() {
                 let t0 = Instant::now();
                 self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
-                if let Some(sheet) = &self.sheet
-                    && sheet.offset > 0.0
-                    && self.app.screen() != Screen::Control
-                {
+                if let Some(sheet) = &self.sheet {
                     let theme = self.app.theme();
-                    let rows = (sheet.offset.round() as u32).min(theme.m.h);
-                    let band = skyward_ui::pages::Band { rows: (0, rows), cols: (0, theme.m.w) };
-                    let cx = skyward_ui::pages::Ctx {
-                        t: &theme,
-                        f: &self.fonts,
-                        info: &self.info,
-                        state: &self.app.state,
-                        term: None,
-                        band: Some(band),
+                    let shown = if sheet.closing {
+                        let rows = (theme.m.h as f32 - sheet.offset).max(0.0) as u32;
+                        if let Some(under) = &self.under {
+                            self.screen.blit_at(under, 0, 0);
+                        }
+                        rows
+                    } else {
+                        (sheet.offset.round() as u32).min(theme.m.h)
                     };
-                    let frame = skyward_ui::pages::render(Screen::Control, &cx);
-                    self.screen.blit_at(&frame.canvas, 0, 0);
+                    if shown > 0 {
+                        let band = skyward_ui::pages::Band { rows: (0, shown), cols: (0, theme.m.w) };
+                        let cx = skyward_ui::pages::Ctx {
+                            t: &theme,
+                            f: &self.fonts,
+                            info: &self.info,
+                            state: &self.app.state,
+                            term: None,
+                            band: Some(band),
+                        };
+                        let frame = skyward_ui::pages::render(Screen::Control, &cx);
+                        self.screen.blit_at(&frame.canvas, 0, 0);
+                    }
                 }
                 self.surface.present(&self.screen)?;
+                if let Some(rec) = &mut self.recorder
+                    && rec.at.elapsed() >= std::time::Duration::from_millis(120)
+                {
+                    let path = rec.dir.join(format!("frame-{:04}.png", rec.next));
+                    match std::fs::File::create(&path).and_then(|file| self.screen.write_png(file).map_err(std::io::Error::other)) {
+                        Ok(()) => {
+                            rec.next += 1;
+                            rec.at = Instant::now();
+                        }
+                        Err(e) => eprintln!("write {}: {e}", path.display()),
+                    }
+                }
                 eprintln!("frame {:?} in {} ms", self.app.screen(), t0.elapsed().as_millis());
                 if let Some(path) = self.dump {
                     fs::write(path, &self.screen.data).with_context(|| format!("write {}", path.display()))?;
@@ -2598,19 +2635,17 @@ impl Pages<'_> {
     /// under it is the one the pull reveals. Gives whether the touch was the
     /// pull's.
     fn sheet_holds(&mut self, ev: &Event) -> bool {
-        if self.app.screen() == Screen::Control {
-            return false;
-        }
         let m = self.app.theme().m;
         match ev {
             Event::Touch(Touch::Down(_, y), _) if self.sheet.is_none() && *y < m.dp(48.0) => {
-                self.sheet = Some(Sheet { start_y: *y, offset: 0.0 });
+                self.sheet = Some(Sheet { start_y: *y, offset: 0.0, closing: self.app.screen() == Screen::Control });
                 self.app.refresh();
                 true
             }
             Event::Touch(Touch::Move(_, y), _) => match &mut self.sheet {
                 Some(sheet) => {
-                    sheet.offset = (y - sheet.start_y).clamp(0.0, m.h as f32);
+                    let travel = if sheet.closing { sheet.start_y - y } else { y - sheet.start_y };
+                    sheet.offset = travel.clamp(0.0, m.h as f32);
                     self.app.refresh();
                     true
                 }
@@ -2619,7 +2654,13 @@ impl Pages<'_> {
             Event::Touch(Touch::Up, _) => match self.sheet.take() {
                 Some(sheet) => {
                     let offset = sheet.offset;
-                    if offset > m.h as f32 * 0.15 {
+                    if sheet.closing {
+                        if offset > m.h as f32 * 0.2 {
+                            self.app.close_over();
+                        }
+                    } else if offset > m.h as f32 * 0.15 {
+                        // The page under the panel is what it goes back to.
+                        self.under = Some(self.screen.clone());
                         self.app.open_over(Screen::Control);
                     }
                     self.app.refresh();
@@ -2766,6 +2807,25 @@ impl Pages<'_> {
                 self.pending_code = Some(code.as_bytes().to_vec());
                 let job = decrypt::Job::Unlock { closed: self.closed.clone(), user, credential: code.into_bytes() };
                 self.decryptor = Some(Decryptor::start(job)?);
+            }
+            Effect::Record(on) => {
+                if on {
+                    let at = self.app.state.now;
+                    let dir = std::path::PathBuf::from(format!("/sdcard/Skyward/recording-{at}"));
+                    match std::fs::create_dir_all(&dir) {
+                        Ok(()) => {
+                            skyward_sys::kmsg(&format!("the screen is written out frame by frame into {}", dir.display()))?;
+                            self.recorder = Some(Recorder { dir, next: 0, at: Instant::now() });
+                        }
+                        Err(e) => {
+                            skyward_sys::kmsg(&format!("the screen cannot be written out: {e:#}"))?;
+                            self.app.state.recording = false;
+                            self.app.refresh();
+                        }
+                    }
+                } else {
+                    self.recorder = None;
+                }
             }
             Effect::ForgetPassword => {
                 credential::clear()?;

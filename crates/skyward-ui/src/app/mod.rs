@@ -269,6 +269,8 @@ pub enum Action {
     /// Turn the root module at that place on, writing or removing the file
     /// that disables it.
     ToggleModule(usize),
+    /// Start or stop writing the screen out frame by frame.
+    ToggleRecord,
     /// Start receiving a package over USB.
     Sideload,
     /// Send the image to one of the partitions it fits.
@@ -436,6 +438,8 @@ pub enum Shot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Reboot(Target),
+    /// Start or stop writing the screen out frame by frame.
+    Record(bool),
     /// A short tap of the vibration motor.
     Haptic,
     /// The motor's two quick ticks as the power key turns the screen off,
@@ -1361,6 +1365,15 @@ impl App {
     /// Open `screen` at once over the page shown, with nothing sliding
     /// across: the page that opens it draws what it reveals itself, as the
     /// control center does under a finger.
+    /// Close the page opened over another at once, back to the page under it.
+    pub fn close_over(&mut self) {
+        if self.screen() == Screen::Control && self.stack.len() > 1 {
+            self.stack.pop();
+            self.settle_page();
+            self.refresh();
+        }
+    }
+
     pub fn open_over(&mut self, screen: Screen) {
         if self.screen() == screen {
             return;

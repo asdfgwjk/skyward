@@ -114,6 +114,11 @@ impl App {
                 }
                 self.refresh();
             }
+            Action::ToggleRecord => {
+                self.state.recording = !self.state.recording;
+                self.refresh();
+                return vec![Effect::Record(self.state.recording)];
+            }
             Action::ToggleModule(k) => {
                 if let Ok(list) = crate::pages::root_modules_list()
                     && let Some(module) = list.get(k)
