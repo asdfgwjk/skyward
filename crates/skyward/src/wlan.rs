@@ -737,7 +737,19 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
     }
     // The address the phone keeps for its WLAN, where the configuration names
     // where: the stock system asks the modem for it, and a recovery has none.
-    match mac_of_phone(cfg) {
+    let wanted = match mac_of_phone(cfg) {
+        Ok(made) => Ok(made),
+        Err(e) if cfg.mac_from_serial => {
+            let _ = skyward_sys::kmsg(&format!("{e:#}"))?;
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    };
+    let wanted = match wanted {
+        Ok(None) if cfg.mac_from_serial => Ok(made_mac()),
+        other => other,
+    };
+    match wanted {
         Ok(Some(mac)) => match set_mac(&cfg.interface, &mac) {
             Ok(()) => skyward_sys::kmsg(&format!("the WLAN takes the address the phone keeps: {}", show_mac(&mac)))?,
             Err(e) => skyward_sys::kmsg(&format!("the WLAN keeps the address it made up: {e:#}"))?,
@@ -854,6 +866,32 @@ fn unescape(raw: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// An address made from the phone's serial, for a phone that keeps none a
+/// recovery can read: the same at every start, marked as a made one.
+fn made_mac() -> Option<Vec<u8>> {
+    let serial = skyward_sys::prop("ro.serialno")
+        .filter(|serial| !serial.is_empty())
+        .or_else(|| {
+            let cmdline = fs::read_to_string("/proc/cmdline").ok()?;
+            cmdline.split_whitespace().find_map(|word| {
+                word.strip_prefix("oplusboot.serialno=")
+                    .or_else(|| word.strip_prefix("androidboot.serialno="))
+                    .map(str::to_string)
+            })
+        })?;
+    // FNV-1a, enough to spread a serial over five bytes.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in serial.bytes() {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let mut mac = vec![0x02u8];
+    for k in 0..5 {
+        mac.push((hash >> (k * 8)) as u8);
+    }
+    Some(mac)
 }
 
 /// The WLAN address the phone keeps, where the configuration names where it

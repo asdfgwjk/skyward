@@ -172,6 +172,11 @@ pub struct Wlan {
     /// an address up afresh on every start.
     #[serde(default)]
     pub mac: Option<Mac>,
+    /// Whether an address is made from the phone's serial where no file keeps
+    /// its own: it stays the same at every start, though it is not the one
+    /// the phone left the factory with.
+    #[serde(default)]
+    pub mac_from_serial: bool,
 }
 
 /// A value written to a file, such as a switch in sysfs.

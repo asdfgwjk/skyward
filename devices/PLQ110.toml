@@ -260,6 +260,10 @@ warm_at_startup = true
 # modem, so the chip would make one up afresh on every start. Read this
 # before the interface is taken up, if the phone keeps one there.
 mac = { partition = "persist", path = "wlan_mac.bin" }
+# This phone keeps no address a recovery can read, so one is made from its
+# serial: the same at every start, though not the one it left the factory
+# with, which only its modem knows.
+mac_from_serial = true
 
 # qcom-hv-haptics. Its lra_frequency_hz reads 0 until the stock haptic HAL
 # calibrates the motor, which a recovery never runs; the driver's t_lra_us
