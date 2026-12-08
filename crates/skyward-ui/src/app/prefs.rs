@@ -759,6 +759,11 @@ mod control_tests {
         app.state.data = Data::Open;
         app.data_opened();
         assert_eq!(app.screen(), Screen::Home, "a lock over an open data partition is no lock");
+        // The unlock page itself is behind the lock: open data, it goes home.
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.state.data = Data::Open;
+        app.data_opened();
+        assert_eq!(app.screen(), Screen::Home, "the unlock page goes home once what it unlocks is open");
     }
 
     #[test]

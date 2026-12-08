@@ -1391,7 +1391,10 @@ impl App {
         if !matches!(self.state.data, Data::Open | Data::Erased) {
             return;
         }
-        if !self.stack.iter().any(|(screen, ..)| *screen == Screen::Lock) {
+        // The lock screen sits over the unlock page, which is the first page
+        // while it shows: once what it locks is open, both are done with.
+        let unlock_first = self.stack.len() == 1 && self.stack[0].0 == Screen::Decrypt;
+        if !unlock_first && !self.stack.iter().any(|(screen, ..)| *screen == Screen::Lock) {
             return;
         }
         self.stack.clear();

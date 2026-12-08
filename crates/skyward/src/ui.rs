@@ -1822,7 +1822,7 @@ impl<'a> Pages<'a> {
                             band: Some(band),
                         };
                         let frame = skyward_ui::pages::render(Screen::Control, &cx);
-                        self.screen.blit_at(&frame.canvas, 0, 0);
+                        self.screen.blit_band(&frame.canvas, 0);
                     }
                 }
                 self.surface.present(&self.screen)?;

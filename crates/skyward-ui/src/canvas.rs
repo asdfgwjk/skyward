@@ -264,6 +264,22 @@ impl Canvas {
         }
     }
 
+    /// Copy what `src` holds, a band of whole rows, into this canvas with
+    /// its first row at `dst_y`: the band a page is drawn a strip at a time.
+    pub fn blit_band(&mut self, src: &Canvas, dst_y: u32) {
+        assert!(self.whole() && src.cols() == (0..self.w), "a band of whole rows is blitted into a whole canvas");
+        let row = self.w as usize * 4;
+        for (n, _) in src.held().enumerate() {
+            let to_row = dst_y as usize + n;
+            if to_row >= self.h as usize {
+                break;
+            }
+            let from = n * row;
+            let to = to_row * row;
+            self.data[to..to + row].copy_from_slice(&src.data[from..from + row]);
+        }
+    }
+
     /// The rows of `y0..y1` this canvas holds.
     #[inline]
     fn rows(&self, y0: i32, y1: i32) -> (i32, i32) {
