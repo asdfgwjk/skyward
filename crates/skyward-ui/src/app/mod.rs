@@ -271,6 +271,10 @@ pub enum Action {
     ToggleModule(usize),
     /// Start or stop writing the screen out frame by frame.
     ToggleRecord,
+    /// Take the screen as it is into the gallery's screenshots.
+    Shot,
+    /// Turn the panel off at once, as the power key does.
+    Sleep,
     /// Start receiving a package over USB.
     Sideload,
     /// Send the image to one of the partitions it fits.

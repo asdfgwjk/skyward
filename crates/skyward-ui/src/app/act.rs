@@ -114,6 +114,8 @@ impl App {
                 }
                 self.refresh();
             }
+            Action::Shot => return vec![Effect::Screenshot { storage: self.state.place_open(Place::Storage) }],
+            Action::Sleep => return self.key(Key::Power, now),
             Action::ToggleRecord => {
                 self.state.recording = !self.state.recording;
                 self.refresh();

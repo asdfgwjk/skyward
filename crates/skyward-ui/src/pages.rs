@@ -563,6 +563,12 @@ pub fn control(cx: &Ctx) -> Frame {
     place(&mut c, Icon::Usb, s.file_transfer, l.pick(same("MTP")), Action::Toggle(Switch::FileTransfer), &mut out);
     place(&mut c, Icon::More, s.double_tap, l.pick(texts::page::DOUBLE_TAP), Action::Toggle(Switch::DoubleTap), &mut out);
     place(&mut c, Icon::Layers, s.recording, l.pick(texts::page::RECORD_SCREEN), Action::ToggleRecord, &mut out);
+    place(&mut c, Icon::Layers, false, l.pick(texts::page::SCREENSHOT), Action::Shot, &mut out);
+    place(&mut c, Icon::Phone, false, l.pick(texts::page::SCREEN_OFF_NOW), Action::Sleep, &mut out);
+    place(&mut c, Icon::Power, false, l.pick(texts::page::REBOOT), Action::Open(Screen::Reboot), &mut out);
+    place(&mut c, Icon::Folder, false, l.pick(texts::page::APP_MANAGEMENT), Action::Open(Screen::Advanced), &mut out);
+    place(&mut c, Icon::Mount, false, l.pick(texts::page::PARTITION_MANAGEMENT), Action::Open(Screen::Filesystems), &mut out);
+    place(&mut c, Icon::More, false, l.pick(texts::page::ABOUT), Action::Open(Screen::About), &mut out);
     for tile in shown_tiles(s) {
         place(&mut c, tile.icon, true, tile_name(l, tile.id), Action::Open(tile.screen), &mut out);
     }
@@ -586,7 +592,9 @@ pub fn control(cx: &Ctx) -> Frame {
         }
     }
     let status = widgets::device_card_active(&mut c, t, f, y, l.pick(texts::page::CONTROL_STATUS), &parts.join(" · "), &[], None);
-    Frame { back: true, header: false, ..Frame::new(t, fit(c, t, status.bottom), out, l.pick(texts::page::CONTROL_CENTER), top) }
+    let export = widgets::button(&mut c, t, f, status.bottom + m.dp(18.0), l.pick(texts::page::LOGS));
+    out.push(Hit { rect: export, action: Action::Open(Screen::Logs) });
+    Frame { back: true, header: false, ..Frame::new(t, fit(c, t, export.y + export.h), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 
 /// The page that chooses the control center's tiles, and the order they
