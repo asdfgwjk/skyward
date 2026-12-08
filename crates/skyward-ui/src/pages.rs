@@ -997,7 +997,11 @@ pub fn control(cx: &Ctx) -> Frame {
         }
     }
     let status = widgets::device_card_active(&mut c, t, f, y, l.pick(texts::page::CONTROL_STATUS), &parts.join(" · "), &[], None);
-    Frame { back: false, header: false, ..Frame::new(t, fit(c, t, status.bottom), out, l.pick(texts::page::CONTROL_CENTER), top) }
+    // The panel ends under the phone's state, not at the foot of the screen:
+    // the page under it shows below, and the two bottom corners are rounded
+    // by the panel that draws it.
+    let panel = ((status.bottom + m.bottom_margin).ceil() as u32).min(c.h);
+    Frame { back: false, header: false, ..Frame::new(t, c.crop_height(panel), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 
 /// The page that chooses the control center's tiles, and the order they

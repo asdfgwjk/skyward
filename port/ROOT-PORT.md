@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 697cdcff367772bb4ea07b048fb3dc4c1eac2830130d56676463f9763c5cf2ae
+sha256 8133ab9eb574cff39cc1f3c4133216e10ec2e96c99da8693ff72b4e07d976a31
 ```
 
-ramdisk 86,590,052 B，`system/bin/recovery` 20,740,264 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,590,040 B，`system/bin/recovery` 20,740,264 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -140,7 +140,8 @@ ramdisk 86,590,052 B，`system/bin/recovery` 20,740,264 B（含 8 个 KMI + ksud
 - 控制中心顶部：日期下面那行由所连 WLAN 名改成固定的 `Skyward`；WLAN 图标的文字
   也固定为「WLAN」，不再被长 SSID 挤出卡片。
 - 控制中心改成浮层面板：只画到设备状态卡下沿，底部两角按卡片圆角裁切，下面是拉起
-  控制中心时那一页（只渲染一次并缓存）。不再留一大片空白到底部。
+  控制中心时那一页（只渲染一次并缓存）。`pages::control` 原用 `fit`，会强制至少一屏高；
+  现在按内容高度裁切，面板才真的停在状态卡下面。
 
 - 控制中心面板可以跟着手指收回：在面板上向上拖，整块面板 1:1 上移、下面那页逐渐露出；
   松手超过面板高度 20% 或速度超过 1.2 屏/秒就继续滑走（260ms），否则弹回。
