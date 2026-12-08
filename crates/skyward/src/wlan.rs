@@ -737,25 +737,12 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
     }
     // The address the phone keeps for its WLAN, where the configuration names
     // where: the stock system asks the modem for it, and a recovery has none.
-    let wanted = match mac_of_phone(cfg) {
-        Ok(made) => Ok(made),
-        Err(e) if cfg.mac_from_serial => {
-            let _ = skyward_sys::kmsg(&format!("{e:#}"))?;
-            Ok(None)
-        }
-        Err(e) => Err(e),
-    };
-    let wanted = match wanted {
-        Ok(None) if cfg.mac_from_serial => Ok(made_mac()),
-        other => other,
-    };
-    match wanted {
-        Ok(Some(mac)) => match set_mac(&cfg.interface, &mac) {
-            Ok(()) => skyward_sys::kmsg(&format!("the WLAN takes the address the phone keeps: {}", show_mac(&mac)))?,
+    match address_for_phone(cfg) {
+        Some(mac) => match set_mac(&cfg.interface, &mac) {
+            Ok(()) => skyward_sys::kmsg(&format!("the WLAN takes the address {}: {}", if cfg.mac.is_some() { "the phone keeps" } else { "it is given" }, show_mac(&mac)))?,
             Err(e) => skyward_sys::kmsg(&format!("the WLAN keeps the address it made up: {e:#}"))?,
         },
-        Ok(None) => {}
-        Err(e) => skyward_sys::kmsg(&format!("the phone's WLAN address could not be read: {e:#}"))?,
+        None => {}
     }
     // The driver makes its interface before it will take it up: on a cold
     // start it is still handing the chip its firmware, and the open answers
@@ -866,6 +853,74 @@ fn unescape(raw: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The address the WLAN takes: the one the configuration names, else one put
+/// by hand in /metadata/skyward/wlan_mac, else one found beside the factory
+/// data on persist, else one made from the serial. The addresses found on
+/// persist are written to the log, so where a phone keeps its own is seen.
+fn address_for_phone(cfg: &Config) -> Option<Vec<u8>> {
+    match mac_of_phone(cfg) {
+        Ok(Some(mac)) => return Some(mac),
+        Ok(None) => {}
+        Err(e) => {
+            let _ = skyward_sys::kmsg(&format!("the phone's WLAN address could not be read: {e:#}"));
+        }
+    }
+    if let Ok(bytes) = fs::read("/metadata/skyward/wlan_mac")
+        && let Ok(mac) = parse_mac(&bytes)
+    {
+        let _ = skyward_sys::kmsg(&format!("the WLAN address is the one kept by hand: {}", show_mac(&mac)));
+        return Some(mac);
+    }
+    if !cfg.mac_from_serial {
+        return None;
+    }
+    let found = macs_in_persist();
+    for (mac, at) in &found {
+        let _ = skyward_sys::kmsg(&format!("a WLAN address on persist, {}: {}", at.display(), show_mac(mac)));
+    }
+    let mut distinct: Vec<Vec<u8>> = Vec::new();
+    for (mac, _) in &found {
+        if !distinct.contains(mac) {
+            distinct.push(mac.clone());
+        }
+    }
+    if distinct.len() == 1 {
+        return distinct.into_iter().next();
+    }
+    made_mac()
+}
+
+/// The addresses that files named after a MAC on the factory's partitions
+/// hold, and where they are.
+fn macs_in_persist() -> Vec<(Vec<u8>, PathBuf)> {
+    let mut out = Vec::new();
+    for root in ["/mnt/vendor/persist", "/persist"] {
+        walk_for_macs(Path::new(root), 0, &mut out);
+    }
+    out
+}
+
+fn walk_for_macs(dir: &Path, depth: u32, out: &mut Vec<(Vec<u8>, PathBuf)>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => walk_for_macs(&path, depth + 1, out),
+            Ok(_) if path.file_name().is_some_and(|name| name.to_string_lossy().to_lowercase().contains("mac")) => {
+                if let Ok(bytes) = fs::read(&path)
+                    && let Ok(mac) = parse_mac(&bytes)
+                {
+                    out.push((mac, path));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// An address made from the phone's serial, for a phone that keeps none a
