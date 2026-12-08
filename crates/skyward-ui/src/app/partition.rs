@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// One partition the partition page lists: its name, the size of its block
+/// device, and the filesystem it holds where that is known without probing
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartRow {
+    pub name: String,
+    pub size: u64,
+    pub filesystem: Option<String>,
+}
+
 /// A partition being copied out, and how it ended.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PartExport {
@@ -16,6 +26,13 @@ pub struct PartExport {
 }
 
 impl App {
+    /// What the runtime found when the page opened: every partition, or why
+    /// it could not list them.
+    pub fn set_partitions(&mut self, rows: Result<Vec<PartRow>, String>) {
+        self.state.partitions = Some(rows);
+        self.refresh();
+    }
+
     /// The row that asks which partition to copy out.
     pub(super) fn choose_partition(&mut self) {
         self.state.export_choosing = true;
@@ -24,7 +41,7 @@ impl App {
 
     /// Copy the partition at `at` out into the card's Skyward folder.
     pub(super) fn export_partition(&mut self, at: usize) -> Vec<Effect> {
-        let Some(Ok(rows)) = &self.state.filesystems else { return Vec::new() };
+        let Some(Ok(rows)) = &self.state.partitions else { return Vec::new() };
         let Some(row) = rows.get(at) else { return Vec::new() };
         let name = row.name.clone();
         if self.state.part_export.is_some() {
@@ -65,14 +82,14 @@ mod tests {
     use super::*;
     use crate::app::testing::*;
 
-    fn row(name: &str) -> FsRow {
-        FsRow { name: name.into(), mount_point: String::new(), filesystem: Some("f2fs".into()), size: 4096, others: Vec::new() }
+    fn row(name: &str) -> PartRow {
+        PartRow { name: name.into(), size: 4096, filesystem: Some("f2fs".into()) }
     }
 
     #[test]
     fn choosing_a_partition_copies_it_out_and_shows_how_far_it_has_come() {
         let mut app = App::new(Screen::Partitions, W, H, PPD);
-        app.state.filesystems = Some(Ok(vec![row("boot_a"), row("super")]));
+        app.state.partitions = Some(Ok(vec![row("boot_a"), row("super")]));
         app.act(Action::ChooseExport, 0);
         assert!(app.state.export_choosing);
         assert_eq!(

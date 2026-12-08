@@ -186,6 +186,7 @@ pub struct State {
     pub avb_usb: bool,
     /// The partition copied out, while it is being copied and once it ends,
     /// and whether the page is asking which one to copy.
+    pub partitions: Option<Result<Vec<crate::app::PartRow>, String>>,
     pub part_export: Option<crate::app::PartExport>,
     pub export_choosing: bool,
     pub drive: Folder,
@@ -332,6 +333,7 @@ impl Default for State {
             avb: None,
             avb_off: [true, true],
             avb_usb: false,
+            partitions: None,
             part_export: None,
             export_choosing: false,
             drive: Folder::new(""),

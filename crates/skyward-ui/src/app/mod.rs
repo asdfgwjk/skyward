@@ -37,7 +37,7 @@ mod act;
 mod avb;
 mod partition;
 pub use avb::AvbSlot;
-pub use partition::PartExport;
+pub use partition::{PartExport, PartRow};
 mod control_panel;
 mod backup;
 mod decrypt;
@@ -682,6 +682,7 @@ pub enum Effect {
     ReadFilesystems,
     ReadAvb,
     SetAvb { verity: bool, verification: bool, usb: bool },
+    ReadPartitions,
     ExportPartition(String),
     StopExport,
     EjectUsb,

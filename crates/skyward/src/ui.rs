@@ -834,6 +834,25 @@ impl Pages<'_> {
     }
 }
 
+/// Every partition the phone names, with its block device's size and, for
+/// the ones the recovery knows without reading them, its filesystem.
+fn read_partitions() -> Result<Vec<skyward_ui::app::PartRow>> {
+    let mut rows = Vec::new();
+    for entry in std::fs::read_dir(skyward_block::BY_NAME).with_context(|| format!("read {}", skyward_block::BY_NAME))? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let size = skyward_block::size_bytes(entry.path()).unwrap_or(0);
+        let filesystem = match name.as_str() {
+            DATA_PARTITION => mount::visible(Path::new("/data"))?.map(|v| v.filesystem),
+            "metadata" => probe::filesystem(&entry.path())?,
+            _ => None,
+        };
+        rows.push(skyward_ui::app::PartRow { name, size, filesystem });
+    }
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(rows)
+}
+
 /// The AVB slots as the page shows them.
 fn read_avb() -> Result<Vec<skyward_ui::app::AvbSlot>, String> {
     skyward_install::avb::slots()
@@ -3172,6 +3191,7 @@ impl Pages<'_> {
             // Partitions that cannot be read are the page's to say.
             Effect::ReadFilesystems => self.app.set_filesystems(read_filesystems().map_err(|e| format!("{e:#}"))),
             Effect::ReadAvb => self.app.set_avb(read_avb()),
+            Effect::ReadPartitions => self.app.set_partitions(read_partitions().map_err(|e| format!("{e:#}"))),
             Effect::SetAvb { verity, verification, usb } => self.set_avb(verity, verification, usb, now)?,
             Effect::ExportPartition(name) => {
                 ensure!(self.exporter.is_none(), "a partition is being copied out already");

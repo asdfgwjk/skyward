@@ -1878,6 +1878,17 @@ pub fn device_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, title: &str, 
 /// [`device_card`] with `active` row highlighted (0 = device header row).
 #[allow(clippy::too_many_arguments)]
 pub fn device_card_active(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, title: &str, sub: &str, rows: &[Row], active: Option<usize>) -> Block {
+    device_card_rows(c, t, f, top, title, sub, rows, active, true)
+}
+
+/// The same card without the chevron: the control center's status has
+/// nothing to open.
+pub fn device_card_plain(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, title: &str, sub: &str) -> Block {
+    device_card_rows(c, t, f, top, title, sub, &[], None, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn device_card_rows(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, title: &str, sub: &str, rows: &[Row], active: Option<usize>, chevron_shown: bool) -> Block {
     let m = &t.m;
     let lays: Vec<Layout> = rows.iter().map(|r| layout(c, t, f, r)).collect();
     let h = m.account_row_h + lays.iter().map(|l| l.h).sum::<f32>();
@@ -1903,7 +1914,9 @@ pub fn device_card_active(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, title:
     let header_ink = if active == Some(0) { t.pal.accent } else { t.pal.text };
     c.text_top(&f.heading, title, tx, ink_top, m.account_title_px, header_ink, None);
     c.text_top(&f.body, sub, tx, ink_top + (tb - tt) + m.sub_gap, m.sub_px, t.pal.subtitle, None);
-    chevron(c, t, right - m.chevron_inset, cy, t.pal.chevron);
+    if chevron_shown {
+        chevron(c, t, right - m.chevron_inset, cy, t.pal.chevron);
+    }
 
     let tone = Tone::page(t);
     let mut rects = vec![Rect::new(card_x, top, card_w, m.account_row_h)];

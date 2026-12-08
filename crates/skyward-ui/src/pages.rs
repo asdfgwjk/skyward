@@ -1001,7 +1001,7 @@ pub fn control(cx: &Ctx) -> Frame {
             parts.push(format!("{:.1} C", temp as f32 / 10.0));
         }
     }
-    let status = widgets::device_card_active(&mut c, t, f, y, l.pick(texts::page::CONTROL_STATUS), &parts.join(" · "), &[], None);
+    let status = widgets::device_card_plain(&mut c, t, f, y, l.pick(texts::page::CONTROL_STATUS), &parts.join(" · "));
     // The panel ends under the phone's state, not at the foot of the screen:
     // the page under it shows below, and the two bottom corners are rounded
     // by the panel that draws it.
@@ -2707,7 +2707,7 @@ pub fn partitions(cx: &Ctx) -> Frame {
     if choosing {
         y = widgets::footnote(&mut c, t, f, y, l.pick(texts::partition::CHOOSE));
     }
-    let bottom = match &s.filesystems {
+    let bottom = match &s.partitions {
         None => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::filesystems::READING)).trail(Trail::None)]).bottom,
         Some(Err(why)) => {
             let y = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::mount::UNREADABLE)).trail(Trail::None)]).bottom;
@@ -2717,7 +2717,10 @@ pub fn partitions(cx: &Ctx) -> Frame {
         Some(Ok(rows)) => {
             let subs: Vec<String> = rows
                 .iter()
-                .map(|r| format!("{} · {}", fs_held(l, r, &s.data), fmt::bytes(r.size)))
+                .map(|r| match &r.filesystem {
+                    Some(filesystem) => format!("{filesystem} · {}", fmt::bytes(r.size)),
+                    None => fmt::bytes(r.size),
+                })
                 .collect();
             let shown: Vec<Row> = rows.iter().zip(&subs).map(|(r, sub)| Row::new(&r.name).subtitle(sub)).collect();
             let list = widgets::list(&mut c, t, f, y, &shown);

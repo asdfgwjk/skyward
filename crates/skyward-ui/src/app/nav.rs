@@ -356,7 +356,7 @@ impl App {
             }
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Avb => vec![Effect::ReadAvb],
-            Screen::Partitions => vec![Effect::ReadFilesystems],
+            Screen::Partitions => vec![Effect::ReadPartitions],
             Screen::Usb => Vec::new(),
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],
