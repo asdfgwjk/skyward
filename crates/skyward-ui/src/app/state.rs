@@ -47,6 +47,11 @@ pub struct State {
     pub wlan_remember: bool,
     /// How blurred the lock screen's backdrop is, from 0 to 1.
     pub lock_blur: f32,
+    /// The pinyin typed but not yet taken as a word.
+    pub composing: String,
+    /// Whether the keyboard writes Chinese: the pinyin typed is offered as
+    /// words, and the one chosen is written.
+    pub chinese: bool,
     /// Which root patches a new slot's boot after a system update: 0 none,
     /// 1 KernelSU, 2 Magisk.
     pub auto_root: usize,
@@ -233,6 +238,8 @@ impl Default for State {
             recording: false,
             wlan_auto: true,
             wlan_remember: true,
+            composing: String::new(),
+            chinese: false,
             lock_blur: 0.35,
             auto_root: 0,
             vibration: SLIDER_START,

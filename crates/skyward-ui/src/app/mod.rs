@@ -266,6 +266,10 @@ pub enum Action {
     Confirm(Confirm),
     /// The pattern grid on the unlock page.
     Pattern,
+    /// Write Chinese, or the Latin letters typed.
+    ImeToggle,
+    /// Take the candidate at that place of those the pinyin typed offers.
+    ImePick(usize),
     /// Show or hide the tile at that place in [`crate::pages::TILES`].
     ToggleTile(usize),
     /// Turn the root module at that place on, writing or removing the file

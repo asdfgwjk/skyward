@@ -246,6 +246,11 @@ fn long_page(cx: &Ctx) -> Canvas {
     sheet(cx, cx.t.m.h * 3, cx.t.pal.bg)
 }
 
+/// A rectangle of `w` × `h` centred on (`cx`, `cy`).
+fn rect_centred(cx: f32, cy: f32, w: f32, h: f32) -> Rect {
+    Rect::new(cx - w / 2.0, cy - h / 2.0, w, h)
+}
+
 /// How tall a long page whose content ends at `bottom` is: to the bottom
 /// margin after it, and never shorter than one screen.
 fn fitted(t: &Theme, bottom: f32) -> u32 {
@@ -1903,6 +1908,25 @@ pub fn search(cx: &Ctx) -> Frame {
             // The keyboard covers what does not fit above it.
             let shown = list.rows.iter().zip(&found).filter(|(r, _)| r.y + r.h <= kb_top);
             out.extend(shown.map(|(&rect, e)| Hit { rect, action: Action::Open(e.screen) }));
+        }
+    }
+    // The pinyin typed, offered above the keyboard, with the switch between
+    // Chinese and the letters beside it.
+    let bar = Rect::new(m.margin, kb_top - m.dp(52.0), m.w as f32 - m.margin * 2.0, m.dp(44.0));
+    c.fill_round_rect(bar.x, bar.y, bar.w, bar.h, bar.h / 2.0, t.pal.card);
+    let chip = rect_centred(bar.x + bar.w - m.dp(30.0), bar.y + bar.h / 2.0, m.dp(50.0), bar.h);
+    c.text_center(&f.value, if s.chinese { "中" } else { "EN" }, chip.centre().0, chip.centre().1, m.sub_px, t.pal.text);
+    out.push(Hit { rect: chip, action: Action::ImeToggle });
+    if s.chinese && !s.composing.is_empty() {
+        let mut x = bar.x + m.dp(14.0);
+        for (k, word) in crate::ime::candidates(&s.composing, 6).iter().enumerate() {
+            let wide = c.text_width(&f.body, word, m.sub_px) + m.dp(22.0);
+            if x + wide > chip.x {
+                break;
+            }
+            c.text_center(&f.body, word, x + wide / 2.0, bar.y + bar.h / 2.0, m.sub_px, t.pal.text);
+            out.push(Hit { rect: Rect::new(x, bar.y, wide, bar.h), action: Action::ImePick(k) });
+            x += wide + m.dp(6.0);
         }
     }
     let find = l.pick(texts::search::SEARCH);

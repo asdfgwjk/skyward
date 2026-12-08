@@ -375,6 +375,22 @@ impl App {
                 self.state.next_slot = Some(slot);
                 self.refresh();
             }
+            Action::ImeToggle => {
+                self.state.chinese = !self.state.chinese;
+                self.state.composing.clear();
+                self.refresh();
+                return Vec::new();
+            }
+            Action::ImePick(k) => {
+                if self.screen() == Screen::Search
+                    && let Some(word) = crate::ime::candidates(&self.state.composing, 8).get(k)
+                {
+                    self.typing().push_str(word);
+                    self.state.composing.clear();
+                    self.edits += 1;
+                }
+                return Vec::new();
+            }
             Action::Type(cap) if self.screen() == Screen::Terminal => return self.term_typed(cap),
             Action::Type(cap) if self.screen() == Screen::Editor => self.edit_typed(cap),
             Action::Type(cap) => return self.type_key(cap, now),
@@ -661,6 +677,31 @@ impl App {
     /// A key of the on-screen keyboard. A capital lasts one letter; return
     /// opens the first result of a search, and runs a terminal's command.
     fn type_key(&mut self, cap: Cap, now: u64) -> Vec<Effect> {
+        // Typing in Chinese: the letters make pinyin, offered as words above
+        // the keyboard, and the one chosen is what the field takes.
+        if self.screen() == Screen::Search && self.state.chinese {
+            match cap {
+                Cap::Char(ch) if ch.is_ascii_alphabetic() => {
+                    self.state.composing.push(ch.to_ascii_lowercase());
+                    self.edits += 1;
+                    return Vec::new();
+                }
+                Cap::Backspace if !self.state.composing.is_empty() => {
+                    self.state.composing.pop();
+                    self.edits += 1;
+                    return Vec::new();
+                }
+                Cap::Space | Cap::Enter if !self.state.composing.is_empty() => {
+                    if let Some(word) = crate::ime::candidates(&self.state.composing, 1).first().copied() {
+                        self.typing().push_str(word);
+                    }
+                    self.state.composing.clear();
+                    self.edits += 1;
+                    return Vec::new();
+                }
+                _ => {}
+            }
+        }
         let (l, layer) = (self.state.lang, self.state.layer);
         match cap {
             Cap::Char(ch) => {
