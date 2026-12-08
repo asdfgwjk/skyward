@@ -385,9 +385,23 @@ fn install(kmi_id: &str, slot: Option<Slot>, module: Option<&str>, stage: &dyn F
 }
 
 fn install_inner(kmi_id: &str, slot: Option<Slot>, module: Option<&str>, stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
+    ensure!(
+        !kernel_kernelsu(),
+        "this kernel already carries KernelSU built in; writing another into the boot image would put two of them on it. Only the manager APK is needed."
+    );
     let kmi = skyward_root::find(kmi_id).with_context(|| format!("KernelSU has no KMI {kmi_id}"))?;
     let payload = Payload::embedded_for(kmi);
     install_with_payload(kmi, payload, slot, module, stage)
+}
+
+/// Whether the kernel running the recovery carries KernelSU itself, as a
+/// phone whose kernel was built with it does. Patching a boot image beside
+/// one would leave two KernelSUs to patch the same calls at the next start.
+fn kernel_kernelsu() -> bool {
+    if Path::new("/sys/module/kernelsu").exists() || Path::new("/sys/kernel/ksu").exists() {
+        return true;
+    }
+    fs::read_to_string("/proc/kallsyms").is_ok_and(|symbols| symbols.contains("kernelsu"))
 }
 
 fn install_latest(

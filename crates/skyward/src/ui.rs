@@ -317,7 +317,14 @@ fn read_details(cfg: &DeviceConfig, info: &mut skyward_info::DeviceInfo, told: &
 fn usb_link() -> Result<UsbLink> {
     let controller = skyward_sys::prop("sys.usb.controller").context("init names no USB controller")?;
     let path = Path::new("/sys/class/udc").join(controller).join("state");
-    let state = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    // A controller switched to host, as fastbootd and a USB drive switch it,
+    // takes its device directory away; the port then carries no gadget, and
+    // that is not a reason to stop the pages.
+    let state = match fs::read_to_string(&path) {
+        Ok(state) => state,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(UsbLink::Unplugged),
+        Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+    };
     Ok(match state.trim() {
         "configured" => UsbLink::Connected,
         "not attached" => UsbLink::Unplugged,

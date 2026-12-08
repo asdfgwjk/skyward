@@ -11,7 +11,7 @@
 | 2 | 后端：`crates/skyward/src/root.rs`（854 行，含 InstallKernelSu、Latest、Restore、Magisk 全套）与 `modules.rs`（433 行，含 zip 安装 worker） | ✅ |
 | 3 | 页面：`Root`（hub）、`KernelSu`、`KernelSuKmi`、`KernelSuModule`、`Magisk`、`Modules`、`ModuleInfo`、`ChooseKo` | ✅ |
 | 4 | 自动补丁：更新写完一个 slot 后按 `auto_root` 用已装 root 补丁该 slot，补丁完成才允许重启；`Flash` boot/init_boot 同样处理 | ✅ |
-| 5 | 出包：ramdisk 86,580,283 B < 100 MiB；KMI 默认 `android15-6.6`（内核 6.6.162），目标 `init_boot` | ✅ |
+| 5 | 出包：ramdisk 86,580,537 B < 100 MiB；KMI 默认 `android15-6.6`（内核 6.6.163），目标 `init_boot` | ✅ |
 
 ## 与源清单的差异
 
@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 089b512f553a39245e48e31e2fb8f1590cfa1bc15e1b64ca9a83f62498e7dc23
+sha256 32df597ff88589d3216b60ece8708ac6fdf58bc27f772c12aa288eb7c1db4c07
 ```
 
-ramdisk 86,580,283 B，`system/bin/recovery` 20,723,800 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,580,537 B，`system/bin/recovery` 20,724,248 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -55,3 +55,22 @@ ramdisk 86,580,283 B，`system/bin/recovery` 20,723,800 B（含 8 个 KMI + ksud
 4. Magisk 页（需 `Magisk.apk`）：写入/恢复。
 5. 更新页：写完更新勾选「安装后自动补丁」，确认补丁在重启前完成且新槽位能起。
 6. 恢复 stock：Root 页出现「恢复原厂 boot」并写回后，KernelSU 消失。
+
+## 上机日志（2026-12-08）
+
+首台测试机（PLQ110，ColorOS 17 / Android 17，内核 6.6.163）刷入后：
+
+- 能进 Skyward，解密、WLAN、截图、录屏、控制中心均正常；`recovery.log` 依次记录
+  mount、decrypt、WLAN 起来、截图保存、录屏目录。
+- 该机内核**已内置 KernelSU v1.8.1（LingLuo 构建）**，recovery 启动时它就在
+  `do_initcalls` 里跑；`/data/adb/ksud post-fs-data` 在 recovery 里因 /data 还没解密
+  会报“找不到”，随后 Skyward 解密 /data 后正常。此类机器再往 boot/init_boot 写
+  KernelSU 会在下次启动得到两个 KernelSU，因此 `install_inner` 现在会先查
+  `/sys/module/kernelsu`、`/sys/kernel/ksu` 与 `/proc/kallsyms`，发现内核自带就
+  拒绝并说明只差管理器 APK。
+- `recovery.log` 曾出现一次 `recovery failed: read /sys/class/udc/a600000.dwc3/state`
+  后自重启（发生在 USB 控制器切到 host、UDC 目录消失时）。`usb_link` 现在把
+  “控制器目录不在”当作未接电脑（`Unplugged`），不再让页面循环退出。
+- WLAN MAC 仍读不到 `/persist/wlan_mac.bin`，退回按序列号生成的
+  `02:cf:7f:55:be:b1`（本地管理地址）。保存的 `CMCC-301-5G` 当时不在扫描结果里，
+  列表中有其它 5G 网络，暂按“路由器不在范围/DFS 信道”处理，未改代码。
