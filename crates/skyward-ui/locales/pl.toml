@@ -643,6 +643,7 @@ both_slots = "Nowa wersja trafia na partycję recovery slotu, który uruchomi si
 reboot_to_use = "Po aktualizacji zrestartuj do recovery, aby korzystać z nowej wersji."
 
 [settings]
+lock_screen = "Ekran blokady"
 light_mode = "Tryb jasny"
 dark_mode = "Tryb ciemny"
 brightness = "Jasność"

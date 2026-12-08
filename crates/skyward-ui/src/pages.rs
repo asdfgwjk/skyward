@@ -712,7 +712,12 @@ pub fn settings(cx: &Ctx) -> Frame {
     if let Some(r) = slider.below {
         out.push(Hit { rect: r, action: Action::Open(Screen::ScreenOff) });
     }
-    y = widgets::section(&mut c, t, f, slider.bottom, l.pick(texts::settings::VIBRATION));
+    y = widgets::section(&mut c, t, f, slider.bottom, l.pick(texts::settings::LOCK_SCREEN));
+    let lock = widgets::list(&mut c, t, f, y, &[
+        Row::new(l.pick(texts::page::DOUBLE_TAP)).icon(SLATE, Icon::Phone).trail(Trail::Switch(s.double_tap)),
+    ]);
+    out.extend(hits(&lock.rows, &[Action::Toggle(Switch::DoubleTap)]));
+    y = widgets::section(&mut c, t, f, lock.bottom, l.pick(texts::settings::VIBRATION));
     let below = Row::new(l.pick(texts::settings::TOUCH_VIBRATION)).trail(Trail::Switch(s.vibrate));
     let vibration = widgets::slider_card(&mut c, t, f, y, Caption::Vibrate, l.pick(texts::settings::VIBRATION_INTENSITY), s.vibration, Some(below));
     out.push(Hit { rect: vibration.track, action: Action::Slider(Slider::Vibration) });

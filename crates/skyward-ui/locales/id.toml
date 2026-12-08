@@ -628,6 +628,7 @@ both_slots = "Versi baru ditulis ke partisi recovery slot yang digunakan pada bo
 reboot_to_use = "Setelah diupdate, mulai ulang ke recovery untuk menggunakan versi baru."
 
 [settings]
+lock_screen = "Layar kunci"
 light_mode = "Mode terang"
 dark_mode = "Mode gelap"
 brightness = "Kecerahan"

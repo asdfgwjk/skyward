@@ -628,6 +628,7 @@ both_slots = "新しいバージョンは、次回起動するスロットの re
 reboot_to_use = "アップデート後、リカバリモードへ再起動すると新しいバージョンを使用できます。"
 
 [settings]
+lock_screen = "ロック画面"
 light_mode = "ライトモード"
 dark_mode = "ダークモード"
 brightness = "明るさ"

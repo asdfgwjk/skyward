@@ -633,6 +633,7 @@ both_slots = "Yeni sürüm, bir sonraki açılışta kullanılacak slotun recove
 reboot_to_use = "Güncellemeden sonra yeni sürümü kullanmak için kurtarma moduna yeniden başlatın."
 
 [settings]
+lock_screen = "Kilit ekranı"
 light_mode = "Açık mod"
 dark_mode = "Koyu mod"
 brightness = "Parlaklık"

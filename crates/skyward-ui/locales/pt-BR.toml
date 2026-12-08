@@ -638,6 +638,7 @@ both_slots = "A nova versão vai para a partição recovery do slot que inicia e
 reboot_to_use = "Depois de atualizar, reinicie no recovery para usar a nova versão."
 
 [settings]
+lock_screen = "Tela de bloqueio"
 light_mode = "Modo claro"
 dark_mode = "Modo escuro"
 brightness = "Brilho"

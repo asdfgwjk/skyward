@@ -716,6 +716,7 @@ both_slots = "The new version goes into the recovery partition of the slot that 
 reboot_to_use = "Once updated, reboot to recovery to use the new version."
 
 [settings]
+lock_screen = "Lock screen"
 light_mode = "Light mode"
 dark_mode = "Dark mode"
 brightness = "Brightness"
