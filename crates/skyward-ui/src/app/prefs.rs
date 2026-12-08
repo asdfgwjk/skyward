@@ -33,6 +33,8 @@ pub enum Switch {
     ShowPassword,
     /// Two taps on the dark panel light it again.
     DoubleTap,
+    /// Keep the lock screen's password for the starts that follow.
+    RememberPassword,
     /// Keep the time zone the installed system is set to.
     SystemTimeZone,
 }
@@ -721,6 +723,16 @@ mod control_tests {
         app.touch(Touch::Up, &f, 0);
         let order: Vec<&str> = app.state.tiles.iter().map(String::as_str).take(3).collect();
         assert_eq!(order, ["install", "backup", "wlan"], "the tile dragged down stays where it was let go");
+    }
+
+    #[test]
+    fn the_password_may_be_kept_or_taken_away() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        assert!(!app.state.remember_password, "nothing is kept until asked");
+        app.act(Action::Toggle(Switch::RememberPassword), 0);
+        assert!(app.state.remember_password);
+        assert_eq!(app.act(Action::Toggle(Switch::RememberPassword), 0), vec![Effect::ForgetPassword], "turned off, it is taken away");
+        assert!(!app.state.remember_password);
     }
 
     #[test]

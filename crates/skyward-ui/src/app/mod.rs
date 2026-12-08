@@ -451,6 +451,8 @@ pub enum Effect {
     FileTransfer(bool),
     /// Start receiving a package over USB.
     Sideload,
+    /// Take the password the lock screen kept away.
+    ForgetPassword,
     /// Start installing the file at this path from the top of a place,
     /// telling how it goes as [`Effect::Sideload`] does.
     InstallFile(Place, String),

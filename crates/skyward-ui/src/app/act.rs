@@ -77,6 +77,7 @@ impl App {
                     Switch::KeepRecovery => &mut self.state.keep_recovery,
                     Switch::ShowPassword => &mut self.state.show_password,
                     Switch::DoubleTap => &mut self.state.double_tap,
+                    Switch::RememberPassword => &mut self.state.remember_password,
                     Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
                 };
                 *on = !*on;
@@ -84,6 +85,9 @@ impl App {
                 self.refresh();
                 if switch == Switch::FileTransfer {
                     return vec![Effect::FileTransfer(now_on)];
+                }
+                if switch == Switch::RememberPassword && !now_on {
+                    return vec![Effect::ForgetPassword];
                 }
             }
             Action::ToggleTile(i) => {

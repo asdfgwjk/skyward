@@ -988,6 +988,14 @@ fn code(cx: &Ctx, mut c: Canvas, user: u32, keys: Keys, checking: bool) -> Frame
     let room = m.w as f32 - m.title_x * 2.0;
     let more = widgets::centred(&mut c, &f.heading, &title, x, m.dp(130.0), m.dp(24.0), m.dp(TITLE_PITCH), t.pal.text, room);
     widgets::centred(&mut c, &f.body, note, x, m.dp(166.0) + more, m.sub_px, m.sub_pitch, t.pal.subtitle, room);
+    // Whether the password is kept for the starts that follow.
+    if keys != Keys::Pattern {
+        let top = m.dp(166.0) + more + m.dp(28.0);
+        let row = widgets::list(&mut c, t, f, top, &[
+            Row::new(l.pick(texts::page::REMEMBER_PASSWORD)).trail(Trail::Switch(s.remember_password)),
+        ]);
+        out.extend(hits(&row.rows, &[Action::Toggle(Switch::RememberPassword)]));
+    }
     let mut pattern = None;
     let bottom = match keys {
         Keys::Letters => {

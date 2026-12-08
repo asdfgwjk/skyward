@@ -53,6 +53,8 @@ pub struct Settings {
     pub vibrate: bool,
     /// Two taps on the dark panel light it again.
     pub double_tap: bool,
+    /// Keep the lock screen's password for the starts that follow.
+    pub remember_password: bool,
     /// The vibration slider's place, from 0 at its left end to 1.
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
@@ -145,6 +147,7 @@ impl Settings {
             system_time_zone: state.system_zone.as_ref().map(|zone| zone.name.clone()),
             vibrate: state.vibrate,
             double_tap: state.double_tap,
+            remember_password: state.remember_password,
             vibration: state.vibration,
             file_transfer: state.file_transfer,
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
@@ -207,6 +210,7 @@ impl Settings {
         }
         state.vibrate = self.vibrate;
         state.double_tap = self.double_tap;
+        state.remember_password = self.remember_password;
         if (0.0..=1.0).contains(&self.vibration) {
             state.vibration = self.vibration;
         }

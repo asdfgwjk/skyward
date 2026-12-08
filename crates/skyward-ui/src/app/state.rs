@@ -37,6 +37,8 @@ pub struct State {
     pub vibrate: bool,
     /// Two taps on the dark panel light it again.
     pub double_tap: bool,
+    /// Keep the lock screen's password for the starts that follow.
+    pub remember_password: bool,
     /// How strongly the motor taps, from 0 at the slider's left end to 1
     /// at its right.
     pub vibration: f32,
@@ -216,6 +218,7 @@ impl Default for State {
             now: 0,
             vibrate: true,
             double_tap: true,
+            remember_password: false,
             vibration: SLIDER_START,
             file_transfer: true,
             reboot: 0,

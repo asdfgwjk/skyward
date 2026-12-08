@@ -1,4 +1,5 @@
 use crate::backup;
+use crate::credential;
 use crate::decrypt::{self, Decryptor};
 use crate::filework;
 use crate::haptics::Haptics;
@@ -1181,6 +1182,11 @@ struct Pages<'a> {
     /// When the dark panel was last tapped, for the second tap that lights
     /// it again.
     last_tap: Option<u64>,
+    /// The password typed on the unlock page, to be kept once it opens what
+    /// it was typed for, where the user asked it to be.
+    pending_code: Option<Vec<u8>>,
+    /// Whether the kept password has been tried at this start.
+    remember_tried: bool,
     /// Started for fastboot, the port goes to the phone's own fastbootd. The
     /// page says whether it came up and how far a computer has the port;
     /// why it did not come up goes to the kernel log and on screen.
@@ -1438,6 +1444,8 @@ impl<'a> Pages<'a> {
             blanked: false,
             rested_at: None,
             last_tap: None,
+            pending_code: None,
+            remember_tried: false,
             fastboot,
             port_at,
             transfer,
@@ -2384,6 +2392,27 @@ impl Pages<'_> {
         Ok(())
     }
 
+    /// The password the lock screen keeps, once it has opened what it was
+    /// typed for; and the kept one tried on the users a start still finds
+    /// closed, so the starts that follow ask for nothing.
+    fn remember_told(&mut self) -> Result<()> {
+        if self.app.state.remember_password
+            && let Some(code) = self.pending_code.take()
+        {
+            credential::write(&code)?;
+            skyward_sys::kmsg("the lock screen's password is kept for the starts that follow")?;
+        }
+        let Data::Locked { user, .. } = self.app.state.data else { return Ok(()) };
+        if !self.app.state.remember_password || self.remember_tried {
+            return Ok(());
+        }
+        self.remember_tried = true;
+        let Some(code) = credential::read()? else { return Ok(()) };
+        skyward_sys::kmsg("the password the lock screen kept is used to open the data partition")?;
+        self.decryptor = Some(Decryptor::start(decrypt::Job::Unlock { closed: self.closed.clone(), user, credential: code })?);
+        Ok(())
+    }
+
     /// How opening the data partition, or a user's own files in it, ended.
     fn decrypt_told(&mut self, now: u64) -> Result<()> {
         let Some(ended) = self.decryptor.as_ref().and_then(Decryptor::ended) else { return Ok(()) };
@@ -2414,9 +2443,15 @@ impl Pages<'_> {
             }
             decrypt::Ended::Unlocked(Err(why)) => {
                 skyward_sys::kmsg(&format!("what was entered did not open the user's files: {why}"))?;
+                // A password that did not open the files is not kept.
+                if self.pending_code.is_none() && self.app.state.remember_password {
+                    credential::clear()?;
+                }
+                self.pending_code = None;
                 self.app.unlock_failed(why, now);
             }
         }
+        self.remember_told()?;
         // Screenshots taken while internal storage was closed go into
         // the gallery's once it opens.
         if self.app.state.place_open(Place::Storage)
@@ -2647,8 +2682,13 @@ impl Pages<'_> {
             }
             Effect::Unlock { user, code } => {
                 ensure!(self.decryptor.is_none(), "the data partition is being opened already");
+                self.pending_code = Some(code.as_bytes().to_vec());
                 let job = decrypt::Job::Unlock { closed: self.closed.clone(), user, credential: code.into_bytes() };
                 self.decryptor = Some(Decryptor::start(job)?);
+            }
+            Effect::ForgetPassword => {
+                credential::clear()?;
+                skyward_sys::kmsg("the password the lock screen kept is taken away")?;
             }
             Effect::ReadDir(folder) => list(&mut self.app, folder)?,
             Effect::ReadPlace(place, folder) => list_place(&mut self.app, place, folder)?,

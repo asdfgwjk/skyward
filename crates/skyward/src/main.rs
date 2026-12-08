@@ -36,6 +36,8 @@ mod services;
 #[cfg(target_os = "android")]
 mod settings;
 #[cfg(target_os = "android")]
+mod credential;
+#[cfg(target_os = "android")]
 mod systems;
 #[cfg(target_os = "android")]
 mod ui;
