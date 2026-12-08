@@ -738,12 +738,15 @@ mod control_tests {
     #[test]
     fn the_lock_screen_swipes_up_to_the_data_page_and_is_gone_once_it_opens() {
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Lock, W, H, PPD);
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.show_lock();
+        assert_eq!(app.screen(), Screen::Lock, "the lock lies over the page that opens the data");
         app.touch(Touch::Down(W as f32 / 2.0, 2000.0), &f, 0);
         app.touch(Touch::Move(W as f32 / 2.0, 1200.0), &f, 0);
         app.touch(Touch::Up, &f, 0);
-        assert_eq!(app.screen(), Screen::Decrypt, "swiping up leads to the page that opens the data");
-        let mut app = App::new(Screen::Lock, W, H, PPD);
+        assert_eq!(app.screen(), Screen::Decrypt, "swiping the lock up shows the page behind it");
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.show_lock();
         app.state.data = Data::Open;
         app.data_opened();
         assert_eq!(app.screen(), Screen::Home, "a lock over an open data partition is no lock");

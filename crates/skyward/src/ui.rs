@@ -1316,10 +1316,13 @@ impl<'a> Pages<'a> {
             | Work::SystemStopped => start,
         };
         // The recovery opens on its lock screen, as the phone opens on its
-        // own: the data partition is not open yet, and the swipe up leads to
-        // the page that opens it.
-        let first = if matches!(request.work, Work::Menu) && first == Screen::Home { Screen::Lock } else { first };
+        // own: the page that opens the data partition lies under it, so the
+        // swipe up shows it at once.
+        let first = if matches!(request.work, Work::Menu) && first == Screen::Home { Screen::Decrypt } else { first };
         let mut app = App::new(first, w, h, cfg.display.density as f32 / 160.0);
+        if matches!(request.work, Work::Menu) {
+            app.show_lock();
+        }
         app.set_screen_corners(cfg.display.corner_radius as f32);
         // The settings kept from the starts before are back before the first
         // frame, and before file transfer starts with its switch and the time
@@ -1498,6 +1501,12 @@ impl<'a> Pages<'a> {
             Work::WipeCache { reformat } => {
                 self.eraser = Some(parts_wipe(&mut self.app, vec![Step::Cache], &cfg.wipe.logs, true, reformat.clone())?);
                 self.erase_leaves = true;
+            }
+            // The lock screen lies over the page that opens the data partition:
+            // what it reads is started before the first frame, so the swipe up
+            // shows the lock that waits, or nothing to ask for.
+            Work::Menu if self.app.screen() == Screen::Lock => {
+                self.decryptor = Some(Decryptor::start(decrypt::Job::Open)?);
             }
             Work::Sideload { .. } => {
                 self.app.start_sideload();

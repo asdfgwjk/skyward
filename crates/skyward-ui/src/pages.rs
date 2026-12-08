@@ -502,7 +502,7 @@ pub fn lock(cx: &Ctx) -> Frame {
     let hy = m.h as f32 - m.dp(90.0);
     let hw = c.text_width(&f.body, hint, m.sub_px * 1.1);
     c.text_center(&f.body, hint, w / 2.0, hy, m.sub_px * 1.1, t.pal.subtitle);
-    out.push(Hit { rect: Rect::new(w / 2.0 - hw / 2.0 - m.dp(24.0), hy - m.dp(30.0), hw + m.dp(48.0), m.dp(60.0)), action: Action::Open(Screen::Decrypt) });
+    out.push(Hit { rect: Rect::new(w / 2.0 - hw / 2.0 - m.dp(24.0), hy - m.dp(30.0), hw + m.dp(48.0), m.dp(60.0)), action: Action::Back });
     Frame { back: false, header: false, ..Frame::new(t, c, out, l.pick(texts::page::SWIPE_UP_UNLOCK), m.content_top) }
 }
 

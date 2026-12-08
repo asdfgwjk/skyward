@@ -1362,13 +1362,20 @@ impl App {
         if !matches!(self.state.data, Data::Open | Data::Erased) {
             return;
         }
-        let Some(first) = self.stack.first_mut() else { return };
-        if first.0 != Screen::Lock {
+        if !self.stack.iter().any(|(screen, ..)| *screen == Screen::Lock) {
             return;
         }
-        *first = (Screen::Home, 0.0, Focus::Unset);
-        if self.stack.len() == 1 {
-            self.refresh();
+        self.stack.clear();
+        self.stack.push((Screen::Home, 0.0, Focus::Unset));
+        self.settle_page();
+        self.refresh();
+    }
+
+    /// The lock screen sits over the page that opens the data partition, so
+    /// that a swipe up shows that page at once rather than opening another.
+    pub fn show_lock(&mut self) {
+        if self.screen() == Screen::Decrypt && !self.stack.iter().any(|(screen, ..)| *screen == Screen::Lock) {
+            self.push(Screen::Lock);
         }
     }
 

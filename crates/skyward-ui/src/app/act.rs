@@ -7,6 +7,12 @@ impl App {
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
         match action {
+            Action::Open(s) if s == Screen::Control && self.screen() != Screen::Control => {
+                self.stack.push((s, 0.0, Focus::Unset));
+                self.settle_page();
+                self.refresh();
+                return self.arrive_at(s);
+            }
             Action::Open(s) => {
                 if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a
@@ -39,6 +45,14 @@ impl App {
                     }
                     self.go_home();
                 }
+            }
+            // The lock screen and the control center come and go at once,
+            // over the page under them, with no slide across.
+            Action::Back if matches!(self.screen(), Screen::Lock | Screen::Control) && self.stack.len() > 1 => {
+                self.stack.pop();
+                self.settle_page();
+                self.refresh();
+                return Vec::new();
             }
             Action::Back | Action::CloseSearch => return self.back(now),
             Action::Theme { dark } => {

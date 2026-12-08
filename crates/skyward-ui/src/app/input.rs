@@ -195,10 +195,10 @@ impl App {
                             self.dirty = true;
                             Drag::Edge { start: x0 + sidebar_w, from_left, armed: false, x: x + sidebar_w, cy: y0 - m.dp(CUE_LIFT_DP) }
                         }
-                        // Swiping up the lock screen leads to the page that
-                        // opens the data partition.
+                        // Swiping up the lock screen shows the page that
+                        // opens the data partition, which sits behind it.
                         _ if self.screen() == Screen::Lock && dy < -slop => {
-                            self.act(Action::Open(Screen::Decrypt), now);
+                            fx.extend(self.act(Action::Back, now));
                             Drag::Idle
                         }
                         // Dragging down from the status bar of any page opens
@@ -207,12 +207,12 @@ impl App {
                             && y0 < m.dp(48.0)
                             && dy > slop
                             && dy > dx.abs() => {
-                            self.act(Action::Open(Screen::Control), now);
+                            fx.extend(self.act(Action::Open(Screen::Control), now));
                             Drag::Idle
                         }
                         // Dragging up the control center closes it.
                         _ if self.screen() == Screen::Control && dy < -slop && dy.abs() > dx.abs() => {
-                            self.act(Action::Back, now);
+                            fx.extend(self.act(Action::Back, now));
                             Drag::Idle
                         }
                         // A tile is dragged along the page that chooses it to
