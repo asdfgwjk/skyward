@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 f8f4f9edfe9db365194229fd590d71d1ce58dabaee8eb1dc55c457b65cf0ab8c
+sha256 1a3a5b5966228fbc4d3e74ab8805a4b00e2e8735e2ce959aeb8f5a59f3d3d637
 ```
 
-ramdisk 86,583,153 B，`system/bin/recovery` 20,728,168 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,595,854 B，`system/bin/recovery` 20,747,560 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -109,3 +109,24 @@ ramdisk 86,583,153 B，`system/bin/recovery` 20,728,168 B（含 8 个 KMI + ksud
      的已保存网络（`scan_ssid=1`），不再要求它先出现在扫描结果中。
   这两项都还没上机确认；若仍扫不到，recovery 的 adb 里跑
   `wpa_cli -i wlan0 -p /tmp/skyward/wifi/sockets scan_results` 和 `iw reg get` 发我。
+
+## 从 Skyward-Extra 搬来的锁屏与电源键
+
+按 `echoskies-works/skyward-extra` 的录屏/AVB/锁屏/分区/电源键对比，录屏、AVB、分区已
+对齐（录屏我们还多一个设置入口），真正缺的是锁屏和电源键：
+
+- **电源菜单**：电源键短按仍是熄/亮屏；按住 600ms 打开菜单，电源+音量上也可打开。
+  菜单四行：关机、重启、挂起、取消。关机/重启会再问一次；重启的第二问含「重启到
+  系统 / Recovery / Bootloader」。音量上下移动、电源键确认、Back 退回或关闭，点卡片外
+  关闭。挂起按 Extra 的现状只做确认，不真正挂起。
+- **锁屏滑动**：锁屏不再是页面栈里的一张静态页，而是盖在唤醒前那一页上的整页 sheet。
+  手指上拖 1:1 带着整张锁屏走，松手超过 18% 屏高就继续滑走（320ms），露出下面那页；
+  不足则弹回。下面的页面在锁屏期间保持原样（渲染一次缓存），解锁后原样回来；启动时
+  下面仍是解密页，唤醒后是主页。状态栏在锁屏时不画。
+- 锁屏滑动已按 Extra 的参数：上拖超过 18% 屏高或速度超过 1.2 屏/秒即滑走，
+  滑走 520ms、弹回 340ms。
+- 电源菜单现在也按 Extra 的 sheet 形状画：标题居中、确认页带说明文字、每个键是独立
+  的圆角按钮（确定/取消并排），不再是列表。底是把页面缩到 1/10、soften 三次再放大铺回，
+  卡片 240ms 从底部升起；模糊底只做一次并缓存。
+- WLAN 的隐藏网络回退已在实机日志确认：`joining CMCC-301-5G, the last saved network,
+  though the scan did not show it`，随后 `192.168.1.8` 取得地址并 `reaches the internet`。

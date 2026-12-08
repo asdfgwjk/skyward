@@ -1456,3 +1456,11 @@ other_root = "请先恢复另一个 Root 的原厂 boot，两者不能共存。"
 [local]
 avb_on = "开启"
 avb_off = "关闭"
+
+[power_menu]
+title = "电源选项"
+off_body = "您的手机将会关机。"
+restart_body = "您的手机将会重新启动。"
+suspend_body = "挂起后 Skyward 会保留当前状态；不关机再启动可恢复。"
+suspend = "挂起"
+ok = "确定"

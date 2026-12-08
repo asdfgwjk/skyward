@@ -792,6 +792,7 @@ mod control_tests {
         app.touch(Touch::Down(W as f32 / 2.0, 2000.0), &f, 0);
         app.touch(Touch::Move(W as f32 / 2.0, 1200.0), &f, 0);
         app.touch(Touch::Up, &f, 0);
+        app.tick(700);
         assert_eq!(app.screen(), Screen::Decrypt, "swiping the lock up shows the page behind it");
         let mut app = App::new(Screen::Decrypt, W, H, PPD);
         app.show_lock();

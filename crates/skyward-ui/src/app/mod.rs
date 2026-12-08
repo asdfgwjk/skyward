@@ -44,12 +44,14 @@ mod input;
 mod install;
 mod kernel_su;
 mod keys;
+mod lock_slide;
 mod magisk;
 mod manager;
 mod modules;
 mod mount;
 mod nav;
 mod power;
+mod power_menu;
 mod prefs;
 mod reboot;
 mod relabel;
@@ -76,6 +78,7 @@ pub use magisk::*;
 pub use manager::*;
 pub use modules::*;
 pub use mount::*;
+use power_menu::POWER_MENU_MS;
 pub use prefs::*;
 pub use reboot::*;
 pub use relabel::*;
@@ -460,6 +463,10 @@ pub enum Action {
     ChooseKoEntry(usize),
     /// Install the file the file page shows as a root module.
     InstallAsModule,
+    /// Take the power menu's row at this place.
+    PowerChoose(usize),
+    /// Take the power menu's confirmation row at this place.
+    PowerAnswer(usize),
     /// A control whose work is not wired up yet; touching it says so.
     Unavailable(&'static str),
 }
@@ -1196,6 +1203,21 @@ pub struct App {
     /// The first of the power key and volume down gone down, waiting for
     /// the other to take a screenshot, and when it went down.
     chord: Option<(Key, u64)>,
+    /// The power menu the power key opens, and the rows it last drew.
+    power_menu: Option<power_menu::PowerMenu>,
+    power_hits: Vec<Hit>,
+    /// The softened copy of the page the power menu stands on, made once
+    /// while it stands.
+    power_blur: Option<Canvas>,
+    /// The page the lock lies over, at the scroll it had, and its drawn
+    /// canvas; the lock's own offset, the finger dragging it, and the slide
+    /// carrying it once the finger lets go.
+    lock_under: Option<(Screen, f32)>,
+    lock_under_canvas: Option<Canvas>,
+    lock_away: f32,
+    lock_drag: Option<f32>,
+    lock_last: Option<(u64, f32)>,
+    lock_slide: Option<lock_slide::LockSlide>,
     /// The page scrolling of its own accord, to show the control the keys
     /// moved to or to fold its search bar whole or not at all: where it
     /// comes to rest, and the spring taking it there.
@@ -1343,6 +1365,15 @@ impl App {
             keys: start == Screen::Fastboot,
             button: None,
             chord: None,
+            power_menu: None,
+            power_hits: Vec::new(),
+            power_blur: None,
+            lock_under: None,
+            lock_under_canvas: None,
+            lock_away: 0.0,
+            lock_drag: None,
+            lock_last: None,
+            lock_slide: None,
             seek: None,
             knob: None,
             adjusting: false,
@@ -1483,6 +1514,7 @@ impl App {
         }
         self.stack.clear();
         self.stack.push((Screen::Home, 0.0, Focus::Unset));
+        self.clear_lock();
         self.settle_page();
         self.refresh();
     }
@@ -1491,6 +1523,7 @@ impl App {
     /// that a swipe up shows that page at once rather than opening another.
     pub fn show_lock(&mut self) {
         if self.screen() == Screen::Decrypt && !self.stack.iter().any(|(screen, ..)| *screen == Screen::Lock) {
+            self.arm_lock();
             self.push(Screen::Lock);
         }
     }
@@ -1506,6 +1539,7 @@ impl App {
         if self.screen() != Screen::Decrypt {
             self.go_home();
         }
+        self.arm_lock();
         self.push(Screen::Lock);
     }
 
@@ -1579,6 +1613,8 @@ impl App {
                 || self.bar.moving(now)
                 || self.morph.is_some()
                 || self.turn.is_some()
+                || self.lock_slide.is_some()
+                || self.power_menu_moving(now)
                 || self.row_press.is_some_and(|p| p.changing(now) || p.gone(now))
                 || self.glowing());
         // The content going dark or coming up, and the charging screen's
@@ -1599,7 +1635,16 @@ impl App {
             _ => None,
         };
         let blink = self.blink_at(now).filter(|_| self.display_on).map(|(_, next)| next);
-        let chord = self.chord.map(|(_, at)| at + CHORD_MS);
+        // The power key waits for volume down as long as any key does, and
+        // only then waits on for the power menu; a volume key alone waits
+        // out its pairing and does what it does.
+        if self.lock_slide.is_some() || self.power_menu_moving(now) {
+            return Some(0);
+        }
+        let chord = self.chord.map(|(key, at)| {
+            let pair = at + CHORD_MS;
+            if key == Key::Power && !self.keys && now >= pair { at + POWER_MENU_MS } else { pair }
+        });
         let sidebar = self.split.as_ref().filter(|_| self.split_active()).and_then(|sp| sp.has_deadline(now));
         [self.toast.as_ref().map(|t| t.1), easing, self.idle_due(), held, repeat, blink, darkens, chord, sidebar]
             .into_iter()
@@ -1631,10 +1676,23 @@ impl App {
     /// deadline goes away.
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
-        // The key waiting for its partner in a screenshot, left alone long
-        // enough, does what it does alone.
-        if self.chord.is_some_and(|(_, at)| now >= at + CHORD_MS) {
-            fx.extend(self.let_chord_go(now));
+        if self.lock_tick(now) {
+            self.dirty = true;
+        }
+        // The power key held on opens the power menu; a volume key waiting
+        // for its partner, left alone, does what it does alone. A power key
+        // let go before then turns the panel off, as a short press does.
+        if let Some((key, at)) = self.chord {
+            if key == Key::Power {
+                if !self.keys && now >= at + POWER_MENU_MS {
+                    self.chord = None;
+                    fx.extend(self.show_power_menu(now));
+                } else if self.keys && now >= at + CHORD_MS {
+                    fx.extend(self.let_chord_go(now));
+                }
+            } else if now >= at + CHORD_MS {
+                fx.extend(self.let_chord_go(now));
+            }
         }
         // An entry of the file manager held long enough, under a finger or
         // the power key, opens what can be done with it, a folder as much as

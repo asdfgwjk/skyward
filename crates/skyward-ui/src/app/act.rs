@@ -64,7 +64,11 @@ impl App {
             // The lock screen and the control center come and go at once,
             // over the page under them, with no slide across.
             Action::Back if matches!(self.screen(), Screen::Lock | Screen::Control) && self.stack.len() > 1 => {
+                let lock = self.screen() == Screen::Lock;
                 self.stack.pop();
+                if lock {
+                    self.clear_lock();
+                }
                 self.settle_page();
                 self.refresh();
                 return Vec::new();
@@ -211,6 +215,8 @@ impl App {
                 }
             }
             Action::InstallAsModule => return vec![Effect::ModuleInstall { path: self.entry_path() }],
+            Action::PowerChoose(row) => return self.power_choose(row),
+            Action::PowerAnswer(row) => return self.power_answer(row),
             // Taking the screen from the control center puts the center
             // away first, as the phone's own does, so the picture is of the
             // page under it.

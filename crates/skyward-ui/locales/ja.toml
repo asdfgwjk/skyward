@@ -1456,3 +1456,11 @@ other_root = "先にもう一方の root マネージャーの boot イメージ
 [local]
 avb_on = "オン"
 avb_off = "オフ"
+
+[power_menu]
+title = "電源オプション"
+off_body = "電話は電源が切れます。"
+restart_body = "電話は再起動します。"
+suspend_body = "Skyward は状態を保持します。電源を切らずに戻ると再開できます。"
+suspend = "スリープ"
+ok = "OK"

@@ -32,6 +32,10 @@ impl App {
         if !self.display_on {
             return Vec::new();
         }
+        // The power menu takes every touch while it shows.
+        if self.power_menu.is_some() {
+            return self.power_menu_touch(ev, now);
+        }
         // A finger on the charging screen sends it away for the page, and
         // does nothing else until it lifts.
         if self.charge_shown() {
@@ -40,6 +44,11 @@ impl App {
                 self.drag = Drag::Waking;
             }
             return Vec::new();
+        }
+        // The lock is dragged up, one for one with the finger, and the
+        // page under it comes back when it is let go far enough.
+        if self.screen() == Screen::Lock && self.lock_under.is_some() {
+            return self.lock_touch(ev, now);
         }
         // A finger landing just after the panel lit only keeps it awake.
         if matches!(ev, Touch::Down(..)) && self.just_woke(now) {
@@ -195,8 +204,8 @@ impl App {
                             self.dirty = true;
                             Drag::Edge { start: x0 + sidebar_w, from_left, armed: false, x: x + sidebar_w, cy: y0 - m.dp(CUE_LIFT_DP) }
                         }
-                        // Swiping up the lock screen shows the page that
-                        // opens the data partition, which sits behind it.
+                        // Swiping up a lock without a page under it shows
+                        // the page that opens the data partition.
                         _ if self.screen() == Screen::Lock && dy < -slop => {
                             fx.extend(self.act(Action::Back, now));
                             Drag::Idle
@@ -417,6 +426,18 @@ impl App {
             sp.fling = None;
         }
         self.end_turn();
+        // The power menu takes every key while it shows.
+        if self.power_menu.is_some() {
+            return self.power_menu_key(key, now);
+        }
+        if let Some((first, at)) = self.chord
+            && now < at + CHORD_MS
+            && matches!((first, key), (Key::Power, Key::VolumeUp) | (Key::VolumeUp, Key::Power))
+        {
+            self.chord = None;
+            self.button = Some((key, Press::Spent));
+            return self.show_power_menu(now);
+        }
         if let Some((first, at)) = self.chord
             && matches!((first, key), (Key::Power, Key::VolumeDown) | (Key::VolumeDown, Key::Power))
             && now < at + CHORD_MS

@@ -1463,3 +1463,11 @@ other_root = "Önce diğer root yöneticisinin önyükleme imajını geri yükle
 [local]
 avb_on = "Açık"
 avb_off = "Kapalı"
+
+[power_menu]
+title = "Güç seçenekleri"
+off_body = "Telefonunuz kapanacak."
+restart_body = "Telefonunuz yeniden başlatılacak."
+suspend_body = "Skyward durumunu korur; devam etmek için kapatmadan dönün."
+suspend = "Askıya al"
+ok = "Tamam"

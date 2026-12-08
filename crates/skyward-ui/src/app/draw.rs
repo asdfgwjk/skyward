@@ -232,6 +232,13 @@ impl App {
         if self.toast.as_ref().is_some_and(|m| now >= m.1) {
             self.toast = None;
         }
+        // The lock is a sheet of its own over the page it was raised on:
+        // the page is drawn under it, and the lock as far up as a finger
+        // has carried it.
+        if self.screen() == Screen::Lock && self.lock_under.is_some() {
+            self.compose_lock(out, f, info, now);
+            return;
+        }
         if self.split_active() {
             self.morph = None;
             self.compose_sidebar(f, info, now);
@@ -248,12 +255,13 @@ impl App {
             }
             let full_t = self.full_theme();
             self.draw_back_cue(out, &full_t, now);
-            if self.screen() != Screen::Control {
+            if !matches!(self.screen(), Screen::Control | Screen::Lock) {
                 widgets::status_bar(out, &full_t, f, &self.bar(clock, info), full_t.pal.status);
             }
             if let Some((text, _)) = &self.toast {
                 widgets::toast(out, &full_t, f, text);
             }
+            self.compose_power_menu(out, &full_t, f, now);
             return;
         }
         if self.morph.is_some() {
@@ -281,12 +289,13 @@ impl App {
         self.draw_back_cue(out, &t, now);
         // The control center covers the whole panel, its own clock at the
         // top: the status bar goes with the page under it.
-        if self.screen() != Screen::Control {
+        if !matches!(self.screen(), Screen::Control | Screen::Lock) {
             widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
         }
         if let Some((text, _)) = &self.toast {
             widgets::toast(out, &t, f, text);
         }
+        self.compose_power_menu(out, &t, f, now);
     }
 
     /// Compose the active content pane onto `out` (width `pane_w()`), including

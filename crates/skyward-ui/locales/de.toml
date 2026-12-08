@@ -1463,3 +1463,11 @@ other_root = "Stelle zuerst das Boot-Image des anderen Root-Managers wieder her;
 [local]
 avb_on = "An"
 avb_off = "Aus"
+
+[power_menu]
+title = "Energieoptionen"
+off_body = "Ihr Telefon wird ausgeschaltet."
+restart_body = "Ihr Telefon wird neu gestartet."
+suspend_body = "Skyward behält seinen Zustand; kehren Sie ohne Ausschalten zurück, um fortzufahren."
+suspend = "Bereitschaft"
+ok = "OK"

@@ -133,6 +133,51 @@ fn kept(n: usize) -> Vec<u8> {
     kept.unwrap_or_else(|| Vec::with_capacity(n))
 }
 
+/// Softens a canvas in place: every pixel becomes the average of the ones
+/// within `reach` of it, three times over, once along each row and once down
+/// each column. A small copy is what a card's ground is made from.
+pub fn soften(c: &mut Canvas, reach: usize) {
+    if reach == 0 || c.w == 0 || c.h == 0 {
+        return;
+    }
+    let (w, h) = (c.w as usize, c.h as usize);
+    let width = (2 * reach + 1) as u32;
+    let mut a = c.data.clone();
+    let mut b = vec![0u8; a.len()];
+    for _ in 0..3 {
+        for y in 0..h {
+            let row = y * w * 4;
+            for ch in 0..4 {
+                let mut sum = a[row + ch] as u32 * (reach as u32 + 1);
+                for k in 1..=reach {
+                    sum += a[row + k.min(w - 1) * 4 + ch] as u32;
+                }
+                for x in 0..w {
+                    b[row + x * 4 + ch] = ((sum + width / 2) / width) as u8;
+                    let gone = a[row + x.saturating_sub(reach) * 4 + ch] as u32;
+                    let come = a[row + (x + reach + 1).min(w - 1) * 4 + ch] as u32;
+                    sum = sum - gone + come;
+                }
+            }
+        }
+        for x in 0..w {
+            for ch in 0..4 {
+                let mut sum = b[x * 4 + ch] as u32 * (reach as u32 + 1);
+                for k in 1..=reach {
+                    sum += b[k.min(h - 1) * w * 4 + x * 4 + ch] as u32;
+                }
+                for y in 0..h {
+                    a[y * w * 4 + x * 4 + ch] = ((sum + width / 2) / width) as u8;
+                    let gone = b[y.saturating_sub(reach) * w * 4 + x * 4 + ch] as u32;
+                    let come = b[(y + reach + 1).min(h - 1) * w * 4 + x * 4 + ch] as u32;
+                    sum = sum - gone + come;
+                }
+            }
+        }
+    }
+    c.data = a;
+}
+
 // Drawing primitives take geometry plus style as plain arguments.
 #[allow(clippy::too_many_arguments)]
 impl Canvas {

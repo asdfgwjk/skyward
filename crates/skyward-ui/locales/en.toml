@@ -1629,3 +1629,11 @@ other_root = "Restore the other root manager's boot image first; both cannot sta
 [local]
 avb_on = "On"
 avb_off = "Off"
+
+[power_menu]
+title = "Power options"
+off_body = "Your phone will power off."
+restart_body = "Your phone will restart."
+suspend_body = "Skyward keeps its state; return without powering off to resume."
+suspend = "Suspend"
+ok = "OK"

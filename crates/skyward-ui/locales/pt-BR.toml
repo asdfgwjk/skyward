@@ -1470,3 +1470,11 @@ other_root = "Restaure primeiro a imagem boot do outro gerenciador de root; os d
 [local]
 avb_on = "Ativado"
 avb_off = "Desativado"
+
+[power_menu]
+title = "Opções de energia"
+off_body = "O telefone será desligado."
+restart_body = "O telefone será reiniciado."
+suspend_body = "O Skyward mantém o estado; volte sem desligar para continuar."
+suspend = "Suspender"
+ok = "OK"

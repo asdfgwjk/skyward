@@ -97,6 +97,12 @@ impl App {
         self.darkening = self.panel(now);
         self.curtain.set(false, now);
         self.display_on = false;
+        self.power_menu = None;
+        self.power_hits.clear();
+        self.power_blur = None;
+        self.lock_away = 0.0;
+        self.lock_drag = None;
+        self.lock_slide = None;
         self.bright = full_brightness();
         match std::mem::replace(&mut self.drag, Drag::Idle) {
             Drag::Confirm { .. } => {
@@ -147,15 +153,18 @@ mod tests {
         assert!(app.key(Key::Power, 0).is_empty());
         assert_eq!(app.panel(0), Some(SLIDER_START), "it waits for volume down first");
         assert_eq!(app.deadline(0), Some(CHORD_MS));
-        assert_eq!(app.tick(CHORD_MS), vec![Effect::Ticks], "held on alone, it turns the panel off, ticking the motor");
+        assert_eq!(app.key_up(Key::Power, 50), vec![Effect::Ticks], "let go soon, it turns the panel off");
         assert!(!app.display_on());
-        assert!(app.key_up(Key::Power, CHORD_MS + 50).is_empty());
-        assert!(app.key(Key::Power, CHORD_MS + 60).is_empty());
-        assert_eq!(app.panel(CHORD_MS + 60), Some(SLIDER_START));
-        assert!(app.key_up(Key::Power, CHORD_MS + 100).is_empty());
+        // Held on, the key opens the power menu rather than the panel
+        // going dark; a second press lets it go.
         assert!(app.key(Key::Power, 1000).is_empty());
-        assert_eq!(app.key_up(Key::Power, 1050), vec![Effect::Ticks]);
-        assert!(!app.display_on(), "let go sooner, it turns the panel off then");
+        assert_eq!(app.panel(1000), Some(SLIDER_START));
+        assert!(app.key_up(Key::Power, 1050).is_empty(), "lighting up does nothing more");
+        assert!(app.display_on());
+        app.tick(2000);
+        app.key(Key::Power, 3000);
+        app.tick(3000 + POWER_MENU_MS);
+        assert!(app.power_menu_open(), "held on, the power menu opens");
     }
 
     #[test]

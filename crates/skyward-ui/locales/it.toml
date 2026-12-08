@@ -1470,3 +1470,11 @@ other_root = "Ripristina prima l'immagine boot dell'altro gestore root; i due no
 [local]
 avb_on = "Attivo"
 avb_off = "Disattivato"
+
+[power_menu]
+title = "Opzioni di alimentazione"
+off_body = "Il telefono si spegnerà."
+restart_body = "Il telefono si riavvierà."
+suspend_body = "Skyward conserva il suo stato; torna senza spegnerlo per riprendere."
+suspend = "Sospendi"
+ok = "OK"

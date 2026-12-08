@@ -1456,3 +1456,11 @@ other_root = "Pulihkan dulu image boot pengelola root lainnya; keduanya tidak bi
 [local]
 avb_on = "Aktif"
 avb_off = "Nonaktif"
+
+[power_menu]
+title = "Opsi daya"
+off_body = "Ponsel Anda akan dimatikan."
+restart_body = "Ponsel Anda akan dimulai ulang."
+suspend_body = "Skyward menyimpan statusnya; kembali tanpa mematikan untuk melanjutkan."
+suspend = "Jeda"
+ok = "OK"

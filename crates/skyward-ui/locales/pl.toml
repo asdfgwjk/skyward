@@ -1477,3 +1477,11 @@ other_root = "Najpierw przywróć obraz boot drugiego menedżera root; oba nie m
 [local]
 avb_on = "Włączone"
 avb_off = "Wyłączone"
+
+[power_menu]
+title = "Opcje zasilania"
+off_body = "Telefon zostanie wyłączony."
+restart_body = "Telefon zostanie uruchomiony ponownie."
+suspend_body = "Skyward zachowa stan; wróć bez wyłączania, aby kontynuować."
+suspend = "Uśpij"
+ok = "OK"

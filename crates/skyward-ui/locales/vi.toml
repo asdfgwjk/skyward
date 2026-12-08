@@ -1463,3 +1463,11 @@ other_root = "Hãy khôi phục image boot của trình quản lý root kia trư
 [local]
 avb_on = "Bật"
 avb_off = "Tắt"
+
+[power_menu]
+title = "Tùy chọn nguồn"
+off_body = "Điện thoại sẽ tắt nguồn."
+restart_body = "Điện thoại sẽ khởi động lại."
+suspend_body = "Skyward giữ trạng thái; quay lại mà không tắt nguồn để tiếp tục."
+suspend = "Tạm dừng"
+ok = "OK"
