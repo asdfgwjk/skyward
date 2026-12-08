@@ -639,6 +639,7 @@ reboot_to_use = "Une fois la mise à jour terminée, redémarrez en recovery pou
 
 [settings]
 lock_screen = "Écran de verrouillage"
+lock_blur = "Flou de l’écran verrouillé"
 light_mode = "Mode clair"
 dark_mode = "Mode sombre"
 brightness = "Luminosité"

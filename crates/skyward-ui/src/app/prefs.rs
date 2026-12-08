@@ -8,6 +8,8 @@ use jiff::tz::TimeZone;
 /// The settings' sliders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slider {
+    /// The lock screen's backdrop's blur.
+    LockBlur,
     Brightness,
     /// How strongly the motor taps.
     Vibration,
@@ -385,6 +387,7 @@ impl App {
         match which {
             Slider::Brightness => self.state.brightness,
             Slider::Vibration => self.state.vibration,
+            Slider::LockBlur => self.state.lock_blur,
         }
     }
 
@@ -394,6 +397,7 @@ impl App {
         let value = match which {
             Slider::Brightness => &mut self.state.brightness,
             Slider::Vibration => &mut self.state.vibration,
+            Slider::LockBlur => &mut self.state.lock_blur,
         };
         *value = level.clamp(if which == Slider::Brightness { MIN_BRIGHTNESS } else { 0.0 }, 1.0);
         let value = *value;

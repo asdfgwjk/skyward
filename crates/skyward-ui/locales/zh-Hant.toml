@@ -629,6 +629,7 @@ reboot_to_use = "更新完成後，重新啟動到復原模式即可使用新版
 
 [settings]
 lock_screen = "鎖定畫面"
+lock_blur = "鎖定畫面模糊"
 light_mode = "淺色模式"
 dark_mode = "深色模式"
 brightness = "亮度"

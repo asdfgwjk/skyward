@@ -634,6 +634,7 @@ reboot_to_use = "Sau khi cập nhật, hãy khởi động lại vào recovery �
 
 [settings]
 lock_screen = "Màn hình khóa"
+lock_blur = "Làm mờ màn hình khóa"
 light_mode = "Chế độ sáng"
 dark_mode = "Chế độ tối"
 brightness = "Độ sáng"

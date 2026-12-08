@@ -634,6 +634,7 @@ reboot_to_use = "Starte nach dem Update ins Recovery neu, um die neue Version zu
 
 [settings]
 lock_screen = "Sperrbildschirm"
+lock_blur = "Sperrbildschirm-Weichzeichnung"
 light_mode = "Heller Modus"
 dark_mode = "Dunkler Modus"
 brightness = "Helligkeit"

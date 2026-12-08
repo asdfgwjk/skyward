@@ -634,6 +634,7 @@ reboot_to_use = "Güncellemeden sonra yeni sürümü kullanmak için kurtarma mo
 
 [settings]
 lock_screen = "Kilit ekranı"
+lock_blur = "Kilit ekranı bulanıklığı"
 light_mode = "Açık mod"
 dark_mode = "Koyu mod"
 brightness = "Parlaklık"

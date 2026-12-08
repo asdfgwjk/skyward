@@ -717,6 +717,7 @@ reboot_to_use = "Once updated, reboot to recovery to use the new version."
 
 [settings]
 lock_screen = "Lock screen"
+lock_blur = "Lock screen blur"
 light_mode = "Light mode"
 dark_mode = "Dark mode"
 brightness = "Brightness"

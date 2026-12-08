@@ -534,33 +534,49 @@ pub fn root_modules(cx: &Ctx) -> Frame {
 pub fn lock(cx: &Ctx) -> Frame {
     let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
     let m = &t.m;
-    let mut c = page(cx);
+    // The wallpaper the installed system keeps, blurred as the settings page
+    // asks, under the clock; without one the page is painted plain.
+    let photo = crate::wallpaper::backdrop(m.w, m.h, s.lock_blur);
+    let on_photo = photo.is_some();
+    let mut c = match photo {
+        Some(mut bg) => {
+            // Darkened, so the clock stays white on it.
+            for pixel in bg.data.as_chunks_mut::<4>().0 {
+                pixel[0] = (pixel[0] as u16 * 3 / 4) as u8;
+                pixel[1] = (pixel[1] as u16 * 3 / 4) as u8;
+                pixel[2] = (pixel[2] as u16 * 3 / 4) as u8;
+            }
+            bg
+        }
+        None => page(cx),
+    };
+    let (ink, dim) = if on_photo { (Rgba::rgb(0xff, 0xff, 0xff), Rgba::rgb(0xe8, 0xe8, 0xe8)) } else { (t.pal.text, t.pal.subtitle) };
     let mut out = Vec::new();
     let zone = s.zone();
     let w = m.w as f32;
     // The lock, over the clock as the phone's own shows it.
     let lock_y = m.content_top + m.dp(26.0);
-    icons::glyph(&mut c, Icon::Lock, w / 2.0, lock_y + m.dp(14.0), m.dp(24.0), t.pal.text);
+    icons::glyph(&mut c, Icon::Lock, w / 2.0, lock_y + m.dp(14.0), m.dp(24.0), ink);
     // The time, large, in the middle.
     let clock = fmt::clock(s.now, &zone);
     let clock_px = m.title_px * 2.4;
     let cy = m.h as f32 * 0.42;
-    c.text_center(&f.title, &clock, w / 2.0, cy, clock_px, t.pal.text);
+    c.text_center(&f.title, &clock, w / 2.0, cy, clock_px, ink);
     let date = fmt::date(l, s.now, &zone);
-    c.text_center(&f.body, &date, w / 2.0, cy + clock_px * 0.85, m.sub_px * 1.25, t.pal.subtitle);
+    c.text_center(&f.body, &date, w / 2.0, cy + clock_px * 0.85, m.sub_px * 1.25, dim);
     // What the battery is doing under the date.
     if let Some(battery) = &i.battery {
         let line = match battery.plugged {
             true => format!("{}% · {}", battery.level, fmt::charge(l, battery.charge)),
             false => format!("{}%", battery.level),
         };
-        c.text_center(&f.body, &line, w / 2.0, cy + clock_px * 0.85 + m.sub_px * 1.9, m.sub_px * 1.1, t.pal.subtitle);
+        c.text_center(&f.body, &line, w / 2.0, cy + clock_px * 0.85 + m.sub_px * 1.9, m.sub_px * 1.1, dim);
     }
     // The swipe up, at the bottom, and the way it takes.
     let hint = l.pick(texts::page::SWIPE_UP_UNLOCK);
     let hy = m.h as f32 - m.dp(90.0);
     let hw = c.text_width(&f.body, hint, m.sub_px * 1.1);
-    c.text_center(&f.body, hint, w / 2.0, hy, m.sub_px * 1.1, t.pal.subtitle);
+    c.text_center(&f.body, hint, w / 2.0, hy, m.sub_px * 1.1, dim);
     out.push(Hit { rect: Rect::new(w / 2.0 - hw / 2.0 - m.dp(24.0), hy - m.dp(30.0), hw + m.dp(48.0), m.dp(60.0)), action: Action::Back });
     Frame { back: false, header: false, ..Frame::new(t, c, out, l.pick(texts::page::SWIPE_UP_UNLOCK), m.content_top) }
 }

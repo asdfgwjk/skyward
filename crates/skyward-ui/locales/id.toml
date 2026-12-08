@@ -629,6 +629,7 @@ reboot_to_use = "Setelah diupdate, mulai ulang ke recovery untuk menggunakan ver
 
 [settings]
 lock_screen = "Layar kunci"
+lock_blur = "Buram layar kunci"
 light_mode = "Mode terang"
 dark_mode = "Mode gelap"
 brightness = "Kecerahan"

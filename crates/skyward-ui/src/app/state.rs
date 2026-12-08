@@ -45,6 +45,8 @@ pub struct State {
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
     pub wlan_remember: bool,
+    /// How blurred the lock screen's backdrop is, from 0 to 1.
+    pub lock_blur: f32,
     /// Which root patches a new slot's boot after a system update: 0 none,
     /// 1 KernelSU, 2 Magisk.
     pub auto_root: usize,
@@ -231,6 +233,7 @@ impl Default for State {
             recording: false,
             wlan_auto: true,
             wlan_remember: true,
+            lock_blur: 0.35,
             auto_root: 0,
             vibration: SLIDER_START,
             file_transfer: true,

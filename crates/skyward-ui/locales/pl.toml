@@ -644,6 +644,7 @@ reboot_to_use = "Po aktualizacji zrestartuj do recovery, aby korzystać z nowej 
 
 [settings]
 lock_screen = "Ekran blokady"
+lock_blur = "Rozmycie ekranu blokady"
 light_mode = "Tryb jasny"
 dark_mode = "Tryb ciemny"
 brightness = "Jasność"

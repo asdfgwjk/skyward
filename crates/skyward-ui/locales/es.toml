@@ -639,6 +639,7 @@ reboot_to_use = "Después de actualizar, reinicia en recovery para usar la nueva
 
 [settings]
 lock_screen = "Pantalla de bloqueo"
+lock_blur = "Desenfoque de pantalla"
 light_mode = "Modo claro"
 dark_mode = "Modo oscuro"
 brightness = "Brillo"

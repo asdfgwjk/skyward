@@ -644,6 +644,7 @@ reboot_to_use = "Після оновлення перезапустіть тел
 
 [settings]
 lock_screen = "Екран блокування"
+lock_blur = "Розмиття екрана блокування"
 light_mode = "Світла тема"
 dark_mode = "Темна тема"
 brightness = "Яскравість"

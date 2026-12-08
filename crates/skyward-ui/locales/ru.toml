@@ -644,6 +644,7 @@ reboot_to_use = "После обновления перезагрузитесь 
 
 [settings]
 lock_screen = "Экран блокировки"
+lock_blur = "Размытие экрана блокировки"
 light_mode = "Светлый режим"
 dark_mode = "Тёмный режим"
 brightness = "Яркость"

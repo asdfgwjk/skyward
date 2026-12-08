@@ -59,6 +59,8 @@ pub struct Settings {
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
     pub wlan_remember: bool,
+    /// How blurred the lock screen's backdrop is, from 0 to 1.
+    pub lock_blur: f32,
     /// Which root patches a new slot's boot after an update: none, KernelSU
     /// or Magisk.
     pub auto_root: String,
@@ -157,6 +159,7 @@ impl Settings {
             remember_password: state.remember_password,
             wlan_auto: state.wlan_auto,
             wlan_remember: state.wlan_remember,
+            lock_blur: state.lock_blur,
             auto_root: ["off", "kernelsu", "magisk"].get(state.auto_root).copied().unwrap_or("off").to_string(),
             vibration: state.vibration,
             file_transfer: state.file_transfer,
@@ -223,6 +226,9 @@ impl Settings {
         state.remember_password = self.remember_password;
         state.wlan_auto = self.wlan_auto;
         state.wlan_remember = self.wlan_remember;
+        if (0.0..=1.0).contains(&self.lock_blur) {
+            state.lock_blur = self.lock_blur;
+        }
         state.auto_root = match self.auto_root.as_str() {
             "kernelsu" => 1,
             "magisk" => 2,

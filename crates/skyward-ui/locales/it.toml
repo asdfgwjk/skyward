@@ -639,6 +639,7 @@ reboot_to_use = "Dopo l'aggiornamento, riavvia in recovery per usare la nuova ve
 
 [settings]
 lock_screen = "Schermata di blocco"
+lock_blur = "Sfocatura schermata"
 light_mode = "Modalità chiara"
 dark_mode = "Modalità scura"
 brightness = "Luminosità"

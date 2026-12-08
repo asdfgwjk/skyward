@@ -629,6 +629,7 @@ reboot_to_use = "アップデート後、リカバリモードへ再起動する
 
 [settings]
 lock_screen = "ロック画面"
+lock_blur = "ロック画面のぼかし"
 light_mode = "ライトモード"
 dark_mode = "ダークモード"
 brightness = "明るさ"
