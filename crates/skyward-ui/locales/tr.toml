@@ -1428,6 +1428,7 @@ downloaded = "En yeni KernelSU indirildi"
 fallback = "Çevrimiçi indirme başarısız; yerleşik KernelSU kullanılıyor."
 restore_target = "Stok {target} geri yükle"
 
+in_kernel = "KernelSU bu çekirdeğe gömülü; yalnızca yönetici APK'sı gerekir."
 [magisk]
 title = "Magisk"
 working = "Magisk yazılıyor…"

@@ -587,9 +587,12 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
     let chosen = s.kernel_su_kmi.or(status.default).unwrap_or(0);
     let picked = status.kmis.get(chosen);
     let state = l.pick(if status.installed { texts::kernel_su::INSTALLED } else { texts::kernel_su::NOT_INSTALLED }).to_string();
+    let version = status.version.clone().unwrap_or_else(|| {
+        l.pick(if status.built_in { texts::kernel_su::BUILT_IN } else { texts::kernel_su::NONE }).to_string()
+    });
     let facts = [
         (l.pick(texts::kernel_su::STATUS), state),
-        (l.pick(texts::fonts::VERSION), status.version.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string())),
+        (l.pick(texts::fonts::VERSION), version),
         (l.pick(texts::kernel_su::TARGET), picked.map(|k| k.target.clone()).unwrap_or_default()),
     ];
     let mut y = widgets::info_card(&mut c, t, f, top, &facts);
@@ -671,6 +674,13 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
         let restore = widgets::list(&mut c, t, f, y, &[Row::new(&restore_label).icon(BLUE, Icon::Restore)]);
         out.extend(hits(&restore.rows, &[Action::RestoreKernelSu]));
         y = restore.bottom + t.m.card_gap;
+    }
+
+    // A kernel that carries KernelSU itself needs no boot image written,
+    // and a second one would be one too many.
+    if status.built_in {
+        let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::IN_KERNEL));
+        return Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::TITLE), top);
     }
 
     let (label, danger) = confirm_label(Confirm::KernelSu, s);

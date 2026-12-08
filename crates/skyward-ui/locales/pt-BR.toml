@@ -1435,6 +1435,7 @@ downloaded = "O KernelSU mais recente foi baixado"
 fallback = "Falha ao obter online; usando o KernelSU integrado."
 restore_target = "Restaurar {target} original"
 
+in_kernel = "O KernelSU está embutido neste kernel; só é necessário o APK do gerenciador."
 [magisk]
 title = "Magisk"
 working = "Gravando Magisk…"

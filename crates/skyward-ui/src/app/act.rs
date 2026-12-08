@@ -1021,10 +1021,13 @@ impl App {
                 }
             }
             Confirm::KernelSu => {
+                let built_in = self.state.kernel_su.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.built_in));
                 let unlocked = self.state.kernel_su.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.unlocked));
                 let other = self.state.magisk.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.installed));
                 let other_busy = self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none());
-                if other {
+                if built_in {
+                    self.say(l.pick(texts::kernel_su::IN_KERNEL), now);
+                } else if other {
                     self.say(l.pick(texts::root::OTHER_ROOT), now);
                 } else if other_busy {
                     self.say(l.pick(texts::magisk::BUSY), now);

@@ -1442,6 +1442,7 @@ downloaded = "Найновіший KernelSU завантажено"
 fallback = "Не вдалося отримати з мережі; використовується вбудований KernelSU."
 restore_target = "Відновити стоковий {target}"
 
+in_kernel = "KernelSU вбудовано в це ядро; потрібен лише APK менеджера."
 [magisk]
 title = "Magisk"
 working = "Запис Magisk…"

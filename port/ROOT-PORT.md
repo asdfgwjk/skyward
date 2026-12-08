@@ -11,7 +11,7 @@
 | 2 | 后端：`crates/skyward/src/root.rs`（854 行，含 InstallKernelSu、Latest、Restore、Magisk 全套）与 `modules.rs`（433 行，含 zip 安装 worker） | ✅ |
 | 3 | 页面：`Root`（hub）、`KernelSu`、`KernelSuKmi`、`KernelSuModule`、`Magisk`、`Modules`、`ModuleInfo`、`ChooseKo` | ✅ |
 | 4 | 自动补丁：更新写完一个 slot 后按 `auto_root` 用已装 root 补丁该 slot，补丁完成才允许重启；`Flash` boot/init_boot 同样处理 | ✅ |
-| 5 | 出包：ramdisk 86,580,537 B < 100 MiB；KMI 默认 `android15-6.6`（内核 6.6.163），目标 `init_boot` | ✅ |
+| 5 | 出包：ramdisk 86,582,043 B < 100 MiB；KMI 默认 `android15-6.6`（内核 6.6.163），目标 `init_boot` | ✅ |
 
 ## 与源清单的差异
 
@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 32df597ff88589d3216b60ece8708ac6fdf58bc27f772c12aa288eb7c1db4c07
+sha256 1f1a5987dd38bc292767a54e4fb814faf604254ba2d39f6631dffab6e2674dcf
 ```
 
-ramdisk 86,580,537 B，`system/bin/recovery` 20,724,248 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,582,043 B，`system/bin/recovery` 20,725,464 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -67,7 +67,9 @@ ramdisk 86,580,537 B，`system/bin/recovery` 20,724,248 B（含 8 个 KMI + ksud
   会报“找不到”，随后 Skyward 解密 /data 后正常。此类机器再往 boot/init_boot 写
   KernelSU 会在下次启动得到两个 KernelSU，因此 `install_inner` 现在会先查
   `/sys/module/kernelsu`、`/sys/kernel/ksu` 与 `/proc/kallsyms`，发现内核自带就
-  拒绝并说明只差管理器 APK。
+  拒绝并说明只差管理器 APK；Root 页同时把它显示为“已安装 / 内置”，不再画写入条。
+  写入检查只针对**当前槽位**：OTA 写到另一个槽位时，新槽位的内核尚未运行，
+  auto-root 仍可用 `ksud` 把 KernelSU 写进它的 init_boot。
 - `recovery.log` 曾出现一次 `recovery failed: read /sys/class/udc/a600000.dwc3/state`
   后自重启（发生在 USB 控制器切到 host、UDC 目录消失时）。`usb_link` 现在把
   “控制器目录不在”当作未接电脑（`Unplugged`），不再让页面循环退出。

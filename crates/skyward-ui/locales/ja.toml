@@ -1421,6 +1421,7 @@ downloaded = "最新の KernelSU をダウンロードしました"
 fallback = "オンライン取得に失敗しました。内蔵の KernelSU を使用します。"
 restore_target = "純正の {target} を復元"
 
+in_kernel = "このカーネルには KernelSU が組み込まれています。必要なのはマネージャーの APK だけです。"
 [magisk]
 title = "Magisk"
 working = "Magisk を書き込み中…"

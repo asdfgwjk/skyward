@@ -1435,6 +1435,7 @@ downloaded = "Ultimo KernelSU scaricato"
 fallback = "Recupero online non riuscito; viene usato il KernelSU integrato."
 restore_target = "Ripristina {target} originale"
 
+in_kernel = "KernelSU è integrato in questo kernel; serve solo l'APK del gestore."
 [magisk]
 title = "Magisk"
 working = "Scrittura di Magisk…"

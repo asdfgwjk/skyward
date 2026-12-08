@@ -1594,6 +1594,7 @@ downloaded = "Downloaded latest KernelSU"
 fallback = "Online fetch failed; using the built-in KernelSU."
 restore_target = "Restore stock {target}"
 
+in_kernel = "KernelSU is built into this kernel; only its manager APK is needed."
 [magisk]
 title = "Magisk"
 working = "Writing Magisk…"

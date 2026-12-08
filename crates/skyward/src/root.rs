@@ -97,15 +97,18 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
     let default = skyward_root::default(info.android.as_deref(), &info.kernel)
         .and_then(|k| kmis.iter().position(|row| row.id == k.id));
     let record = fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)).ok();
-    let installed = match &record {
-        Some(text) => field(text, "restored").as_deref() != Some("1"),
-        None => Path::new("/data/adb/ksu").exists(),
-    };
+    let built_in = kernel_kernelsu();
+    let installed = built_in
+        || match &record {
+            Some(text) => field(text, "restored").as_deref() != Some("1"),
+            None => Path::new("/data/adb/ksu").exists(),
+        };
     let has_backup = record.as_deref().is_some_and(backup_present);
     let backup_target = record.as_deref().and_then(recorded_target);
     let version = installed.then(read_version).flatten();
     Ok(KernelSuStatus {
         installed,
+        built_in,
         has_backup,
         backup_target,
         version,
@@ -386,8 +389,8 @@ fn install(kmi_id: &str, slot: Option<Slot>, module: Option<&str>, stage: &dyn F
 
 fn install_inner(kmi_id: &str, slot: Option<Slot>, module: Option<&str>, stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
     ensure!(
-        !kernel_kernelsu(),
-        "this kernel already carries KernelSU built in; writing another into the boot image would put two of them on it. Only the manager APK is needed."
+        !(writes_current_slot(slot)? && kernel_kernelsu()),
+        "this kernel already carries KernelSU built in; writing another into its boot image would put two of them on it. Only the manager APK is needed."
     );
     let kmi = skyward_root::find(kmi_id).with_context(|| format!("KernelSU has no KMI {kmi_id}"))?;
     let payload = Payload::embedded_for(kmi);
@@ -402,6 +405,15 @@ fn kernel_kernelsu() -> bool {
         return true;
     }
     fs::read_to_string("/proc/kallsyms").is_ok_and(|symbols| symbols.contains("kernelsu"))
+}
+
+/// Whether writing `slot` would write the boot image the kernel running
+/// the recovery came from, the one whose built-in KernelSU is known. A
+/// slot the install wrote for the next start carries a kernel this
+/// recovery has not run, so what it holds is not known here.
+fn writes_current_slot(slot: Option<Slot>) -> Result<bool> {
+    let Some(current) = skyward_vab::current_slot()? else { return Ok(true) };
+    Ok(slot.is_none_or(|slot| slot == current))
 }
 
 fn install_latest(
@@ -567,6 +579,10 @@ fn install_magisk(slot: Option<Slot>, stage: &dyn Fn(KernelSuStage)) -> KernelSu
 }
 
 fn install_magisk_inner(slot: Option<Slot>, stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
+    ensure!(
+        !(writes_current_slot(slot)? && kernel_kernelsu()),
+        "this kernel already carries KernelSU built in; Magisk beside it would put two roots on the same calls."
+    );
     ensure!(installed_root() != Some(InstalledRoot::KernelSu), "KernelSU is installed; restore its boot image before installing Magisk");
     ensure!(Path::new(skyward_crypto::data::SDCARD).is_dir(), "internal storage is not open");
     stage(KernelSuStage::Preparing);

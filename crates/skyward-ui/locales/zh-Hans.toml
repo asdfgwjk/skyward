@@ -1421,6 +1421,7 @@ downloaded = "已下载最新 KernelSU"
 fallback = "在线获取失败，使用内置 KernelSU。"
 restore_target = "恢复原厂 {target}"
 
+in_kernel = "此内核已内置 KernelSU，只需安装管理器 APK。"
 [magisk]
 title = "Magisk"
 working = "正在写入 Magisk…"

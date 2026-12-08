@@ -19,6 +19,9 @@ pub struct KmiRow {
 pub struct KernelSuStatus {
     /// KernelSU's userspace was found in the data partition.
     pub installed: bool,
+    /// The kernel running the recovery already carries KernelSU itself,
+    /// so there is no boot image to patch.
+    pub built_in: bool,
     /// The stock image this recovery wrote KernelSU over is still there.
     pub has_backup: bool,
     /// The partition the record's backup came from.
@@ -175,6 +178,7 @@ mod tests {
     fn status() -> KernelSuStatus {
         KernelSuStatus {
             installed: false,
+            built_in: false,
             has_backup: false,
             backup_target: None,
             version: None,
@@ -244,6 +248,18 @@ mod tests {
         assert_eq!(app.state.kernel_su_ko.as_deref(), Some("kernelsu.ko"));
         assert!(tap(&mut app, &f, &i, Action::KernelSuModuleBuiltIn).is_empty());
         assert_eq!(app.state.kernel_su_ko, None);
+    }
+
+    #[test]
+    fn a_kernel_that_carries_kernel_su_is_not_written_again() {
+        let mut app = App::new(Screen::KernelSu, W, H, PPD);
+        let mut status = status();
+        status.built_in = true;
+        status.installed = true;
+        app.set_kernel_su(Ok(status));
+        app.state.data = Data::Open;
+        assert!(app.confirmed(Confirm::KernelSu, 0).is_empty());
+        assert!(app.state.kernel_su_job.is_none());
     }
 
     #[test]

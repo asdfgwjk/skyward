@@ -1421,6 +1421,7 @@ downloaded = "KernelSU terbaru telah diunduh"
 fallback = "Gagal mengambil online; memakai KernelSU bawaan."
 restore_target = "Pulihkan {target} stok"
 
+in_kernel = "KernelSU sudah tertanam di kernel ini; hanya APK pengelola yang diperlukan."
 [magisk]
 title = "Magisk"
 working = "Menulis Magisk…"

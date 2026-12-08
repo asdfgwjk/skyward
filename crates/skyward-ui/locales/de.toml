@@ -1428,6 +1428,7 @@ downloaded = "Neuestes KernelSU heruntergeladen"
 fallback = "Online-Abruf fehlgeschlagen; eingebautes KernelSU wird verwendet."
 restore_target = "Original-{target} wiederherstellen"
 
+in_kernel = "KernelSU ist in diesen Kernel eingebaut; nur die Manager-APK wird benötigt."
 [magisk]
 title = "Magisk"
 working = "Magisk wird geschrieben…"

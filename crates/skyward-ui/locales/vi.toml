@@ -1428,6 +1428,7 @@ downloaded = "Đã tải KernelSU mới nhất"
 fallback = "Tải trực tuyến thất bại; dùng KernelSU tích hợp."
 restore_target = "Khôi phục {target} gốc"
 
+in_kernel = "KernelSU đã được tích hợp trong nhân này; chỉ cần APK quản lý."
 [magisk]
 title = "Magisk"
 working = "Đang ghi Magisk…"

@@ -1442,6 +1442,7 @@ downloaded = "Pobrano najnowszy KernelSU"
 fallback = "Pobieranie online nie powiodło się; używany jest wbudowany KernelSU."
 restore_target = "Przywróć oryginalny {target}"
 
+in_kernel = "KernelSU jest wbudowany w ten kernel; potrzebny jest tylko APK menedżera."
 [magisk]
 title = "Magisk"
 working = "Zapisywanie Magisk…"
