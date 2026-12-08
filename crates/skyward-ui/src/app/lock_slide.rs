@@ -145,6 +145,33 @@ mod tests {
     use crate::app::testing::*;
 
     #[test]
+    fn a_lock_raised_over_home_draws_home_under_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.tick(0);
+        crate::app::testing::press(&mut app, Key::Power, 1000);
+        assert!(!app.display_on());
+        app.key(Key::Power, 3000);
+        assert_eq!(app.screen(), Screen::Lock);
+        assert_eq!(app.lock_under.map(|(screen, _)| screen), Some(Screen::Home));
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 3000);
+        assert!(app.lock_under_canvas.is_some());
+    }
+
+    #[test]
+    fn a_late_word_that_data_opened_does_not_take_the_wake_lock_away() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.tick(0);
+        crate::app::testing::press(&mut app, Key::Power, 1000);
+        app.key(Key::Power, 3000);
+        assert_eq!(app.screen(), Screen::Lock);
+        app.data_opened();
+        assert_eq!(app.screen(), Screen::Lock, "the lock over home stays");
+    }
+
+    #[test]
     fn the_lock_is_drawn_over_the_page_and_follows_the_finger() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Decrypt, W, H, PPD);

@@ -182,6 +182,34 @@ mod tests {
     }
 
     #[test]
+    fn the_lock_stays_after_the_wake_frame_and_a_tick() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.tick(0);
+        press(&mut app, Key::Power, 1000);
+        assert!(!app.display_on());
+        app.key(Key::Power, 3000);
+        assert_eq!(app.screen(), Screen::Lock);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 3000);
+        assert_eq!(app.screen(), Screen::Lock, "the lock is still what is drawn");
+        app.tick(3100);
+        assert_eq!(app.screen(), Screen::Lock, "and a tick does not take it away");
+    }
+
+    #[test]
+    fn the_sleep_tile_darkens_the_panel_and_the_wake_brings_the_lock() {
+        let (_f, _i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        app.state.data = Data::Open;
+        assert_eq!(app.act(Action::Sleep, 1000), vec![Effect::Ticks], "the tile darkens at once");
+        assert!(!app.display_on());
+        assert!(!app.power_menu_open(), "and does not open the power menu");
+        assert!(app.key(Key::Power, 2000).is_empty());
+        assert_eq!(app.screen(), Screen::Lock, "lighting it brings the lock");
+    }
+
+    #[test]
     fn unlocking_after_a_wake_closes_the_control_center_and_goes_home() {
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.open(Screen::Control);

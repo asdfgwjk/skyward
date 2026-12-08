@@ -228,7 +228,13 @@ impl App {
                 fx.push(Effect::Screenshot { storage: self.state.place_open(Place::Storage) });
                 return fx;
             }
-            Action::Sleep => return self.key(Key::Power, now),
+            // The tile turns the panel off now, as a short press of the
+            // power key does; it does not go through the key's chord, which
+            // has no release to end it here.
+            Action::Sleep => {
+                self.sleep(now);
+                return vec![Effect::Ticks];
+            }
             Action::Slider(Slider::LockBlur) => {}
             Action::ToggleRecord => {
                 self.state.recording = !self.state.recording;

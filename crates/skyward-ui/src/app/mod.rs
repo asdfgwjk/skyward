@@ -1506,10 +1506,17 @@ impl App {
         if !matches!(self.state.data, Data::Open | Data::Erased) {
             return;
         }
-        // The lock screen sits over the unlock page, which is the first page
-        // while it shows: once what it locks is open, both are done with.
+        // The lock screen over the unlock page is done with once what it
+        // locks is open. One raised over a page that is already open — the
+        // lock that comes back when the panel lights — is not: a late word
+        // that the data opened must not take it away.
         let unlock_first = self.stack.len() == 1 && self.stack[0].0 == Screen::Decrypt;
-        if !unlock_first && !self.stack.iter().any(|(screen, ..)| *screen == Screen::Lock) {
+        let lock_over_decrypt = self
+            .stack
+            .iter()
+            .enumerate()
+            .any(|(at, (screen, ..))| *screen == Screen::Lock && at > 0 && self.stack[at - 1].0 == Screen::Decrypt);
+        if !unlock_first && !lock_over_decrypt {
             return;
         }
         self.stack.clear();
@@ -1534,6 +1541,9 @@ impl App {
     /// there still shows it, so the password can be entered.
     pub(super) fn lock_on_wake(&mut self) {
         if self.screen() == Screen::Lock {
+            self.lock_away = 0.0;
+            self.lock_drag = None;
+            self.lock_slide = None;
             return;
         }
         if self.screen() != Screen::Decrypt {

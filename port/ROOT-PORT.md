@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 1a3a5b5966228fbc4d3e74ab8805a4b00e2e8735e2ce959aeb8f5a59f3d3d637
+sha256 0e113b066dbccf7fc171dac0a3b84d88dc819be096ebb71e802176515ca08ffc
 ```
 
-ramdisk 86,595,854 B，`system/bin/recovery` 20,747,560 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,596,196 B，`system/bin/recovery` 20,748,008 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -130,3 +130,9 @@ ramdisk 86,595,854 B，`system/bin/recovery` 20,747,560 B（含 8 个 KMI + ksud
   卡片 240ms 从底部升起；模糊底只做一次并缓存。
 - WLAN 的隐藏网络回退已在实机日志确认：`joining CMCC-301-5G, the last saved network,
   though the scan did not show it`，随后 `192.168.1.8` 取得地址并 `reaches the internet`。
+
+- 熄屏唤醒看不到锁屏的根因：`ui.rs` 每轮都调 `App::data_opened()`，而它一看到栈里有
+  `Screen::Lock` 就把栈清成 Home。唤醒时锁屏压在已经打开的 Home 上，下一轮就被清掉。
+  现在只有锁屏**直接压在尚未打开的 Decrypt 上**时才清栈，唤醒锁屏保留。
+- 顺带修了控制中心「熄屏」tile：它原来走 `key(Power)` 的 chord，没有 key_up，
+  600ms 后会打开电源菜单而不是熄屏；现在直接 `sleep`。
