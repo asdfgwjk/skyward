@@ -1495,6 +1495,20 @@ impl App {
         }
     }
 
+    /// The panel was lit again with the power key: the lock screen comes
+    /// back, and a swipe up goes home, as the phone's own lock does. The
+    /// page that opens the data partition is the one exception: a swipe up
+    /// there still shows it, so the password can be entered.
+    pub(super) fn lock_on_wake(&mut self) {
+        if self.screen() == Screen::Lock {
+            return;
+        }
+        if self.screen() != Screen::Decrypt {
+            self.go_home();
+        }
+        self.push(Screen::Lock);
+    }
+
     pub(super) fn go_home(&mut self) {
         if self.split.is_some() {
             let outgoing = (!self.split_active()).then(|| self.snapshot_turn(true)).flatten();

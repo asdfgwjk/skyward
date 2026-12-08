@@ -426,9 +426,12 @@ impl App {
         let mut fx = self.let_chord_go(now);
         if !self.display_on {
             // The power key lights the dark panel, and does only that, as on
-            // the phone's own system; the other keys leave it dark.
+            // the phone's own system; the other keys leave it dark. The lock
+            // screen lies over the page it went dark on, as the phone's own
+            // comes back when its panel lights.
             if key == Key::Power {
                 self.wake(now);
+                self.lock_on_wake();
             }
             self.button = Some((key, Press::Spent));
             return fx;

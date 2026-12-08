@@ -159,6 +159,34 @@ mod tests {
     }
 
     #[test]
+    fn lighting_the_panel_again_brings_the_lock_screen_back_over_the_page() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.tick(0);
+        assert_eq!(press(&mut app, Key::Power, 1000), vec![Effect::Ticks]);
+        assert!(!app.display_on());
+        assert!(app.key(Key::Power, 3000).is_empty());
+        assert!(app.display_on());
+        assert_eq!(app.screen(), Screen::Lock, "the lock comes back over the page");
+        app.act(Action::Back, 3000);
+        assert_eq!(app.screen(), Screen::Home, "swiping it up shows the page it lay over");
+    }
+
+    #[test]
+    fn unlocking_after_a_wake_closes_the_control_center_and_goes_home() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.open(Screen::Control);
+        assert_eq!(app.screen(), Screen::Control);
+        app.tick(0);
+        press(&mut app, Key::Power, 1000);
+        assert!(!app.display_on());
+        assert!(app.key(Key::Power, 3000).is_empty());
+        assert_eq!(app.screen(), Screen::Lock, "the lock comes back over home");
+        assert!(app.key(Key::Back, 4000).is_empty());
+        assert_eq!(app.screen(), Screen::Home, "the control center is closed by the lock");
+    }
+
+    #[test]
     fn the_power_key_turning_the_screen_off_ticks_the_motor_whatever_the_settings() {
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.tick(0);
@@ -311,6 +339,8 @@ mod tests {
         assert_eq!(app.top().1, 0.0, "nor scrolled the page");
         press(&mut app, Key::Power, 200);
         assert!(app.display_on());
+        assert_eq!(app.screen(), Screen::Lock, "the lock comes back over the page");
+        app.act(Action::Back, 300);
         tap_at(&mut app, &f, &i, Action::Open(Screen::Settings), 700);
         assert_eq!(app.screen(), Screen::Settings, "a tap on the lit panel does");
     }
@@ -470,7 +500,9 @@ mod tests {
         }
         assert!(press(&mut app, Key::Power, 40).is_empty());
         assert!(app.display_on());
-        assert_eq!(app.screen(), Screen::Settings, "back did not go back");
+        assert_eq!(app.screen(), Screen::Lock, "the lock comes back, and no key pressed under it");
+        app.act(Action::Back, 50);
+        assert_eq!(app.screen(), Screen::Home, "swiping it up goes home");
     }
 
     #[test]
@@ -482,12 +514,15 @@ mod tests {
         // it again or act.
         app.key(Key::Power, 100);
         assert!(app.display_on());
+        assert_eq!(app.screen(), Screen::Lock, "the lock comes back");
         assert!(app.key(Key::Power, 300).is_empty());
         assert!(app.display_on(), "a second power press did not turn it off");
         assert!(app.key(Key::Back, 350).is_empty());
-        assert_eq!(app.screen(), Screen::Reboot, "back did not go back");
+        assert_eq!(app.screen(), Screen::Lock, "the guard kept the key from going back under the lock");
+        assert!(app.key(Key::Back, 700).is_empty());
+        assert_eq!(app.screen(), Screen::Home, "past the guard, back unlocks to home");
         // Past the guard, power turns it off as usual.
-        press(&mut app, Key::Power, 600);
+        press(&mut app, Key::Power, 800);
         assert!(!app.display_on());
     }
 

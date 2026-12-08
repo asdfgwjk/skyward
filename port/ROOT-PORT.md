@@ -11,7 +11,7 @@
 | 2 | 后端：`crates/skyward/src/root.rs`（854 行，含 InstallKernelSu、Latest、Restore、Magisk 全套）与 `modules.rs`（433 行，含 zip 安装 worker） | ✅ |
 | 3 | 页面：`Root`（hub）、`KernelSu`、`KernelSuKmi`、`KernelSuModule`、`Magisk`、`Modules`、`ModuleInfo`、`ChooseKo` | ✅ |
 | 4 | 自动补丁：更新写完一个 slot 后按 `auto_root` 用已装 root 补丁该 slot，补丁完成才允许重启；`Flash` boot/init_boot 同样处理 | ✅ |
-| 5 | 出包：ramdisk 86,582,043 B < 100 MiB；KMI 默认 `android15-6.6`（内核 6.6.163），目标 `init_boot` | ✅ |
+| 5 | 出包：ramdisk 86,581,962 B < 100 MiB；KMI 默认 `android15-6.6`（内核 6.6.163），目标 `init_boot` | ✅ |
 
 ## 与源清单的差异
 
@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 1f1a5987dd38bc292767a54e4fb814faf604254ba2d39f6631dffab6e2674dcf
+sha256 9bcc04bb3051d11f06aadd817002bc8f453970ecab5331c278130ce432d8582f
 ```
 
-ramdisk 86,582,043 B，`system/bin/recovery` 20,725,464 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,581,972 B，`system/bin/recovery` 20,725,656 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -73,6 +73,12 @@ ramdisk 86,582,043 B，`system/bin/recovery` 20,725,464 B（含 8 个 KMI + ksud
 - `recovery.log` 曾出现一次 `recovery failed: read /sys/class/udc/a600000.dwc3/state`
   后自重启（发生在 USB 控制器切到 host、UDC 目录消失时）。`usb_link` 现在把
   “控制器目录不在”当作未接电脑（`Unplugged`），不再让页面循环退出。
+
+- 熄屏后再按电源键点亮，原先回到熄屏前的页面（截图里是控制中心），锁屏页不再出现。
+  现在点亮时先回主页，再把 `Screen::Lock` 压上：锁屏的时钟/日期/电量照旧，向上滑
+  直接回主页（控制中心不会留在下面）；若下面是尚未解密的 `Decrypt` 页，则仍回该页
+  以便输密码。双击亮屏走同一个电源键路径，也一并生效。闹钟/充电完成等由工作主动
+  点亮的情形不压锁屏，仍显示结果页。
 - WLAN MAC 仍读不到 `/persist/wlan_mac.bin`，退回按序列号生成的
   `02:cf:7f:55:be:b1`（本地管理地址）。保存的 `CMCC-301-5G` 当时不在扫描结果里，
   列表中有其它 5G 网络，暂按“路由器不在范围/DFS 信道”处理，未改代码。
