@@ -679,13 +679,34 @@ fn phone(slot: Slot) -> Result<Phone> {
     // device: the names the installed system gives it are taken beside it.
     let device = prop("ro.product.device").context("ro.product.device is unset")?;
     let mut aliases = Vec::new();
-    for name in ["ro.product.model", "ro.product.name", "ro.product.odm.model", "ro.product.vendor.device", "ro.product.odm.device"] {
+    for name in [
+        "ro.product.model",
+        "ro.product.name",
+        "ro.product.product.name",
+        "ro.product.system.name",
+        "ro.product.vendor.name",
+        "ro.product.odm.name",
+        "ro.product.odm.model",
+        "ro.product.vendor.device",
+        "ro.product.odm.device",
+    ] {
         if let Some(value) = props.get(name).cloned().or_else(|| prop(name)).filter(|value| !value.is_empty())
             && value != device
             && !aliases.contains(&value)
         {
             aliases.push(value);
         }
+    }
+    // The build fingerprint names the product between its second and third
+    // slash: OnePlus/PLQ110/OP6113L1:17/... is a phone whose device is
+    // PLQ110 and whose package metadata calls it OP6113L1.
+    if let Some(fp) = props.get("ro.build.fingerprint").cloned().or_else(|| prop("ro.build.fingerprint"))
+        && let Some(product) = fp.split('/').nth(2).and_then(|part| part.split(':').next())
+        && !product.is_empty()
+        && product != device
+        && !aliases.iter().any(|alias| alias == product)
+    {
+        aliases.push(product.to_string());
     }
     Ok(Phone {
         device,

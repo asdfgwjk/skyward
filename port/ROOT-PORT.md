@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 b699d15ddab5abfd08b1b0c418b925a6bf02b5eb242f5864df5a1d984ffb979b
+sha256 fc0e5cdce038468b2e14ca685464b4f916eea563b171b33887300637426b472f
 ```
 
-ramdisk 86,613,001 B，`system/bin/recovery` 20,782,088 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,613,225 B，`system/bin/recovery` 20,782,664 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -171,3 +171,10 @@ ramdisk 86,613,001 B，`system/bin/recovery` 20,782,088 B（含 8 个 KMI + ksud
 - 分区管理页现在列出 `/dev/block/by-name` 下的**全部**分区（不再只有 data/metadata/cache），
   大小用块设备的 BLKGETSIZE64 读，data/metadata 显示文件系统；导出可对任一分区进行。
 - 控制中心的「设备状态」卡去掉了右侧箭头：它没有可打开的页面，不再画成可点。
+
+- `my_manifest.img` 里的 build fingerprint 是 `OnePlus/PLQ110/OP6113L1:17/...`：设备是
+  PLQ110，产品名是 OP6113L1。有人的全量包 pre-device 只写 OP6113L1，之前的别名只取
+  `ro.product.model/name` 等，没取到产品名，于是被误判成别的机型。现在别名也读
+  `ro.product.product.name`、`ro.product.system/vendor/odm.name`，并从
+  `ro.build.fingerprint` 的第二、三段取产品名（PLQ110 的机器因此接受 OP6113L1 的包）；
+  真正别的机型的包仍然拒绝。
