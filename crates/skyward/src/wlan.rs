@@ -796,12 +796,11 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
     }
     // The address the phone keeps for its WLAN, where the configuration names
     // where: the stock system asks the modem for it, and a recovery has none.
-    match address_for_phone(cfg) {
-        Some(mac) => match set_mac(&cfg.interface, &mac) {
+    if let Some(mac) = address_for_phone(cfg) {
+        match set_mac(&cfg.interface, &mac) {
             Ok(()) => skyward_sys::kmsg(&format!("the WLAN takes the address {}: {}", if cfg.mac.is_some() { "the phone keeps" } else { "it is given" }, show_mac(&mac)))?,
             Err(e) => skyward_sys::kmsg(&format!("the WLAN keeps the address it made up: {e:#}"))?,
-        },
-        None => {}
+        }
     }
     // The driver makes its interface before it will take it up: on a cold
     // start it is still handing the chip its firmware, and the open answers
@@ -876,7 +875,7 @@ fn hex(bytes: &[u8]) -> String {
 
 fn hex_decode(text: &str) -> Option<Vec<u8>> {
     let digits = text.as_bytes();
-    if digits.len() % 2 != 0 {
+    if !digits.len().is_multiple_of(2) {
         return None;
     }
     (0..digits.len() / 2)

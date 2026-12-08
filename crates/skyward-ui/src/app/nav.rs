@@ -156,6 +156,25 @@ impl App {
                 self.state.system_pick = None;
                 self.state.asking_delete = false;
             }
+            Screen::KernelSu => {
+                if self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
+                    self.say(l.pick(texts::kernel_su::BUSY), now);
+                    return false;
+                }
+            }
+            Screen::Magisk => {
+                if self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
+                    self.say(l.pick(texts::magisk::BUSY), now);
+                    return false;
+                }
+            }
+            Screen::ModuleInfo => self.state.module_at = None,
+            Screen::ChooseKo(place) => {
+                if climb && let Some(up) = self.state.folder(Screen::ChooseKo(place)).up() {
+                    fx.push(Effect::ReadKoPlace(place, up));
+                    return false;
+                }
+            }
             Screen::Files => {
                 if climb && let Some(up) = self.state.files.up() {
                     fx.push(Effect::ReadDir(up));
@@ -325,6 +344,13 @@ impl App {
     pub(super) fn arrive_at(&mut self, s: Screen) -> Vec<Effect> {
         match s {
             Screen::Mount => vec![Effect::ReadMounts],
+            Screen::Root | Screen::Advanced => vec![Effect::ReadKernelSu, Effect::ReadMagisk, Effect::ReadModules],
+            Screen::KernelSu | Screen::KernelSuKmi => vec![Effect::ReadKernelSu],
+            Screen::Magisk => vec![Effect::ReadMagisk],
+            Screen::Modules => vec![Effect::ReadModules],
+            Screen::ChooseKo(place) if self.state.place_open(place) => {
+                vec![Effect::ReadKoPlace(place, self.state.folder(s).path.clone())]
+            }
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],

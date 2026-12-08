@@ -35,7 +35,13 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::PartWork
         | Screen::Logs
         | Screen::Root
-        | Screen::RootModules => Some(Screen::Advanced),
+        | Screen::KernelSu
+        | Screen::KernelSuKmi
+        | Screen::KernelSuModule
+        | Screen::Magisk
+        | Screen::Modules
+        | Screen::ModuleInfo
+        | Screen::ChooseKo(_) => Some(Screen::Advanced),
         Screen::Control | Screen::Tiles => Some(Screen::Control),
         Screen::Settings
         | Screen::ScreenOff

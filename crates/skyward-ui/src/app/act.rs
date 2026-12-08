@@ -14,6 +14,21 @@ impl App {
                 return self.arrive_at(s);
             }
             Action::Open(s) => {
+                match s {
+                    Screen::KernelSu => {
+                        self.state.kernel_su = None;
+                        self.state.kernel_su_job = None;
+                    }
+                    Screen::Magisk => {
+                        self.state.magisk = None;
+                        self.state.magisk_job = None;
+                    }
+                    Screen::Modules => {
+                        self.state.modules = None;
+                        self.state.module_at = None;
+                    }
+                    _ => {}
+                }
                 if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a
                     // page easing there for the keys gets there at once.
@@ -94,6 +109,7 @@ impl App {
                     Switch::RememberPassword => &mut self.state.remember_password,
                     Switch::WlanAuto => &mut self.state.wlan_auto,
                     Switch::WlanRemember => &mut self.state.wlan_remember,
+                    Switch::KernelSuOnline => &mut self.state.kernel_su_online,
                     Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
                 };
                 *on = !*on;
@@ -120,9 +136,81 @@ impl App {
                 self.refresh();
             }
             Action::AutoRoot(which) => {
-                self.state.auto_root = which;
+                self.state.auto_root = if self.state.auto_root == which { 0 } else { which };
                 self.refresh();
             }
+            Action::KernelSuKmi(at) => {
+                self.set_kernel_su_kmi(at);
+                return self.back(now);
+            }
+            Action::KernelSuModuleBuiltIn => {
+                self.state.kernel_su_ko = None;
+                self.refresh();
+            }
+            Action::RestoreKernelSu => {
+                if self.state.data != Data::Open {
+                    self.say(l.pick(texts::kernel_su::NO_DATA), now);
+                } else if self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
+                    self.say(l.pick(texts::kernel_su::BUSY), now);
+                } else {
+                    self.kernel_su_started();
+                    return vec![Effect::RestoreKernelSu];
+                }
+            }
+            Action::RestoreMagisk => {
+                if self.state.data != Data::Open {
+                    self.say(l.pick(texts::kernel_su::NO_DATA), now);
+                } else if self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
+                    self.say(l.pick(texts::kernel_su::BUSY), now);
+                } else {
+                    self.magisk_started();
+                    return vec![Effect::RestoreMagisk];
+                }
+            }
+            Action::ModuleOpen(at) => {
+                if self.state.modules.as_ref().is_some_and(|r| r.as_ref().is_ok_and(|list| at < list.len())) {
+                    self.open_module(at);
+                    self.open(Screen::ModuleInfo);
+                    return self.arrive_at(Screen::ModuleInfo);
+                }
+            }
+            Action::ModuleToggle(at) => {
+                if let Some(Ok(list)) = &self.state.modules
+                    && let Some(module) = list.get(at).filter(|module| module.editable)
+                {
+                    return vec![Effect::ModuleSwitch { id: module.id.clone(), on: !module.enabled }];
+                }
+            }
+            Action::ModuleRemove(at) => {
+                if let Some(Ok(list)) = &self.state.modules
+                    && let Some(module) = list.get(at).filter(|module| module.editable)
+                {
+                    return vec![Effect::ModuleRemove { id: module.id.clone(), on: !module.removing }];
+                }
+            }
+            Action::ChooseKoEntry(i) => {
+                let screen = self.screen();
+                let Screen::ChooseKo(place) = screen else { unreachable!("only a place's folder is chosen into a module") };
+                let folder = self.state.folder(screen);
+                let entry = folder.entry(i).clone();
+                let path = folder.inside(&entry.name);
+                match entry.kind {
+                    FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {
+                        let scroll = self.top().1;
+                        self.state.folder_mut(screen).leave(scroll);
+                        return vec![Effect::ReadKoPlace(place, path)];
+                    }
+                    FileKind::File | FileKind::Link { folder: false, .. } => {
+                        if std::path::Path::new(&entry.name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ko")) {
+                            self.state.kernel_su_ko = Some(path);
+                            return self.back(now);
+                        }
+                        self.say(l.pick(texts::kernel_su::NOT_KO), now);
+                    }
+                    FileKind::Special => unreachable!("a place lists no special files"),
+                }
+            }
+            Action::InstallAsModule => return vec![Effect::ModuleInstall { path: self.entry_path() }],
             Action::Shot => return vec![Effect::Screenshot { storage: self.state.place_open(Place::Storage) }],
             Action::Sleep => return self.key(Key::Power, now),
             Action::Slider(Slider::LockBlur) => {}
@@ -130,18 +218,6 @@ impl App {
                 self.state.recording = !self.state.recording;
                 self.refresh();
                 return vec![Effect::Record(self.state.recording)];
-            }
-            Action::ToggleModule(k) => {
-                if let Ok(list) = crate::pages::root_modules_list()
-                    && let Some(module) = list.get(k)
-                {
-                    let disable = module.dir.join("disable");
-                    let done = if module.enabled { std::fs::write(&disable, b"") } else { std::fs::remove_file(&disable) };
-                    if let Err(e) = done {
-                        eprintln!("the root module {} was not turned: {e}", module.name);
-                    }
-                }
-                self.refresh();
             }
             Action::MountToggle(i) => {
                 if self.state.mount_failure.take().is_some() {
@@ -476,6 +552,7 @@ impl App {
                 if let Some(path) = self.state.folder(screen).ancestor(depth) {
                     return vec![match screen {
                         Screen::Choose(place) => Effect::ReadPlace(place, path),
+                        Screen::ChooseKo(place) => Effect::ReadKoPlace(place, path),
                         _ => Effect::ReadDir(path),
                     }];
                 }
@@ -941,6 +1018,50 @@ impl App {
                     fx.push(Effect::InstallSystem { size: choice.sizes[choice.size] });
                     self.state.install = Install::Systeming { name: choice.name.clone(), stage: None };
                     self.refresh();
+                }
+            }
+            Confirm::KernelSu => {
+                let unlocked = self.state.kernel_su.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.unlocked));
+                let other = self.state.magisk.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.installed));
+                let other_busy = self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none());
+                if other {
+                    self.say(l.pick(texts::root::OTHER_ROOT), now);
+                } else if other_busy {
+                    self.say(l.pick(texts::magisk::BUSY), now);
+                } else if !unlocked {
+                    self.say(l.pick(texts::kernel_su::LOCKED), now);
+                } else if self.state.data != Data::Open {
+                    self.say(l.pick(texts::kernel_su::NO_DATA), now);
+                } else if self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
+                    self.say(l.pick(texts::kernel_su::BUSY), now);
+                } else if let Some(kmi) = self.kernel_su_kmi().map(|k| k.id.clone()) {
+                    self.kernel_su_started();
+                    let module = self.state.kernel_su_ko.clone();
+                    let effect = if self.state.kernel_su_online {
+                        Effect::InstallKernelSuLatest { kmi, module }
+                    } else {
+                        Effect::InstallKernelSu { kmi, module }
+                    };
+                    fx.push(effect);
+                }
+            }
+            Confirm::Magisk => {
+                let unlocked = self.state.magisk.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.unlocked));
+                let other = self.state.kernel_su.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.installed));
+                let other_busy = self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none());
+                if other {
+                    self.say(l.pick(texts::root::OTHER_ROOT), now);
+                } else if other_busy {
+                    self.say(l.pick(texts::kernel_su::BUSY), now);
+                } else if !unlocked {
+                    self.say(l.pick(texts::kernel_su::LOCKED), now);
+                } else if self.state.data != Data::Open {
+                    self.say(l.pick(texts::kernel_su::NO_DATA), now);
+                } else if self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
+                    self.say(l.pick(texts::magisk::BUSY), now);
+                } else {
+                    self.magisk_started();
+                    fx.push(Effect::InstallMagisk);
                 }
             }
         }

@@ -3,35 +3,55 @@
 ## 源（已下载）
 `/root/a2/kinaxie/skyward-main`
 
-## 要搬的文件
+## 状态：五步全部合入，出包完成（未上机）
 
-| 源 | 行数 | 作用 |
+| 步 | 内容 | 结果 |
 |---|---|---|
-| `crates/skyward-root`（已裁剪搬完，提交 52304dc） | — | 8 个 KMI、ksud、许可证 |
-| `crates/skyward/src/root.rs` | 854 | stock 备份、调 ksud patcher、写 boot/init_boot、互斥、恢复、在线取最新、记录 `Skyward/root/*.conf` |
-| `crates/skyward/src/modules.rs` | 433 | `/data/adb/modules` 与 `modules_update` 的读、启停、卸载、装 zip（worker） |
-| `crates/skyward-ui/src/app/magisk.rs` | 89 | 状态类型：KernelSuStatus/KmiRow/MagiskStatus 与页面的到达 |
-| `crates/skyward-ui/src/app/modules.rs` | 94 | ModuleRow、模块动作与 Effects |
-| `crates/skyward-ui/src/pages.rs`（新增部分） | ~700 | Screen::KernelSu / KernelSuModule / ChooseKo / Magisk / Modules / ModuleInfo / Root |
-| `crates/skyward/src/ui.rs`（新增部分） | ~200 | 页面 effect 的接线、worker 轮询、auto_root 更新后补丁 |
-| `crates/skyward-install/src/image.rs` | 35 | `ramdisk_holds` 探测 patched ramdisk（kernelsu.ko / .backup/.magisk） |
-| `crates/skyward-config` | — | `[root]` 无配置；`AutoRoot` 在 UI state |
+| 1 | 类型与状态：`KernelSuStatus`/`KmiRow`/`KernelSuStage`/`KernelSuEnd`/`KernelSuJob`/`MagiskStatus`/`ModuleRow`，`State` 字段，`Confirm`/`Action`/`Effect` 新增 | ✅ |
+| 2 | 后端：`crates/skyward/src/root.rs`（854 行，含 InstallKernelSu、Latest、Restore、Magisk 全套）与 `modules.rs`（433 行，含 zip 安装 worker） | ✅ |
+| 3 | 页面：`Root`（hub）、`KernelSu`、`KernelSuKmi`、`KernelSuModule`、`Magisk`、`Modules`、`ModuleInfo`、`ChooseKo` | ✅ |
+| 4 | 自动补丁：更新写完一个 slot 后按 `auto_root` 用已装 root 补丁该 slot，补丁完成才允许重启；`Flash` boot/init_boot 同样处理 | ✅ |
+| 5 | 出包：ramdisk 86,580,283 B < 100 MiB；KMI 默认 `android15-6.6`（内核 6.6.162），目标 `init_boot` | ✅ |
 
-## 依赖差异（搬之前先解决）
+## 与源清单的差异
 
-1. `root.rs` 使用 `skyward_install::{ImageKind, Ramdisk}` —— 我们 0.5.2 的 install crate 里 `Ramdisk` 是否存在？要核对（`crates/skyward-install/src/image.rs`）。
-2. `root.rs` 依赖 `skyward_ui::app::{KernelSuStatus, KmiRow, KernelSuStage, KernelSuEnd, MagiskStatus}` —— 要先把 `magisk.rs`/`modules.rs` 的类型声明并进我们的 `app/mod.rs`。
-3. 我们的 `pages.rs`/`state.rs`/`mod.rs` 已大幅改动（锁屏/控制中心/IME），不能整文件覆盖，只合函数与枚举成员。
-4. `skyward-root::manager()/magisk()` 已改为 `Option`（不随包带 APK），`root.rs` 里读取管理器 APK 的地方要改成从 `/sdcard/Skyward/KernelSU.apk` / `Magisk.apk` 读并校验。
+1. `skyward-root::manager()/magisk()` 保持 `Option`（不随包带 APK）。`root.rs` 改为从存储读管理器：
+   - `/sdcard/Skyward/KernelSU.apk`、`/sdcard/Download/Skyward/KernelSU.apk`、`/sdcard/Download/KernelSU.apk`
+   - Magisk 同理，`Magisk.apk` 三者之一；Magisk 的 boot patcher 本体也从该 APK 解出。
+   - 找不到 KernelSU 管理器仍会装 root，只是不写管理器 APK；找不到 Magisk APK 则 Magisk 安装直接报错并说明放哪里。页面注记已写进 15 种语言。
+2. `AutoRoot` 未改成枚举，仍用原有的 `usize`（0 无 / 1 KernelSU / 2 Magisk），页面与状态改动更小。
+3. 旧的 `Screen::RootModules` 由 `Screen::Modules` 取代；旧 `pages::root_modules_list`、`Action::ToggleModule` 已删除。
+4. 模块安装入口在文件页（zip →「安装为模块」），与 Kinaxie 相同；`modules::install` 按已装 root 选 `ksud module install` 或 `magisk --install-module`。
+5. `skyward-install/src/image.rs` 恢复 `ramdisk_holds`（探测 `kernelsu.ko`、`.backup/.magisk`），`device_config` 改为共用 `in_ramdisk`。
+6. 15 个语言文件新增 `kernel_su`/`magisk`/`modules`/`root` 表与 `local.avb_on/off`，并删掉被取代的 `page.root_*` 键。
 
-## 分步（每步编译+测试+出镜像）
+## 验证
 
-1. **类型与状态**：并 `magisk.rs`、`modules.rs` 的类型；`State` 增 `kernel_su/magisk/modules/auto_root/module_at/kernel_su_ko` 等字段；`Action` 增 `Root*` 动作；`Effect` 增 `RootInstall/RootRestore/RootModules*`。
-2. **后端**：搬 `root.rs`（先跑通 InstallKernelSu + Restore，跳过 latest/Magisk），`modules.rs`（先只读列表）。
-3. **页面**：先做 `Screen::Root`（真实状态 + KMI 列表 + 写入按钮 + 进度），再 `Modules`/`ModuleInfo`，最后 `Magisk`/`ChooseKo`。
-4. **自动补丁**：更新合并后/写 boot 后按槽位补丁；`auto_root` 三选一；互斥与 stock 恢复。
-5. **资产核对**：出包确认 ramdisk < 100 MiB；KMI 默认由内核 6.6.162 + Android 17 选中 `android15-6.6`。
+```
+cargo test -p skyward-ui        # 395 passed
+cargo test -p skyward           # 7 + 2 + 1 passed
+cargo clippy --workspace --all-targets -- -D warnings
+ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
+  cargo clippy --workspace --all-targets --target aarch64-linux-android -- -D warnings
+```
 
-## 当前阻塞
+`cargo test --workspace` 里 `skyward-backup` 的 2 个用例在本机沙箱因临时目录权限（EACCES）失败，与 Root 改动无关。
 
-本会话上下文已接近上限，第 2 步起是 ~1.5k 行跨 crate 合并，继续下去有把主树编译搞坏、且没有余量修复的风险。建议在新会话按此清单从第 1 步继续；裁剪版 `skyward-root` 与补丁已经提交，可直接续。
+## 产物
+
+```
+port/skyward-plq110-0.5.2-root.img   104857600 B
+sha256 089b512f553a39245e48e31e2fb8f1590cfa1bc15e1b64ca9a83f62498e7dc23
+```
+
+ramdisk 86,580,283 B，`system/bin/recovery` 20,723,800 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+`skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
+
+## 上机要确认的
+
+1. Root 页：KernelSU 未装、KMI 默认 `android15-6.6`、目标 `init_boot`（这台是 init_boot 机型）。
+2. 把 `KernelSU.apk` 放到 `/sdcard/Skyward/`，写入 KernelSU；确认 `/data/media/0/Skyward/root/kernelsu.conf` 与备份镜像生成，重启后 KernelSU 管理器显示已安装。
+3. 模块页：列表、开关、卸载标记；文件页 zip 的「安装为模块」。
+4. Magisk 页（需 `Magisk.apk`）：写入/恢复。
+5. 更新页：写完更新勾选「安装后自动补丁」，确认补丁在重启前完成且新槽位能起。
+6. 恢复 stock：Root 页出现「恢复原厂 boot」并写回后，KernelSU 消失。

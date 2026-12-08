@@ -42,8 +42,11 @@ mod filesystem;
 mod frame;
 mod input;
 mod install;
+mod kernel_su;
 mod keys;
+mod magisk;
 mod manager;
+mod modules;
 mod mount;
 mod nav;
 mod power;
@@ -68,7 +71,10 @@ pub use entry::*;
 pub use filesystem::*;
 pub use frame::*;
 pub use install::*;
+pub use kernel_su::*;
+pub use magisk::*;
 pub use manager::*;
+pub use modules::*;
 pub use mount::*;
 pub use prefs::*;
 pub use reboot::*;
@@ -97,8 +103,23 @@ pub enum Screen {
     Lock,
     /// The root the phone runs, and which one patches a new slot's boot.
     Root,
-    /// The modules the phone's root keeps in its data partition.
-    RootModules,
+    /// KernelSU's page: what the phone runs, the KMI to write, and the
+    /// swipe that writes it.
+    KernelSu,
+    /// The KMI KernelSU's module can be written for.
+    KernelSuKmi,
+    /// The kernel module KernelSU writes: the built-in one, or a `.ko`
+    /// chosen from a place.
+    KernelSuModule,
+    /// Magisk's page: what the phone runs, and the swipe that writes it.
+    Magisk,
+    /// The modules the phone's root manager keeps in its data partition.
+    Modules,
+    /// One module, and what to do with it.
+    ModuleInfo,
+    /// A place's folders and the files in them that can be a kernel
+    /// module, to choose one.
+    ChooseKo(Place),
     Reboot,
     Wipe,
     /// Mounting and unmounting the slot's partitions.
@@ -240,6 +261,10 @@ pub enum Confirm {
     RemoveSystem,
     /// Install the system the installer holds with the room chosen.
     InstallSystem,
+    /// Write the KMI the KernelSU page chose into the current slot.
+    KernelSu,
+    /// Write Magisk into the current slot.
+    Magisk,
 }
 
 /// What a control does when touched.
@@ -272,9 +297,6 @@ pub enum Action {
     ImePick(usize),
     /// Show or hide the tile at that place in [`crate::pages::TILES`].
     ToggleTile(usize),
-    /// Turn the root module at that place on, writing or removing the file
-    /// that disables it.
-    ToggleModule(usize),
     /// Start or stop writing the screen out frame by frame.
     ToggleRecord,
     /// Choose which root patches a new slot's boot: 0 none, 1 KernelSU, 2 Magisk.
@@ -416,6 +438,28 @@ pub enum Action {
     UpdateSkyward,
     /// Stop downloading the build.
     StopSkywardUpdate,
+    /// Choose the KMI at this place in the list KernelSU offers.
+    KernelSuKmi(usize),
+    /// Write the kernel module KernelSU ships, rather than one chosen.
+    KernelSuModuleBuiltIn,
+    /// Write the stock boot image back where KernelSU's record says it
+    /// came from.
+    RestoreKernelSu,
+    /// Write the stock boot image back where Magisk's record says it came
+    /// from.
+    RestoreMagisk,
+    /// Open the module at this place in the list.
+    ModuleOpen(usize),
+    /// Turn the module at this place on or off.
+    ModuleToggle(usize),
+    /// Mark the module at this place to be removed at the next start, or
+    /// keep it.
+    ModuleRemove(usize),
+    /// Choose the file at this place in a place's folder as the kernel
+    /// module to write.
+    ChooseKoEntry(usize),
+    /// Install the file the file page shows as a root module.
+    InstallAsModule,
     /// A control whose work is not wired up yet; touching it says so.
     Unavailable(&'static str),
 }
@@ -480,6 +524,36 @@ pub enum Effect {
     /// Write the image the installer holds to `partition`, which lies in
     /// `place`, in the slots `pick` means there.
     Flash { partition: String, place: FlashPlace, pick: Pick },
+    /// Read what the phone runs and KernelSU's payloads offer, as its page
+    /// opens, telling it with [`App::set_kernel_su`].
+    ReadKernelSu,
+    /// Write the KernelSU module of this KMI into the current slot.
+    InstallKernelSu { kmi: String, module: Option<String> },
+    /// Fetch KernelSU's latest release and write its module of this KMI
+    /// into the current slot.
+    InstallKernelSuLatest { kmi: String, module: Option<String> },
+    /// Write the stock boot image KernelSU replaced back.
+    RestoreKernelSu,
+    /// Read what the phone runs and Magisk's payloads say, as its page
+    /// opens, telling it with [`App::set_magisk`].
+    ReadMagisk,
+    /// Write Magisk into the current slot.
+    InstallMagisk,
+    /// Write the stock boot image Magisk replaced back.
+    RestoreMagisk,
+    /// Read the modules the phone's root manager keeps, telling them with
+    /// [`App::set_modules`].
+    ReadModules,
+    /// Turn the module with this id on or off.
+    ModuleSwitch { id: String, on: bool },
+    /// Mark the module with this id to be removed, or keep it.
+    ModuleRemove { id: String, on: bool },
+    /// Install the module zip at this path through the phone's root
+    /// manager.
+    ModuleInstall { path: String },
+    /// List the folder at this path from the top of a place, to choose a
+    /// kernel module in, telling what it holds with [`App::set_ko_place`].
+    ReadKoPlace(Place, String),
     /// Stop waiting for the computer, for where an image goes, or for an
     /// update to be agreed to.
     Cancel,

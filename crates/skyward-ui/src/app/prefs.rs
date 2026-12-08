@@ -43,6 +43,8 @@ pub enum Switch {
     WlanRemember,
     /// Keep the time zone the installed system is set to.
     SystemTimeZone,
+    /// Fetch the latest KernelSU release for the next install.
+    KernelSuOnline,
 }
 
 /// How long the screen stays on with nothing touched, in milliseconds, in
@@ -754,7 +756,7 @@ mod control_tests {
 
     #[test]
     fn the_lock_screen_swipes_up_to_the_data_page_and_is_gone_once_it_opens() {
-        let (f, i) = (fonts(), info());
+        let (f, _i) = (fonts(), info());
         let mut app = App::new(Screen::Decrypt, W, H, PPD);
         app.show_lock();
         assert_eq!(app.screen(), Screen::Lock, "the lock lies over the page that opens the data");
@@ -776,7 +778,7 @@ mod control_tests {
 
     #[test]
     fn the_control_center_opens_by_dragging_down_and_closes_by_dragging_up() {
-        let (f, i) = (fonts(), info());
+        let (f, _i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.touch(Touch::Down(W as f32 / 2.0, 40.0), &f, 0);
         app.touch(Touch::Move(W as f32 / 2.0, 900.0), &f, 0);

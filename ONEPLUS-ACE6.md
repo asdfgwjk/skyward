@@ -56,8 +56,9 @@ c5e09f6 ← 上游基线
 | **Wi-Fi** | `qca_cld3_kiwi_v2`，可扫描、连接 |
 | 机型显示 | OnePlus Ace 6 / 骁龙 8 至尊版 |
 | OS 版本显示 | V17.0.0 |
+| Root 安装器 | KernelSU（内置 8 个 KMI 与 ksud，管理器 APK 从 `/sdcard/Skyward/` 取）或 Magisk（需自备 `Magisk.apk`）；模块列表、启停、卸载与 zip 安装 |
 
-未验证：OTA 安装、双系统、MTP 文件传输的读写细节。
+未验证：OTA 安装、双系统、MTP 文件传输的读写细节、Root 安装器与模块管理（代码已合入并出包，尚未上机）。
 
 ## 刷入
 

@@ -55,6 +55,34 @@ pub struct State {
     /// Which root patches a new slot's boot after a system update: 0 none,
     /// 1 KernelSU, 2 Magisk.
     pub auto_root: usize,
+    /// What the phone runs and KernelSU's payloads offer, as its page last
+    /// read them, or why they could not be read.
+    pub kernel_su: Option<Result<KernelSuStatus, String>>,
+    /// The KMI chosen to write, by its place in the list; the kernel's own
+    /// default until another is chosen.
+    pub kernel_su_kmi: Option<usize>,
+    /// The kernel module chosen instead of the built-in one, by its path.
+    pub kernel_su_ko: Option<String>,
+    /// Whether the latest KernelSU release is fetched for the next write
+    /// instead of the built-in payloads.
+    pub kernel_su_online: bool,
+    /// Writing KernelSU, or how it last ended.
+    pub kernel_su_job: Option<KernelSuJob>,
+    /// What the phone runs and Magisk's payloads say, as its page last read
+    /// them, or why they could not be read.
+    pub magisk: Option<Result<MagiskStatus, String>>,
+    /// Writing Magisk, or how it last ended.
+    pub magisk_job: Option<KernelSuJob>,
+    /// The modules the phone's root manager keeps, read when the page
+    /// opens, or why they could not be read.
+    pub modules: Option<Result<Vec<ModuleRow>, String>>,
+    /// The module whose page is open, by its place in the list.
+    pub module_at: Option<usize>,
+    /// The folder of internal storage a kernel module to write is chosen
+    /// in, its path from the top of the storage.
+    pub ko_storage: Folder,
+    /// The folder of the USB drive a kernel module to write is chosen in.
+    pub ko_drive: Folder,
     /// How strongly the motor taps, from 0 at the slider's left end to 1
     /// at its right.
     pub vibration: f32,
@@ -242,6 +270,17 @@ impl Default for State {
             chinese: false,
             lock_blur: 0.35,
             auto_root: 0,
+            kernel_su: None,
+            kernel_su_kmi: None,
+            kernel_su_ko: None,
+            kernel_su_online: false,
+            kernel_su_job: None,
+            magisk: None,
+            magisk_job: None,
+            modules: None,
+            module_at: None,
+            ko_storage: Folder::new(""),
+            ko_drive: Folder::new(""),
             vibration: SLIDER_START,
             file_transfer: true,
             reboot: 0,
@@ -334,6 +373,8 @@ impl State {
             Screen::Files => &self.files,
             Screen::Choose(Place::Storage) => &self.storage,
             Screen::Choose(Place::UsbDrive) => &self.drive,
+            Screen::ChooseKo(Place::Storage) => &self.ko_storage,
+            Screen::ChooseKo(Place::UsbDrive) => &self.ko_drive,
             other => unreachable!("{other:?} lists no folder"),
         }
     }
@@ -343,6 +384,8 @@ impl State {
             Screen::Files => &mut self.files,
             Screen::Choose(Place::Storage) => &mut self.storage,
             Screen::Choose(Place::UsbDrive) => &mut self.drive,
+            Screen::ChooseKo(Place::Storage) => &mut self.ko_storage,
+            Screen::ChooseKo(Place::UsbDrive) => &mut self.ko_drive,
             other => unreachable!("{other:?} lists no folder"),
         }
     }
