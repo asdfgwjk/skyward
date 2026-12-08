@@ -2739,6 +2739,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "skyward-root"
+version = "0.5.2-ossi"
+
+[[package]]
 name = "skyward-sys"
 version = "0.5.2-ossi"
 dependencies = [
