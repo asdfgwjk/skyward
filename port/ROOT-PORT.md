@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 885f38c71c64db7a39702f96f2ee34bf6c2389b30d8133155c3b5c94c2b4a63b
+sha256 fb669e672ea0a2e762bccce4cf63acce8dbaf36e1860ec15294fcb17818ff5d6
 ```
 
-ramdisk 86,616,785 B，`system/bin/recovery` 20,785,880 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,616,795 B，`system/bin/recovery` 20,785,944 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -199,3 +199,7 @@ ramdisk 86,616,785 B，`system/bin/recovery` 20,785,880 B（含 8 个 KMI + ksud
 
 - 高级页移除「文件系统」这一行；文件系统管理只从「分区管理」里的入口进。
 - 控制中心顶部时钟/日期/Skyward 之间的行距加大，时钟略小，三行不再挤在一起。
+
+- 隐藏网络（扫描不显示、按保存的名字直接连）在「网络详情」里，若 supplicant 仍报
+  NotFound，但网络是 joined 且不在扫描里（frequency=0 的合成项），状态显示「已连接」，
+  不再显示「未找到该网络」。

@@ -3599,7 +3599,14 @@ pub fn wlan_network(cx: &Ctx) -> Frame {
         let y = widgets::detail_grid(&mut c, t, f, y, &items);
         return Frame::new(t, fit(c, t, y), out, title, top);
     };
-    let mut items = vec![detail(Outline::Info, l.pick(texts::wlan::STATUS), fmt::joining(l, &j.stage).to_string())];
+    // A saved network the scan does not show — a hidden one — is joined by
+    // name, and the supplicant may still call it not found while the link is
+    // up. The page shows the link it has, not that word.
+    let status = match (&j.stage, network.frequency) {
+        (Joining::NotFound, 0) => l.pick(texts::wlan::joining::CONNECTED),
+        _ => fmt::joining(l, &j.stage),
+    };
+    let mut items = vec![detail(Outline::Info, l.pick(texts::wlan::STATUS), status.to_string())];
     match &j.stage {
         Joining::Connected(link) => {
             if let Some(n) = link.generation {
