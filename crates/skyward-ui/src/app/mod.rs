@@ -423,6 +423,7 @@ pub enum Action {
     CloseExport,
     OpenUsbFiles,
     EjectUsb,
+    ScanUsb,
     /// Choose what to do to the partition that page shows.
     ChooseFs(FsChoice),
     /// Stop copying, moving or deleting.
@@ -686,6 +687,7 @@ pub enum Effect {
     ExportPartition(String),
     StopExport,
     EjectUsb,
+    ScanUsb,
     /// Do `action` to the filesystem page's partition by its name, telling
     /// how it goes with [`App::part_work_started`], [`App::part_listed`],
     /// [`App::part_at`], [`App::part_ended`] and [`App::part_work_ended`];

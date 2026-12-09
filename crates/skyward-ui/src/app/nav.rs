@@ -357,7 +357,7 @@ impl App {
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Avb => vec![Effect::ReadAvb],
             Screen::Partitions => vec![Effect::ReadPartitions],
-            Screen::Usb => Vec::new(),
+            Screen::Usb => vec![Effect::ScanUsb],
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],
             Screen::Restore => vec![self.find_backups()],

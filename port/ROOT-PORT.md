@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 888f67bed389767f8f0bea6a2a7e03efb330343806fd5a96fb2c684bc56ea57c
+sha256 71308d0ef91fd9c86c28d2c54978311265343bfce6198c64b1e6941984fd497d
 ```
 
-ramdisk 86,614,857 B，`system/bin/recovery` 20,784,024 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,616,865 B，`system/bin/recovery` 20,785,944 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -188,3 +188,11 @@ ramdisk 86,614,857 B，`system/bin/recovery` 20,784,024 B（含 8 个 KMI + ksud
 - 安装包的别名改为**配置驱动**：`devices/PLQ110.toml` 的 `[device] aliases = ["OP6113L1", "PLQ110"]`，
   recovery 启动时写 `/tmp/skyward-aliases` 并设同名 persist 属性，`phone()` 读到后并入别名。
   这样不依赖 ColorOS 的 my_manifest 是否挂载；OP6113L1 的包会被接受，别的机型仍拒绝。
+
+- 分区导出失败的原因：列表里 logical 分区（my_bigball 等）和去掉 `_a/_b` 的物理分区
+  在 `/dev/block/by-name/<名字>` 下没有链接，worker 直接 open 这个路径就失败。现在按
+  by-name → mapper → `/sys/block/dm-*/dm/name` 找真实块设备，并自动带当前槽位后缀；
+  进度从 0 开始、每 1 MiB 回报，分区导出页能看到进度。
+- U 盘页打开和「重新扫描」时会把 `seen` 清空并连查两次，让刚插入、分区刚被内核枚举的
+  U 盘在第二次查询里挂上；日志里仍没有 USB 设备时，是 OTG 主机角色/线材没起来，不是页面
+  状态没刷新。

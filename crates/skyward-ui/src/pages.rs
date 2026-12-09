@@ -2807,6 +2807,11 @@ pub fn usb_page(cx: &Ctx) -> Frame {
             y = list.bottom;
         }
     }
+    let scan = widgets::list(&mut c, t, f, y, &[
+        Row::new(l.pick(texts::usb::REFRESH)).icon(SLATE, Icon::Restore).trail(Trail::None),
+    ]);
+    out.extend(hits(&scan.rows, &[Action::ScanUsb]));
+    y = scan.bottom;
     Frame::new(t, fit(c, t, y), out, l.pick(texts::page::USB_MANAGEMENT), top)
 }
 

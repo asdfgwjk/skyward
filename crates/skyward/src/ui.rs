@@ -807,6 +807,21 @@ fn part_stop(stop: partwork::Stop) -> PartStop {
 /// the data partition opens with, which making it afresh would lose, so it
 /// is offered no other.
 impl Pages<'_> {
+    /// Look again for the drive, twice so a drive whose partitions the
+    /// kernel has just listed is mounted on the second look, as the page
+    /// opening and its scan row ask.
+    fn scan_usb(&mut self) -> Result<()> {
+        self.seen = None;
+        let mut told = look_for_drive(&mut self.plugged, &mut self.seen)?;
+        if told.is_none() {
+            told = look_for_drive(&mut self.plugged, &mut self.seen)?;
+        }
+        if let Some(told) = told {
+            self.app.set_usb_drive(told);
+        }
+        Ok(())
+    }
+
     /// What the partition copy has to say: how far it has come, and how it
     /// ended.
     fn export_told(&mut self) {
@@ -3225,6 +3240,7 @@ impl Pages<'_> {
                     exporter.stop();
                 }
             }
+            Effect::ScanUsb => self.scan_usb()?,
             Effect::EjectUsb => {
                 let at = std::path::Path::new("/mnt/usb");
                 match mount::umount(at) {

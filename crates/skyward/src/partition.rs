@@ -11,13 +11,44 @@ use std::sync::Arc;
 /// How much is read and written at once.
 const CHUNK: usize = 1 << 20;
 /// How often progress is sent, in bytes.
-const TELL: u64 = 8 << 20;
+const TELL: u64 = 1 << 20;
 
 pub enum Event {
     Progress { done: u64, total: u64 },
     Done { bytes: u64 },
     Stopped,
     Failed(String),
+}
+
+
+/// The block device a partition's name reaches: its by-name link, the
+/// mapper's, or the dm device whose own name it is. A logical partition has
+/// no by-name link until the kernel's mapper names it.
+fn device(name: &str) -> std::io::Result<PathBuf> {
+    let suffix = skyward_sys::prop("ro.boot.slot_suffix").unwrap_or_default();
+    let names = [name.to_string(), format!("{name}{suffix}")];
+    for base in ["/dev/block/by-name", "/dev/block/mapper"] {
+        for n in &names {
+            let path = PathBuf::from(base).join(n);
+            if path.exists() {
+                return Ok(path);
+            }
+        }
+    }
+    for entry in fs::read_dir("/sys/block")? {
+        let entry = entry?;
+        let node = entry.file_name().to_string_lossy().into_owned();
+        if !node.starts_with("dm-") {
+            continue;
+        }
+        let named = entry.path().join("dm/name");
+        let Ok(actual) = fs::read_to_string(&named) else { continue };
+        let actual = actual.trim();
+        if names.iter().any(|n| n == actual) {
+            return Ok(PathBuf::from("/dev/block").join(&node));
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("no block device named {name} is here")))
 }
 
 pub struct Exporter {
@@ -27,7 +58,7 @@ pub struct Exporter {
 
 impl Exporter {
     pub fn start(name: String, path: PathBuf) -> std::io::Result<Self> {
-        let from = PathBuf::from(skyward_block::BY_NAME).join(&name);
+        let from = device(&name)?;
         let source = File::open(&from)?;
         let total = source.metadata()?.len();
         if let Some(parent) = path.parent() {
@@ -42,6 +73,7 @@ impl Exporter {
             let mut buffer = vec![0u8; CHUNK];
             let mut done = 0u64;
             let mut told = 0u64;
+            let _ = tx.send(Event::Progress { done: 0, total });
             loop {
                 if flag.load(Ordering::Relaxed) {
                     let _ = fs::remove_file(&path);

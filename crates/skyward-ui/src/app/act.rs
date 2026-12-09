@@ -140,6 +140,7 @@ impl App {
                 return Vec::new();
             }
             Action::EjectUsb => return vec![Effect::EjectUsb],
+            Action::ScanUsb => return vec![Effect::ScanUsb],
             Action::ChooseExport => {
                 self.choose_partition();
                 return Vec::new();
