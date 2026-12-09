@@ -923,14 +923,14 @@ pub fn control(cx: &Ctx) -> Frame {
         let wide = c.text_width(&f.value, &text, m.sub_px * 1.2);
         c.text_top(&f.value, &text, m.w as f32 - m.margin - wide, y + m.dp(4.0), m.sub_px * 1.2, t.pal.subtitle, None);
     }
-    y += m.title_px * 1.4 + m.dp(4.0);
-    c.text_top(&f.body, &fmt::date(l, s.now, zone), m.margin, y, m.sub_px * 1.1, t.pal.subtitle, None);
-    y += m.sub_px * 1.1 + m.dp(6.0);
+    y += m.title_px * 1.35 + m.dp(12.0);
+    c.text_top(&f.body, &fmt::date(l, s.now, zone), m.margin, y, m.sub_px * 1.05, t.pal.subtitle, None);
+    y += m.sub_px * 1.05 + m.dp(10.0);
     // The recovery's own name under the day, not the network joined: the
     // network is on its tile, and a long name there was squeezed out of the
     // card.
-    c.text_top(&f.body, "Skyward", m.margin, y, m.sub_px * 1.15, t.pal.subtitle, None);
-    y += m.sub_px * 1.15 + m.dp(14.0);
+    c.text_top(&f.body, "Skyward", m.margin, y, m.sub_px * 1.05, t.pal.subtitle, None);
+    y += m.sub_px * 1.05 + m.dp(22.0);
     // The tiles, four to a row, in the card they sit in.
     let (left, right) = (m.margin, m.w as f32 - m.margin);
     let cell = (right - left) / 4.0;
@@ -2659,7 +2659,6 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
-        Row::new(l.pick(texts::page::FILESYSTEMS)).icon(RED, Icon::Mount),
         Row::new(l.pick(texts::page::PARTITION_MANAGEMENT)).icon(RED, Icon::Mount),
         Row::new(l.pick(texts::page::AVB)).icon(RED, Icon::Shield),
         Row::new(l.pick(texts::page::USB_MANAGEMENT)).icon(BLUE, Icon::UsbDrive),
@@ -2671,7 +2670,6 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Action::Open(Screen::Files),
         Action::Open(Screen::Terminal),
         Action::Open(Screen::Relabel),
-        Action::Open(Screen::Filesystems),
         Action::Open(Screen::Partitions),
         Action::Open(Screen::Avb),
         Action::Open(Screen::Usb),

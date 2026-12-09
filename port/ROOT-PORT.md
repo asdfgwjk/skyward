@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 71308d0ef91fd9c86c28d2c54978311265343bfce6198c64b1e6941984fd497d
+sha256 885f38c71c64db7a39702f96f2ee34bf6c2389b30d8133155c3b5c94c2b4a63b
 ```
 
-ramdisk 86,616,865 B，`system/bin/recovery` 20,785,944 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,616,785 B，`system/bin/recovery` 20,785,880 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -196,3 +196,6 @@ ramdisk 86,616,865 B，`system/bin/recovery` 20,785,944 B（含 8 个 KMI + ksud
 - U 盘页打开和「重新扫描」时会把 `seen` 清空并连查两次，让刚插入、分区刚被内核枚举的
   U 盘在第二次查询里挂上；日志里仍没有 USB 设备时，是 OTG 主机角色/线材没起来，不是页面
   状态没刷新。
+
+- 高级页移除「文件系统」这一行；文件系统管理只从「分区管理」里的入口进。
+- 控制中心顶部时钟/日期/Skyward 之间的行距加大，时钟略小，三行不再挤在一起。
