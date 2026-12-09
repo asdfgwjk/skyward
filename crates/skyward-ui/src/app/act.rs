@@ -604,6 +604,11 @@ impl App {
                     }];
                 }
             }
+            Action::JoinSaved(i) => {
+                let w = self.state.wlan.as_ref().expect("networks show on a phone whose WLAN is brought up");
+                let Some(saved) = w.saved.get(i) else { return Vec::new() };
+                return vec![Effect::JoinSaved(saved.ssid.clone())];
+            }
             Action::JoinNetwork(i) => {
                 let w = self.state.wlan.as_ref().expect("networks show on a phone whose WLAN is brought up");
                 // A scan may have changed the list since the page was drawn.

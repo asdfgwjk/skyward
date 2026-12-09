@@ -423,6 +423,8 @@ not_connected = "未接続"
 needs_login = "このネットワークは、インターネットに接続する前にブラウザでのログインが必要ですが、Skyward にはログインに使うブラウザがありません。スマートフォンのテザリングなど、ログインが不要なネットワークを使用してください。"
 offline = "このネットワークはインターネットに接続できません：{why}"
 
+saved_networks = "Saved networks"
+saved = "Saved"
 [wlan.signal]
 excellent = "非常に強い"
 good = "強い"

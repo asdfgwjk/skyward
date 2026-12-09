@@ -3288,6 +3288,7 @@ impl Pages<'_> {
             Effect::JoinWlan { ssid, name, security, password } => {
                 wlan_worker(&self.wlan)?.send(wlan::Command::Join { ssid, name, security, password: password.0 })
             }
+            Effect::JoinSaved(ssid) => wlan_worker(&self.wlan)?.send(wlan::Command::JoinSaved(ssid)),
             Effect::LeaveWlan => wlan_worker(&self.wlan)?.send(wlan::Command::Leave),
             Effect::CheckUpdate => self.check_update()?,
             Effect::Download(release) => self.download(release, now)?,

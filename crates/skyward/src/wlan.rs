@@ -74,6 +74,8 @@ pub enum Command {
     Off,
     Scan,
     Join { ssid: Vec<u8>, name: String, security: Security, password: String },
+    /// Join the saved network with this name.
+    JoinSaved(Vec<u8>),
     Leave,
     /// Power the chip up now and leave the WLAN off: the modules, the
     /// firmware and the handshake that makes the interface take the better
@@ -325,6 +327,7 @@ impl Station {
                 // shows and the data it keeps them in is open.
                 if self.saved.is_empty() {
                     self.saved = saved_networks();
+                    self.publish_saved();
                     if !self.saved.is_empty() {
                         let _ = skyward_sys::kmsg(&format!("the system saved {} networks a recovery can join", self.saved.len()));
                         self.tried_saved = false;
@@ -350,6 +353,16 @@ impl Station {
                 }
                 self.state.joined = Some(joined);
             }
+            Command::JoinSaved(ssid) => {
+                if let Some(saved) = self.saved.iter().find(|s| s.ssid == ssid) {
+                    self.command(Command::Join {
+                        ssid: saved.ssid.clone(),
+                        name: saved.name.clone(),
+                        security: saved.security,
+                        password: saved.password.clone(),
+                    });
+                }
+            }
             Command::Leave => {
                 self.unaddress();
                 if let Some(r) = &self.running
@@ -360,6 +373,15 @@ impl Station {
                 self.state.joined = None;
             }
         }
+    }
+
+    /// Put the names of the saved networks in what the pages see.
+    fn publish_saved(&mut self) {
+        self.state.saved = self
+            .saved
+            .iter()
+            .map(|s| wlan::Known { ssid: s.ssid.clone(), name: s.name.clone(), security: s.security })
+            .collect();
     }
 
     fn on(&mut self) {
@@ -376,6 +398,7 @@ impl Station {
                 // data partition is open, and joined as soon as a scan shows
                 // it in reach.
                 self.saved = saved_networks();
+                self.publish_saved();
                 self.tried_saved = false;
                 let _ = skyward_sys::kmsg(&format!("the system saved {} networks a recovery can join", self.saved.len()));
                 self.command(Command::Scan);

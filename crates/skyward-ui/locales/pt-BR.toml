@@ -429,6 +429,8 @@ not_connected = "Não conectado"
 needs_login = "Esta rede exige login em um navegador antes de acessar a Internet, e o Skyward não tem navegador para fazer login. Use uma rede que não exija login, como o ponto de acesso de um telefone."
 offline = "Esta rede não acessa a Internet: {why}"
 
+saved_networks = "Saved networks"
+saved = "Saved"
 [wlan.signal]
 excellent = "Excelente"
 good = "Boa"

@@ -426,6 +426,8 @@ not_connected = "Bağlı değil"
 needs_login = "Bu ağ, internete erişmeden önce tarayıcıda oturum açılmasını gerektiriyor ve Skyward'da oturum açılabilecek bir tarayıcı yok. Bunun yerine oturum açma gerektirmeyen bir ağ kullanın; örneğin bir telefonun hotspot'u."
 offline = "Bu ağ internete erişemiyor: {why}"
 
+saved_networks = "Saved networks"
+saved = "Saved"
 [wlan.signal]
 excellent = "Mükemmel"
 good = "İyi"

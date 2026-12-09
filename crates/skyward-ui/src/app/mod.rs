@@ -431,6 +431,7 @@ pub enum Action {
     /// Join the network at this place in the list of those in range, or
     /// open the page of the one joined.
     JoinNetwork(usize),
+    JoinSaved(usize),
     /// Open the details of the network at this place in the list of those
     /// in range.
     NetworkDetails(usize),
@@ -721,6 +722,7 @@ pub enum Effect {
     Wlan(bool),
     ScanWlan,
     JoinWlan { ssid: Vec<u8>, name: String, security: Security, password: Secret },
+    JoinSaved(Vec<u8>),
     LeaveWlan,
     /// Ask the update server for the newest system, telling what it
     /// answered with [`App::update_checked`].

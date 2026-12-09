@@ -492,6 +492,8 @@ needs_login = "This network needs a sign-in in a browser before it reaches the i
 offline = "This network doesn't reach the internet: {why}"
 
 # A signal's strength in words.
+saved_networks = "Saved networks"
+saved = "Saved"
 [wlan.signal]
 excellent = "Excellent"
 good = "Good"

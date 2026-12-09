@@ -423,6 +423,8 @@ not_connected = "Tidak terhubung"
 needs_login = "Jaringan ini memerlukan login di browser sebelum dapat mengakses internet, dan Skyward tidak memiliki browser untuk login. Gunakan jaringan yang tidak memerlukan login, misalnya hotspot ponsel."
 offline = "Jaringan ini tidak dapat mengakses internet: {why}"
 
+saved_networks = "Saved networks"
+saved = "Saved"
 [wlan.signal]
 excellent = "Sangat baik"
 good = "Baik"

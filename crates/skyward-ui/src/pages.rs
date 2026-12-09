@@ -22,7 +22,7 @@ use skyward_info::{DeviceInfo, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
 use skyward_net::supplicant::Security;
-use skyward_net::wlan::{Bands, Network, Power, Stage as Joining};
+use skyward_net::wlan::{Bands, Known, Network, Power, Stage as Joining};
 use skyward_systems::{Held, Who};
 use skyward_vab::{Slot, Standing};
 use std::path::Path;
@@ -3473,6 +3473,32 @@ fn wlan_page(cx: &Ctx, height: u32) -> (Canvas, Vec<Hit>, f32) {
                 {
                     y = widgets::footnote(&mut c, t, f, y, &note);
                 }
+            }
+            // The networks the phone saved but a scan does not show, such as
+            // a hidden one: they answer when named, so they are offered here.
+            let known: Vec<(usize, &Known)> = w
+                .saved
+                .iter()
+                .enumerate()
+                .filter(|(_, k)| {
+                    w.joined.as_ref().is_none_or(|j| j.ssid != k.ssid) && !w.networks.iter().any(|n| n.ssid == k.ssid)
+                })
+                .collect();
+            if !known.is_empty() {
+                let mut section = widgets::section(&mut c, t, f, y, l.pick(texts::wlan::SAVED_NETWORKS));
+                let rows: Vec<Row> = known
+                    .iter()
+                    .map(|(_, k)| {
+                        Row::new(&k.name)
+                            .subtitle(l.pick(texts::wlan::SAVED))
+                            .trail(Trail::Network { locked: !matches!(k.security, Security::Open | Security::Owe) })
+                    })
+                    .collect();
+                let list = widgets::list(&mut c, t, f, section, &rows);
+                let acts: Vec<Action> = known.iter().map(|(i, _)| Action::JoinSaved(*i)).collect();
+                out.extend(hits(&list.rows, &acts));
+                section = list.bottom + t.m.card_gap;
+                y = section;
             }
             let others: Vec<(usize, &Network)> =
                 w.networks.iter().enumerate().filter(|(_, n)| w.joined.as_ref().is_none_or(|j| j.ssid != n.ssid)).collect();

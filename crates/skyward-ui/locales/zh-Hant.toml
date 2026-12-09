@@ -423,6 +423,8 @@ not_connected = "未連線"
 needs_login = "這個網路需要先在網頁上登入才能連上網際網路，Skyward 無法開啟網頁登入。可以改用無需登入的網路，例如手機熱點。"
 offline = "這個網路無法連上網際網路：{why}"
 
+saved_networks = "已儲存的網路"
+saved = "已儲存"
 [wlan.signal]
 excellent = "極佳"
 good = "良好"

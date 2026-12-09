@@ -426,6 +426,8 @@ not_connected = "Chưa kết nối"
 needs_login = "Mạng này cần đăng nhập trên trình duyệt thì mới vào được Internet, mà Skyward không có trình duyệt để đăng nhập. Hãy dùng mạng không cần đăng nhập, chẳng hạn điểm phát sóng của điện thoại."
 offline = "Mạng này không vào được Internet: {why}"
 
+saved_networks = "Saved networks"
+saved = "Saved"
 [wlan.signal]
 excellent = "Rất tốt"
 good = "Tốt"
