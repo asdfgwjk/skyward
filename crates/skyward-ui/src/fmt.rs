@@ -1001,7 +1001,9 @@ pub fn wlan_value(l: Lang, w: &Wlan) -> &str {
         (Power::Off | Power::Failed(_), _) => l.pick(texts::wlan::OFF),
         (Power::Starting, _) => l.pick(texts::wlan::TURNING_ON),
         (Power::On, Some(Joined { stage: WlanStage::Connected(_), name, .. })) => name,
-        (Power::On, Some(_)) => l.pick(texts::wlan::CONNECTING),
+        // How the attempt is going, as the WLAN page says it: a network
+        // not found is not still connecting.
+        (Power::On, Some(Joined { stage, .. })) => joining(l, stage),
         (Power::On, None) => l.pick(texts::wlan::NOT_CONNECTED),
     }
 }

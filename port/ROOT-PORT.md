@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 55020fb4bfcf30c561a55d5b9e23a895692c87047b29250e429c8c2e634153e9
+sha256 e2a472f52d914407ac7f80a177df74fdeca9f16316e481b34a02726bb40077e7
 ```
 
-ramdisk 86,617,256 B，`system/bin/recovery` 20,786,328 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,617,385 B，`system/bin/recovery` 20,786,648 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -221,3 +221,7 @@ ramdisk 86,617,256 B，`system/bin/recovery` 20,786,328 B（含 8 个 KMI + ksud
 - 之前的「隐藏网络 joined 就显示已连接」会在 supplicant 仍报 NotFound、实际没连上时误报。
   现在去掉这层覆盖：WLAN 卡和网络详情都只按 `stage` 显示（正在连接 / 已连接 /
   未找到该网络 / 密码错误等），连接不上就如实显示。
+
+- 主页 WLAN 行原来把所有非 Connected 的 joined 都写成「正在连接」，于是 WLAN 页显示
+  「未找到该网络」时主页还在「正在连接」。现在主页也按具体 stage 显示
+  （正在连接 / 未找到该网络 / 密码错误 / 连接失败等），两处一致。
