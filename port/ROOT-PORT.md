@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 3058cccbc7ee1660a1e4fed22e26b4264cc75b1877d3c933672deead2f064399
+sha256 6241427e406c6fa947ca02d794d5d1073c13f6dc8769914e0443473ab405fde9
 ```
 
-ramdisk 86,619,602 B，`system/bin/recovery` 20,790,872 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,619,609 B，`system/bin/recovery` 20,790,872 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -243,3 +243,7 @@ ramdisk 86,619,602 B，`system/bin/recovery` 20,790,872 B（含 8 个 KMI + ksud
 
 - 已保存的隐藏网络若 supplicant 报 NotFound/Failed，工作线程每 30 秒重新用保存的密码
   点名连接一次（`JoinSaved`），直到连上或从扫描里看到它；状态仍如实显示。
+
+- 对比 `skyward-plq110-shade.img`（0.5.1）的 `[wlan]`：它也加载 rfkill/cfg80211/qca、
+  用同一个 supplicant、probe 用 gstatic.cn，但不设 `country`。我们把配置里的
+  `country = "CN"` 去掉，和 shade 对齐；扫描/隐藏网络重试等代码保留。
