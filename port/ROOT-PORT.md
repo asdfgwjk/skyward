@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 499706c1b4bdd0d786cf715c19919a4eb35e3a041dc96a62e3738ed128c2d607
+sha256 80f7c2730dc6b8a76882068212ebae5c8fb0057aa7012a49a3bff73399224ff5
 ```
 
-ramdisk 86,617,140 B，`system/bin/recovery` 20,786,392 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,617,228 B，`system/bin/recovery` 20,786,456 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -213,3 +213,7 @@ ramdisk 86,617,140 B，`system/bin/recovery` 20,786,392 B（含 8 个 KMI + ksud
 
 - 如果文件管理页已经停在 `/mnt/usb`，U 盘之后才被识别/挂载，`set_usb_drive` 现在会重新
   ReadDir，把刚挂上的根目录列出来，而不是一直停在「暂无文件」。
+
+- WLAN 读 MAC 时 `mounted_by_name("persist")` 只比较 `/proc/self/mounts` 的来源是不是
+  by-name 链接，persist 已挂在 `/mnt/vendor/persist` 时来源是 dm/sd 设备，于是又去挂一次，
+  日志出现 `Device or resource busy`。现在两边都 canonicalize 后比较，直接读已挂载的 persist。

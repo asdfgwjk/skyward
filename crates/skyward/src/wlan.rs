@@ -1094,12 +1094,14 @@ fn mac_of_phone(cfg: &Config) -> Result<Option<Vec<u8>>> {
 
 /// Where the partition `name` is mounted, as the kernel lists the mounts.
 fn mounted_by_name(name: &str) -> Option<PathBuf> {
-    let device = format!("/dev/block/by-name/{name}");
+    // The mount's source need not be the by-name link: the kernel may list
+    // the dm device or the disk partition it resolves to.
+    let device = fs::canonicalize(Path::new(skyward_block::BY_NAME).join(name)).ok()?;
     let mounts = fs::read_to_string("/proc/self/mounts").ok()?;
     mounts.lines().find_map(|line| {
         let mut words = line.split_whitespace();
         let (dev, at) = (words.next()?, words.next()?);
-        (dev == device).then(|| PathBuf::from(at.replace("\\040", " ")))
+        (fs::canonicalize(dev).ok()? == device).then(|| PathBuf::from(at.replace("\\040", " ")))
     })
 }
 
