@@ -578,7 +578,11 @@ fn look_for_drive(plugged: &mut Option<Plugged>, seen: &mut Option<String>) -> R
             return Ok(None);
         }
         if p.shown.is_ok() {
-            skyward_block::mount::umount_detach(Path::new(USB_DRIVE))?;
+            // The drive may have gone with its mount, as one taken out
+            // after the eject row was used has: nothing is left to detach.
+            if let Err(e) = skyward_block::mount::umount_detach(Path::new(USB_DRIVE)) {
+                skyward_sys::kmsg(&format!("the USB drive's mount could not be detached: {e:#}"))?;
+            }
         }
         skyward_sys::kmsg(&format!("USB drive {} is gone", p.drive.disk))?;
         *plugged = None;
@@ -3244,7 +3248,10 @@ impl Pages<'_> {
             Effect::EjectUsb => {
                 let at = std::path::Path::new("/mnt/usb");
                 match mount::umount(at) {
-                    Ok(()) => self.app.say("已弹出 U 盘，可以拔出", now),
+                    Ok(()) => {
+                        self.app.set_usb_drive(None);
+                        self.app.say("已弹出 U 盘，可以拔出", now);
+                    }
                     Err(e) => self.app.say(&format!("无法弹出 U 盘：{e:#}"), now),
                 }
             }

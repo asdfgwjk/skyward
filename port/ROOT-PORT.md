@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 fb669e672ea0a2e762bccce4cf63acce8dbaf36e1860ec15294fcb17818ff5d6
+sha256 d56c78d60d47ff389b53ae366dadb7b581571f46776cfac2bc656b5068056e4e
 ```
 
-ramdisk 86,616,795 B，`system/bin/recovery` 20,785,944 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,616,785 B，`system/bin/recovery` 20,786,200 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -203,3 +203,10 @@ ramdisk 86,616,795 B，`system/bin/recovery` 20,785,944 B（含 8 个 KMI + ksud
 - 隐藏网络（扫描不显示、按保存的名字直接连）在「网络详情」里，若 supplicant 仍报
   NotFound，但网络是 joined 且不在扫描里（frequency=0 的合成项），状态显示「已连接」，
   不再显示「未找到该网络」。
+
+- WLAN 页顶部的已连接卡也按隐藏网络处理：joined 阶段为 NotFound、但扫描里没有该网络时，
+  副标题显示「已连接」，不只是网络详情页。
+- U 盘拔掉/弹出后 `umount_detach("/mnt/usb")` 会返回 EINVAL，之前直接把 recovery 弄崩
+  （日志 `recovery failed: detach /mnt/usb: Invalid argument`）。现在只记 kmsg、不失败；
+  「安全弹出」成功后清掉 U 盘状态；文件管理在 `/mnt/usb` 且 U 盘不在时显示未连接提示，
+  不再只显示「暂无文件」。

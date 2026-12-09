@@ -3459,7 +3459,13 @@ fn wlan_page(cx: &Ctx, height: u32) -> (Canvas, Vec<Hit>, f32) {
                     (_, None) => (None, Bands::default()),
                 };
                 let tag = fmt::band_tag(bands);
-                let mut row = Row::new(&j.name).fan(signal.map_or(0, fmt::signal_level)).subtitle(fmt::joining(l, &j.stage));
+                // A hidden network joined by name may still be called not
+                // found; with no scan entry for it, the link is what shows.
+                let status = match (&j.stage, found) {
+                    (Joining::NotFound, None) => l.pick(texts::wlan::joining::CONNECTED),
+                    _ => fmt::joining(l, &j.stage),
+                };
+                let mut row = Row::new(&j.name).fan(signal.map_or(0, fmt::signal_level)).subtitle(status);
                 row = row.trail(Trail::Network { locked: locked(j.security) });
                 if let Some(tag) = &tag {
                     row = row.tag(tag);
@@ -3649,7 +3655,18 @@ pub fn files(cx: &Ctx) -> Frame {
     });
     let button = Some((widgets::Glyph::Terminal, Action::TerminalHere));
     let root = l.pick(texts::files::ROOT);
-    Frame { dock, button, ..listing(cx, &s.files, root, None, l.pick(texts::files::NONE), Action::OpenEntry, l.pick(texts::page::FILES)) }
+    // The drive's folder is empty on purpose: it is the drive that is not
+    // there, not a folder with nothing in it.
+    let absent = if s.files.path == "/mnt/usb" {
+        match &s.usb_drive {
+            None => Some((l.pick(texts::choose::NO_USB_DRIVE), l.pick(texts::choose::CONNECT_USB_DRIVE))),
+            Some(UsbDrive::Unreadable(_)) => Some((l.pick(texts::usb_drive::UNREADABLE), l.pick(texts::choose::CONNECT_USB_DRIVE))),
+            Some(UsbDrive::Shown) => None,
+        }
+    } else {
+        None
+    };
+    Frame { dock, button, ..listing(cx, &s.files, root, absent, l.pick(texts::files::NONE), Action::OpenEntry, l.pick(texts::page::FILES)) }
 }
 
 /// A place's folders and the files in them that can be installed, to
