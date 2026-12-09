@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 e2a472f52d914407ac7f80a177df74fdeca9f16316e481b34a02726bb40077e7
+sha256 8120375d15382abc32a6e447c8cdc5ea56d9107e1a38a932d1f3a551c0c5fd1b
 ```
 
-ramdisk 86,617,385 B，`system/bin/recovery` 20,786,648 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,617,587 B，`system/bin/recovery` 20,786,840 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -225,3 +225,6 @@ ramdisk 86,617,385 B，`system/bin/recovery` 20,786,648 B（含 8 个 KMI + ksud
 - 主页 WLAN 行原来把所有非 Connected 的 joined 都写成「正在连接」，于是 WLAN 页显示
   「未找到该网络」时主页还在「正在连接」。现在主页也按具体 stage 显示
   （正在连接 / 未找到该网络 / 密码错误 / 连接失败等），两处一致。
+
+- 刚打开 WLAN 时第一次扫描可能还没看到 5 GHz 的 AP（CMCC-301-5G 要连上别的网络才出现）。
+  现在 WLAN 开着时每 10 秒自动再扫一次，5 GHz 网络自己就会出现，不需要先连别的网络。

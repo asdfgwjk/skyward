@@ -56,6 +56,10 @@ const END_WAIT: Duration = Duration::from_secs(3);
 
 /// How often a network joined is read for its signal.
 const POLL: Duration = Duration::from_secs(5);
+/// A scan every this often while the WLAN is on: the first one after the
+/// chip comes up may not see the 5 GHz access points yet, and a page left
+/// open should gain them without another network being joined.
+const SCAN: Duration = Duration::from_secs(10);
 
 /// How often what went over the interface is counted, for how fast it
 /// goes.
@@ -189,6 +193,7 @@ struct Running {
     /// When to ask for an address again after the network gave none.
     retry_at: Option<Instant>,
     polled_at: Instant,
+    scanned_at: Instant,
     /// What had gone over the interface when last counted, while it has an
     /// address.
     counted: Option<Counted>,
@@ -310,6 +315,9 @@ impl Station {
                 self.remember = remember;
             }
             Command::Scan => {
+                if let Some(r) = &mut self.running {
+                    r.scanned_at = Instant::now();
+                }
                 // A WLAN turned on as the recovery starts, before the data
                 // partition is open, read none of the system's networks: read
                 // them again here, where a scan is asked for once the page
@@ -409,6 +417,7 @@ impl Station {
             probed: 0,
             retry_at: None,
             polled_at: Instant::now(),
+            scanned_at: Instant::now(),
             counted: None,
         })
     }
@@ -714,6 +723,17 @@ impl Station {
 
     fn timers(&mut self) {
         let now = Instant::now();
+        let scan = self.running.as_mut().is_some_and(|r| {
+            if now >= r.scanned_at + SCAN {
+                r.scanned_at = now;
+                true
+            } else {
+                false
+            }
+        });
+        if scan {
+            self.command(Command::Scan);
+        }
         let Some(r) = &mut self.running else { return };
         if r.retry_at.is_some_and(|at| now >= at) {
             r.retry_at = None;
