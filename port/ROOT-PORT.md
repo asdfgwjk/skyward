@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 d56c78d60d47ff389b53ae366dadb7b581571f46776cfac2bc656b5068056e4e
+sha256 499706c1b4bdd0d786cf715c19919a4eb35e3a041dc96a62e3738ed128c2d607
 ```
 
-ramdisk 86,616,785 B，`system/bin/recovery` 20,786,200 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,617,140 B，`system/bin/recovery` 20,786,392 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -210,3 +210,6 @@ ramdisk 86,616,785 B，`system/bin/recovery` 20,786,200 B（含 8 个 KMI + ksud
   （日志 `recovery failed: detach /mnt/usb: Invalid argument`）。现在只记 kmsg、不失败；
   「安全弹出」成功后清掉 U 盘状态；文件管理在 `/mnt/usb` 且 U 盘不在时显示未连接提示，
   不再只显示「暂无文件」。
+
+- 如果文件管理页已经停在 `/mnt/usb`，U 盘之后才被识别/挂载，`set_usb_drive` 现在会重新
+  ReadDir，把刚挂上的根目录列出来，而不是一直停在「暂无文件」。

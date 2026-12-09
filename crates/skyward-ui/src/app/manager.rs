@@ -335,6 +335,12 @@ impl App {
             self.state.kernel_su_ko = None;
         }
         self.refresh();
+        // A file page already at the drive's folder lists it again: a
+        // drive shown while that page was open was read as an empty folder
+        // until now.
+        if self.screen() == Screen::Files && self.state.files.path.starts_with(USB_DRIVE) {
+            return vec![Effect::ReadDir(self.state.files.path.clone())];
+        }
         let gone = !self.state.place_open(Place::UsbDrive) && self.state.restore.as_ref().is_some_and(|(e, _)| e.place == Place::UsbDrive);
         match self.screen() {
             Screen::RestoreBackup if gone => {
