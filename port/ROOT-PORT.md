@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 3c12649e0df346f7d8c501d55e418865e3a40afa2bc9871eb11a01b86249896e
+sha256 3058cccbc7ee1660a1e4fed22e26b4264cc75b1877d3c933672deead2f064399
 ```
 
-ramdisk 86,619,602 B，`system/bin/recovery` 20,790,200 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,619,602 B，`system/bin/recovery` 20,790,872 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -240,3 +240,6 @@ ramdisk 86,619,602 B，`system/bin/recovery` 20,790,200 B（含 8 个 KMI + ksud
 - 隐藏网络不会出现在普通扫描列表里，只有被点名才应答。WLAN 页新增「已保存的网络」一节：
   把系统保存、但当前扫描没看到的网络（如 CMCC-301-5G）列出来，点它就用保存的密码 +
   `scan_freq`（2.4/5G 信道）去连，不必先连 2.4G 的 CMCC-301。
+
+- 已保存的隐藏网络若 supplicant 报 NotFound/Failed，工作线程每 30 秒重新用保存的密码
+  点名连接一次（`JoinSaved`），直到连上或从扫描里看到它；状态仍如实显示。

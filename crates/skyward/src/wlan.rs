@@ -60,6 +60,10 @@ const POLL: Duration = Duration::from_secs(5);
 /// chip comes up may not see the 5 GHz access points yet, and a page left
 /// open should gain them without another network being joined.
 const SCAN: Duration = Duration::from_secs(10);
+/// How often a saved hidden network the supplicant could not find is tried
+/// again: the access point may come up later, or only answer once the same
+/// router's other band has been joined.
+const HIDDEN_RETRY: Duration = Duration::from_secs(30);
 
 /// How often what went over the interface is counted, for how fast it
 /// goes.
@@ -141,6 +145,7 @@ impl Worker {
                 remember: true,
                 remembered: remembered_read(),
                 pending: None,
+                retry_hidden: None,
             };
             s.run(&asked);
         })?;
@@ -255,6 +260,8 @@ struct Station {
     remembered: Vec<(Vec<u8>, String)>,
     /// What was last asked to join, to be kept once it is connected.
     pending: Option<(Vec<u8>, String)>,
+    /// When a saved hidden network that could not be found is tried again.
+    retry_hidden: Option<Instant>,
 }
 
 impl Station {
@@ -293,7 +300,10 @@ impl Station {
         let poll = matches!(self.state.joined, Some(Joined { stage: Stage::Connected(_), .. })).then(|| r.polled_at + POLL);
         let count = r.lease.as_ref().map(|_| r.counted.map_or_else(Instant::now, |c| c.at + TRAFFIC));
         let scan = Some(r.scanned_at + SCAN);
-        [r.lease.as_ref().filter(|_| r.asking.is_none()).map(Held::due), r.retry_at, poll, count, scan].into_iter().flatten().min()
+        [r.lease.as_ref().filter(|_| r.asking.is_none()).map(Held::due), r.retry_at, poll, count, scan, self.retry_hidden]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     fn command(&mut self, c: Command) {
@@ -342,6 +352,7 @@ impl Station {
                 }
             }
             Command::Join { ssid, name, security, password } => {
+                self.retry_hidden = None;
                 if self.remember && !password.is_empty() {
                     self.pending = Some((ssid.clone(), password.clone()));
                 }
@@ -364,6 +375,7 @@ impl Station {
                 }
             }
             Command::Leave => {
+                self.retry_hidden = None;
                 self.unaddress();
                 if let Some(r) = &self.running
                     && let Err(e) = r.control.order("REMOVE_NETWORK all")
@@ -594,7 +606,10 @@ impl Station {
 
     fn joining(&mut self, told: &Told) {
         let Some(j) = &mut self.state.joined else { return };
-        match j.on(told) {
+        let next = j.on(told);
+        let (stage, ssid) = (j.stage.clone(), j.ssid.clone());
+        drop(j);
+        match next {
             Next::Show => {}
             Next::Address => self.ask_address(),
             Next::Unaddress => self.unaddress(),
@@ -605,6 +620,16 @@ impl Station {
                     self.lost(e);
                 }
             }
+        }
+        // A saved network a scan does not show is hidden: when the
+        // supplicant cannot find it, try it again later, as its access
+        // point may come up.
+        let hidden = !self.state.networks.iter().any(|n| n.ssid == ssid);
+        let saved = self.saved.iter().any(|s| s.ssid == ssid);
+        if hidden && saved && matches!(stage, Stage::NotFound | Stage::Failed) {
+            self.retry_hidden.get_or_insert_with(|| Instant::now() + HIDDEN_RETRY);
+        } else {
+            self.retry_hidden = None;
         }
     }
 
@@ -757,6 +782,17 @@ impl Station {
         });
         if scan {
             self.command(Command::Scan);
+        }
+        if let Some(at) = self.retry_hidden
+            && now >= at
+        {
+            self.retry_hidden = Some(now + HIDDEN_RETRY);
+            let saved = self.state.joined.as_ref().and_then(|j| {
+                matches!(j.stage, Stage::NotFound | Stage::Failed).then(|| j.ssid.clone())
+            });
+            if let Some(ssid) = saved {
+                self.command(Command::JoinSaved(ssid));
+            }
         }
         let Some(r) = &mut self.running else { return };
         if r.retry_at.is_some_and(|at| now >= at) {
