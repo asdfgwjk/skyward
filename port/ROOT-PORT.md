@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 c7f5ef2bddd47f9e1157a39a175342fd0bf580503fbce853c6c3d11b8b59786e
+sha256 3b3e4350460e176796971d0b4aedc55e7a44e7672ceeada90f9178aafae91e95
 ```
 
-ramdisk 86,617,390 B，`system/bin/recovery` 20,786,744 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,617,757 B，`system/bin/recovery` 20,786,808 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -232,3 +232,7 @@ ramdisk 86,617,390 B，`system/bin/recovery` 20,786,744 B（含 8 个 KMI + ksud
 - 上一版加了「每 10 秒扫描」，但 worker 的 `next()` 没把这个扫描到期时间算进去，
   没有别的定时器时 poll 一直阻塞，扫描实际不会发生。现在把 `scanned_at + SCAN` 加进
   `next()`，5GHz 列表会在 10 秒内自己刷新出来。
+
+- 隐藏网络（如 CMCC-301-5G）原来只设 `scan_ssid=1`，定向扫描可能只覆盖 2.4G，
+  要等连上 2.4G 才扫到 5G。现在给隐藏网络同时写 `scan_freq`（2.4G + 5G 常用信道），
+  按保存的名字连它时会直接扫 5G 信道。

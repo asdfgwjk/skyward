@@ -153,6 +153,10 @@ pub fn network_commands(id: u32, ssid: &[u8], security: Security, password: &str
     let mut commands = vec![set("ssid", hex::encode(ssid))];
     if hidden {
         commands.push(set("scan_ssid", "1".into()));
+        // A hidden network may be on either band: a directed scan that
+        // leaves out the channels a 5 GHz access point answers on does not
+        // find it until something else has brought the band up.
+        commands.push(set("scan_freq", "2412 2417 2422 2427 2432 2437 2442 2447 2452 2457 2462 2467 2472 5180 5200 5220 5240 5260 5280 5300 5320 5500 5520 5540 5560 5580 5600 5620 5640 5660 5680 5700 5720 5745 5765 5785 5805 5825".into()));
     }
     let psk = || -> Result<String> {
         ensure!((8..=63).contains(&password.len()), "a WPA2 password is 8 to 63 characters long");
@@ -409,7 +413,8 @@ mod tests {
         assert!(network_commands(0, b"Skyward",Security::Psk, "密码密码密码密码", false).is_err(), "a WPA2 password is ASCII");
         assert!(network_commands(0, b"Skyward",Security::Wep, "12345", false).is_err());
         let hidden = network_commands(3, b"Skyward", Security::Open, "", true).unwrap();
-        assert_eq!(hidden, ["SET_NETWORK 3 ssid 536b7977617264", "SET_NETWORK 3 scan_ssid 1", "SET_NETWORK 3 key_mgmt NONE"]);
+        assert_eq!(hidden[0..3], ["SET_NETWORK 3 ssid 536b7977617264", "SET_NETWORK 3 scan_ssid 1", "SET_NETWORK 3 scan_freq 2412 2417 2422 2427 2432 2437 2442 2447 2452 2457 2462 2467 2472 5180 5200 5220 5240 5260 5280 5300 5320 5500 5520 5540 5560 5580 5600 5620 5640 5660 5680 5700 5720 5745 5765 5785 5805 5825"]);
+        assert_eq!(hidden[3], "SET_NETWORK 3 key_mgmt NONE");
     }
 
     #[test]
