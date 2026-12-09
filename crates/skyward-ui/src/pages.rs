@@ -3459,13 +3459,7 @@ fn wlan_page(cx: &Ctx, height: u32) -> (Canvas, Vec<Hit>, f32) {
                     (_, None) => (None, Bands::default()),
                 };
                 let tag = fmt::band_tag(bands);
-                // A hidden network joined by name may still be called not
-                // found; with no scan entry for it, the link is what shows.
-                let status = match (&j.stage, found) {
-                    (Joining::NotFound, None) => l.pick(texts::wlan::joining::CONNECTED),
-                    _ => fmt::joining(l, &j.stage),
-                };
-                let mut row = Row::new(&j.name).fan(signal.map_or(0, fmt::signal_level)).subtitle(status);
+                let mut row = Row::new(&j.name).fan(signal.map_or(0, fmt::signal_level)).subtitle(fmt::joining(l, &j.stage));
                 row = row.trail(Trail::Network { locked: locked(j.security) });
                 if let Some(tag) = &tag {
                     row = row.tag(tag);
@@ -3605,14 +3599,7 @@ pub fn wlan_network(cx: &Ctx) -> Frame {
         let y = widgets::detail_grid(&mut c, t, f, y, &items);
         return Frame::new(t, fit(c, t, y), out, title, top);
     };
-    // A saved network the scan does not show — a hidden one — is joined by
-    // name, and the supplicant may still call it not found while the link is
-    // up. The page shows the link it has, not that word.
-    let status = match (&j.stage, network.frequency) {
-        (Joining::NotFound, 0) => l.pick(texts::wlan::joining::CONNECTED),
-        _ => fmt::joining(l, &j.stage),
-    };
-    let mut items = vec![detail(Outline::Info, l.pick(texts::wlan::STATUS), status.to_string())];
+    let mut items = vec![detail(Outline::Info, l.pick(texts::wlan::STATUS), fmt::joining(l, &j.stage).to_string())];
     match &j.stage {
         Joining::Connected(link) => {
             if let Some(n) = link.generation {

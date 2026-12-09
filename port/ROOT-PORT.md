@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 80f7c2730dc6b8a76882068212ebae5c8fb0057aa7012a49a3bff73399224ff5
+sha256 55020fb4bfcf30c561a55d5b9e23a895692c87047b29250e429c8c2e634153e9
 ```
 
-ramdisk 86,617,228 B，`system/bin/recovery` 20,786,456 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,617,256 B，`system/bin/recovery` 20,786,328 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -217,3 +217,7 @@ ramdisk 86,617,228 B，`system/bin/recovery` 20,786,456 B（含 8 个 KMI + ksud
 - WLAN 读 MAC 时 `mounted_by_name("persist")` 只比较 `/proc/self/mounts` 的来源是不是
   by-name 链接，persist 已挂在 `/mnt/vendor/persist` 时来源是 dm/sd 设备，于是又去挂一次，
   日志出现 `Device or resource busy`。现在两边都 canonicalize 后比较，直接读已挂载的 persist。
+
+- 之前的「隐藏网络 joined 就显示已连接」会在 supplicant 仍报 NotFound、实际没连上时误报。
+  现在去掉这层覆盖：WLAN 卡和网络详情都只按 `stage` 显示（正在连接 / 已连接 /
+  未找到该网络 / 密码错误等），连接不上就如实显示。
