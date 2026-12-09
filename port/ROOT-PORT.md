@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 8120375d15382abc32a6e447c8cdc5ea56d9107e1a38a932d1f3a551c0c5fd1b
+sha256 c7f5ef2bddd47f9e1157a39a175342fd0bf580503fbce853c6c3d11b8b59786e
 ```
 
-ramdisk 86,617,587 B，`system/bin/recovery` 20,786,840 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,617,390 B，`system/bin/recovery` 20,786,744 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -228,3 +228,7 @@ ramdisk 86,617,587 B，`system/bin/recovery` 20,786,840 B（含 8 个 KMI + ksud
 
 - 刚打开 WLAN 时第一次扫描可能还没看到 5 GHz 的 AP（CMCC-301-5G 要连上别的网络才出现）。
   现在 WLAN 开着时每 10 秒自动再扫一次，5 GHz 网络自己就会出现，不需要先连别的网络。
+
+- 上一版加了「每 10 秒扫描」，但 worker 的 `next()` 没把这个扫描到期时间算进去，
+  没有别的定时器时 poll 一直阻塞，扫描实际不会发生。现在把 `scanned_at + SCAN` 加进
+  `next()`，5GHz 列表会在 10 秒内自己刷新出来。
