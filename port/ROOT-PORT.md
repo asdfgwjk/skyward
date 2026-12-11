@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 6241427e406c6fa947ca02d794d5d1073c13f6dc8769914e0443473ab405fde9
+sha256 5f22d7d4d8ea37b0585089653dbc33ad3eb3043f70ad403b1ba43af33424e538
 ```
 
-ramdisk 86,619,609 B，`system/bin/recovery` 20,790,872 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,619,496 B，`system/bin/recovery` 20,790,872 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -247,3 +247,10 @@ ramdisk 86,619,609 B，`system/bin/recovery` 20,790,872 B（含 8 个 KMI + ksud
 - 对比 `skyward-plq110-shade.img`（0.5.1）的 `[wlan]`：它也加载 rfkill/cfg80211/qca、
   用同一个 supplicant、probe 用 gstatic.cn，但不设 `country`。我们把配置里的
   `country = "CN"` 去掉，和 shade 对齐；扫描/隐藏网络重试等代码保留。
+
+- 按 `skyward-plq110-alias.img` 的 `[wlan]` 完全对齐：modules 只留 rfkill/qca_cld3_kiwi_v2
+  （cfg80211 交给 modules.dep），只写一条 WCNSS_qcom_cfg.ini，不设 MAC（去掉
+  mac/mac_from_serial），probe 改回 gstatic.com，保留 warm_at_startup 且不设 country。
+  代码里的周期扫描、已保存网络和 30 秒重试不变。
+- 同时把 alias 配置里的 `ota_devices = ["OP6113L1"]` 写进 device.toml（当前解析器忽略，
+  不影响手刷）。

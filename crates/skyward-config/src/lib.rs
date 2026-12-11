@@ -996,16 +996,13 @@ period_us = \"/sys/p\"\n";
         let haptics = cfg.haptics.expect("the Ace 6 has a motor");
         assert_eq!((haptics.resonance.as_deref(), haptics.period_us.as_deref()), (None, Some("/sys/class/qcom-haptics/t_lra_us")));
         let wlan = cfg.wlan.expect("its WLAN is brought up");
-        assert_eq!(wlan.modules, ["rfkill", "cfg80211", "qca_cld3_kiwi_v2"]);
+        assert_eq!(wlan.modules, ["rfkill", "qca_cld3_kiwi_v2"]);
+        assert_eq!(wlan.firmware.len(), 1);
         assert_eq!(wlan.firmware[0].name, "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini");
-        assert_eq!(wlan.probe, "http://connectivitycheck.gstatic.cn/generate_204");
+        assert_eq!(wlan.probe, "http://connectivitycheck.gstatic.com/generate_204");
         assert!(wlan.warm_at_startup, "the chip is up before the switch is turned");
         assert!(cfg.touch.double_tap, "a double tap on the dark panel lights it again");
-        assert_eq!(
-            wlan.mac.as_ref().map(|m| (m.partition.as_str(), m.path.as_str())),
-            Some(("persist", "wlan_mac.bin")),
-            "the address the stock system asks the modem for is kept for a recovery to read"
-        );
+        assert!(wlan.mac.is_none(), "the phone's partitions carry no wlan_mac.bin for a recovery to read");
         assert!(cfg.stock.is_none(), "the stock image is given to the packer instead");
     }
 

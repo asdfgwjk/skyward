@@ -24,6 +24,7 @@ model = "OnePlus Ace 6"
 # fingerprint is OnePlus/PLQ110/OP6113L1, and some full packages carry only
 # the product in pre-device.
 aliases = ["OP6113L1", "PLQ110"]
+ota_devices = ["OP6113L1"]
 ab = true
 # File transfer over the port, and adb, one at a time. The stock recovery's
 # USB setup carries adb and fastboot only, and offering MTP beside them resets
@@ -246,35 +247,33 @@ groups = ["root", "system", "wakelock", "graphics"]
 # does not hold, which the driver takes as no address of its own. The
 # interface comes up unblocked: rfkill reads soft 0, state 1.
 [wlan]
-modules = ["rfkill", "cfg80211", "qca_cld3_kiwi_v2"]
+# The WCN7850 on PCIe, driven by qca_cld3_kiwi_v2 over the cnss2 platform
+# driver. Once fs_ready is written, cnss2 powers the chip up and loads its
+# firmware from the modem partition, and wlan0 appears.
+# rfkill is the kernel's own module and lives in system_dlkm, not
+# vendor_dlkm; cfg80211, which qca_cld3_kiwi_v2 needs, resolves rfkill_*
+# through it, and the driver's dependency list names it under
+# /system/lib/modules, a path a recovery's own /system does not have, so it
+# is loaded by name first, from the system_dlkm partition's own modules.
+modules = ["rfkill", "qca_cld3_kiwi_v2"]
 writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
+# The driver asks the loader for its settings; they are the vendor
+# partition's own file. The phone's partitions carry no wlan_mac.bin at all:
+# the address is the baseband's, which the phone's init hands over from
+# persist. How the driver finds it in a recovery has not been seen yet, so
+# nothing is mapped for it.
 firmware = [
     { name = "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" },
-    { name = "wlan/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" },
 ]
 interface = "wlan0"
 supplicant = "/vendor/bin/hw/wpa_supplicant"
 libraries = ["/system/lib64", "/vendor/lib64"]
 service = "android.hardware.wifi.supplicant.ISupplicant/default"
-probe = "http://connectivitycheck.gstatic.cn/generate_204"
-# The chip and its firmware come up while the pages do, so the switch finds
-# the WLAN ready instead of waiting out a minute.
+probe = "http://connectivitycheck.gstatic.com/generate_204"
+# Bring the chip up while the pages draw, so a restart of the recovery does
+# not have to be told to turn the WLAN on again.
 warm_at_startup = true
-# The stock system asks the modem for the WLAN address; a recovery has no
-# modem, so the chip would make one up afresh on every start. Read this
-# before the interface is taken up, if the phone keeps one there.
-mac = { partition = "persist", path = "wlan_mac.bin" }
-# This phone keeps no address a recovery can read, so one is made from its
-# serial: the same at every start, though not the one it left the factory
-# with, which only its modem knows.
-mac_from_serial = true
 
-# qcom-hv-haptics. Its lra_frequency_hz reads 0 until the stock haptic HAL
-# calibrates the motor, which a recovery never runs; the driver's t_lra_us
-# is the period it does keep, 5882 µs on this phone, so the motor swings at
-# 170.0 Hz. The click is made from samples at that frequency, and the
-# strengths are the ones the Xiaomi phones play at three quarters and a
-# quarter, which the same driver gives.
 [touch]
 # Two taps on the dark panel light it again, as the phone's own system does.
 double_tap = true
