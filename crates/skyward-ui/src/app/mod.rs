@@ -44,6 +44,7 @@ mod input;
 mod install;
 mod keys;
 mod ksu;
+mod lsp;
 mod manager;
 mod mount;
 mod nav;
@@ -300,6 +301,9 @@ pub enum Action {
     /// Tell the system to take the module at this place away at the next
     /// start, or not to.
     ModuleRemove { at: usize, remove: bool },
+    /// Turn the module LSPosed loads at this place in [`State::lsp`] on or
+    /// off: a module that keeps the system from starting is turned off here.
+    LspToggle(usize),
     /// Open the address typed on the browser's page.
     BrowserGo,
     /// Open the link at this place on the page shown.
@@ -487,9 +491,14 @@ pub enum Effect {
     /// Read the KernelSU modules the data partition holds, telling them with
     /// [`App::modules_read`].
     ReadModules,
+    /// Read the modules LSPosed loads, telling them with [`App::lsp_read`].
+    ReadLsp,
     /// Leave the module `id` off the next start, or back on it, by the file
     /// the module's own program reads.
     ModuleDisable { id: String, disabled: bool },
+    /// Leave the module `package` LSPosed loads off the next start, or back
+    /// on it, by the byte its configuration holds.
+    LspEnable { package: String, enabled: bool },
     /// Have the system take `id` away at the next start, or keep it.
     ModuleRemove { id: String, remove: bool },
     /// Open `url` and read it, telling what came with

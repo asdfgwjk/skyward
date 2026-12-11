@@ -940,6 +940,12 @@ fn read_modules() -> Result<Vec<skyward_ui::app::Module>> {
     Ok(out)
 }
 
+/// The modules LSPosed loads, as its own configuration names them.
+fn read_lsp() -> Result<Vec<skyward_ui::app::LspModule>> {
+    let modules = skyward_lsp::read(Path::new(skyward_lsp::DB))?;
+    Ok(modules.into_iter().map(|m| skyward_ui::app::LspModule { package: m.package, enabled: m.enabled }).collect())
+}
+
 /// Put a marker file in a module's folder, or take it away: the file itself
 /// is the whole of what KernelSU reads.
 fn mark_module(id: &str, file: &str, on: bool) -> Result<()> {
@@ -2788,6 +2794,24 @@ impl Pages<'_> {
                     self.app.report(&skyward_ui::fmt::transfer_failed(self.app.state.lang, &format!("{e:#}")), now);
                 }
             },
+            Effect::ReadLsp => match read_lsp() {
+                Ok(modules) => self.app.lsp_read(modules),
+                // A phone without LSPosed has none rather than failing to say
+                // so; one whose data partition is closed reads as one.
+                Err(e) => {
+                    skyward_sys::kmsg(&format!("the modules LSPosed loads were not read: {e:#}"))?;
+                    self.app.lsp_read(Vec::new());
+                }
+            },
+            Effect::LspEnable { package, enabled } => {
+                if let Err(e) = skyward_lsp::set_enabled(Path::new(skyward_lsp::DB), &package, enabled) {
+                    skyward_sys::kmsg(&format!("the module {package} was not written: {e:#}"))?;
+                }
+                // What the database holds now is what the page shows.
+                if let Ok(modules) = read_lsp() {
+                    self.app.lsp_read(modules);
+                }
+            }
             Effect::ModuleDisable { id, disabled } => {
                 if let Err(e) = mark_module(&id, "disable", disabled) {
                     skyward_sys::kmsg(&format!("the module {id} was not written: {e:#}"))?;

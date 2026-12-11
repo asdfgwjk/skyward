@@ -47,6 +47,14 @@ pub struct Module {
     pub updated: bool,
 }
 
+/// One of the modules LSPosed loads: the package it is installed from, which
+/// is the name LSPosed knows it by, and whether the next start loads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LspModule {
+    pub package: String,
+    pub enabled: bool,
+}
+
 /// Choices the pages show and the user changes, and where installing
 /// stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,6 +100,8 @@ pub struct State {
     /// What the last install of a module came to: the module's name, or why
     /// it did not go in.
     pub module_note: Option<String>,
+    /// The modules LSPosed loads, as its own configuration names them.
+    pub lsp: Vec<LspModule>,
     /// The address being typed on the browser's own page.
     pub browser_url: String,
     /// The page the browser shows, once one has come.
@@ -273,6 +283,7 @@ impl Default for State {
             modules: Vec::new(),
             module_installing: None,
             module_note: None,
+            lsp: Vec::new(),
             browser_url: String::new(),
             browser: None,
             browser_loading: false,

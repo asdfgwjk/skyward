@@ -287,7 +287,7 @@ impl App {
             Screen::Mount => vec![Effect::ReadMounts],
             // A module is turned off or taken away while the page shows it,
             // so what the data partition holds is read each time it opens.
-            Screen::Modules => vec![Effect::ReadModules],
+            Screen::Modules => vec![Effect::ReadModules, Effect::ReadLsp],
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],

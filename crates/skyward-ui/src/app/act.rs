@@ -244,6 +244,7 @@ impl App {
                 self.refresh();
             }
             Action::ModuleToggle(at) => return self.module_toggle(at),
+            Action::LspToggle(at) => return self.lsp_toggle(at),
             Action::ModuleRemove { at, remove } => return self.module_remove(at, remove),
             Action::BrowserGo => return self.browser_go(now),
             Action::BrowserLink(at) => return self.browser_link(at),

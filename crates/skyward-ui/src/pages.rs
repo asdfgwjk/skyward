@@ -457,6 +457,10 @@ pub fn lock(cx: &Ctx) -> Frame {
     Frame { back: false, header: false, ..Frame::new(t, c, Vec::new(), "", 0.0) }
 }
 
+/// The name the modules LSPosed loads go under, which is the same in every
+/// language.
+const LSPOSED: &str = "LSPosed";
+
 /// The KernelSU modules the data partition holds, each with what the system
 /// is to do with it at the next start.
 pub fn modules(cx: &Ctx) -> Frame {
@@ -507,6 +511,31 @@ pub fn modules(cx: &Ctx) -> Frame {
             let switch = Rect::new(rect.x + rect.w - t.m.dp(72.0), rect.y, t.m.dp(72.0), rect.h);
             out.push(Hit { rect: switch, action: Action::ModuleToggle(k) });
             out.push(Hit { rect: Rect::new(rect.x, rect.y, rect.w - t.m.dp(72.0), rect.h), action: Action::Open(Screen::Module(k)) });
+        }
+        list.bottom
+    };
+    // LSPosed keeps its own list, in a shape of its own: a row says the
+    // package and whether the next start loads it, and the switch under it
+    // is the one thing that can be done with it here.
+    let bottom = if s.lsp.is_empty() {
+        bottom
+    } else {
+        let y = widgets::section(&mut c, t, f, bottom + t.m.section_block, LSPOSED);
+        let rows: Vec<Row> = s
+            .lsp
+            .iter()
+            .map(|m| {
+                let said = match m.enabled {
+                    true => l.pick(texts::modules::ON),
+                    false => l.pick(texts::modules::OFF),
+                };
+                Row::new(m.package.as_str()).subtitle(said).trail(Trail::Switch(m.enabled))
+            })
+            .collect();
+        let list = widgets::list(&mut c, t, f, y, &rows);
+        for (k, &rect) in list.rows.iter().enumerate() {
+            let switch = Rect::new(rect.x + rect.w - t.m.dp(72.0), rect.y, t.m.dp(72.0), rect.h);
+            out.push(Hit { rect: switch, action: Action::LspToggle(k) });
         }
         list.bottom
     };

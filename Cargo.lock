@@ -2470,6 +2470,7 @@ dependencies = [
  "skyward-info",
  "skyward-install",
  "skyward-lp",
+ "skyward-lsp",
  "skyward-modules",
  "skyward-mtp",
  "skyward-net",
@@ -2617,6 +2618,14 @@ dependencies = [
  "anyhow",
  "sha2 0.10.9",
  "zerocopy",
+]
+
+[[package]]
+name = "skyward-lsp"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "tempfile",
 ]
 
 [[package]]
