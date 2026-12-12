@@ -52,7 +52,9 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::Language
         | Screen::TimeZone
         | Screen::TimeZones(_)
-        | Screen::SkywardUpdate => Some(Screen::Settings),
+        | Screen::SkywardUpdate
+        | Screen::Wallpaper
+        | Screen::Layout => Some(Screen::Settings),
         Screen::Reboot => Some(Screen::Reboot),
         Screen::Home | Screen::Search | Screen::Fastboot | Screen::CantStart | Screen::Unhandled => None,
     }

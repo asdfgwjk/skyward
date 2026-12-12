@@ -194,6 +194,23 @@ impl App {
                 self.state.tile_colors.push(format!("{id}:{next}"));
                 self.refresh();
             }
+            Action::OpenWallpaper => {
+                self.state.layer = Layer::Letters;
+                self.open(Screen::Wallpaper);
+                return vec![Effect::ReadWallpaper];
+            }
+            Action::WallpaperSystem => {
+                self.state.wallpaper_file = None;
+                self.refresh();
+            }
+            Action::WallpaperPick(k) => {
+                if let Some(path) = self.state.wallpaper_files.get(k) {
+                    self.state.wallpaper_file = Some(path.clone());
+                    self.refresh();
+                }
+            }
+            Action::ExportLayout => return vec![Effect::SaveLayout(self.layout_text())],
+            Action::ImportLayout => return vec![Effect::LoadLayout],
             Action::AutoRoot(which) => {
                 self.state.auto_root = if self.state.auto_root == which { 0 } else { which };
                 self.refresh();
@@ -870,17 +887,18 @@ impl App {
                 match a.field {
                     Field::Name => &mut a.name,
                     Field::Password => &mut self.state.password,
-                    Field::Address | Field::Mask | Field::Gateway | Field::Dns => {
+                    Field::Address | Field::Mask | Field::Gateway | Field::Dns | Field::WallpaperDir => {
                         unreachable!("the network page has no address field")
                     }
                 }
             }
+            Screen::Wallpaper => &mut self.state.wallpaper_dir,
             Screen::WlanStatic => match self.state.static_field {
                 Field::Address => &mut self.state.static_ip.address,
                 Field::Mask => &mut self.state.static_ip.mask,
                 Field::Gateway => &mut self.state.static_ip.gateway,
                 Field::Dns => &mut self.state.static_ip.dns,
-                Field::Name | Field::Password => unreachable!("the address page has no name or password"),
+                Field::Name | Field::Password | Field::WallpaperDir => unreachable!("the address page has no name or password"),
             },
             s => panic!("{s:?} has no text field"),
         }
@@ -1006,6 +1024,11 @@ impl App {
                             return fx;
                         }
                     }
+                }
+                // The wallpaper page's keyboard reads the folder again.
+                Screen::Wallpaper => {
+                    self.state.wallpaper_dir = self.state.wallpaper_dir.trim().to_string();
+                    return vec![Effect::ReadWallpaper];
                 }
                 // The address page's keyboard takes the address; a field
                 // that is wrong keeps the page up and points at it.

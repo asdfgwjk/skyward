@@ -34,6 +34,8 @@ pub enum Field {
     Mask,
     Gateway,
     Dns,
+    /// The folder the wallpaper pictures are read from.
+    WallpaperDir,
 }
 
 impl crate::settings::StaticV4 {

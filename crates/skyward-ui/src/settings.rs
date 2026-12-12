@@ -83,6 +83,12 @@ pub struct Settings {
     /// was given.
     #[serde(default)]
     pub tile_colors: Vec<String>,
+    /// The folder the lock screen's wallpaper pictures are read from.
+    #[serde(default)]
+    pub wallpaper_dir: String,
+    /// The picture chosen from it; none is the installed system's wallpaper.
+    #[serde(default)]
+    pub wallpaper_file: Option<String>,
 }
 
 /// The tiles every control center starts with, in the order the pages
@@ -198,6 +204,8 @@ impl Settings {
             logs: Logs { kinds: names(&state.logs, &LOGS), to: LOG_PLACES[state.logs_to].to_string() },
             tiles: state.tiles.clone(),
             tile_colors: state.tile_colors.clone(),
+            wallpaper_dir: state.wallpaper_dir.clone(),
+            wallpaper_file: state.wallpaper_file.clone(),
         }
     }
 
@@ -272,6 +280,8 @@ impl Settings {
             }
         }
         state.tile_colors = self.tile_colors.iter().filter(|c| c.split_once(':').is_some()).cloned().collect();
+        state.wallpaper_dir = self.wallpaper_dir.trim().to_string();
+        state.wallpaper_file = self.wallpaper_file.clone();
         if tiles.is_empty() {
             // A list this version does not know, such as one kept before the
             // tiles were renamed, starts again from every tile offered.

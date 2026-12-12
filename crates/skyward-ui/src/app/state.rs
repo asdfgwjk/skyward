@@ -14,6 +14,14 @@ pub struct State {
     /// The colour given to a tile, as `id:place` in the palette, where one
     /// was given.
     pub tile_colors: Vec<String>,
+    /// The folder the lock screen's wallpaper pictures are read from, and
+    /// the picture chosen from it; none is the installed system's.
+    pub wallpaper_dir: String,
+    pub wallpaper_file: Option<String>,
+    /// The pictures found in that folder, as full paths, and what the page
+    /// says where there are none.
+    pub wallpaper_files: Vec<String>,
+    pub wallpaper_note: Option<String>,
     /// The language was chosen on the language page, now or at an earlier
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
@@ -271,6 +279,10 @@ impl Default for State {
             lang: Lang::Hans,
             tiles: crate::pages::TILES.iter().map(|tile| tile.id.to_string()).collect(),
             tile_colors: Vec::new(),
+            wallpaper_dir: String::new(),
+            wallpaper_file: None,
+            wallpaper_files: Vec::new(),
+            wallpaper_note: None,
             language_chosen: false,
             dark: false,
             brightness: SLIDER_START,

@@ -1153,6 +1153,43 @@ fn install_options(app: &App) -> Options {
     Options { keep: app.state.keep_recovery && app.state.recovery_partitions, signed: app.state.check_signature }
 }
 
+/// Where the home layout is kept: on internal storage, beside the backups.
+const LAYOUT_FILE: &str = "/data/media/0/Skyward/layout.txt";
+
+/// The pictures a wallpaper folder holds, in name order: the kinds the
+/// decoder reads.
+fn wallpaper_folder(dir: &str) -> (Vec<String>, Option<String>) {
+    if dir.is_empty() {
+        return (Vec::new(), None);
+    }
+    let mut files: Vec<String> = Vec::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => return (files, Some(format!("the folder does not read: {e}"))),
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
+        if [".jpg", ".jpeg", ".png"].iter().any(|ext| name.ends_with(ext)) {
+            files.push(path.to_string_lossy().into_owned());
+        }
+    }
+    files.sort();
+    (files, None)
+}
+
+/// Write the layout to its file, making its folder where it is not.
+fn save_layout(text: &str) -> std::io::Result<()> {
+    let path = Path::new(LAYOUT_FILE);
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(path, text)
+}
+
 /// How often the WLAN page scans while it shows.
 const SCAN_EVERY: Duration = Duration::from_secs(10);
 
@@ -3161,6 +3198,19 @@ impl Pages<'_> {
                 let job = decrypt::Job::Unlock { closed: self.closed.clone(), user, credential: code.into_bytes() };
                 self.decryptor = Some(Decryptor::start(job)?);
             }
+            Effect::ReadWallpaper => {
+                let dir = self.app.state.wallpaper_dir.trim().to_string();
+                let (files, note) = wallpaper_folder(&dir);
+                self.app.set_wallpaper_files(files, note);
+            }
+            Effect::SaveLayout(text) => match save_layout(&text) {
+                Ok(()) => self.app.layout_saved(now),
+                Err(e) => self.app.report(&format!("the layout was not written: {e:#}"), now),
+            },
+            Effect::LoadLayout => match std::fs::read_to_string(LAYOUT_FILE) {
+                Ok(text) if self.app.apply_layout(&text) => self.app.layout_imported(now),
+                _ => self.app.layout_failed(now),
+            },
             Effect::WlanSettings { auto_join, remember } => {
                 wlan_worker(&self.wlan)?.send(wlan::Command::Settings { auto_join, remember });
             }

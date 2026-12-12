@@ -642,6 +642,9 @@ both_slots = "新版本将写入下次启动所用槽位的 recovery 分区；�
 reboot_to_use = "更新完成后，重启到恢复模式即可使用新版本。"
 
 [settings]
+appearance = "外观"
+wallpaper = "壁纸"
+home_layout = "首页布局"
 lock_screen = "锁屏"
 lock_blur = "锁屏背景模糊"
 light_mode = "浅色模式"
@@ -1527,3 +1530,21 @@ title = "U 盘"
 plug = "通过 OTG 连接 U 盘后，将在此显示其中的文件。"
 format = "请使用 FAT32 或 exFAT 格式的 U 盘。"
 refresh = "重新扫描"
+
+[wallpaper]
+title = "壁纸"
+folder = "图片文件夹"
+system = "使用系统壁纸"
+system_value = "系统"
+pictures = "图片"
+note = "把 jpg 或 png 图片放进一个文件夹，在这里填路径再选一张；不选则用安装系统的壁纸。"
+empty = "这个文件夹里还没有 jpg 或 png 图片"
+
+[layout]
+title = "首页布局"
+export = "导出布局到文件"
+import = "从文件读回布局"
+note = "布局保存在内部存储的 Skyward/layout.txt：显示哪些磁贴、顺序和颜色。"
+exported = "布局已写入"
+imported = "布局已读回"
+failed = "布局文件不存在，或没有可用的磁贴"

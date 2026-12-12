@@ -652,6 +652,9 @@ both_slots = "La nuova versione viene scritta nella partizione recovery dello sl
 reboot_to_use = "Dopo l'aggiornamento, riavvia in recovery per usare la nuova versione."
 
 [settings]
+appearance = "Appearance"
+wallpaper = "Wallpaper"
+home_layout = "Home layout"
 lock_screen = "Schermata di blocco"
 lock_blur = "Sfocatura schermata"
 light_mode = "Modalità chiara"
@@ -1541,3 +1544,21 @@ title = "USB drive"
 plug = "Plug a drive in through OTG and its files show here."
 format = "Use a drive formatted FAT32 or exFAT."
 refresh = "Scan again"
+
+[wallpaper]
+title = "Wallpaper"
+folder = "Pictures folder"
+system = "Use the system's wallpaper"
+system_value = "System"
+pictures = "Pictures"
+note = "Put jpg or png pictures in a folder, set it here and choose one. Without a picture the installed system's wallpaper is used."
+empty = "No jpg or png pictures in that folder yet"
+
+[layout]
+title = "Home layout"
+export = "Write the layout to a file"
+import = "Read the layout back"
+note = "The layout is kept in Skyward/layout.txt on internal storage: the tiles shown, their order and their colours."
+exported = "The layout is written"
+imported = "The layout is read back"
+failed = "The layout file is missing or names no tile"

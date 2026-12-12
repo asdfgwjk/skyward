@@ -309,10 +309,19 @@ ramdisk 86,662,906 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud
 - **磁贴颜色**：控制中心选择页点左侧图标循环换色（8 色），颜色存进设置，控制中心磁贴
   亮起时用这色；没选过仍是强调色（`pages.rs` 的 `TILE_COLORS`、`Action::TileColor`）。
 
+- **壁纸文件夹**：设置「外观 → 壁纸」填一个文件夹（jpg/png），页面列出其中的图片供选；
+  锁屏背景用选中的那张，没选或读不到时回到安装系统的壁纸。
+- **首页布局备份**：设置「外观 → 首页布局」把当前磁贴的显隐、顺序和颜色写到内部存储
+  `Skyward/layout.txt`，也可以从该文件读回；文件不存在或不含可用磁贴时保持原样。
+
 17 系列 v0.5.23 的 eSE/`serve_elements` 没有搬：Ace 6 没有 weaver，密钥只走 TEE。
-壁纸文件夹与首页布局备份尚未移植（17 系列那套 UI 与这里的页面结构不同，需要另做）。
 
 镜像：`port/skyward-plq110-0.6.0-ossi-20261212.img`，104,857,600 B，
 sha256 `f7359e7025e1feca6c46b05819d9acda5770c1ae30bf1837882c0a49f9ac114d`，
 ramdisk 86,681,039 B，`system/bin/recovery` 20,859,688 B（sha256 `e4183559…`）。
 UI 测试 417 通过，clippy 无警告。
+
+壁纸/布局版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-look.img`，104,857,600 B，
+sha256 `d964d7874dc80ad509845b2d184c1727b2e75df478fe1cb1cc7ad6278a10cced`，
+ramdisk 86,695,966 B，`system/bin/recovery` 20,867,224 B（sha256 `62056ca2…`）。
+UI 测试 419 通过，clippy 无警告。

@@ -17,27 +17,41 @@ const SAMPLE_W: u32 = 54;
 
 /// The backdrop made last, by its size and blur: reading and blurring the
 /// picture again for every frame of the clock would be slow.
-static KEPT: std::sync::Mutex<Option<(u32, u32, u32, Canvas)>> = std::sync::Mutex::new(None);
+struct Kept {
+    picture: Option<String>,
+    w: u32,
+    h: u32,
+    key: u32,
+    canvas: Canvas,
+}
+
+static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
 
 /// The lock screen's backdrop, `w` × `h`, the wallpaper blurred more the
-/// larger `blur` is from 0 to 1.
-pub fn backdrop(w: u32, h: u32, blur: f32) -> Option<Canvas> {
+/// larger `blur` is from 0 to 1. `picture` is the one taken from the
+/// wallpaper folder, where one was; otherwise the installed system's is
+/// read.
+pub fn backdrop(picture: Option<&str>, w: u32, h: u32, blur: f32) -> Option<Canvas> {
     let key = (blur.clamp(0.0, 1.0) * 100.0).round() as u32;
+    let chosen = picture.map(str::to_string);
     if let Ok(kept) = KEPT.lock()
-        && let Some((kw, kh, kb, canvas)) = &*kept
-        && (*kw, *kh, *kb) == (w, h, key)
+        && let Some(kept) = &*kept
+        && (kept.w, kept.h, kept.key) == (w, h, key)
+        && kept.picture == chosen
     {
-        return Some(canvas.clone());
+        return Some(kept.canvas.clone());
     }
-    let made = backdrop_made(w, h, blur)?;
+    let made = backdrop_made(chosen.as_deref(), w, h, blur)?;
     if let Ok(mut kept) = KEPT.lock() {
-        *kept = Some((w, h, key, made.clone()));
+        *kept = Some(Kept { picture: chosen, w, h, key, canvas: made.clone() });
     }
     Some(made)
 }
 
-fn backdrop_made(w: u32, h: u32, blur: f32) -> Option<Canvas> {
-    let bytes = CANDIDATES.iter().find_map(|at| std::fs::read(at).ok())?;
+fn backdrop_made(picture: Option<&str>, w: u32, h: u32, blur: f32) -> Option<Canvas> {
+    let bytes = picture
+        .and_then(|at| std::fs::read(at).ok())
+        .or_else(|| CANDIDATES.iter().find_map(|at| std::fs::read(at).ok()))?;
     let (sw, sh, rgb) = decode(&bytes)?;
     let sample_h = (SAMPLE_W as f32 * h as f32 / w as f32).round().max(8.0) as u32;
     let small = sample(&rgb, sw, sh, SAMPLE_W, sample_h);

@@ -161,6 +161,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Settings => settings(cx),
         Screen::Control => control(cx),
         Screen::Tiles => tiles(cx),
+        Screen::Wallpaper => wallpaper(cx),
+        Screen::Layout => layout(cx),
         Screen::Lock => lock(cx),
         Screen::Root => root(cx),
         Screen::KernelSu => kernel_su(cx),
@@ -887,7 +889,7 @@ pub fn lock(cx: &Ctx) -> Frame {
     let m = &t.m;
     // The wallpaper the installed system keeps, blurred as the settings page
     // asks, under the clock; without one the page is painted plain.
-    let photo = crate::wallpaper::backdrop(m.w, m.h, s.lock_blur);
+    let photo = crate::wallpaper::backdrop(s.wallpaper_file.as_deref(), m.w, m.h, s.lock_blur);
     let on_photo = photo.is_some();
     let mut c = match photo {
         Some(mut bg) => {
@@ -1039,6 +1041,65 @@ pub fn control(cx: &Ctx) -> Frame {
     Frame { back: false, header: false, ..Frame::new(t, c.crop_height(panel), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 
+/// The lock screen's wallpaper: the folder its pictures are read from, the
+/// installed system's wallpaper or the picture taken, and the pictures the
+/// folder holds.
+pub fn wallpaper(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::wallpaper::FOLDER));
+    let (below, caret) = widgets::text_field(&mut c, t, f, y, &s.wallpaper_dir);
+    out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::WallpaperDir) });
+    let system = widgets::list(&mut c, t, f, below + m.card_gap, &[
+        Row::new(l.pick(texts::wallpaper::SYSTEM)).trail(Trail::Check(s.wallpaper_file.is_none())),
+    ]);
+    out.extend(hits(&system.rows, &[Action::WallpaperSystem]));
+    let mut y = system.bottom;
+    if !s.wallpaper_files.is_empty() {
+        let section = widgets::section(&mut c, t, f, y, l.pick(texts::wallpaper::PICTURES));
+        let rows: Vec<Row> = s
+            .wallpaper_files
+            .iter()
+            .map(|path| {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                Row::new(name).trail(Trail::Check(s.wallpaper_file.as_deref() == Some(path.as_str())))
+            })
+            .collect();
+        let list = widgets::list(&mut c, t, f, section, &rows);
+        let picks: Vec<Action> = (0..s.wallpaper_files.len()).map(Action::WallpaperPick).collect();
+        out.extend(hits(&list.rows, &picks));
+        y = list.bottom;
+    }
+    let note = s.wallpaper_note.as_deref().unwrap_or(if s.wallpaper_dir.trim().is_empty() {
+        l.pick(texts::wallpaper::NOTE)
+    } else if s.wallpaper_files.is_empty() {
+        l.pick(texts::wallpaper::EMPTY)
+    } else {
+        l.pick(texts::wallpaper::NOTE)
+    });
+    y = widgets::footnote(&mut c, t, f, y, note);
+    keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::APPLY), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.pick(texts::wallpaper::TITLE), top) }
+}
+
+/// The home layout: writing it to its file, and reading it back.
+pub fn layout(cx: &Ctx) -> Frame {
+    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    let rows = [
+        Row::new(l.pick(texts::layout::EXPORT)).icon(BLUE, Icon::Backup),
+        Row::new(l.pick(texts::layout::IMPORT)).icon(GREEN, Icon::Restore),
+    ];
+    let list = widgets::list(&mut c, t, f, top, &rows);
+    let out = hits(&list.rows, &[Action::ExportLayout, Action::ImportLayout]);
+    let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::layout::NOTE));
+    Frame::new(t, c.crop_height(fitted(t, y)), out, l.pick(texts::layout::TITLE), top)
+}
+
 /// The page that chooses the control center's tiles, and the order they
 /// are shown in: one with the switch on is on the center, and the order
 /// here is the order there.
@@ -1115,7 +1176,17 @@ pub fn settings(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::TIME_ZONE)).icon(ORANGE, Icon::Clock).trail(Trail::Value(s.zone_name())),
     ]);
     out.extend(hits(&general.rows, &[Action::Open(Screen::Language), Action::Open(Screen::TimeZone)]));
-    y = widgets::section(&mut c, t, f, general.bottom, "USB");
+    y = widgets::section(&mut c, t, f, general.bottom, l.pick(texts::settings::APPEARANCE));
+    let wallpaper_value = match &s.wallpaper_file {
+        Some(path) => path.rsplit('/').next().unwrap_or(path),
+        None => l.pick(texts::wallpaper::SYSTEM_VALUE),
+    };
+    let look = widgets::list(&mut c, t, f, y, &[
+        Row::new(l.pick(texts::settings::WALLPAPER)).icon(PURPLE, Icon::Layers).trail(Trail::Value(wallpaper_value)),
+        Row::new(l.pick(texts::settings::HOME_LAYOUT)).icon(BLUE, Icon::Backup),
+    ]);
+    out.extend(hits(&look.rows, &[Action::OpenWallpaper, Action::Open(Screen::Layout)]));
+    y = widgets::section(&mut c, t, f, look.bottom, "USB");
     let usb = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::settings::FILE_TRANSFER)).icon(BLUE, Icon::Usb).trail(Trail::Switch(s.file_transfer))]);
     out.extend(hits(&usb.rows, &[Action::Toggle(Switch::FileTransfer)]));
     y = widgets::footnote(&mut c, t, f, usb.bottom, l.pick(texts::settings::FILE_TRANSFER_NOTE));

@@ -71,6 +71,7 @@ mod terminal;
 mod testing;
 mod update;
 mod wipe;
+mod look;
 mod wlan;
 
 pub use backup::*;
@@ -102,6 +103,10 @@ pub enum Screen {
     Decrypt,
     Home,
     Settings,
+    /// The lock screen's wallpaper: a folder of pictures and the one taken.
+    Wallpaper,
+    /// The home layout, written to a file and read back.
+    Layout,
     /// The tiles that open the pages the control center holds.
     Control,
     /// The page that chooses which tiles the control center holds, and in
@@ -324,6 +329,16 @@ pub enum Action {
     /// Give the tile at that place in [`crate::pages::TILES`] the next
     /// colour of the palette.
     TileColor(usize),
+    /// Open the wallpaper page, reading its folder.
+    OpenWallpaper,
+    /// Take the installed system's wallpaper again, dropping the chosen one.
+    WallpaperSystem,
+    /// Take the wallpaper at that place in the folder's list.
+    WallpaperPick(usize),
+    /// Write the home layout to its file.
+    ExportLayout,
+    /// Read the home layout back from its file.
+    ImportLayout,
     /// Choose which root patches a new slot's boot: 0 none, 1 KernelSU, 2 Magisk.
     AutoRoot(usize),
     /// Take the screen as it is into the gallery's screenshots.
@@ -541,6 +556,12 @@ pub enum Shot {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Reboot(Target),
+    /// Read the wallpaper folder, telling what it holds.
+    ReadWallpaper,
+    /// Write this layout to the file, telling how it went.
+    SaveLayout(String),
+    /// Read the layout file back, telling how it went.
+    LoadLayout,
     /// How the WLAN joins and keeps what it joins with.
     WlanSettings { auto_join: bool, remember: bool },
     /// The address given by hand, which the WLAN takes instead of DHCP's.
