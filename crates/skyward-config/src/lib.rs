@@ -992,10 +992,10 @@ period_us = \"/sys/p\"\n";
         // The phone's own partitions say what its keys need, so only the one
         // program the recovery runs itself is here: the one that settles the
         // CPUs. The modem, which the WLAN wants, is left out for now.
-        assert_eq!(cfg.services.len(), 3, "the key programs are read from the phone's own partitions, the touch service starts, and the gauge authenticates after the mounts");
+        assert_eq!(cfg.services.len(), 4, "the key programs, the touch service, and the gauge and charge programs after the mounts");
         assert_eq!(cfg.services[0].args, ["/vendor/bin/init.kernel.post_boot.sh"]);
-        assert_eq!(cfg.services[1].path, "/odm/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service");
-        assert_eq!(cfg.services[2].path, "/system/bin/sh");
+        assert!(cfg.services.iter().any(|s| s.path == "/odm/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service"));
+        assert_eq!(cfg.services.iter().filter(|s| s.path == "/system/bin/sh").count(), 2);
         let haptics = cfg.haptics.expect("the Ace 6 has a motor");
         assert_eq!((haptics.resonance.as_deref(), haptics.period_us.as_deref()), (None, Some("/sys/class/qcom-haptics/t_lra_us")));
         let wlan = cfg.wlan.expect("its WLAN is brought up");

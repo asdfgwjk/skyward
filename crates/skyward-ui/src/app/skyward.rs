@@ -22,9 +22,6 @@ pub struct SkywardJob {
     pub stage: Option<SkywardStage>,
     /// Bytes a second, while it downloads.
     pub rate: u64,
-    /// The network joined does not reach the internet, or none is joined:
-    /// the download waits for one that does, and goes on by itself then.
-    pub waiting: bool,
     pub outcome: Option<SkywardEnd>,
     /// Stopping the download was asked for and is under way.
     pub stopping: bool,
@@ -44,9 +41,6 @@ pub enum SkywardEnd {
     Updated(Vec<Slot>),
     /// The download was stopped; what it downloaded is kept to go on from.
     Stopped,
-    /// The battery is too low to write the recovery partitions on: its
-    /// level, and whether it charges. Nothing was written.
-    LowCharge { level: u8, charging: bool },
     /// The download did not end with the build whole.
     Download(Failure),
     /// The build could not go in, or where it goes could not be told: why.
@@ -75,21 +69,8 @@ impl App {
         let job = self.state.skyward_job.as_mut().expect("only an update under way moves on");
         job.stage = Some(stage);
         job.rate = rate;
-        job.waiting = false;
         if self.screen() == Screen::SkywardUpdate {
             self.refresh();
-        }
-    }
-
-    /// Whether downloading Skyward's build waits for a network that reaches
-    /// the internet.
-    pub fn skyward_waiting(&mut self, waiting: bool) {
-        let job = self.state.skyward_job.as_mut().expect("only an update under way waits");
-        if job.waiting != waiting {
-            job.waiting = waiting;
-            if self.screen() == Screen::SkywardUpdate {
-                self.refresh();
-            }
         }
     }
 
@@ -139,7 +120,7 @@ mod tests {
         assert!(tap(&mut app, &f, &i, Action::CheckSkyward).is_empty());
         assert_eq!(app.screen(), Screen::Wlan, "asking takes a network, which the WLAN page joins");
         app.key(Key::Back, 0);
-        app.set_wlan(connected("Skyward"), 0);
+        app.set_wlan(connected("Skyward"));
         assert_eq!(tap(&mut app, &f, &i, Action::CheckSkyward), vec![Effect::CheckSkyward]);
         assert_eq!(app.state.skyward_check, SkywardCheck::Asking);
         app.skyward_checked(Ok(skyward_newest(true)));
@@ -151,15 +132,7 @@ mod tests {
         app.skyward_progress(SkywardStage::Download(Progress::Downloading { done: 10_000_000, total: 42_739_608 }), 2_000_000);
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::SkywardUpdate, "the page stays while the build downloads");
-        // A network lost is waited for, the update still under way.
-        app.skyward_waiting(true);
-        assert!(app.state.updating_skyward() && app.state.skyward_job.as_ref().unwrap().waiting);
-        app.skyward_progress(SkywardStage::Download(Progress::Downloading { done: 10_000_000, total: 42_739_608 }), 0);
-        assert!(!app.state.skyward_job.as_ref().unwrap().waiting, "it goes on once the network is back");
-        app.skyward_waiting(true);
-        app.key(Key::Back, 0);
-        assert_eq!(app.screen(), Screen::SkywardUpdate, "the page stays while the build waits to download");
-        assert_eq!(tap(&mut app, &f, &i, Action::StopSkywardUpdate), vec![Effect::StopSkywardUpdate], "a download waiting can be stopped as one going");
+        assert_eq!(tap(&mut app, &f, &i, Action::StopSkywardUpdate), vec![Effect::StopSkywardUpdate]);
         assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::StopSkywardUpdate), "stopping, it is not asked again");
         // An end lights the panel, and a touch just after only keeps it lit.
         app.skyward_ended(SkywardEnd::Stopped, 0);

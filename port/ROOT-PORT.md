@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.6.0-ossi.img  104857600 B
-sha256 dc93eaaabfc7c3d689abbd32e89ae791243f85f49fa527fa963590fe959d6425
+sha256 b7bf459e61a38402a2f499f7fe661dd3f561dde0dc309d4b060a8660c249a16e
 ```
 
-ramdisk 81,045,323 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,662,164 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -285,3 +285,7 @@ ramdisk 81,045,323 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud
 - 电量计认证不了时，充电状态从 `/sys/class/power_supply/*/online` 判断；没有这类
   电源时读 OPLUS 的 `wired_online`。插着电显示 Charging（电量 100 则 Full），没插显示
   Discharging，不再一直是 Unknown。
+
+- 移植页面已放回（锁屏/电源菜单/AVB/分区/USB/根管理），UI 回到本移植版本，后端仍是 0.6.0。
+- 充电：vendor 没有 gauge_authenticate，gauge init 超时。新增开机服务尝试其他路径的
+  gauge_authenticate，并在存在时写 charging_enabled/charger_enable=1；日志带 `skyward-chg:`。

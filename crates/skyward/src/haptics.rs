@@ -58,10 +58,7 @@ impl Haptics {
     /// only as it is played.
     pub fn open(cfg: &skyward_config::Haptics) -> Result<Haptics> {
         let (path, dev) = motor()?;
-        let hz = match cfg.resonance.as_deref() {
-            Some(file) => resonance(file)?,
-            None => cfg.frequency_hz.unwrap_or(235) as f32,
-        };
+        let hz = frequency(cfg)?;
         let click = match cfg.click {
             Some(id) => {
                 eprintln!("haptics {}: clicks with waveform {id}, ticks made for a motor swinging at {hz} Hz", path.display());
@@ -155,12 +152,28 @@ fn takes_periodic(dev: &RawDevice) -> bool {
 }
 
 /// The motor's resonant frequency in hertz, from the file the driver says
-/// it in, in tenths of a hertz.
-fn resonance(file: &str) -> Result<f32> {
-    let text = fs::read_to_string(file).with_context(|| format!("read {file}"))?;
-    let tenths: u32 = text.split_whitespace().next().and_then(|n| n.parse().ok()).with_context(|| format!("{file} holds {text:?}"))?;
-    ensure!(tenths > 0, "{file} says the motor swings at 0 Hz");
-    Ok(tenths as f32 / 10.0)
+/// it in: in tenths of a hertz, or as the motor's swinging period in
+/// microseconds on phones whose driver keeps no frequency.
+fn frequency(cfg: &skyward_config::Haptics) -> Result<f32> {
+    if let Some(file) = &cfg.resonance {
+        let text = fs::read_to_string(file).with_context(|| format!("read {file}"))?;
+        let said: u32 = text.split_whitespace().next().and_then(|n| n.parse().ok()).with_context(|| format!("{file} holds {text:?}"))?;
+        let hz = if cfg.resonance_in_hertz { said as f32 } else { said as f32 / 10.0 };
+        // The phone's HAL sets the driver's frequency once its system has
+        // started; before that the file says nothing, and the configuration's
+        // own frequency or the motor's period is used.
+        if hz > 0.0 {
+            return Ok(hz);
+        }
+    }
+    if let Some(file) = &cfg.period_us {
+        let text = fs::read_to_string(file).with_context(|| format!("read {file}"))?;
+        let period: u32 = text.split_whitespace().next().and_then(|n| n.parse().ok()).with_context(|| format!("{file} holds {text:?}"))?;
+        ensure!(period > 0, "{file} says the motor's period is 0 µs");
+        return Ok(1_000_000.0 / period as f32);
+    }
+    let hz = cfg.frequency_hz.context("the configuration names the motor's frequency, or the file it is in")?;
+    Ok(hz as f32)
 }
 
 /// A click as the driver loaded it: the slot the kernel keeps it in, and

@@ -15,6 +15,18 @@ pub struct Wlan {
     pub networks: Vec<Network>,
     /// The network chosen, and how joining it goes.
     pub joined: Option<Joined>,
+    /// The networks the phone's own system saved, which the page offers
+    /// even when a scan does not show them: a hidden one answers only when
+    /// it is named.
+    pub saved: Vec<Known>,
+}
+
+/// A network saved by the phone's own system, without its password.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Known {
+    pub ssid: Vec<u8>,
+    pub name: String,
+    pub security: Security,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

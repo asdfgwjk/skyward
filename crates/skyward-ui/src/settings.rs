@@ -19,9 +19,9 @@ const PARTS: [&str; 5] = ["boot", "system", "data", "media", "modem"];
 /// Where a backup goes, by name.
 const STORAGE: &str = "storage";
 const USB_DRIVE: &str = "usb_drive";
-/// The logs the page that exports them offers, and where they go, by name,
-/// in the order of the page.
-const LOGS: [&str; 4] = ["recovery", "kernel", "system", "last_start"];
+/// The logs exported, and where they go, by name, in the order of the page
+/// that exports them.
+const LOGS: [&str; 2] = ["recovery", "kernel"];
 const LOG_PLACES: [&str; 2] = ["temporary", "storage"];
 
 /// The settings as they are kept. A value missing is the one a recovery
@@ -37,8 +37,7 @@ pub struct Settings {
     /// names none, as fastboot's does.
     pub spoken: Option<String>,
     pub dark: bool,
-    /// The screen's brightness, as a share of the panel's normal maximum:
-    /// the light itself, wherever the slider's scale has it.
+    /// The brightness slider's place, from 0 at its left end to 1.
     pub brightness: f32,
     /// How long the screen stays on with nothing touched, in seconds; 0
     /// keeps it on.
@@ -52,18 +51,36 @@ pub struct Settings {
     /// opens.
     pub system_time_zone: Option<String>,
     pub vibrate: bool,
+    /// Two taps on the dark panel light it again.
+    pub double_tap: bool,
+    /// Keep the lock screen's password for the starts that follow.
+    pub remember_password: bool,
+    /// Whether the WLAN joins the saved networks it finds in reach.
+    pub wlan_auto: bool,
+    /// Whether the passwords typed for networks are kept.
+    pub wlan_remember: bool,
+    /// How blurred the lock screen's backdrop is, from 0 to 1.
+    pub lock_blur: f32,
+    /// Which root patches a new slot's boot after an update: none, KernelSU
+    /// or Magisk.
+    pub auto_root: String,
     /// The vibration slider's place, from 0 at its left end to 1.
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
-    /// A computer connected over USB gets a root shell over adb.
-    pub adb: bool,
-    /// The WLAN's switch is on, and the WLAN comes on again with the
-    /// recovery.
-    pub wlan: bool,
     pub install: Install,
     pub backup: Backup,
     pub logs: Logs,
+    /// The control center's tiles, by their names, in the order they are
+    /// shown in.
+    #[serde(default = "every_tile")]
+    pub tiles: Vec<String>,
+}
+
+/// The tiles every control center starts with, in the order the pages
+/// offer them.
+fn every_tile() -> Vec<String> {
+    crate::pages::TILES.iter().map(|tile| tile.id.to_string()).collect()
 }
 
 /// The install page's options.
@@ -94,10 +111,8 @@ pub struct Backup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Logs {
-    /// The logs an export leaves out, of recovery, kernel, system and
-    /// last_start: a log a later version offers is exported until it is
-    /// unticked.
-    pub skipped: Vec<String>,
+    /// The logs: recovery and kernel.
+    pub kinds: Vec<String>,
     /// Where they go: temporary, or storage.
     pub to: String,
 }
@@ -140,10 +155,14 @@ impl Settings {
             time_zone: TIME_ZONES[state.time_zone].tz.to_string(),
             system_time_zone: state.system_zone.as_ref().map(|zone| zone.name.clone()),
             vibrate: state.vibrate,
+            double_tap: state.double_tap,
+            remember_password: state.remember_password,
+            wlan_auto: state.wlan_auto,
+            wlan_remember: state.wlan_remember,
+            lock_blur: state.lock_blur,
+            auto_root: ["off", "kernelsu", "magisk"].get(state.auto_root).copied().unwrap_or("off").to_string(),
             vibration: state.vibration,
             file_transfer: state.file_transfer,
-            adb: state.adb,
-            wlan: state.wlan_on,
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -155,7 +174,8 @@ impl Settings {
                 compress: state.compress,
                 verify: state.verify,
             },
-            logs: Logs { skipped: names(&state.logs.map(|on| !on), &LOGS), to: LOG_PLACES[state.logs_to].to_string() },
+            logs: Logs { kinds: names(&state.logs, &LOGS), to: LOG_PLACES[state.logs_to].to_string() },
+            tiles: state.tiles.clone(),
         }
     }
 
@@ -202,12 +222,34 @@ impl Settings {
             state.system_zone = Some(zone);
         }
         state.vibrate = self.vibrate;
+        state.double_tap = self.double_tap;
+        state.remember_password = self.remember_password;
+        state.wlan_auto = self.wlan_auto;
+        state.wlan_remember = self.wlan_remember;
+        if (0.0..=1.0).contains(&self.lock_blur) {
+            state.lock_blur = self.lock_blur;
+        }
+        state.auto_root = match self.auto_root.as_str() {
+            "kernelsu" => 1,
+            "magisk" => 2,
+            _ => 0,
+        };
         if (0.0..=1.0).contains(&self.vibration) {
             state.vibration = self.vibration;
         }
         state.file_transfer = self.file_transfer;
-        state.adb = self.adb;
-        state.wlan_on = self.wlan;
+        let mut tiles: Vec<String> = Vec::new();
+        for id in &self.tiles {
+            if crate::pages::TILES.iter().any(|tile| tile.id == id.as_str()) && !tiles.contains(id) {
+                tiles.push(id.clone());
+            }
+        }
+        if tiles.is_empty() {
+            // A list this version does not know, such as one kept before the
+            // tiles were renamed, starts again from every tile offered.
+            tiles = crate::pages::TILES.iter().map(|tile| tile.id.to_string()).collect();
+        }
+        state.tiles = tiles;
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
         state.backup = picked(&self.backup.parts, &PARTS);
@@ -218,7 +260,7 @@ impl Settings {
         }
         state.compress = self.backup.compress;
         state.verify = self.backup.verify;
-        state.logs = picked(&self.logs.skipped, &LOGS).map(|skipped| !skipped);
+        state.logs = picked(&self.logs.kinds, &LOGS);
         if let Some(at) = LOG_PLACES.iter().position(|place| *place == self.logs.to) {
             state.logs_to = at;
         }
@@ -235,63 +277,52 @@ fn picked<const N: usize>(kept: &[String], all: &[&str; N]) -> [bool; N] {
     all.map(|name| kept.iter().any(|k| k == name))
 }
 
-/// What a file the recovery keeps between starts held as it started: the
-/// settings, or the networks joined.
+/// What the settings file held as the recovery started.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Kept<T = Settings> {
-    Held(Box<T>),
-    /// Nothing: no file, or one that does not read as what it keeps.
+pub enum Kept {
+    Settings(Box<Settings>),
+    /// No settings: no file, or one that does not read as settings.
     Nothing,
     /// Where the file is could not be read; it is left alone this time.
     Unreadable,
 }
 
-impl<T> Kept<T> {
-    /// What the file held, if it held anything.
-    pub fn held(&self) -> Option<&T> {
+impl Kept {
+    /// The settings the file held, if it held any.
+    pub fn settings(&self) -> Option<&Settings> {
         match self {
-            Kept::Held(held) => Some(held),
+            Kept::Settings(settings) => Some(settings),
             Kept::Nothing | Kept::Unreadable => None,
         }
     }
 }
 
-impl Kept {
-    /// Whether adb is on as the settings file leaves it, which the
-    /// recovery needs before its pages are up: as the settings held say,
-    /// and with none held, as a recovery starts with.
-    pub fn adb(&self) -> bool {
-        self.held().map_or_else(|| Settings::default().adb, |settings| settings.adb)
-    }
-}
-
-/// Keeps a file in step with what the pages show, the settings or the
-/// networks joined: what changed goes into it once it has stood unchanged
-/// for [`WAIT_MS`].
+/// Keeps the settings file in step with the settings the pages show:
+/// what changed goes into it once it has stood unchanged for [`WAIT_MS`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct Keeper<T = Settings> {
+pub struct Keeper {
     /// What the file holds; none while that is not known, when the file is
     /// left alone.
-    holds: Option<Option<T>>,
-    /// What the pages showed when last looked at, and since when; with no
-    /// time once writing it failed, until it changes.
-    standing: Option<(T, Option<u64>)>,
+    holds: Option<Option<Settings>>,
+    /// The settings the pages showed when last looked at, and since when;
+    /// with no time once writing them failed, until they change.
+    standing: Option<(Settings, Option<u64>)>,
 }
 
-impl<T: Clone + PartialEq> Keeper<T> {
-    pub fn new(kept: &Kept<T>) -> Keeper<T> {
+impl Keeper {
+    pub fn new(kept: &Kept) -> Keeper {
         let holds = match kept {
-            Kept::Held(held) => Some(Some(held.as_ref().clone())),
+            Kept::Settings(settings) => Some(Some(settings.as_ref().clone())),
             Kept::Nothing => Some(None),
             Kept::Unreadable => None,
         };
         Keeper { holds, standing: None }
     }
 
-    /// What to write at `now`, given what the pages `show`: nothing while
-    /// that is what the file holds, or has stood unchanged for less than
-    /// [`WAIT_MS`], or what the file holds is not known.
-    pub fn due(&mut self, show: T, now: u64) -> Option<T> {
+    /// The settings to write at `now`, given those the pages `show`: none
+    /// while they are what the file holds, or have stood unchanged for less
+    /// than [`WAIT_MS`], or what the file holds is not known.
+    pub fn due(&mut self, show: Settings, now: u64) -> Option<Settings> {
         let holds = self.holds.as_ref()?;
         if holds.as_ref() == Some(&show) {
             self.standing = None;
@@ -306,14 +337,13 @@ impl<T: Clone + PartialEq> Keeper<T> {
         }
     }
 
-    /// `shown` is in the file now.
-    pub fn written(&mut self, shown: T) {
-        self.holds = Some(Some(shown));
+    /// `settings` are in the file now.
+    pub fn written(&mut self, settings: Settings) {
+        self.holds = Some(Some(settings));
         self.standing = None;
     }
 
-    /// Writing failed: what the pages show is written again once it
-    /// changes.
+    /// Writing the settings failed: they are written again once they change.
     pub fn failed(&mut self) {
         if let Some((_, since)) = &mut self.standing {
             *since = None;
@@ -321,7 +351,7 @@ impl<T: Clone + PartialEq> Keeper<T> {
     }
 
     /// The place the file is kept may have been made afresh, as erasing all
-    /// data makes it: what the pages show is written there again.
+    /// data makes it: the settings the pages show are written there again.
     pub fn remade(&mut self) {
         self.holds = Some(None);
         self.standing = None;
@@ -331,7 +361,7 @@ impl<T: Clone + PartialEq> Keeper<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{listed, slider_place};
+    use crate::app::listed;
 
     /// Where a zone is in [`TIME_ZONES`], by its name in the tz database.
     fn zone(tz: &str) -> usize {
@@ -352,15 +382,13 @@ mod tests {
             vibrate: false,
             vibration: 0.4,
             file_transfer: false,
-            adb: false,
-            wlan_on: true,
             check_signature: true,
             keep_recovery: false,
             backup: [false, true, true, true, false],
             backup_to: Place::UsbDrive,
             compress: true,
             verify: false,
-            logs: [false, true, true, false],
+            logs: [false, true],
             logs_to: 1,
             ..State::default()
         };
@@ -369,8 +397,7 @@ mod tests {
         kept.apply(&mut back);
         assert_eq!(Settings::of(&back), Settings::of(&state));
         assert_eq!((back.lang, back.screen_off, back.time_zone), (Lang::En, 6, zone("America/New_York")));
-        assert!(!back.follow_system_zone && back.wlan_on);
-        assert!(!back.adb && !back.file_transfer, "each of the port's switches off");
+        assert!(!back.follow_system_zone);
         assert_eq!(back.system_zone, state.system_zone, "a zone of the system's that the pages do not list");
     }
 
@@ -386,8 +413,6 @@ mod tests {
         assert_eq!(json["system_time_zone"], "Europe/Rome", "by the name the system gives it");
         assert_eq!(json["backup"]["parts"], serde_json::json!(["boot", "modem"]));
         assert_eq!(json["logs"]["to"], "temporary");
-        assert_eq!(json["logs"]["skipped"], serde_json::json!([]), "every log is exported at first");
-        assert_eq!(json["wlan"], false, "the WLAN starts off");
         assert_eq!(json["spoken"], "zh-Hans");
         assert!(json.get("language").is_none(), "no language is chosen until one is");
         let never = Settings::of(&State { screen_off: SCREEN_OFF.len() - 1, ..State::default() });
@@ -402,40 +427,7 @@ mod tests {
         assert!(state.dark && state.compress);
         assert_eq!(Settings::of(&state), Settings { dark: true, backup: Backup { compress: true, ..Backup::default() }, ..Settings::default() });
         assert!(!state.language_chosen);
-        let earlier = Settings::read(r#"{ "logs": { "kinds": ["kernel"], "to": "storage" } }"#).unwrap();
-        let mut state = State::default();
-        earlier.apply(&mut state);
-        assert_eq!((state.logs, state.logs_to), ([true; 4], 1), "a file that names the logs taken leaves none out");
         assert!(Settings::read("dark = true").is_err(), "not JSON");
-    }
-
-    #[test]
-    fn the_brightness_kept_is_the_light_wherever_the_slider_has_it() {
-        let kept = Settings::read(r#"{ "brightness": 0.1 }"#).unwrap();
-        let mut state = State::default();
-        kept.apply(&mut state);
-        assert_eq!(state.brightness, 0.1, "a tenth of the panel's normal maximum");
-        assert_eq!(Settings::of(&state), kept, "which the file holds as it was read");
-        let place = slider_place(state.brightness);
-        assert!((place - 0.0816).abs() < 1e-3, "the straight scale puts it near the left, at {place}");
-    }
-
-    #[test]
-    fn adb_is_on_until_its_switch_is_turned_off_and_kept_so() {
-        assert!(State::default().adb && Settings::default().adb, "a recovery starts with adb on");
-        assert!(Kept::Nothing.adb(), "with no settings kept");
-        assert!(Kept::Unreadable.adb(), "and with none that could be read, when a computer may be the only way in");
-        let earlier = Settings::read(r#"{ "file_transfer": false }"#).unwrap();
-        assert!(Kept::Held(Box::new(earlier)).adb(), "a file an earlier version wrote names no adb");
-
-        let off = Settings::of(&State { adb: false, ..State::default() });
-        let json: serde_json::Value = serde_json::from_str(&off.text()).unwrap();
-        assert_eq!((&json["adb"], &json["file_transfer"]), (&serde_json::json!(false), &serde_json::json!(true)), "file transfer keeps its own");
-        let kept = Kept::Held(Box::new(Settings::read(&off.text()).unwrap()));
-        assert!(!kept.adb(), "turned off, it is off at the next start, before the pages are up");
-        let mut state = State::default();
-        kept.held().unwrap().apply(&mut state);
-        assert!(!state.adb && state.file_transfer, "and the switch shows it");
     }
 
     #[test]
@@ -448,7 +440,7 @@ mod tests {
             time_zone: "Mars/Olympus".into(),
             system_time_zone: Some("Mars/Olympus".into()),
             backup: Backup { parts: vec!["boot".into(), "photos".into()], to: "cloud".into(), ..Backup::default() },
-            logs: Logs { skipped: vec!["recovery".into(), "tides".into()], to: "printer".into() },
+            logs: Logs { kinds: vec!["kernel".into()], to: "printer".into() },
             ..Settings::default()
         };
         let mut state = State::default();
@@ -459,12 +451,12 @@ mod tests {
         assert!(!state.language_chosen);
         assert_eq!(state.system_zone, None, "a zone the recovery carries no rules for");
         assert_eq!(state.backup, [true, false, false, false, false], "a part this version has not is left out");
-        assert_eq!(state.logs, [false, true, true, true], "a log this version has not is not one to leave out");
+        assert_eq!(state.logs, [false, true]);
     }
 
     #[test]
     fn changed_settings_are_written_once_they_have_stood_for_a_moment() {
-        let mut keeper = Keeper::new(&Kept::Held(Box::default()));
+        let mut keeper = Keeper::new(&Kept::Settings(Box::default()));
         assert_eq!(keeper.due(Settings::default(), 0), None, "what the file holds is not written again");
         let dark = Settings { dark: true, ..Settings::default() };
         assert_eq!(keeper.due(dark.clone(), 1_000), None);
@@ -504,4 +496,5 @@ mod tests {
         keeper.remade();
         keeper.due(dark.clone(), 20_000);
         assert_eq!(keeper.due(dark.clone(), 22_000), Some(dark), "erasing takes the file with it, so it is written again");
-    }}
+    }
+}

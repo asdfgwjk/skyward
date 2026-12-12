@@ -186,6 +186,16 @@ group = "system"
 mode = 0o660
 paths = ["/dev/hbp0", "/dev/hbp_core"]
 
+# Charging: this build's vendor partition has no gauge_authenticate, and the
+# charger's gauge init then times out. Try any copy of the program the phone
+# keeps elsewhere, and turn the charge path on where the driver exposes it.
+[[service]]
+path = "/system/bin/sh"
+args = ["-c", "for f in /odm/bin/gauge_authenticate /system/bin/gauge_authenticate /my_product/bin/gauge_authenticate /vendor/bin/hw/gauge_authenticate; do if [ -x \"$f\" ]; then echo skyward-chg: auth $f > /dev/kmsg; \"$f\"; fi; done; for p in /sys/class/oplus_chg/battery/charging_enabled /sys/class/oplus_chg/usb/charger_enable /sys/class/power_supply/battery/charging_enabled; do if [ -e \"$p\" ]; then echo skyward-chg: set $p > /dev/kmsg; echo 1 > \"$p\"; fi; done; echo skyward-chg: done > /dev/kmsg"]
+oneshot = true
+user = "root"
+groups = ["root"]
+
 # init runs gauge_authenticate in its own `on init`, before /vendor is
 # mounted, so that exec fails and the fuel gauge never authenticates; the
 # capacity then reads zero. Run it here, after the mounts.

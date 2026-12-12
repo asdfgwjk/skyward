@@ -75,22 +75,6 @@ impl App {
             self.height = frame.height(&t);
             self.frame = Some(frame);
             self.clamp_scroll();
-            // A control to bring into view is scrolled to as the keys would
-            // reveal it: there at once, or easing there.
-            if let Some((action, eased)) = self.bring.take() {
-                let frame = self.frame.as_ref().expect("rendered above");
-                let row = focus::spots(&t, frame).into_iter().find(|s| s.stop == Stop::Hit(action) && s.group == Group::Page);
-                if let Some(row) = row {
-                    let target = self.reveal_on(Pane::Detail, &row, self.top().1);
-                    match eased {
-                        Some(now) => self.seek_to(target, now),
-                        None => {
-                            self.top_mut().1 = target;
-                            self.snap = true;
-                        }
-                    }
-                }
-            }
             if std::mem::take(&mut self.snap) {
                 let (title, bar) = self.bar_wanted().expect("rendered above");
                 self.title.jump(title);
@@ -248,6 +232,17 @@ impl App {
         if self.toast.as_ref().is_some_and(|m| now >= m.1) {
             self.toast = None;
         }
+        // The lock is a sheet of its own over the page it was raised on:
+        // the page is drawn under it, and the lock as far up as a finger
+        // has carried it.
+        if self.screen() == Screen::Lock && self.lock_under.is_some() {
+            self.compose_lock(out, f, info, now);
+            return;
+        }
+        if self.screen() == Screen::Control && self.control_under.is_some() {
+            self.compose_control_panel(out, f, info);
+            return;
+        }
         if self.split_active() {
             self.morph = None;
             self.compose_sidebar(f, info, now);
@@ -264,10 +259,13 @@ impl App {
             }
             let full_t = self.full_theme();
             self.draw_back_cue(out, &full_t, now);
-            widgets::status_bar(out, &full_t, f, &self.bar(clock, info), full_t.pal.status);
-            if let Some((text, _)) = &self.toast {
-                widgets::toast(out, &full_t, f, text, self.held_below());
+            if self.screen() != Screen::Control {
+                widgets::status_bar(out, &full_t, f, &self.bar(clock, info), full_t.pal.status);
             }
+            if let Some((text, _)) = &self.toast {
+                widgets::toast(out, &full_t, f, text);
+            }
+            self.compose_power_menu(out, &full_t, f, now);
             return;
         }
         if self.morph.is_some() {
@@ -293,26 +291,15 @@ impl App {
         self.compose_detail(out, f, info, now);
         let t = self.theme();
         self.draw_back_cue(out, &t, now);
-        widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        // The control center covers the whole panel, its own clock at the
+        // top: the status bar goes with the page under it.
+        if self.screen() != Screen::Control {
+            widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        }
         if let Some((text, _)) = &self.toast {
-            widgets::toast(out, &t, f, text, self.held_below());
+            widgets::toast(out, &t, f, text);
         }
-    }
-
-    /// The top of what the page showing holds at the bottom of the screen,
-    /// its strip or its keyboard, which a message over the page stands
-    /// above: on the editor, the keys or the bar over its keyboard too.
-    fn held_below(&self) -> Option<f32> {
-        let frame = self.frame.as_ref()?;
-        let t = self.theme();
-        let h = t.m.h as f32;
-        if let Some(dock) = &frame.dock {
-            return Some(h - dock.canvas.h as f32);
-        }
-        if self.screen() == Screen::Editor && self.state.editor.as_ref().is_some_and(|ed| ed.under() != Under::Nothing) {
-            return Some(self.editor_layout().strip);
-        }
-        frame.hits.iter().any(|hit| matches!(hit.action, Action::Type(_))).then(|| h - widgets::keyboard_height(&t))
+        self.compose_power_menu(out, &t, f, now);
     }
 
     /// Compose the active content pane onto `out` (width `pane_w()`), including
@@ -343,11 +330,10 @@ impl App {
         if let Some((which, track)) = self.knob.take() {
             self.paint_knob(&t, f, which, track);
         }
-        let shown = self.frame.as_ref().expect("rendered above");
-        let key = (shown.title.clone(), self.state.dark, shown.buttons().count());
+        let title = self.frame.as_ref().expect("rendered above").title;
+        let key = (title, self.state.dark);
         if self.titles.as_ref().is_none_or(|(k, _, _)| *k != key) {
-            let (big, small) = (widgets::big_title(&t, f, &key.0), widgets::small_title(&t, f, &key.0, key.2));
-            self.titles = Some((key, Blurs::new(big), Blurs::new(small)));
+            self.titles = Some((key, Blurs::new(widgets::big_title(&t, f, title)), Blurs::new(widgets::small_title(&t, f, title))));
         }
         if let Some(fold) = self.frame.as_ref().and_then(|fr| fr.fold) {
             let key = (fold.hint, self.state.dark);
@@ -390,7 +376,14 @@ impl App {
             let cx = Ctx { t: &pressed, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
             let down = pages::render(screen, &cx).canvas;
             assert_eq!((down.w, down.h), (page.w, page.h), "a page held down is laid out as it was");
-            self.row_art = Some((page.crop(x, y, rw, rh), down.crop(x, y, rw, rh)));
+            // A row the page does not hold, such as one scrolled out of the
+            // band it was drawn in, has nothing to lift.
+            let inside = |c: &Canvas| {
+                c.cols().start <= x && x + rw <= c.cols().end && c.held().start <= y && y + rh <= c.held().end
+            };
+            if inside(page) && inside(&down) {
+                self.row_art = Some((page.crop(x, y, rw, rh), down.crop(x, y, rw, rh)));
+            }
         }
         let view = View {
             scroll,
@@ -606,13 +599,13 @@ impl App {
                 widgets::back_arrow(out, t, t.pal.text);
             }
         }
-        for (place, glyph, action) in frame.buttons() {
-            let (_, chip, x, y) = self.button_chip.as_ref().expect("a page's round buttons are drawn with their chip");
-            out.lay(chip, *x - widgets::button_pitch(t) as i32 * place as i32, *y, bar);
+        if let Some((glyph, action)) = frame.button {
+            let (_, chip, x, y) = self.button_chip.as_ref().expect("a page's round button is drawn with its chip");
+            out.lay(chip, *x, *y, bar);
             if pressing == Some(action) {
-                widgets::button_held(out, t, place, glyph);
+                widgets::button_held(out, t, glyph);
             } else {
-                widgets::button_glyph(out, t, place, glyph, t.pal.text);
+                widgets::button_glyph(out, t, glyph, t.pal.text);
             }
         }
         if frame.back || frame.button.is_some() {
@@ -621,11 +614,6 @@ impl App {
         let level = view.title;
         let blur = if frame.hero.is_some() { 0.0 } else { (1.0 - level) * m.dp(TITLE_BLUR_DP) };
         draw_faded(out, small, 0.0, 0.0, t.pal.text, level, blur);
-        // A list open from a round button lies over all of it.
-        if let Some(menu) = &frame.menu {
-            out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
-            shine(out, Group::Menu);
-        }
     }
 
     /// Where a page sliding in over the page left, or the page left
@@ -722,9 +710,11 @@ impl App {
         draw_faded(out, disc, 0.0, 0.0, t.pal.search, shown, blur);
         draw_faded(out, cross, 0.0, 0.0, t.pal.text, shown, blur);
         self.morph = Some(morph);
-        widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        if self.screen() != Screen::Control {
+            widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+        }
         if let Some((text, _)) = &self.toast {
-            widgets::toast(out, &t, f, text, self.held_below());
+            widgets::toast(out, &t, f, text);
         }
     }
 
@@ -780,7 +770,7 @@ impl App {
         self.say(why, now);
     }
 
-    pub(super) fn say(&mut self, text: &str, now: u64) {
+    pub fn say(&mut self, text: &str, now: u64) {
         self.toast = Some((text.to_string(), now + TOAST_MS));
         self.dirty = true;
     }
@@ -801,6 +791,17 @@ mod tests {
             Screen::Decrypt,
             Screen::Home,
             Screen::Settings,
+            Screen::Control,
+            Screen::Tiles,
+            Screen::Lock,
+            Screen::Root,
+            Screen::KernelSu,
+            Screen::KernelSuKmi,
+            Screen::KernelSuModule,
+            Screen::Magisk,
+            Screen::Modules,
+            Screen::ModuleInfo,
+            Screen::ChooseKo(Place::Storage),
             Screen::Reboot,
             Screen::Wipe,
             Screen::Mount,
@@ -893,11 +894,11 @@ mod tests {
         };
         for cap in [Cap::Char('b'), Cap::Char('f'), Cap::Space, Cap::Backspace, Cap::Shift, Cap::Char('q')] {
             let (x, y) = spot(&mut app, &f, &i, Action::Type(cap));
-            app.touch(Touch::Down(0, x, y), &f, 0);
+            app.touch(Touch::Down(x, y), &f, 0);
             assert!(app.frame.is_some() && !app.stale.is_empty() || cap == Cap::Shift, "{cap:?}: the key held is drawn again on its own");
             app.compose(&mut out, &f, &i, "12:00", 0);
             assert!(app.frame.as_ref().unwrap().canvas.data == anew(&app).canvas.data, "{cap:?} held down");
-            app.touch(Touch::Up(0), &f, 0);
+            app.touch(Touch::Up, &f, 0);
             app.compose(&mut out, &f, &i, "12:00", 0);
             let (drawn, fresh) = (app.frame.as_ref().unwrap(), anew(&app));
             assert!(drawn.canvas.data == fresh.canvas.data, "{cap:?} typed");
