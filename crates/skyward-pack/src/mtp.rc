@@ -1,6 +1,7 @@
-# File transfer: an MTP function beside adb. Skyward serves the function
-# itself; once it has written the descriptors it sets sys.usb.ffs.mtp.ready,
-# and with adbd ready too, init binds the two together.
+# File transfer: an MTP function, beside adb while adb is on and alone
+# while it is off. Skyward serves the function itself; once it has written
+# the descriptors it sets sys.usb.ffs.mtp.ready, and init binds the
+# function, beside adbd's once adbd is ready too.
 on fs && property:sys.usb.configfs=1
     # adb is started as the filesystems come up, and adbd in the recovery
     # domain may not open the USB function while the policy enforces; the

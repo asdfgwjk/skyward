@@ -457,7 +457,7 @@ fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<Pa
                         .context("back up internal storage's files")?;
                 }
             }
-            items.push(Item { part: *part, name: name.clone(), stored: writer.finish()? });
+            items.push(Item { part: *part, name: name.clone(), stored: writer.finish()?, unread: Vec::new() });
         }
         if t.verify {
             for (k, item) in items.iter().enumerate() {
@@ -474,6 +474,8 @@ fn backup(t: BackupTask, tell: &dyn Fn(Event), cancel: &AtomicBool) -> Result<Pa
             system: t.system.clone(),
             android: t.android.clone(),
             data_key,
+            name: None,
+            note: None,
             items,
         };
         manifest.write(&folder, t.ownership)?;

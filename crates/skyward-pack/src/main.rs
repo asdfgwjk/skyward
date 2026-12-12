@@ -321,8 +321,8 @@ const REPLACED: [&str; 4] = ["ro.secure", "ro.adb.secure", "ro.debuggable", "ro.
 /// profiles do, only the timer slack applies here.
 const TASK_PROFILES: &[u8] = include_bytes!("task_profiles.json");
 
-/// The init rules that give the USB port file transfer beside adb, which a
-/// stock recovery does not offer.
+/// The init rules that give the USB port file transfer, beside adb or
+/// alone, which a stock recovery does not offer.
 const MTP_RC: &[u8] = include_bytes!("mtp.rc");
 
 /// A property file without the lines that set any of `names`.

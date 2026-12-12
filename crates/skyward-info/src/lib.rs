@@ -7,7 +7,7 @@ use std::ffi::CStr;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
 
@@ -30,15 +30,17 @@ const SYS_BLOCK: &str = "/sys/class/block";
 /// or parsed is an error. The installed system's partitions are the one
 /// source the recovery has to do without: where their build properties
 /// cannot be read, the details are as where nothing is mounted, and the
-/// log says why.
+/// log says why. The processor, the memory, the kernel and the storage are
+/// read from the running phone, and are absent only in the details the
+/// pages come up with where the phone's could not be read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceInfo {
     pub model: String,
     pub codename: String,
     pub soc: Option<skyward_config::Names>,
-    pub cpu: Cpu,
+    pub cpu: Option<Cpu>,
     /// `MemTotal` in KiB.
-    pub ram_kib: u64,
+    pub ram_kib: Option<u64>,
     /// Panel resolution as width × height in pixels.
     pub panel: Option<(u32, u32)>,
     /// Marketed screen diagonal in inches.
@@ -58,12 +60,42 @@ pub struct DeviceInfo {
     /// name in the tz database, such as `Asia/Shanghai`.
     pub time_zone: Option<String>,
     pub security_patch: Option<PatchLevel>,
-    pub kernel: String,
-    pub storage: Storage,
+    pub kernel: Option<String>,
+    pub storage: Option<Storage>,
     pub battery: Option<Battery>,
     pub slot: Option<Slot>,
     pub snapshot: SnapshotState,
     pub boot: Boot,
+}
+
+impl DeviceInfo {
+    /// What the phone's configuration alone tells of it, with `battery`
+    /// for the battery: the details the pages come up with where the
+    /// phone's could not be read, until a later reading brings them.
+    pub fn of_config(cfg: &DeviceConfig, battery: Option<Battery>) -> DeviceInfo {
+        let d = &cfg.display;
+        DeviceInfo {
+            model: cfg.device.model.clone(),
+            codename: cfg.device.codename.clone(),
+            soc: cfg.device.soc.clone(),
+            cpu: None,
+            ram_kib: None,
+            panel: (d.width > 0 && d.height > 0).then_some((d.width, d.height)),
+            screen: d.diagonal,
+            os_version: None,
+            build: None,
+            android: None,
+            locale: None,
+            time_zone: None,
+            security_patch: None,
+            kernel: None,
+            storage: None,
+            battery,
+            slot: None,
+            snapshot: SnapshotState::None,
+            boot: Boot { unlocked: None, verified: None },
+        }
+    }
 }
 
 /// `ro.build.version.security_patch`, a calendar date.
@@ -152,6 +184,128 @@ pub struct Boot {
     pub verified: Option<String>,
 }
 
+/// The properties exported with the logs, of all the phone sets: how it
+/// started, what it is and what is installed on it. None tells one phone
+/// from the others of its model, as a serial number does.
+pub const REPORTED_PROPS: [&str; 31] = [
+    "ro.board.platform",
+    "ro.boot.bootdevice",
+    "ro.boot.bootreason",
+    "ro.boot.dynamic_partitions",
+    "ro.boot.flash.locked",
+    "ro.boot.hardware.sku",
+    "ro.boot.hwc",
+    "ro.boot.hwlevel",
+    "ro.boot.hwversion",
+    "ro.boot.product.hardware.sku",
+    "ro.boot.secureboot",
+    "ro.boot.slot_suffix",
+    "ro.boot.vbmeta.device_state",
+    "ro.boot.verifiedbootstate",
+    "ro.boot.veritymode",
+    "ro.bootloader",
+    "ro.bootmode",
+    "ro.build.ab_update",
+    "ro.build.fingerprint",
+    "ro.build.type",
+    "ro.build.version.incremental",
+    "ro.build.version.release",
+    "ro.build.version.sdk",
+    "ro.build.version.security_patch",
+    "ro.hardware",
+    "ro.product.device",
+    "ro.product.mod_device",
+    "ro.product.model",
+    "ro.product.name",
+    "sys.usb.config",
+    "sys.usb.state",
+];
+
+/// The properties init keeps the state of each service it runs in, which
+/// are exported besides.
+const SERVICES: &str = "init.svc.";
+
+/// The properties exported with the logs as the phone has them set, in the
+/// order of their names.
+pub fn reported_props() -> Vec<(String, String)> {
+    let mut set: Vec<(String, String)> = REPORTED_PROPS.iter().filter_map(|name| Some((name.to_string(), prop(name)?))).collect();
+    set.extend(skyward_sys::props(SERVICES));
+    set.sort();
+    set
+}
+
+impl DeviceInfo {
+    /// What a report of a fault is read with, as the text exported with the
+    /// logs: the recovery's version and what is known of the phone, one to
+    /// a line, then `props` as `getprop` prints them.
+    pub fn report(&self, props: &[(String, String)]) -> String {
+        let cpu = |c: Cpu| match c.max_khz {
+            Some(khz) => format!("{} cores, up to {khz} kHz", c.cores),
+            None => format!("{} cores", c.cores),
+        };
+        let storage = |s: Storage| match s.free {
+            Some(free) => format!("{} bytes, {free} free", s.total),
+            None => format!("{} bytes", s.total),
+        };
+        let facts = [
+            ("model", Some(self.model.clone())),
+            ("codename", Some(self.codename.clone())),
+            ("soc", self.soc.as_ref().map(|soc| soc.en.clone())),
+            ("cpu", self.cpu.map(cpu)),
+            ("ram", self.ram_kib.map(|kib| format!("{kib} KiB"))),
+            ("panel", self.panel.map(|(w, h)| format!("{w}x{h}"))),
+            ("system", self.os_version.clone()),
+            ("android", self.android.clone()),
+            ("security patch", self.security_patch.map(|p| format!("{:04}-{:02}-{:02}", p.year, p.month, p.day))),
+            ("kernel", self.kernel.clone()),
+            ("storage", self.storage.map(storage)),
+            ("battery", self.battery.as_ref().map(|b| format!("{}%, {:?}", b.level, b.charge))),
+            ("slot", self.slot.map(|slot| slot.letter().to_string())),
+            ("update", Some(format!("{:?}", self.snapshot))),
+            ("bootloader", self.boot.unlocked.map(|unlocked| if unlocked { "unlocked" } else { "locked" }.to_string())),
+            ("verified boot", self.boot.verified.clone()),
+        ];
+        let mut text = format!("Skyward {VERSION}\n");
+        for (name, value) in facts {
+            if let Some(value) = value {
+                text.push_str(&format!("{name}: {value}\n"));
+            }
+        }
+        if !props.is_empty() {
+            text.push('\n');
+        }
+        for (name, value) in props {
+            text.push_str(&format!("[{name}]: [{value}]\n"));
+        }
+        text
+    }
+}
+
+/// Where the kernel shows what it kept in memory across the last restart,
+/// once pstore is mounted there: its messages up to the restart, and what
+/// it wrote as it stopped.
+pub const PSTORE: &str = "/sys/fs/pstore";
+
+/// The records the kernel kept across the last restart, as `folder` shows
+/// them, in the order of their names; none where the kernel keeps none.
+pub fn kept_records(folder: &Path) -> Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("list {}", folder.display())),
+    };
+    let mut records = Vec::new();
+    for entry in entries {
+        let entry = entry.with_context(|| format!("list {}", folder.display()))?;
+        let kind = entry.file_type().with_context(|| format!("look at {}", entry.path().display()))?;
+        if kind.is_file() {
+            records.push(entry.path());
+        }
+    }
+    records.sort();
+    Ok(records)
+}
+
 pub fn collect(cfg: &DeviceConfig) -> Result<DeviceInfo> {
     collect_with(cfg, battery_now()?)
 }
@@ -174,8 +328,8 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
         model: system.get("ro.product.marketname").unwrap_or_else(|| cfg.device.model.clone()),
         codename: cfg.device.codename.clone(),
         soc: cfg.device.soc.clone(),
-        cpu: cpu(Path::new(CPU))?,
-        ram_kib: mem_total(&read("/proc/meminfo")?)?,
+        cpu: Some(cpu(Path::new(CPU))?),
+        ram_kib: Some(mem_total(&read("/proc/meminfo")?)?),
         panel: (d.width > 0 && d.height > 0).then_some((d.width, d.height)),
         screen: d.diagonal,
         os_version: system.get(&cfg.device.os_version_prop),
@@ -184,8 +338,8 @@ pub fn collect_with(cfg: &DeviceConfig, battery: Option<Battery>) -> Result<Devi
         locale: system.get("ro.product.locale"),
         time_zone: system.get(TIME_ZONE).filter(|zone| !zone.is_empty()),
         security_patch: system.get("ro.build.version.security_patch").map(|s| s.parse()).transpose()?,
-        kernel: kernel_release()?,
-        storage: storage()?,
+        kernel: Some(kernel_release()?),
+        storage: Some(storage()?),
         battery,
         slot: skyward_vab::current_slot()?,
         snapshot: skyward_vab::snapshot_state()?,

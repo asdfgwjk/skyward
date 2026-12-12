@@ -3,6 +3,7 @@
 
 use super::*;
 use skyward_info::{Boot, Charge, Cpu, Storage};
+use skyward_install::Candidate;
 use skyward_net::reach::Reach;
 
 // A Xiaomi 13 Ultra panel: 1440 × 3200 at 560 dpi.
@@ -19,8 +20,8 @@ pub(super) fn info() -> DeviceInfo {
         model: "Xiaomi 13 Ultra".into(),
         codename: "ishtar".into(),
         soc: None,
-        cpu: Cpu { cores: 8, max_khz: Some(3_187_200) },
-        ram_kib: 15_556_972,
+        cpu: Some(Cpu { cores: 8, max_khz: Some(3_187_200) }),
+        ram_kib: Some(15_556_972),
         panel: Some((W, H)),
         screen: Some(6.73),
         os_version: None,
@@ -29,8 +30,8 @@ pub(super) fn info() -> DeviceInfo {
         locale: None,
         time_zone: None,
         security_patch: None,
-        kernel: "5.15.178".into(),
-        storage: Storage { total: 496_550_785_024, free: None },
+        kernel: Some("5.15.178".into()),
+        storage: Some(Storage { total: 496_550_785_024, free: None }),
         battery: None,
         slot: None,
         snapshot: SnapshotState::None,
@@ -285,8 +286,12 @@ pub(super) fn joined(name: &str, stage: Joining) -> Wlan {
 
 /// Partitions an image can go to, each of which the phone has in both
 /// slots.
-pub(super) fn slotted(names: &[&str]) -> Vec<FlashTarget> {
-    names.iter().map(|name| FlashTarget { name: name.to_string(), place: FlashPlace::Slotted }).collect()
+pub(super) fn candidate(name: &str, place: FlashPlace) -> Candidate {
+    Candidate { target: FlashTarget { name: name.to_string(), place, likely: false }, capacity: 0, fits: true }
+}
+
+pub(super) fn slotted(names: &[&str]) -> Vec<Candidate> {
+    names.iter().map(|name| candidate(name, FlashPlace::Slotted)).collect()
 }
 
 pub(super) fn connected(name: &str) -> Wlan {

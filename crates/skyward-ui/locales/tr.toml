@@ -337,6 +337,7 @@ one = "{n} dakika"
 other = "{n} dakika"
 
 [install.refused]
+other_skyward = "This Skyward image is for {device}, and this phone is {codename}."
 unknown_send = "Bu dosya tanınmadı. A/B tam OTA paketi, flashlanabilir zip veya bölüm imajı gönderin."
 unknown_choose = "Bu dosya tanınmadı. A/B tam OTA paketi, flashlanabilir zip veya bölüm imajı seçin."
 image_send = "Bölüm imajı bu yolla yüklenemez. A/B tam OTA paketi veya flashlanabilir zip gönderin."

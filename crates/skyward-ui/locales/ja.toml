@@ -334,6 +334,7 @@ other = "{n} 秒"
 other = "{n} 分"
 
 [install.refused]
+other_skyward = "This Skyward image is for {device}, and this phone is {codename}."
 unknown_send = "このファイルは認識できません。A/B フル OTA パッケージ、フラッシュ用 zip、パーティションイメージのいずれかを送信してください。"
 unknown_choose = "このファイルは認識できません。A/B フル OTA パッケージ、フラッシュ用 zip、パーティションイメージのいずれかを選択してください。"
 image_send = "パーティションイメージはこの方法ではインストールできません。A/B フル OTA パッケージまたはフラッシュ用 zip を送信してください。"

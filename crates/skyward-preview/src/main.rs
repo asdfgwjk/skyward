@@ -212,11 +212,11 @@ fn main() -> Result<()> {
 
     // The sideload page through an install, as the installer tells it.
     let recovery = ImageKind::Boot { kernel: false, ramdisk: Ramdisk::Recovery };
-    let slotted = |name: &str| FlashTarget { name: name.into(), place: FlashPlace::Slotted };
+    let slotted = |name: &str| FlashTarget { name: name.into(), place: FlashPlace::Slotted, likely: false };
     // A filesystem image named for vendor, which fits every logical
     // partition of a Xiaomi 13 Ultra.
     let logical: Vec<FlashTarget> = ["vendor", "odm", "product", "system", "system_dlkm", "system_ext", "vendor_dlkm", "mi_ext"]
-        .map(|name| FlashTarget { name: name.into(), place: FlashPlace::Logical })
+        .map(|name| FlashTarget { name: name.into(), place: FlashPlace::Logical, likely: false })
         .to_vec();
     let installing: [(&str, bool, Install); 22] = [
         ("30-sideload-waiting", false, Install::Waiting),
@@ -248,7 +248,7 @@ fn main() -> Result<()> {
             Install::Choosing(Choice {
                 kind: ImageKind::Super,
                 size: 9_663_676_416,
-                partitions: vec![FlashTarget { name: "super".into(), place: FlashPlace::Single }],
+                partitions: vec![FlashTarget { name: "super".into(), place: FlashPlace::Single, likely: false }],
                 partition: 0,
                 pick: Pick::Current,
             }),
@@ -1601,8 +1601,8 @@ fn nezha(cfg: &DeviceConfig) -> DeviceInfo {
         model: "Xiaomi 17 Ultra by Leica".into(),
         codename: cfg.device.codename.clone(),
         soc: cfg.device.soc.clone(),
-        cpu: Cpu { cores: 8, max_khz: Some(4_608_000) },
-        ram_kib: 15_472_464,
+        cpu: Some(Cpu { cores: 8, max_khz: Some(4_608_000) }),
+        ram_kib: Some(15_472_464),
         panel: Some((cfg.display.width, cfg.display.height)),
         screen: cfg.display.diagonal,
         os_version: Some("OS4.0.4.0.XPACNXM".into()),
@@ -1611,8 +1611,8 @@ fn nezha(cfg: &DeviceConfig) -> DeviceInfo {
         locale: Some("zh-CN".into()),
         time_zone: Some("Asia/Shanghai".into()),
         security_patch: Some(PatchLevel { year: 2026, month: 10, day: 1 }),
-        kernel: "6.12.69-android16-6-g43b5ab7e247d-abogki561813157-4k".into(),
-        storage: Storage { total: 1_039_535_157_248, free: Some(620_652_802_048) },
+        kernel: Some("6.12.69-android16-6-g43b5ab7e247d-abogki561813157-4k".into()),
+        storage: Some(Storage { total: 1_039_535_157_248, free: Some(620_652_802_048) }),
         battery: Some(Battery {
             level: 95,
             charge: Charge::Charging,

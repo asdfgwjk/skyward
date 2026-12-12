@@ -343,6 +343,7 @@ many = "{n} minut"
 other = "{n} minuty"
 
 [install.refused]
+other_skyward = "This Skyward image is for {device}, and this phone is {codename}."
 unknown_send = "Nie rozpoznano tego pliku. Wyślij pełną paczkę OTA A/B, flashowalny zip lub obraz partycji."
 unknown_choose = "Nie rozpoznano tego pliku. Wybierz pełną paczkę OTA A/B, flashowalny zip lub obraz partycji."
 image_send = "Obrazu partycji nie można zainstalować w ten sposób. Wyślij pełną paczkę OTA A/B lub flashowalny zip."

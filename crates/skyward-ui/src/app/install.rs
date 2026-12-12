@@ -241,6 +241,7 @@ impl App {
                 }
             }
             Event::Image { kind, size, partitions } => {
+                let partitions: Vec<FlashTarget> = partitions.into_iter().map(|c| c.target).collect();
                 *install = Install::Choosing(Choice { kind, size, partitions, partition: 0, pick: Pick::Current })
             }
             Event::Script => *install = Install::ConfirmingScript,
@@ -421,7 +422,7 @@ mod tests {
     fn a_filesystem_image_goes_to_a_logical_partition_of_the_slot_the_phone_runs_from() {
         let (f, i) = (fonts(), info());
         let mut app = sideloading(&f, &i);
-        let logical = |name: &str| FlashTarget { name: name.into(), place: FlashPlace::Logical };
+        let logical = |name: &str| candidate(name, FlashPlace::Logical);
         let mut partitions = slotted(&["modem"]);
         partitions.extend([logical("odm"), logical("vendor")]);
         let kind = ImageKind::Filesystem(skyward_install::Filesystem::Erofs);
@@ -451,7 +452,7 @@ mod tests {
     fn a_whole_super_is_flashed_to_no_slot() {
         let (f, i) = (fonts(), info());
         let mut app = sideloading(&f, &i);
-        let partitions = vec![FlashTarget { name: "super".into(), place: FlashPlace::Single }];
+        let partitions = vec![candidate("super", FlashPlace::Single)];
         app.install(Event::Image { kind: ImageKind::Super, size: 9_663_676_416, partitions }, 0);
         assert!(!app.frame(&f, &i).hits.iter().any(|h| matches!(h.action, Action::FlashSlots(_))));
         assert_eq!(swipe_to_flash(&mut app, &f, &i), vec![Effect::Flash { partition: "super".into(), place: FlashPlace::Single, pick: Pick::Current }]);

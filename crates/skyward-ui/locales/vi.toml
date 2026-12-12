@@ -337,6 +337,7 @@ one = "{n} phút"
 other = "{n} phút"
 
 [install.refused]
+other_skyward = "This Skyward image is for {device}, and this phone is {codename}."
 unknown_send = "Không nhận ra tệp này. Hãy gửi gói OTA đầy đủ A/B, gói zip flash hoặc ảnh phân vùng."
 unknown_choose = "Không nhận ra tệp này. Hãy chọn gói OTA đầy đủ A/B, gói zip flash hoặc ảnh phân vùng."
 image_send = "Không thể cài ảnh phân vùng theo cách này. Hãy gửi gói OTA đầy đủ A/B hoặc gói zip flash."

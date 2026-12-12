@@ -1231,7 +1231,12 @@ fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
     let tone = Tone::hero(t);
     let mut out = Vec::new();
 
-    let storage = fmt::storage_used(&i.storage).unwrap_or_else(|| fmt::capacity(i.storage.total));
+    let storage = i
+        .storage
+        .as_ref()
+        .and_then(fmt::storage_used)
+        .or_else(|| i.storage.as_ref().map(|s| fmt::capacity(s.total)))
+        .unwrap_or_default();
     let mut facts = vec![
         Fact { title: l.pick(texts::specs::MODEL), value: i.model.clone(), link: false },
         Fact { title: l.pick(texts::specs::STORAGE), value: storage, link: true },
@@ -1245,8 +1250,12 @@ fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
     let summary = widgets::facts(c, t, f, m.dp(490.7), &facts, &tone);
     out.push(Hit { rect: summary.rows[1], action: Action::Open(Screen::Specs) });
 
-    let processor = soc(l, i).map_or_else(|| fmt::cpu(l, &i.cpu), str::to_string);
-    let mut specs = vec![(l.pick(texts::specs::PROCESSOR), processor), (l.pick(texts::specs::RAM), fmt::ram(i.ram_kib))];
+    let processor = soc(l, i)
+        .map(str::to_string)
+        .or_else(|| i.cpu.as_ref().map(|c| fmt::cpu(l, c)))
+        .unwrap_or_default();
+    let ram = i.ram_kib.map(fmt::ram).unwrap_or_default();
+    let mut specs = vec![(l.pick(texts::specs::PROCESSOR), processor), (l.pick(texts::specs::RAM), ram)];
     if let Some(design) = i.battery.as_ref().and_then(|b| b.design) {
         specs.push((l.pick(texts::specs::BATTERY_CAPACITY), fmt::mah(design)));
     }
@@ -1275,19 +1284,22 @@ pub fn specs(cx: &Ctx) -> Frame {
     if let Some(design) = i.battery.as_ref().and_then(|b| b.design) {
         grid.push(Spec { icon: Outline::Battery, label: l.pick(texts::specs::BATTERY_CAPACITY), value: fmt::mah(design) });
     }
+    let cpu = i.cpu.as_ref().map(|c| fmt::cpu(l, c)).unwrap_or_default();
     let cpu = match soc(l, i) {
-        Some(soc) => format!("{soc}\n{}", fmt::cpu(l, &i.cpu)),
-        None => fmt::cpu(l, &i.cpu),
+        Some(soc) => format!("{soc}\n{cpu}"),
+        None => cpu,
     };
     grid.push(Spec { icon: Outline::Chip, label: l.pick(texts::specs::PROCESSOR), value: cpu });
-    grid.push(Spec { icon: Outline::Memory, label: l.pick(texts::specs::RAM), value: fmt::ram(i.ram_kib) });
+    let ram = i.ram_kib.map(fmt::ram).unwrap_or_default();
+    grid.push(Spec { icon: Outline::Memory, label: l.pick(texts::specs::RAM), value: ram });
     if let Some(p) = i.panel {
         grid.push(Spec { icon: Outline::Resolution, label: l.pick(texts::specs::RESOLUTION), value: fmt::panel(p) });
     }
     if let Some(d) = i.screen {
         grid.push(Spec { icon: Outline::Screen, label: l.pick(texts::specs::SCREEN_SIZE), value: fmt::inches(d) });
     }
-    grid.push(Spec { icon: Outline::Storage, label: l.pick(texts::specs::STORAGE_CAPACITY), value: fmt::capacity(i.storage.total) });
+    let capacity = i.storage.as_ref().map(|s| fmt::capacity(s.total)).unwrap_or_default();
+    grid.push(Spec { icon: Outline::Storage, label: l.pick(texts::specs::STORAGE_CAPACITY), value: capacity });
     grid.push(Spec { icon: Outline::Tag, label: l.pick(texts::specs::CODENAME), value: i.codename.clone() });
     let mut y = widgets::spec_grid(&mut c, t, f, top, &grid);
 
@@ -1299,7 +1311,7 @@ pub fn specs(cx: &Ctx) -> Frame {
     }
     y = widgets::info_card(&mut c, t, f, y + gap, &[
         (l.pick(texts::specs::RECOVERY_VERSION), format!("Skyward {VERSION}")),
-        (l.pick(texts::specs::KERNEL_VERSION), i.kernel.clone()),
+        (l.pick(texts::specs::KERNEL_VERSION), i.kernel.clone().unwrap_or_default()),
     ]);
 
     let mut boot = Vec::new();
@@ -1334,8 +1346,8 @@ pub fn specs(cx: &Ctx) -> Frame {
         y = widgets::info_card(&mut c, t, f, y + gap, &rows);
     }
 
-    let total = fmt::capacity(i.storage.total);
-    let storage = match i.storage.free.map(fmt::gb) {
+    let total = i.storage.as_ref().map(|s| fmt::capacity(s.total)).unwrap_or_default();
+    let storage = match i.storage.as_ref().and_then(|s| s.free).map(fmt::gb) {
         Some(free) => texts::specs::free_of(l, free, total),
         None => texts::specs::total_unmounted(l, total),
     };
@@ -2292,7 +2304,7 @@ pub fn backup(cx: &Ctx) -> Frame {
     let parts = widgets::list(&mut c, t, f, y, &rows);
     out.extend(hits(&parts.rows, &[0, 1, 2, 3, 4].map(Action::BackupPart)));
     let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::backup::SAVE_TO));
-    let storage = match (s.data.storage_open(), i.storage.free.map(fmt::gb)) {
+    let storage = match (s.data.storage_open(), i.storage.as_ref().and_then(|s| s.free).map(fmt::gb)) {
         (true, Some(free)) => texts::backup::free(l, free),
         (true, None) => l.pick(texts::backup::FREE_UNKNOWN).to_string(),
         (false, _) if s.data == Data::Erased => l.pick(texts::data::ERASED).to_string(),

@@ -40,11 +40,11 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 ## 产物
 
 ```
-port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 7741476ae03838b734a81a105bf3b5614935bf43028053f48a2ff891bb45ae9f
+port/skyward-plq110-0.6.0-ossi.img  104857600 B
+sha256 3a785b7fbbb8f9654a6b46da556c9c372aaaf3fd47dde4423c8cee83c57feca0
 ```
 
-ramdisk 86,619,831 B，`system/bin/recovery` 20,791,128 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,659,611 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -257,3 +257,8 @@ ramdisk 86,619,831 B，`system/bin/recovery` 20,791,128 B（含 8 个 KMI + ksud
 
 - 锁屏按需求保持跟手 sheet，并恢复状态栏：锁屏顶部照常画状态栏（时间/信号/电量），
   中间的大时钟/日期/电量仍在；从状态栏位置按下也由锁屏拖动接管，不会误拉控制中心。
+
+- 合并上游 `kirklin/skyward` 0.6.0（ff `5ff1679`），版本改为 `0.6.0-ossi`；保留本移植的
+  设备配置、根管理/分区/AVB/USB/电源菜单/跟手锁屏页面，并适配上游的新类型：
+  `DeviceInfo` 的 storage/cpu/kernel 改为 Option、`Item.unread`、`Manifest.name/note`、
+  `download::fetch` 的新长度参数。图像改名为 `port/skyward-plq110-0.6.0-ossi.img`。

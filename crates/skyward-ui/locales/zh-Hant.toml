@@ -334,6 +334,7 @@ other = "{n} 秒"
 other = "{n} 分鐘"
 
 [install.refused]
+other_skyward = "該 Skyward 鏡像適用於 {device}，本機為 {codename}。"
 unknown_send = "無法辨識這個檔案，請傳送 A/B 完整更新檔、刷機包或分割區映像檔。"
 unknown_choose = "無法辨識這個檔案，請選擇 A/B 完整更新檔、刷機包或分割區映像檔。"
 image_send = "無法安裝分割區映像檔，請傳送 A/B 完整更新檔或刷機包。"
