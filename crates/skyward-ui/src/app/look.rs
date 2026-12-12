@@ -158,6 +158,26 @@ mod tests {
     }
 
     #[test]
+    fn back_puts_the_keyboard_away_before_leaving_the_page() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        tap(&mut app, &f, &i, Action::OpenWallpaper);
+        assert_eq!(app.screen(), Screen::Wallpaper);
+        tap(&mut app, &f, &i, Action::TypeInto(Field::WallpaperDir));
+        assert!(app.state.typing);
+        app.act(Action::Back, 0);
+        assert_eq!(app.screen(), Screen::Wallpaper, "the first back only puts the keyboard away");
+        assert!(!app.state.typing);
+        app.act(Action::Back, 0);
+        assert_eq!(app.screen(), Screen::Settings, "the second leaves the page");
+        tap(&mut app, &f, &i, Action::OpenWallpaper);
+        assert_eq!(app.screen(), Screen::Wallpaper);
+        assert!(!app.state.typing, "it comes back with the keyboard away");
+        let frame = app.frame(&f, &i);
+        assert!(!frame.hits.iter().any(|h| matches!(h.action, Action::Type(Cap::Char(_)))), "and no keypad is drawn");
+    }
+
+    #[test]
     fn the_wallpaper_keyboard_shows_only_while_the_folder_is_typed_in() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Wallpaper, W, H, PPD);

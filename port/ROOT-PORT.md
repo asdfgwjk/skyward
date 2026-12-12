@@ -610,3 +610,16 @@ UI 测试 446 通过，clippy 无警告。
 sha256 `187933e8fdcdf0faeb03da4e63ef12c43ddf8cb0629a19bd1309d2c16d74f793`，
 ramdisk 89,841,849 B，`system/bin/recovery` 20,917,168 B（sha256 `1b0f2902…`）。
 UI 测试 447 通过，clippy 无警告。
+
+## 键盘：返回先收键盘，进页不再常驻
+
+- 输入框页（壁纸、无线传输、下载、应用管理/系统应用、模块、首页标题）键盘弹出后，按返回**第一下先收键盘**、
+  页面不动；第二下才离开页面。以前返回直接退页，键盘跟着页面一起消失。
+- 所有页面 `open()` 时都把 `state.typing` 复位：之前从「设置 → 壁纸」这类不走 `arrive_at` 的入口再次进入，
+  键盘会保留上次的展开状态、变成常驻；现在不管从哪个入口进，都先没有键盘。
+- 测试：`back_puts_the_keyboard_away_before_leaving_the_page`（第一下收键盘、第二下退页、重进无键盘）。
+
+返回键版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-backkey.img`，104,857,600 B，
+sha256 `f368fd28fc7a4d857e7f9e2b714010249e396ac0a2e9d086c597d4abfb3f7f52`，
+ramdisk 89,841,815 B，`system/bin/recovery` 20,917,168 B（sha256 `df989171…`）。
+UI 测试 448 通过，clippy 无警告。

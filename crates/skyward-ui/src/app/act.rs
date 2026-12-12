@@ -87,6 +87,14 @@ impl App {
                 self.refresh();
                 return Vec::new();
             }
+            // Where a field's keypad is up, going back puts it away first,
+            // as a system's own keypad does, and leaves the page on the
+            // next go.
+            Action::Back if self.state.typing => {
+                self.state.typing = false;
+                self.refresh();
+                return Vec::new();
+            }
             Action::Back | Action::CloseSearch => return self.back(now),
             Action::Theme { dark } => {
                 if self.state.dark != dark {

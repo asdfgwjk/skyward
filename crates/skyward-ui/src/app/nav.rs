@@ -12,6 +12,9 @@ impl App {
         if self.split_active() {
             self.split.as_mut().expect("split active").key_pane = Pane::Detail;
         }
+        // A page opens with no keypad up, whatever the page before was
+        // typing into.
+        self.state.typing = false;
         self.leave(false);
         self.push(screen);
     }
