@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.6.0-ossi.img  104857600 B
-sha256 9ac295c9ccdd73d00e557dc14d9db6b99d56e6346cdb8df210685d4402f836bb
+sha256 cca7d71a550969935241bbbc4656c23fad6364e561b3fffb75f1552b2fa07d63
 ```
 
-ramdisk 81,041,444 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 81,041,902 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -277,3 +277,7 @@ ramdisk 81,041,444 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud
 
 - 亮度改用直线刻度（上游 0.6 的 HLG 曲线在 50% 只有约 10% 光，太低）：滑块一半
   就是面板 normal max 的一半，和本移植旧版一致。
+
+- 电量 0%：本机 `/vendor/bin/gauge_authenticate` 根本不存在，电量计无法认证。`battery_now`
+  不再相信 0%：依次尝试 OPLUS 的 `ui_soc`/`batt_soc`，再按 `vbat_mv`/PMIC `vbat_sns`
+  电压估算（±10%），避免一直显示 0。

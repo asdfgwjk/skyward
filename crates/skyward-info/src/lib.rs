@@ -576,16 +576,26 @@ fn is_mountpoint(path: &Path) -> Result<bool> {
 pub fn battery_now() -> Result<Option<Battery>> {
     // The fuel gauge's own answer first, then the converter's. A gauge that
     // answers with an error is treated as no gauge at all, so that a phone
-    // whose charge driver half-came-up still gets a level to show.
-    if let Ok(Some(b)) = battery(Path::new(POWER_SUPPLY)) {
-        return Ok(Some(b));
+    // whose charge driver half-came-up still gets a level to show. A gauge
+    // that answers zero although the phone has been running is one whose
+    // authentication did not happen, and its zero is not believed either.
+    let gauge = battery(Path::new(POWER_SUPPLY)).ok().flatten();
+    if let Some(b) = &gauge
+        && b.level > 0
+    {
+        return Ok(Some(b.clone()));
     }
     // A phone whose gauge answers through its ADSP puts nothing in the class
     // above: OPLUS keeps what it knows in a folder of its own instead.
-    if let Ok(Some(b)) = oplus_battery() {
+    if let Ok(Some(b)) = oplus_battery()
+        && b.level > 0
+    {
         return Ok(Some(b));
     }
-    from_the_converter()
+    match from_the_converter()? {
+        Some(b) => Ok(Some(b)),
+        None => Ok(gauge),
+    }
 }
 
 /// Where OPLUS's charger driver keeps what it knows of the battery.
@@ -618,8 +628,14 @@ fn oplus_battery() -> Result<Option<Battery>> {
     };
     let number = |name: &str| -> Option<i64> { field(name).and_then(|v| v.parse().ok()) };
     // Nothing that reads as a level means the driver is up but its gauge is
-    // not, which is what an ADSP that stayed off leaves behind.
-    let Some(level) = number("ui_soc").filter(|v| *v > 0).or_else(|| number("batt_soc")) else { return Ok(None) };
+    // not, which is what an ADSP that stayed off leaves behind; the cell's
+    // voltage still says roughly how full it is.
+    let voltage = number("vbat_mv").map(|v| (v * 1000) as u64);
+    let level = number("ui_soc")
+        .filter(|v| *v > 0)
+        .or_else(|| number("batt_soc"))
+        .or_else(|| voltage.map(|v| i64::from(level_of(v as i64))));
+    let Some(level) = level else { return Ok(None) };
     let plugged = number("wired_online").is_some_and(|v| v == 1);
     let full = number("batt_full").is_some_and(|v| v == 1);
     let current = number("ibat_ma").unwrap_or(0);
@@ -644,7 +660,7 @@ fn oplus_battery() -> Result<Option<Battery>> {
         cycles: number("chg_cycle").map(|c| c as u32),
         design: capacity("design_capacity"),
         full: capacity("battery_fcc"),
-        voltage: number("vbat_mv").map(|v| (v * 1000) as u64),
+        voltage,
         quick: number("vooc_charging").is_some_and(|v| v == 1) || number("pd_svooc").is_some_and(|v| v == 1),
         plugged,
     }))
