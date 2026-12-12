@@ -19,6 +19,17 @@ impl App {
         Some(full * level + dim_level(full) * (1.0 - level))
     }
 
+    /// The touch controller reported its own double tap: it lights a dark
+    /// panel when the setting allows, and never acts like the power key on
+    /// a panel already lit.
+    pub fn gesture_wake(&mut self, now: u64) {
+        if self.state.double_tap && !self.display_on {
+            self.wake(now);
+            self.lock_on_wake();
+            self.drag = Drag::Waking;
+        }
+    }
+
     /// Something was touched or pressed: the panel stays at full
     /// brightness for the screen-off time from now.
     pub(super) fn stir(&mut self, now: u64) {
@@ -360,6 +371,26 @@ mod tests {
         assert_eq!(app.screen(), Screen::Settings, "the tap counts");
         assert_eq!(app.panel(DIMS + 800), Some(SLIDER_START), "back to full brightness");
         assert_eq!(app.deadline(DIMS + 800), Some(DIMS + 650 + DIMS), "the wait starts over");
+    }
+
+    #[test]
+    fn the_controllers_own_double_tap_lights_a_dark_panel_and_never_a_lit_one() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        press(&mut app, Key::Power, 0);
+        assert!(!app.display_on());
+        app.gesture_wake(500);
+        assert!(app.display_on(), "the controller's double tap lights the panel");
+        assert_eq!(app.screen(), Screen::Lock, "and the lock comes back over the page");
+        // It does not act like the power key on a panel already lit.
+        app.gesture_wake(700);
+        assert!(app.display_on());
+        assert_eq!(app.screen(), Screen::Lock, "a lit panel is the page's");
+        // Turned off in the settings, it lights nothing.
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.double_tap = false;
+        press(&mut app, Key::Power, 0);
+        app.gesture_wake(500);
+        assert!(!app.display_on(), "with the switch off the gesture is ignored");
     }
 
     #[test]

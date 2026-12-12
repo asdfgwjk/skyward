@@ -592,3 +592,21 @@ UI 测试 445 通过，clippy 无警告。
 sha256 `3ff57e2859c54094471f55c29dfad33929ec22383b75a549ce0bd6b95115bf6e`，
 ramdisk 89,841,493 B，`system/bin/recovery` 20,917,168 B（sha256 `1d6334a3…`）。
 UI 测试 446 通过，clippy 无警告。
+
+## 双击亮屏修复
+
+参照 shade 镜像（0.5.1）的输入层：它把触控 IC 自己报的 `KEY_WAKEUP` 当成唤醒事件；up-full 的输入层原来只认
+电源/音量/返回四个键，`KEY_WAKEUP` 被直接丢掉，触控 IC 的原生双击（屏幕完全熄灭、坐标停止上报时只剩这个键）
+因此完全无效。
+
+- `crates/skyward/src/input.rs`：`Event` 新增 `Wake`；`KEYS` 加入 `KEY_WAKEUP`；读到 `KEY_WAKEUP` 按下时发 `Event::Wake`。
+- `crates/skyward/src/ui.rs`：`Incoming::Input(Event::Wake)` → `app.gesture_wake(now)`。
+- `App::gesture_wake`：设置里「双击亮屏」开着且屏幕是黑的，就 `wake` 并叠上锁屏；已亮时什么都不做。
+- 后端软件双击的判定从 `panel(now).is_some()` 改成 `display_on()`：熄屏渐暗的那段和充电画面都算「黑」，
+  以前这期间的触摸被页面丢掉、双击也接不上；现在第一下记账、第二下亮屏。
+- 测试：`the_controllers_own_double_tap_lights_a_dark_panel_and_never_a_lit_one`（亮屏、不误触、开关关闭时无效）。
+
+双击版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-dtap.img`，104,857,600 B，
+sha256 `187933e8fdcdf0faeb03da4e63ef12c43ddf8cb0629a19bd1309d2c16d74f793`，
+ramdisk 89,841,849 B，`system/bin/recovery` 20,917,168 B（sha256 `1b0f2902…`）。
+UI 测试 447 通过，clippy 无警告。

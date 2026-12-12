@@ -3079,7 +3079,11 @@ impl Pages<'_> {
     /// touch while it is dark is taken here, so none reaches a page the
     /// panel is not showing.
     fn double_tap(&mut self, touch: Touch, now: u64) -> Option<Vec<Effect>> {
-        if !self.app.state.double_tap || self.app.panel(now).is_some() {
+        if !self.app.state.double_tap || self.app.display_on() {
+            // While the panel is lit, or coming back, a touch is the page's.
+            if self.app.display_on() {
+                self.last_tap = None;
+            }
             return None;
         }
         Some(match touch {
@@ -3170,6 +3174,10 @@ impl Pages<'_> {
                 Incoming::Asked(asked) => {
                     skyward_sys::kmsg(&format!("asked on the recovery socket: {asked:?}"))?;
                     answer(asked, self.fastboot)
+                }
+                Incoming::Input(Event::Wake) => {
+                    self.app.gesture_wake(now);
+                    Vec::new()
                 }
                 Incoming::Input(Event::Touch(t, at)) => match self.double_tap(t, now) {
                     Some(effects) => effects,
