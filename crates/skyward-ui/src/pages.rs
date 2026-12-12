@@ -1680,8 +1680,19 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
         l.pick(texts::wallpaper::NOTE)
     });
     y = widgets::footnote(&mut c, t, f, y, note);
-    keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::APPLY), &mut out);
-    Frame { caret: Some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.pick(texts::wallpaper::TITLE), top) }
+    let typing = s.wallpaper_typing;
+    if typing {
+        keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::APPLY), &mut out);
+    } else {
+        widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            l.among("点上面的文件夹框可以输入路径。", "點上面的資料夾框可以輸入路徑。", "Tap the folder field above to type a path."),
+        );
+    }
+    Frame { caret: typing.then_some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.pick(texts::wallpaper::TITLE), top) }
 }
 
 /// The home layout: writing it to its file, and reading it back.

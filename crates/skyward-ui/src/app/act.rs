@@ -928,11 +928,14 @@ impl App {
                 }
             }
             Action::TypeInto(field) => {
-                let a = self.state.adding.as_mut().expect("the fields are on the page that adds a network");
-                if a.field != field {
+                if self.screen() == Screen::Wallpaper {
+                    self.state.wallpaper_typing = true;
+                } else if let Some(a) = self.state.adding.as_mut()
+                    && a.field != field
+                {
                     a.field = field;
-                    self.refresh();
                 }
+                self.refresh();
             }
             Action::ChooseSecurity => {
                 self.state.adding.as_mut().expect("the protection is on the page that adds a network").choosing = true;
@@ -1251,9 +1254,12 @@ impl App {
                     self.state.home_title = self.state.home_title.trim().to_string();
                     return self.back(now);
                 }
-                // The wallpaper page's keyboard reads the folder again.
+                // The wallpaper page's keyboard reads the folder again, and
+                // puts itself away.
                 Screen::Wallpaper => {
+                    self.state.wallpaper_typing = false;
                     self.state.wallpaper_dir = self.state.wallpaper_dir.trim().to_string();
+                    self.refresh();
                     return vec![Effect::ReadWallpaper];
                 }
                 // The address page's keyboard takes the address; a field

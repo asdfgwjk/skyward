@@ -565,3 +565,16 @@ UI 测试 443 通过，clippy 无警告。
 sha256 `82a80353f8713563695b5acf918ffe85941d30d7781ef6814597639ea483e2f5`，
 ramdisk 89,839,909 B，`system/bin/recovery` 20,917,168 B（sha256 `983d53b5…`）。
 UI 测试 444 通过，clippy 无警告。
+
+## 壁纸页键盘按需出现
+
+- 壁纸页不再常驻屏上键盘：进入页面时没有键盘，「调整」的压暗/缩放/左右/上下和底部说明都完整可见；
+  点文件夹输入框才出键盘（同时显示光标），按「应用」（回车）读一次文件夹并收起键盘。
+- 实现：`state.wallpaper_typing`；`Action::TypeInto` 在壁纸页置真，回车置假并 `Effect::ReadWallpaper`；
+  页面按它决定画不画 `keyboard_hits` 与 `caret`；进页面（`arrive_at`）时复位。
+- 顺带修掉 `Action::TypeInto` 对非「添加网络」页的 `expect` 崩溃：现在只在 WlanAdd 页改字段焦点。
+
+壁纸键盘版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-wallkb.img`，104,857,600 B，
+sha256 `5b469d2fc7ffc0d9e239d44847d8da8cf4e625bca8156d967abfd8596d44153a`，
+ramdisk 89,840,532 B，`system/bin/recovery` 20,917,168 B（sha256 `4c965252…`）。
+UI 测试 445 通过，clippy 无警告。

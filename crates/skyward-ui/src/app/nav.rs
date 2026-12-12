@@ -371,6 +371,10 @@ impl App {
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Avb => vec![Effect::ReadAvb],
             Screen::Partitions => vec![Effect::ReadPartitions],
+            Screen::Wallpaper => {
+                self.state.wallpaper_typing = false;
+                Vec::new()
+            }
             Screen::ImageBackup => {
                 self.state.image_copies = None;
                 vec![Effect::ReadImages]

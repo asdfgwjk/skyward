@@ -134,6 +134,24 @@ mod tests {
     }
 
     #[test]
+    fn the_wallpaper_keyboard_shows_only_while_the_folder_is_typed_in() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Wallpaper, W, H, PPD);
+        let frame = app.frame(&f, &i);
+        assert!(!frame.hits.iter().any(|h| matches!(h.action, Action::Type(Cap::Char(_)))), "no keyboard until the folder is tapped");
+        assert!(frame.hits.iter().any(|h| h.action == Action::TypeInto(Field::WallpaperDir)), "and the folder field is there");
+        tap(&mut app, &f, &i, Action::TypeInto(Field::WallpaperDir));
+        assert!(app.state.wallpaper_typing);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| matches!(h.action, Action::Type(Cap::Char('q')))), "the keyboard is up to type with");
+        assert!(frame.caret.is_some(), "and the field shows its caret");
+        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert!(!app.state.wallpaper_typing, "Enter puts the keyboard away");
+        let frame = app.frame(&f, &i);
+        assert!(!frame.hits.iter().any(|h| matches!(h.action, Action::Type(Cap::Char(_)))), "and it stays away");
+    }
+
+    #[test]
     fn the_wallpaper_page_shows_the_pictures_and_adjusts_the_one_taken() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Wallpaper, W, H, PPD);

@@ -36,6 +36,9 @@ pub struct State {
     pub serve_dir: String,
     /// Whether the file manager is picking the folder the transfer offers.
     pub serve_picking: bool,
+    /// Whether the wallpaper page's folder field is being typed in, which is
+    /// when its keyboard shows.
+    pub wallpaper_typing: bool,
     /// The download page's address and how the download stands.
     pub fetch: Fetch,
     pub fetch_url: String,
@@ -338,6 +341,7 @@ impl Default for State {
             serve: Serving::Off,
             serve_dir: "/data/media/0".into(),
             serve_picking: false,
+            wallpaper_typing: false,
             fetch: Fetch::Off,
             fetch_url: String::new(),
             data_apps: None,
