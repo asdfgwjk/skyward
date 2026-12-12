@@ -43,4 +43,19 @@ impl App {
         self.state.fetch = Fetch::Off;
         self.refresh();
     }
+
+    /// Take the first line of `text` that holds something as the address to
+    /// fetch, as the file a computer put the link in holds it.
+    pub fn fetch_link_from(&mut self, text: &str, now: u64) {
+        let url = text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("").to_string();
+        let said = match url.is_empty() {
+            true => self.state.lang.among("文件里没有链接", "檔案裡沒有連結", "The file holds no link").to_string(),
+            false => {
+                self.state.fetch_url = url;
+                self.state.lang.among("已从文件读入链接", "已從檔案讀入連結", "The link was taken from the file").to_string()
+            }
+        };
+        self.say(&said, now);
+        self.refresh();
+    }
 }

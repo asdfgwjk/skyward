@@ -152,6 +152,15 @@ mod tests {
     }
 
     #[test]
+    fn a_link_is_taken_from_the_file_the_computer_put_it_in() {
+        let mut app = App::new(Screen::Fetch, W, H, PPD);
+        app.fetch_link_from("\n  https://example.com/a.zip \nignored\n", 0);
+        assert_eq!(app.state.fetch_url, "https://example.com/a.zip", "the first line holding something is the link");
+        app.fetch_link_from(" \n\n", 0);
+        assert_eq!(app.state.fetch_url, "https://example.com/a.zip", "a file holding no link leaves the field as it was");
+    }
+
+    #[test]
     fn the_control_center_edits_its_tiles_in_place() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);

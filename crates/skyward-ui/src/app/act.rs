@@ -294,6 +294,13 @@ impl App {
                 }
             }
             Action::StopRestore => return vec![Effect::StopRestore],
+            Action::FetchFromFile => {
+                let at = "/sdcard/Download/link.txt";
+                match std::fs::read_to_string(at) {
+                    Ok(text) => self.fetch_link_from(&text, now),
+                    Err(e) => self.say(&format!("{e:#}"), now),
+                }
+            }
             Action::FetchStart => {
                 let url = self.state.fetch_url.trim().to_string();
                 if url.is_empty() {

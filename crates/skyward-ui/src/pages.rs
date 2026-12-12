@@ -527,7 +527,13 @@ pub fn fetch(cx: &Ctx) -> Frame {
     };
     let button = widgets::list(&mut c, t, f, below + m.card_gap, &[Row::new(label).icon(if running { RED } else { GREEN }, Icon::Install)]);
     out.extend(hits(&button.rows, &[action]));
-    let mut y = button.bottom + m.card_gap;
+    let mut y = button.bottom + m.dp(6.0);
+    // A link too long to type can be put in a file from a computer and taken
+    // from there with one tap.
+    let from_file = l.among("从 /sdcard/Download/link.txt 读链接", "從 /sdcard/Download/link.txt 讀連結", "Take the link from /sdcard/Download/link.txt");
+    c.text_center(&f.body, from_file, m.w as f32 / 2.0, y + m.dp(18.0), m.sub_px, t.pal.accent);
+    out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(40.0)), action: Action::FetchFromFile });
+    y += m.dp(40.0) + m.card_gap;
     match &s.fetch {
         Fetch::Running { done, total } => {
             let (fraction, detail) = match total {

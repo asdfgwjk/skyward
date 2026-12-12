@@ -469,3 +469,8 @@ UI 测试 433 通过，clippy 无警告。
 sha256 `d4dda39e2706414fb69556671347cf0d987356deb26e12fbb1964ddd82555f79`，
 ramdisk 86,844,626 B，`system/bin/recovery` 20,891,600 B（sha256 `d71239e2…`）。
 UI 测试 434 通过，clippy 无警告。
+
+从 link.txt 读链接版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-linkfile.img`，104,857,600 B，
+sha256 `78aa38b5ab2c8961a247d24fdbe55261f9d97949d5eadc0ec20ff92a479a1934`，
+ramdisk 86,845,341 B，`system/bin/recovery` 20,891,600 B（sha256 `c869122a…`）。
+UI 测试 435 通过，clippy 无警告。

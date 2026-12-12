@@ -385,6 +385,8 @@ pub enum Action {
     /// Start downloading the address in the field, or stop the download.
     FetchStart,
     FetchStop,
+    /// Take the link from /sdcard/Download/link.txt.
+    FetchFromFile,
     /// Open a row of the user applications, or of the system's.
     OpenDataApp(usize),
     OpenSystemApp(usize),
