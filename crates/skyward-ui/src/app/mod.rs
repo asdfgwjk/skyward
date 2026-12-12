@@ -23,6 +23,7 @@ use crate::term::{self, Term, TermKey};
 use crate::texts;
 use crate::theme::Theme;
 use crate::widgets::{self, Bar, Bolt, Cap, Layer, WlanMark};
+use std::net::Ipv4Addr;
 use skyward_info::DeviceInfo;
 use skyward_install::{Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage, Target as FlashTarget};
 use skyward_net::download::{Failure, Progress};
@@ -242,6 +243,9 @@ pub enum Screen {
     /// A network added by hand: its name, how it is protected and its
     /// password, typed on the screen's keyboard.
     WlanAdd,
+    /// The address given by hand: the address, mask, gateway and DNS,
+    /// typed on the screen's keyboard.
+    WlanStatic,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,6 +321,9 @@ pub enum Action {
     ImePick(usize),
     /// Show or hide the tile at that place in [`crate::pages::TILES`].
     ToggleTile(usize),
+    /// Give the tile at that place in [`crate::pages::TILES`] the next
+    /// colour of the palette.
+    TileColor(usize),
     /// Choose which root patches a new slot's boot: 0 none, 1 KernelSU, 2 Magisk.
     AutoRoot(usize),
     /// Take the screen as it is into the gallery's screenshots.
@@ -444,6 +451,12 @@ pub enum Action {
     Rescan,
     /// Open the page that adds a network by hand.
     AddNetwork,
+    /// Open the page that sets the address by hand.
+    OpenWlanStatic,
+    /// Take the address given by hand, and stop asking DHCP.
+    ApplyStatic,
+    /// Ask DHCP for the address again.
+    UseDhcp,
     /// Type into this field of the page that adds a network.
     TypeInto(Field),
     /// Open the protections a network added by hand can have.
@@ -530,6 +543,10 @@ pub enum Effect {
     Reboot(Target),
     /// How the WLAN joins and keeps what it joins with.
     WlanSettings { auto_join: bool, remember: bool },
+    /// The address given by hand, which the WLAN takes instead of DHCP's.
+    WlanStatic { address: Ipv4Addr, mask: Ipv4Addr, gateway: Ipv4Addr, dns: Vec<Ipv4Addr> },
+    /// Ask DHCP for an address again.
+    WlanDhcp,
     /// A short tap of the vibration motor.
     Haptic,
     /// The motor's two quick ticks as the power key turns the screen off,

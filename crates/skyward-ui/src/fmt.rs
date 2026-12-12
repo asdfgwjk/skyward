@@ -1610,6 +1610,7 @@ mod tests {
                 generation: None,
                 mac: "02:00:00:00:00:05".into(),
                 reach,
+                by_hand: false,
             })
         };
         assert_eq!(joining(HANS, &joined(None)), "已连接", "until it has been looked at");

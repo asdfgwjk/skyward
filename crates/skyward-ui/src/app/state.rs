@@ -11,6 +11,9 @@ pub struct State {
     /// The control center's tiles, by their names, in the order they are
     /// shown in: the ones chosen there, and only those.
     pub tiles: Vec<String>,
+    /// The colour given to a tile, as `id:place` in the palette, where one
+    /// was given.
+    pub tile_colors: Vec<String>,
     /// The language was chosen on the language page, now or at an earlier
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
@@ -45,6 +48,12 @@ pub struct State {
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
     pub wlan_remember: bool,
+    /// Whether the address given by hand is taken instead of DHCP's.
+    pub static_on: bool,
+    /// The address given by hand, as its page holds it.
+    pub static_ip: crate::settings::StaticV4,
+    /// Which of the address page's four fields the keyboard types into.
+    pub static_field: Field,
     /// How blurred the lock screen's backdrop is, from 0 to 1.
     pub lock_blur: f32,
     /// The pinyin typed but not yet taken as a word.
@@ -261,6 +270,7 @@ impl Default for State {
         State {
             lang: Lang::Hans,
             tiles: crate::pages::TILES.iter().map(|tile| tile.id.to_string()).collect(),
+            tile_colors: Vec::new(),
             language_chosen: false,
             dark: false,
             brightness: SLIDER_START,
@@ -276,6 +286,9 @@ impl Default for State {
             wlan_on: false,
             wlan_auto: true,
             wlan_remember: true,
+            static_on: false,
+            static_ip: crate::settings::StaticV4::default(),
+            static_field: Field::Address,
             composing: String::new(),
             chinese: false,
             lock_blur: 0.35,

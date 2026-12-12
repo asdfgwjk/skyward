@@ -179,6 +179,21 @@ impl App {
                 }
                 self.refresh();
             }
+            Action::TileColor(i) => {
+                let id = crate::pages::TILES[i].id;
+                let next = self
+                    .state
+                    .tile_colors
+                    .iter()
+                    .find_map(|entry| {
+                        let (who, at) = entry.split_once(':')?;
+                        (who == id).then(|| at.parse::<usize>().ok()).flatten()
+                    })
+                    .map_or(0, |at| (at + 1) % crate::pages::TILE_COLORS.len());
+                self.state.tile_colors.retain(|entry| entry.split_once(':').is_none_or(|(who, _)| who != id));
+                self.state.tile_colors.push(format!("{id}:{next}"));
+                self.refresh();
+            }
             Action::AutoRoot(which) => {
                 self.state.auto_root = if self.state.auto_root == which { 0 } else { which };
                 self.refresh();
@@ -679,6 +694,26 @@ impl App {
                 self.state.layer = Layer::Letters;
                 self.open(Screen::WlanAdd);
             }
+            // The address page, taking the address on it, and going back to
+            // DHCP. Filled from the address in use so one field may be
+            // changed without retyping the rest.
+            Action::OpenWlanStatic => {
+                if let Some(Joined { stage: Joining::Connected(link), .. }) = self.state.wlan.as_ref().and_then(|w| w.joined.as_ref()) {
+                    self.state.static_ip.seed(link);
+                }
+                self.state.static_field = Field::Address;
+                self.state.layer = Layer::Digits;
+                self.open(Screen::WlanStatic);
+            }
+            Action::ApplyStatic => return self.apply_static(now),
+            Action::UseDhcp => {
+                if self.state.static_on {
+                    self.state.static_on = false;
+                    self.state.static_ip = Default::default();
+                    self.refresh();
+                    return vec![Effect::WlanDhcp];
+                }
+            }
             Action::TypeInto(field) => {
                 let a = self.state.adding.as_mut().expect("the fields are on the page that adds a network");
                 if a.field != field {
@@ -795,6 +830,34 @@ impl App {
         Vec::new()
     }
 
+    /// Take the address on the page, or say which field is wrong and point
+    /// the keyboard at it.
+    fn apply_static(&mut self, now: u64) -> Vec<Effect> {
+        let l = self.state.lang;
+        match self.state.static_ip.parsed() {
+            Ok((address, mask, gateway, dns)) => {
+                self.state.static_on = true;
+                self.say(l.pick(texts::wlan::MANUAL_IP_ON), now);
+                vec![Effect::WlanStatic { address, mask, gateway, dns }]
+            }
+            Err(bad) => {
+                let (why, field) = match bad {
+                    Bad::Address => (l.pick(texts::wlan::IP_INVALID), Field::Address),
+                    Bad::Mask => (l.pick(texts::wlan::MASK_INVALID), Field::Mask),
+                    Bad::Gateway => (l.pick(texts::wlan::GATEWAY_INVALID), Field::Gateway),
+                    Bad::GatewayOutOfSubnet => (l.pick(texts::wlan::GATEWAY_SUBNET), Field::Gateway),
+                    Bad::Dns => (l.pick(texts::wlan::DNS_INVALID), Field::Dns),
+                };
+                if self.state.static_field != field {
+                    self.state.static_field = field;
+                    self.refresh();
+                }
+                self.say(why, now);
+                Vec::new()
+            }
+        }
+    }
+
     /// The text the keyboard types into on this page.
     fn typing(&mut self) -> &mut String {
         match self.screen() {
@@ -807,8 +870,18 @@ impl App {
                 match a.field {
                     Field::Name => &mut a.name,
                     Field::Password => &mut self.state.password,
+                    Field::Address | Field::Mask | Field::Gateway | Field::Dns => {
+                        unreachable!("the network page has no address field")
+                    }
                 }
             }
+            Screen::WlanStatic => match self.state.static_field {
+                Field::Address => &mut self.state.static_ip.address,
+                Field::Mask => &mut self.state.static_ip.mask,
+                Field::Gateway => &mut self.state.static_ip.gateway,
+                Field::Dns => &mut self.state.static_ip.dns,
+                Field::Name | Field::Password => unreachable!("the address page has no name or password"),
+            },
             s => panic!("{s:?} has no text field"),
         }
     }
@@ -932,6 +1005,16 @@ impl App {
                             fx.push(Effect::JoinWlan { ssid: name.clone().into_bytes(), name, security, password });
                             return fx;
                         }
+                    }
+                }
+                // The address page's keyboard takes the address; a field
+                // that is wrong keeps the page up and points at it.
+                Screen::WlanStatic => {
+                    let fx = self.apply_static(now);
+                    if !fx.is_empty() {
+                        let mut back = self.back(now);
+                        back.extend(fx);
+                        return back;
                     }
                 }
                 other => unreachable!("{other:?} shows no keyboard"),

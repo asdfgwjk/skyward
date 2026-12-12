@@ -115,6 +115,8 @@ pub struct Link {
     pub mac: String,
     /// How far the network reaches, once looked at.
     pub reach: Option<Reach>,
+    /// Whether the address was set by hand rather than given over DHCP.
+    pub by_hand: bool,
 }
 
 impl Link {
@@ -130,6 +132,7 @@ impl Link {
             generation: None,
             mac: mac.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":"),
             reach: None,
+            by_hand: false,
         }
     }
 }

@@ -463,9 +463,28 @@ fn main() -> Result<()> {
                 Ok(steps) => programs.extend(keys::programs(&steps)),
                 Err(e) => eprintln!("the programs of the phone's keys are not known: {e:#}"),
             }
+            // The programs Skyward starts itself are not in the configuration,
+            // and `services::pin()` has to know them, or a partition they run
+            // from stays busy while an install writes it.
+            programs.extend(ourselves(&cfg));
             ui::run(&cfg, &programs, &font, &mono, bcb::Request::default(), start, dump.as_deref())
         }
     }
+}
+
+/// The programs Skyward starts on its own, which no configuration lists: the
+/// phone's `wpa_supplicant`, and its `logd` where the recovery starts that
+/// one from the installed system.
+#[cfg(target_os = "android")]
+fn ourselves(cfg: &DeviceConfig) -> Vec<skyward_config::Service> {
+    let mut out = Vec::new();
+    if let Some(wlan) = cfg.wlan.as_ref() {
+        out.push(skyward_config::Service::at(wlan.supplicant.clone()));
+    }
+    if cfg.logd.is_some() && Path::new("/system/bin/logd").exists() {
+        out.push(skyward_config::Service::at("/system/bin/logd"));
+    }
+    out
 }
 
 fn booted_slot() -> Result<skyward_vab::Slot> {

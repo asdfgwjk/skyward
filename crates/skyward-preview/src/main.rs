@@ -1508,6 +1508,7 @@ fn router_link() -> Link {
         generation: Some(5),
         mac: "02:00:00:00:00:04".into(),
         reach: Some(Reach::Online),
+        by_hand: false,
     }
 }
 

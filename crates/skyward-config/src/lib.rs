@@ -576,6 +576,25 @@ pub struct Property {
 }
 
 impl Service {
+    /// A program Skyward starts on its own, which no configuration lists:
+    /// the phone's own `wpa_supplicant`, for one.
+    pub fn at(path: impl Into<String>) -> Service {
+        Service {
+            path: path.into(),
+            args: Vec::new(),
+            libraries: Vec::new(),
+            oneshot: false,
+            ready_property: None,
+            ready_service: None,
+            registers: Vec::new(),
+            ready_hardware_service: None,
+            when: None,
+            user: None,
+            groups: Vec::new(),
+            capabilities: Vec::new(),
+        }
+    }
+
     /// Whether the program, or a directory it loads libraries from, is
     /// under `dir`: without what is mounted there it cannot start again.
     pub fn uses(&self, dir: &Path) -> bool {

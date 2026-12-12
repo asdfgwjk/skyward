@@ -34,6 +34,9 @@ pub const SDCARD: &str = "/sdcard";
 /// The phone's owner, the first of its users.
 const OWNER: u32 = 0;
 
+/// HyperOS 的第二空间（应用分身）用户。
+const SECOND_SPACE: u32 = 999;
+
 /// Unwrap the key the phone keeps for its data partition and give the
 /// storage hardware the form of it that lasts until the phone is started
 /// again.
@@ -234,6 +237,9 @@ pub fn open_without_credential(keys: Option<&KeyMint>) -> Result<Opening> {
     let mut owner = Note::default();
     for user in open_users(service)? {
         let protector = protector(user)?;
+        if should_leave_second_space_closed(user, &protector) {
+            continue;
+        }
         match protector.lock {
             None => {
                 let note = open_user_files(service, user, None, None)?;
@@ -291,6 +297,52 @@ fn open_made_up(service: &KeyMint, closed: Vec<Closed>, owner: &Note) -> Vec<Clo
 /// `id`, keeping it behind the owner's.
 fn made_up(user: u32, id: &str) -> bool {
     made_up_record(user, id).is_some()
+}
+
+/// The rule itself, with the two facts it turns on named, so it can be tested
+/// without a phone: only the second space, only when it has a screen lock of
+/// its own, and only when the phone made up no credential for it behind the
+/// owner's. A second space whose made-up credential exists is left to the
+/// upstream path — an unlock that fails there stays a locked user and must
+/// still hold up app cleanup rather than be skipped quietly.
+fn leaves_second_space_closed(user: u32, has_lock: bool, has_made_up: bool) -> bool {
+    user == SECOND_SPACE && has_lock && !has_made_up
+}
+
+fn should_leave_second_space_closed(user: u32, protector: &crate::user::Protector) -> bool {
+    leaves_second_space_closed(user, protector.lock.is_some(), made_up(user, &protector.id))
+}
+
+/// Whether recovery intentionally leaves the second space closed because it
+/// has a screen lock but no credential made up behind the owner's.
+pub fn should_skip_second_space(user: u32) -> Result<bool> {
+    if user != SECOND_SPACE {
+        return Ok(false);
+    }
+    let protector = protector(user)?;
+    Ok(should_leave_second_space_closed(user, &protector))
+}
+
+#[cfg(test)]
+mod second_space_tests {
+    use super::*;
+
+    /// The decision table, including the case a bare "is it still locked"
+    /// check would get wrong: a second space whose made-up credential failed
+    /// to open is still locked, and must not be skipped.
+    #[test]
+    fn only_a_locked_second_space_without_a_made_up_credential_is_left_closed() {
+        // 999, has a lock, no made-up credential: recovery leaves it closed.
+        assert!(leaves_second_space_closed(SECOND_SPACE, true, false));
+        // 999, has a lock, made-up credential exists: upstream path, never skipped.
+        assert!(!leaves_second_space_closed(SECOND_SPACE, true, true));
+        // 999, no lock: upstream opens it, nothing to skip.
+        assert!(!leaves_second_space_closed(SECOND_SPACE, false, false));
+        assert!(!leaves_second_space_closed(SECOND_SPACE, false, true));
+        // Any other user is never treated as the second space.
+        assert!(!leaves_second_space_closed(10, true, false));
+        assert!(!leaves_second_space_closed(OWNER, true, false));
+    }
 }
 
 /// Where the phone keeps the key for the files that are readable before

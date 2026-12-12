@@ -25,11 +25,73 @@ pub struct Adding {
     pub choosing: bool,
 }
 
-/// A text field of the page that adds a network.
+/// A text field of the page that adds a network, or of the address page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Name,
     Password,
+    Address,
+    Mask,
+    Gateway,
+    Dns,
+}
+
+impl crate::settings::StaticV4 {
+    /// Read the four fields of the address page. An empty mask is a /24;
+    /// the DNS may be empty (the gateway is used) and holds several,
+    /// separated by commas, spaces or semicolons. The gateway must be
+    /// given, and must lie in the address's own network.
+    pub fn parsed(&self) -> Result<(std::net::Ipv4Addr, std::net::Ipv4Addr, std::net::Ipv4Addr, Vec<std::net::Ipv4Addr>), Bad> {
+        let address: std::net::Ipv4Addr = self.address.trim().parse().map_err(|_| Bad::Address)?;
+        let mask: std::net::Ipv4Addr = match self.mask.trim() {
+            "" => std::net::Ipv4Addr::new(255, 255, 255, 0),
+            text => text.parse().map_err(|_| Bad::Mask)?,
+        };
+        let gateway: std::net::Ipv4Addr = self.gateway.trim().parse().map_err(|_| Bad::Gateway)?;
+        let net = u32::from(address) & u32::from(mask);
+        if address == gateway || u32::from(gateway) & u32::from(mask) != net {
+            return Err(Bad::GatewayOutOfSubnet);
+        }
+        let mut dns = Vec::new();
+        for part in self.dns.split([' ', ',', ';']).filter(|p| !p.is_empty()) {
+            dns.push(part.parse().map_err(|_| Bad::Dns)?);
+        }
+        if dns.is_empty() {
+            dns.push(gateway);
+        }
+        Ok((address, mask, gateway, dns))
+    }
+
+    /// Fill the page from the address in use where it is empty, so one
+    /// field may be changed without retyping the rest.
+    pub fn seed(&mut self, link: &skyward_net::wlan::Link) {
+        if self.address.trim().is_empty() {
+            self.address = link.address.to_string();
+        }
+        if self.mask.trim().is_empty() {
+            self.mask = link.mask.to_string();
+        }
+        if self.gateway.trim().is_empty()
+            && let Some(router) = link.router
+        {
+            self.gateway = router.to_string();
+        }
+        if self.dns.trim().is_empty() && !link.dns.is_empty() {
+            self.dns = link.dns.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(", ");
+        }
+    }
+}
+
+/// Which field of the address page is filled in wrongly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bad {
+    Address,
+    Mask,
+    Gateway,
+    /// The gateway is in another network than the address, or is the
+    /// address itself.
+    GatewayOutOfSubnet,
+    Dns,
 }
 
 /// How a network added by hand can be protected, in the order the stock
@@ -95,6 +157,70 @@ mod tests {
     use super::*;
     use crate::app::testing::*;
     use crate::color::over;
+
+    #[test]
+    fn a_manual_address_is_read_off_the_page_and_empty_dns_takes_the_gateway() {
+        let set = crate::settings::StaticV4 {
+            address: "192.168.1.23".into(),
+            mask: String::new(),
+            gateway: "192.168.1.1".into(),
+            dns: String::new(),
+        };
+        let (address, mask, gateway, dns) = set.parsed().expect("the address reads");
+        assert_eq!(address.to_string(), "192.168.1.23");
+        assert_eq!(mask.to_string(), "255.255.255.0", "an empty mask is a /24");
+        assert_eq!(dns, vec![gateway], "an empty DNS takes the gateway");
+        let many = crate::settings::StaticV4 { dns: "1.1.1.1, 8.8.8.8".into(), ..set };
+        assert_eq!(many.parsed().expect("read").3.len(), 2);
+        let bad = crate::settings::StaticV4 { address: "192.168.1".into(), gateway: "192.168.1.1".into(), ..Default::default() };
+        assert_eq!(bad.parsed(), Err(Bad::Address), "a short address names the field");
+        let no_gateway = crate::settings::StaticV4 { address: "192.168.1.23".into(), ..Default::default() };
+        assert_eq!(no_gateway.parsed(), Err(Bad::Gateway), "a missing gateway names the field");
+        let bad_dns = crate::settings::StaticV4 { address: "192.168.1.23".into(), gateway: "192.168.1.1".into(), dns: "1.1.1".into(), ..Default::default() };
+        assert_eq!(bad_dns.parsed(), Err(Bad::Dns));
+        let off_subnet = crate::settings::StaticV4 {
+            address: "192.168.5.60".into(),
+            mask: "255.255.255.0".into(),
+            gateway: "182.168.5.1".into(),
+            dns: String::new(),
+        };
+        assert_eq!(off_subnet.parsed(), Err(Bad::GatewayOutOfSubnet));
+    }
+
+    #[test]
+    fn the_address_page_takes_the_address_it_shows_and_falls_back_to_dhcp() {
+        use std::net::Ipv4Addr;
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan::default());
+        app.refresh();
+        app.act(Action::Open(Screen::Wlan), 0);
+        tap(&mut app, &f, &i, Action::OpenWlanStatic);
+        assert_eq!(app.screen(), Screen::WlanStatic);
+        app.state.static_ip = crate::settings::StaticV4 {
+            address: "192.168.1.23".into(),
+            mask: String::new(),
+            gateway: "192.168.1.1".into(),
+            dns: String::new(),
+        };
+        app.refresh();
+        let applied = tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert_eq!(
+            applied,
+            vec![Effect::WlanStatic {
+                address: Ipv4Addr::new(192, 168, 1, 23),
+                mask: Ipv4Addr::new(255, 255, 255, 0),
+                gateway: Ipv4Addr::new(192, 168, 1, 1),
+                dns: vec![Ipv4Addr::new(192, 168, 1, 1)],
+            }],
+            "the address on the page goes to the WLAN"
+        );
+        assert_eq!(app.screen(), Screen::Wlan, "the page goes back to the WLAN's");
+        assert!(app.state.static_on);
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenWlanStatic), Vec::new());
+        assert_eq!(tap(&mut app, &f, &i, Action::UseDhcp), vec![Effect::WlanDhcp], "the other mode asks DHCP again");
+        assert!(!app.state.static_on);
+    }
 
     #[test]
     fn the_wlan_page_joins_a_network_with_its_password_and_leaves_it() {

@@ -293,3 +293,21 @@ ramdisk 86,662,906 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud
 - 控制中心：分区管理磁贴指向 `Screen::Partitions`（之前误指 Filesystems）；重启磁贴改为
   弹出电源菜单；从控制中心打开的页面返回时，控制中心面板一并收回。
 - WLAN 开关状态写入设置；下次启动若上次为开，自动 `Wlan(On)`，不再默认关闭。
+
+## 从 17 系列 v0.5.22/v0.5.50 移植
+
+- **第二空间 999**：解密与清应用数据共用一条判据——999 有独立锁、且没有代填凭据时，
+  恢复有意把它留着（跳过它的 CE 目录），不再让「用户 999 尚未解密」拦住整趟清除；
+  有代填凭据但带解失败时仍按未解密处理，挡住清除（`skyward-crypto/src/data.rs`、
+  `skyward/src/wipe.rs`）。
+- **手动 IP**：WLAN 页新增入口，地址/掩码/网关/DNS 四格，两格一行；点「使用这组地址」
+  即不再走 DHCP，写不进内核（网关不在同网段等）会退回 DHCP 并说明原因。地址存进设置，
+  开机自动开 WLAN 时一并交给线程（`skyward-ui` 的 WLAN 页、`skyward/src/wlan.rs`）。
+- **/vendor 卸载**：装东西前 `services::pin()` 只认识配置里的程序，Skyward 自己 spawn 的
+  `wpa_supplicant`（和系统 logd）不在名单，`/vendor` 上有进程映射就卸不掉。现在把这两类
+  补进名单再 pin（`skyward/src/main.rs` 的 `ourselves()`、`skyward-config` 的 `Service::at`）。
+- **磁贴颜色**：控制中心选择页点左侧图标循环换色（8 色），颜色存进设置，控制中心磁贴
+  亮起时用这色；没选过仍是强调色（`pages.rs` 的 `TILE_COLORS`、`Action::TileColor`）。
+
+17 系列 v0.5.23 的 eSE/`serve_elements` 没有搬：Ace 6 没有 weaver，密钥只走 TEE。
+壁纸文件夹与首页布局备份尚未移植（17 系列那套 UI 与这里的页面结构不同，需要另做）。

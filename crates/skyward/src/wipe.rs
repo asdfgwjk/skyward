@@ -381,11 +381,34 @@ impl Users {
         self.storage.join(user.to_string())
     }
 
+    /// Skip only when the shared crypto predicate says recovery left 999
+    /// closed, and its own files remain locked. A failed made-up unlock is
+    /// retained as a normal locked user and blocks cleanup.
+    fn skips_second_space(&self, user: u32) -> Result<bool> {
+        match data::should_skip_second_space(user) {
+            Ok(true) => {}
+            Ok(false) => return Ok(false),
+            // 读不到 999 的保护者时不能让它把整趟清除拖垮：保守按上游行为处理，
+            // 也就是不跳过，交给 locked() 照旧判断。
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!(
+                    "the second space's protector did not read, so it is not skipped: {e:#}"
+                ));
+                return Ok(false);
+            }
+        }
+        let own = self.apps(user);
+        Ok(!own.exists() || !skyward_crypto::fscrypt::unlocked(&own)?)
+    }
+
     /// The users whose own files are locked: their apps' data reads only
     /// as scrambled names until their key is let in.
     fn locked(&self) -> Result<Vec<u32>> {
         let mut locked = Vec::new();
         for user in self.list()? {
+            if self.skips_second_space(user)? {
+                continue;
+            }
             let own = self.apps(user);
             if own.exists() && !skyward_crypto::fscrypt::unlocked(&own)? {
                 locked.push(user);
@@ -403,6 +426,9 @@ impl Users {
     fn app_data(&self) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
         let (mut paths, mut own) = (Vec::new(), Vec::new());
         for user in self.list()? {
+            if self.skips_second_space(user)? {
+                continue;
+            }
             for app in folders(&self.apps(user))? {
                 paths.extend(contents(&app)?);
                 own.push(app);
@@ -425,6 +451,9 @@ impl Users {
     fn app_caches(&self) -> Result<Vec<PathBuf>> {
         let mut paths = Vec::new();
         for user in self.list()? {
+            if self.skips_second_space(user)? {
+                continue;
+            }
             for app in folders(&self.apps(user))?.into_iter().chain(folders(&self.apps_early(user))?) {
                 for cache in APP_CACHES {
                     paths.extend(folder_contents(&app.join(cache))?);

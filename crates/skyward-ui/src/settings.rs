@@ -61,6 +61,8 @@ pub struct Settings {
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
     pub wlan_remember: bool,
+    /// The address given by hand, where one is: taken instead of DHCP's.
+    pub wlan_static: Option<StaticV4>,
     /// How blurred the lock screen's backdrop is, from 0 to 1.
     pub lock_blur: f32,
     /// Which root patches a new slot's boot after an update: none, KernelSU
@@ -77,6 +79,10 @@ pub struct Settings {
     /// shown in.
     #[serde(default = "every_tile")]
     pub tiles: Vec<String>,
+    /// The colour given to a tile, as `id:place` in the palette, where one
+    /// was given.
+    #[serde(default)]
+    pub tile_colors: Vec<String>,
 }
 
 /// The tiles every control center starts with, in the order the pages
@@ -117,6 +123,17 @@ pub struct Logs {
     pub kinds: Vec<String>,
     /// Where they go: temporary, or storage.
     pub to: String,
+}
+
+/// An IPv4 set by hand: the address, mask and gateway, and the DNS
+/// servers (separated by commas or spaces; empty takes the gateway).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StaticV4 {
+    pub address: String,
+    pub mask: String,
+    pub gateway: String,
+    pub dns: String,
 }
 
 impl Default for Settings {
@@ -162,6 +179,7 @@ impl Settings {
             wlan: state.wlan_on,
             wlan_auto: state.wlan_auto,
             wlan_remember: state.wlan_remember,
+            wlan_static: state.static_on.then(|| state.static_ip.clone()),
             lock_blur: state.lock_blur,
             auto_root: ["off", "kernelsu", "magisk"].get(state.auto_root).copied().unwrap_or("off").to_string(),
             vibration: state.vibration,
@@ -179,6 +197,7 @@ impl Settings {
             },
             logs: Logs { kinds: names(&state.logs, &LOGS), to: LOG_PLACES[state.logs_to].to_string() },
             tiles: state.tiles.clone(),
+            tile_colors: state.tile_colors.clone(),
         }
     }
 
@@ -230,6 +249,10 @@ impl Settings {
         state.wlan_on = self.wlan;
         state.wlan_auto = self.wlan_auto;
         state.wlan_remember = self.wlan_remember;
+        state.static_on = self.wlan_static.is_some();
+        if let Some(st) = &self.wlan_static {
+            state.static_ip = st.clone();
+        }
         if (0.0..=1.0).contains(&self.lock_blur) {
             state.lock_blur = self.lock_blur;
         }
@@ -248,6 +271,7 @@ impl Settings {
                 tiles.push(id.clone());
             }
         }
+        state.tile_colors = self.tile_colors.iter().filter(|c| c.split_once(':').is_some()).cloned().collect();
         if tiles.is_empty() {
             // A list this version does not know, such as one kept before the
             // tiles were renamed, starts again from every tile offered.

@@ -1775,6 +1775,13 @@ impl<'a> Pages<'a> {
             {
                 self.app.state.wlan = Some(Wlan { power: WlanPower::Starting, ..Wlan::default() });
                 worker.send(wlan::Command::On);
+                // The address kept by hand goes with the turning on, or the
+                // start would fall back to DHCP every time.
+                if self.app.state.static_on
+                    && let Ok((address, mask, gateway, dns)) = self.app.state.static_ip.parsed()
+                {
+                    worker.send(wlan::Command::Static(wlan::Static { address, mask, gateway, dns }));
+                }
             }
         }
         self.scanned_at = Instant::now();
@@ -3156,6 +3163,12 @@ impl Pages<'_> {
             }
             Effect::WlanSettings { auto_join, remember } => {
                 wlan_worker(&self.wlan)?.send(wlan::Command::Settings { auto_join, remember });
+            }
+            Effect::WlanStatic { address, mask, gateway, dns } => {
+                wlan_worker(&self.wlan)?.send(wlan::Command::Static(wlan::Static { address, mask, gateway, dns }));
+            }
+            Effect::WlanDhcp => {
+                wlan_worker(&self.wlan)?.send(wlan::Command::Dhcp);
             }
             Effect::ForgetPassword => {
                 credential::clear()?;

@@ -36,6 +36,32 @@ const SLATE: Rgba = Rgba::rgb(0x8c, 0x9d, 0xb0);
 const ORANGE: Rgba = Rgba::rgb(0xff, 0x69, 0x00);
 const RED: Rgba = Rgba::rgb(0xfa, 0x38, 0x2e);
 
+/// The colours a tile may be given, in the order the chooser turns them.
+pub(crate) const TILE_COLORS: [Rgba; 8] = [
+    BLUE,
+    GREEN,
+    PURPLE,
+    SLATE,
+    ORANGE,
+    RED,
+    Rgba::rgb(0x00, 0xb8, 0xc8),
+    Rgba::rgb(0xff, 0x4f, 0xa0),
+];
+
+/// The colour a tile was given, by its place in [`TILE_COLORS`], where it
+/// was given one.
+fn tile_color(s: &State, id: &str) -> Option<Rgba> {
+    for entry in &s.tile_colors {
+        if let Some((who, at)) = entry.split_once(':')
+            && who == id
+            && let Ok(at) = at.parse::<usize>()
+        {
+            return TILE_COLORS.get(at).copied();
+        }
+    }
+    None
+}
+
 /// What a tile of the control center does when it is touched.
 pub(crate) enum TileAction {
     Screen(Screen),
@@ -193,6 +219,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::WlanPassword => wlan_password(cx),
         Screen::WlanNetwork => wlan_network(cx),
         Screen::WlanAdd => wlan_add(cx),
+        Screen::WlanStatic => wlan_static(cx),
     }
 }
 
@@ -951,7 +978,7 @@ pub fn control(cx: &Ctx) -> Frame {
         let cy = grid_top + (at / 4) as f32 * pitch + radius;
         at += 1;
         let ink = if on {
-            c.fill_circle(cx0, cy, radius, t.pal.accent);
+            c.fill_circle(cx0, cy, radius, tile_color(s, tile.id).unwrap_or(t.pal.accent));
             Rgba::rgb(0xff, 0xff, 0xff)
         } else {
             c.fill_circle(cx0, cy, radius, t.pal.track);
@@ -1038,12 +1065,16 @@ pub fn tiles(cx: &Ctx) -> Frame {
         .iter()
         .map(|&(k, on)| {
             let tile = &TILES[k];
-            Row::new(tile_name(l, tile.id)).icon(tile.color, tile.icon).trail(Trail::Switch(on))
+            Row::new(tile_name(l, tile.id)).icon(tile_color(s, tile.id).unwrap_or(tile.color), tile.icon).trail(Trail::Switch(on))
         })
         .collect();
     let actions: Vec<Action> = order.iter().map(|&(k, _)| Action::ToggleTile(k)).collect();
     let list = widgets::list(&mut c, t, f, top, &rows);
-    let out = hits(&list.rows, &actions);
+    let mut out = hits(&list.rows, &actions);
+    // The icon is a button of its own: touching it turns the tile's colour.
+    for (&(k, _), rect) in order.iter().zip(&list.rows) {
+        out.push(Hit { rect: Rect::new(rect.x, rect.y, rect.h, rect.h), action: Action::TileColor(k) });
+    }
     Frame::new(t, c.crop_height(fitted(t, list.bottom)), out, l.pick(texts::page::CHOOSE_TILES), top)
 }
 
@@ -3458,6 +3489,20 @@ fn wlan_page(cx: &Ctx, height: u32) -> (Canvas, Vec<Hit>, f32) {
         Action::Toggle(Switch::WlanRemember),
     ]));
     let mut y = switch.bottom;
+    // The address page, and which of the two it is using.
+    let manual = widgets::list(
+        &mut c,
+        t,
+        f,
+        y + t.m.card_gap,
+        &[Row::new(l.pick(texts::wlan::MANUAL_IP)).trail(Trail::Value(l.pick(if s.static_on {
+            texts::wlan::MANUAL_IP_ON
+        } else {
+            texts::wlan::MANUAL_IP_OFF
+        })))],
+    );
+    out.extend(hits(&manual.rows, &[Action::OpenWlanStatic]));
+    y = manual.bottom;
     match &w.power {
         Power::Off => y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wlan::TURN_ON_NOTE)),
         Power::Failed(why) => y = widgets::footnote(&mut c, t, f, y, &texts::wlan::cant_turn_on(l, why)),
@@ -3614,6 +3659,51 @@ pub fn wlan_add(cx: &Ctx) -> Frame {
     let list = widgets::choices(&mut c, t, f, security.rows[0], &names, chosen, held);
     out.extend(hits(&list, &ADDABLE.map(Action::PickSecurity)));
     Frame::new(t, c, out, l.pick(texts::wlan::ADD_NETWORK), top)
+}
+
+/// The address given by hand: the address, mask, gateway and DNS in four
+/// fields, two to a row, and the choice between this address and DHCP.
+pub fn wlan_static(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let gap = m.dp(10.0);
+    let cw = (m.w as f32 - m.margin * 2.0 - gap) / 2.0;
+    let label_h = m.dp(20.0);
+    let mut caret = None;
+    let cells: [(Field, &'static str, &str); 4] = [
+        (Field::Address, l.pick(texts::wlan::ADDRESS), &s.static_ip.address),
+        (Field::Mask, l.pick(texts::wlan::MASK), &s.static_ip.mask),
+        (Field::Gateway, l.pick(texts::wlan::GATEWAY), &s.static_ip.gateway),
+        (Field::Dns, l.pick(texts::wlan::DNS), &s.static_ip.dns),
+    ];
+    let mut rows_bottom = top;
+    for pair in cells.chunks(2) {
+        let y = rows_bottom + label_h;
+        for (k, (kind, label, value)) in pair.iter().enumerate() {
+            let x = m.margin + k as f32 * (cw + gap);
+            c.text_top(&f.label, label, x + m.inner, rows_bottom, m.label_px, t.pal.section, None);
+            let (_, typed) = widgets::text_field_in(&mut c, t, f, x, y, cw, value);
+            if s.static_field == *kind {
+                caret = Some(typed);
+            }
+            out.push(Hit { rect: Rect::new(x, y, cw, m.dp(56.0)), action: Action::TypeInto(*kind) });
+        }
+        rows_bottom = y + m.dp(56.0) + gap;
+    }
+    // One of the two is in use; touching the other changes to it, and
+    // touching the one in use does nothing.
+    let rows = [
+        Row::new(l.pick(texts::wlan::USE_MANUAL)).trail(Trail::Check(s.static_on)),
+        Row::new(l.pick(texts::wlan::MANUAL_IP_OFF)).trail(Trail::Check(!s.static_on)),
+    ];
+    let list = widgets::list(&mut c, t, f, rows_bottom + m.dp(2.0), &rows);
+    out.extend(hits(&list.rows, &[Action::ApplyStatic, Action::UseDhcp]));
+    widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::wlan::MANUAL_IP_NOTE));
+    keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::APPLY), &mut out);
+    Frame { caret, ..Frame::new(t, c, out, l.pick(texts::wlan::MANUAL_IP), top) }
 }
 
 /// A network's details, in the stock page's grid: for the one chosen, how

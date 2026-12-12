@@ -765,6 +765,21 @@ mod control_tests {
     }
 
     #[test]
+    fn a_tile_takes_the_next_colour_of_the_palette() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
+        // The icon at the left of a row is a button of its own.
+        let icon = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::TileColor(0)).expect("a colour button").rect;
+        app.touch(Touch::Down(icon.centre().0, icon.centre().1), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        assert_eq!(app.state.tile_colors, vec!["wlan:0"], "the first touch takes the first colour, and not the switch");
+        assert!(app.state.tiles.iter().any(|id| id == "wlan"), "the tile stays shown");
+        tap(&mut app, &f, &i, Action::TileColor(0));
+        assert_eq!(app.state.tile_colors, vec!["wlan:1"], "the next touch turns it to the next colour");
+    }
+
+    #[test]
     fn the_password_may_be_kept_or_taken_away() {
         let mut app = App::new(Screen::Home, W, H, PPD);
         assert!(!app.state.remember_password, "nothing is kept until asked");
