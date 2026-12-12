@@ -1477,12 +1477,12 @@ pub fn lock(cx: &Ctx) -> Frame {
 /// under them and the phone's state below. It opens by dragging down from the
 /// top of the pages, and closes by dragging up.
 pub fn control(cx: &Ctx) -> Frame {
-    // The control centre is the shade the 17 series draws: a dark sheet over
-    // the page, whatever the pages under it are set to.
-    let dark = Theme::dark(cx.t.m.w, cx.t.m.h, cx.t.m.px_per_dp);
-    let (t, f, s, i, l) = (&dark, cx.f, cx.state, cx.info, cx.state.lang);
+    // The control centre's backplate is the pages' own: white cards on the
+    // page, the tiles in one, the sliders in another, the phone's state in
+    // a third.
+    let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
     let m = &t.m;
-    let mut c = sheet(cx, m.h * 3, Rgba::rgb(28, 28, 30));
+    let mut c = sheet(cx, m.h * 3, t.pal.bg);
     let mut out = Vec::new();
     let zone = s.zone();
     let (left, right) = (m.margin, m.w as f32 - m.margin);
@@ -1523,6 +1523,7 @@ pub fn control(cx: &Ctx) -> Frame {
     let grid_top = y;
     let shown = shown_tiles(s);
     let rows = shown.len().div_ceil(4) as f32;
+    c.fill_round_rect(left, grid_top - m.dp(12.0), right - left, rows * pitch + m.dp(24.0), m.card_radius, t.pal.card);
     let mut at = 0usize;
     let mut place = |c: &mut Canvas, tile: &Tile, on: bool, name: &str, out: &mut Vec<Hit>| {
         let at_now = at;
@@ -1540,9 +1541,9 @@ pub fn control(cx: &Ctx) -> Frame {
             let xr = m.dp(11.0);
             let xx = cx0 + side * 0.36;
             let xy = cy0 - side * 0.36;
-            c.fill_circle(xx, xy, xr, t.pal.card);
-            c.line(xx - xr * 0.4, xy - xr * 0.4, xx + xr * 0.4, xy + xr * 0.4, m.dp(2.0), t.pal.text);
-            c.line(xx - xr * 0.4, xy + xr * 0.4, xx + xr * 0.4, xy - xr * 0.4, m.dp(2.0), t.pal.text);
+            c.fill_circle(xx, xy, xr, t.pal.bg);
+            c.line(xx - xr * 0.4, xy - xr * 0.4, xx + xr * 0.4, xy + xr * 0.4, m.dp(2.0), t.pal.subtitle);
+            c.line(xx - xr * 0.4, xy + xr * 0.4, xx + xr * 0.4, xy - xr * 0.4, m.dp(2.0), t.pal.subtitle);
             out.push(Hit { rect: Rect::new(xx - xr, xy - xr, xr * 2.0, xr * 2.0), action: Action::ControlRemove(at_now) });
             let action = if s.control_pick.is_some() { Action::ControlPlace(at_now) } else { Action::ControlPick(at_now) };
             out.push(Hit { rect: hit, action });
@@ -1597,7 +1598,7 @@ pub fn control(cx: &Ctx) -> Frame {
     let white = Rgba::rgb(0xff, 0xff, 0xff);
     for (k, (which, level)) in capsules.iter().enumerate() {
         let x = left + k as f32 * (capsule_w + gap);
-        c.fill_round_rect(x, y, capsule_w, capsule_h, capsule_h / 2.0, t.pal.track);
+        c.fill_round_rect(x, y, capsule_w, capsule_h, capsule_h / 2.0, t.pal.card);
         let filled = (capsule_w * level.clamp(0.0, 1.0)).max(capsule_h);
         c.fill_round_rect(x, y, filled, capsule_h, capsule_h / 2.0, t.pal.accent);
         c.fill_circle(x + capsule_h / 2.0, y + capsule_h / 2.0, capsule_h / 2.0, t.pal.accent);
@@ -1633,7 +1634,7 @@ pub fn control(cx: &Ctx) -> Frame {
         }
     }
     let card_h = m.dp(92.0);
-    c.fill_round_rect(left, y, right - left, card_h, m.card_radius, Rgba::rgb(35, 35, 38));
+    c.fill_round_rect(left, y, right - left, card_h, m.card_radius, t.pal.card);
     let icon_side = m.dp(44.0);
     c.fill_round_rect(left + m.dp(18.0), y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
     icons::glyph(&mut c, Icon::Phone, left + m.dp(18.0) + icon_side / 2.0, y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
@@ -2961,6 +2962,26 @@ pub fn wipe(cx: &Ctx) -> Frame {
 /// is, and its keys as touch targets.
 fn keyboard_hits(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, enter: &str, out: &mut Vec<Hit>) -> f32 {
     let top = t.m.h as f32 - widgets::keyboard_height(t);
+    // The pinyin typed, offered above the keyboard, with the switch between
+    // Chinese and the letters beside it. Every field takes either.
+    let m = &t.m;
+    let bar = Rect::new(m.margin, top - m.dp(52.0), m.w as f32 - m.margin * 2.0, m.dp(44.0));
+    c.fill_round_rect(bar.x, bar.y, bar.w, bar.h, bar.h / 2.0, t.pal.card);
+    let chip = rect_centred(bar.x + bar.w - m.dp(30.0), bar.y + bar.h / 2.0, m.dp(50.0), bar.h);
+    c.text_center(&f.value, if s.chinese { "中" } else { "EN" }, chip.centre().0, chip.centre().1, m.sub_px, t.pal.text);
+    out.push(Hit { rect: chip, action: Action::ImeToggle });
+    if s.chinese && !s.composing.is_empty() {
+        let mut x = bar.x + m.dp(14.0);
+        for (k, word) in crate::ime::candidates(&s.composing, 6).iter().enumerate() {
+            let wide = c.text_width(&f.body, word, m.sub_px) + m.dp(22.0);
+            if x + wide > chip.x {
+                break;
+            }
+            c.text_center(&f.body, word, x + wide / 2.0, bar.y + bar.h / 2.0, m.sub_px, t.pal.text);
+            out.push(Hit { rect: Rect::new(x, bar.y, wide, bar.h), action: Action::ImePick(k) });
+            x += wide + m.dp(6.0);
+        }
+    }
     let keys = widgets::keyboard(c, t, f, s.lang, top, s.layer, s.key_held(), enter);
     out.extend(keys.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));
     top
@@ -2993,25 +3014,6 @@ pub fn search(cx: &Ctx) -> Frame {
             // The keyboard covers what does not fit above it.
             let shown = list.rows.iter().zip(&found).filter(|(r, _)| r.y + r.h <= kb_top);
             out.extend(shown.map(|(&rect, e)| Hit { rect, action: Action::Open(e.screen) }));
-        }
-    }
-    // The pinyin typed, offered above the keyboard, with the switch between
-    // Chinese and the letters beside it.
-    let bar = Rect::new(m.margin, kb_top - m.dp(52.0), m.w as f32 - m.margin * 2.0, m.dp(44.0));
-    c.fill_round_rect(bar.x, bar.y, bar.w, bar.h, bar.h / 2.0, t.pal.card);
-    let chip = rect_centred(bar.x + bar.w - m.dp(30.0), bar.y + bar.h / 2.0, m.dp(50.0), bar.h);
-    c.text_center(&f.value, if s.chinese { "中" } else { "EN" }, chip.centre().0, chip.centre().1, m.sub_px, t.pal.text);
-    out.push(Hit { rect: chip, action: Action::ImeToggle });
-    if s.chinese && !s.composing.is_empty() {
-        let mut x = bar.x + m.dp(14.0);
-        for (k, word) in crate::ime::candidates(&s.composing, 6).iter().enumerate() {
-            let wide = c.text_width(&f.body, word, m.sub_px) + m.dp(22.0);
-            if x + wide > chip.x {
-                break;
-            }
-            c.text_center(&f.body, word, x + wide / 2.0, bar.y + bar.h / 2.0, m.sub_px, t.pal.text);
-            out.push(Hit { rect: Rect::new(x, bar.y, wide, bar.h), action: Action::ImePick(k) });
-            x += wide + m.dp(6.0);
         }
     }
     let find = l.pick(texts::search::SEARCH);

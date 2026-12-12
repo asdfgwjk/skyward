@@ -205,6 +205,23 @@ mod tests {
     }
 
     #[test]
+    fn the_pinyin_works_in_every_field_the_keyboard_serves() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Wallpaper, W, H, PPD);
+        tap(&mut app, &f, &i, Action::TypeInto(Field::WallpaperDir));
+        app.act(Action::ImeToggle, 0);
+        assert!(app.state.chinese);
+        for ch in ['z', 'h', 'o', 'n', 'g'] {
+            app.act(Action::Type(Cap::Char(ch)), 0);
+        }
+        assert_eq!(app.state.composing, "zhong", "the letters make pinyin in the folder field");
+        app.act(Action::ImePick(1), 0);
+        assert_eq!(app.state.wallpaper_dir, "中文");
+        assert!(app.state.composing.is_empty(), "the pinyin is spent");
+        assert!(app.state.typing, "the field is still being typed into");
+    }
+
+    #[test]
     fn the_keyboard_stays_at_the_foot_of_the_screen_while_the_page_is_dragged() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Wallpaper, W, H, PPD);

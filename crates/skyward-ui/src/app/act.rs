@@ -778,7 +778,7 @@ impl App {
                 return Vec::new();
             }
             Action::ImePick(k) => {
-                if self.screen() == Screen::Search
+                if (self.screen() == Screen::Search || self.state.typing)
                     && let Some(word) = crate::ime::candidates(&self.state.composing, 8).get(k)
                 {
                     self.typing().push_str(word);
@@ -1175,7 +1175,7 @@ impl App {
     fn type_key(&mut self, cap: Cap, now: u64) -> Vec<Effect> {
         // Typing in Chinese: the letters make pinyin, offered as words above
         // the keyboard, and the one chosen is what the field takes.
-        if self.screen() == Screen::Search && self.state.chinese {
+        if self.state.chinese && (self.screen() == Screen::Search || self.state.typing) {
             match cap {
                 Cap::Char(ch) if ch.is_ascii_alphabetic() => {
                     self.state.composing.push(ch.to_ascii_lowercase());
