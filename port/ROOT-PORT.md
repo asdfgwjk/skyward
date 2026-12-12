@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.6.0-ossi.img  104857600 B
-sha256 3a785b7fbbb8f9654a6b46da556c9c372aaaf3fd47dde4423c8cee83c57feca0
+sha256 bf39791c0bb983abc15eb856c027743d952d43a7e93b7a6745f56e76fb57f11f
 ```
 
-ramdisk 86,659,611 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 81,041,065 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -262,3 +262,7 @@ ramdisk 86,659,611 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud
   设备配置、根管理/分区/AVB/USB/电源菜单/跟手锁屏页面，并适配上游的新类型：
   `DeviceInfo` 的 storage/cpu/kernel 改为 Option、`Item.unread`、`Manifest.name/note`、
   `download::fetch` 的新长度参数。图像改名为 `port/skyward-plq110-0.6.0-ossi.img`。
+
+- UI 已整体换成上游 0.6.0 的页面/运行时（含编辑器、备份命名、Logs、文件多选、新设置等）。
+  注意：上游 UI 没有本移植后来加的锁屏、电源菜单、AVB、分区管理、USB 和根管理页面，
+  这一版不包含它们；需要时按上游接口重新移植。

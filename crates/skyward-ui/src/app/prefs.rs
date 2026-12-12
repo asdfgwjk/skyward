@@ -8,8 +8,6 @@ use jiff::tz::TimeZone;
 /// The settings' sliders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slider {
-    /// The lock screen's backdrop's blur.
-    LockBlur,
     Brightness,
     /// How strongly the motor taps.
     Vibration,
@@ -20,6 +18,8 @@ pub enum Switch {
     Vibrate,
     /// Offer internal storage to a computer over USB.
     FileTransfer,
+    /// Give a computer a root shell over adb.
+    Adb,
     /// Compress a backup.
     Compress,
     /// Read a backup back once it is written.
@@ -33,18 +33,37 @@ pub enum Switch {
     Wlan,
     /// Show the password typed rather than a dot for each character.
     ShowPassword,
-    /// Two taps on the dark panel light it again.
-    DoubleTap,
-    /// Keep the lock screen's password for the starts that follow.
-    RememberPassword,
-    /// Join the saved networks found in reach by itself.
-    WlanAuto,
-    /// Keep the passwords typed for networks, to join them another time.
-    WlanRemember,
     /// Keep the time zone the installed system is set to.
     SystemTimeZone,
-    /// Fetch the latest KernelSU release for the next install.
-    KernelSuOnline,
+    /// Leave the backups in internal storage when it is wiped.
+    KeepBackups,
+}
+
+/// A log the logs page exports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Log {
+    /// The recovery's own, with what update_engine wrote while it last
+    /// installed an update and what the last install script wrote.
+    Recovery,
+    /// The kernel's messages since this start.
+    Kernel,
+    /// What the phone's own programs logged since this start, as logcat
+    /// reads it.
+    System,
+    /// What the kernel kept in memory across the last restart.
+    LastStart,
+}
+
+/// The logs the page lists, in its order.
+pub const LOGS: [Log; 4] = [Log::Recovery, Log::Kernel, Log::System, Log::LastStart];
+
+/// Which of the logs that are not always there the phone has now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LogSources {
+    /// logd runs, so logcat has the programs' log to read.
+    pub system: bool,
+    /// How many records the kernel kept across the last restart.
+    pub kept: usize,
 }
 
 /// How long the screen stays on with nothing touched, in milliseconds, in
@@ -346,6 +365,15 @@ impl State {
 }
 
 impl App {
+    /// Which of the logs that are not always there the phone has now, as
+    /// [`Effect::ReadLogSources`] found.
+    pub fn set_log_sources(&mut self, sources: LogSources) {
+        if self.state.log_sources != sources {
+            self.state.log_sources = sources;
+            self.refresh();
+        }
+    }
+
     /// The installed system is set to the time zone the tz database names
     /// `name`: the clock keeps it while the system's zone is followed.
     pub fn set_system_zone(&mut self, name: &str) -> Result<()> {
@@ -387,25 +415,23 @@ impl App {
     /// Where a slider stands, as a share of its span.
     pub(super) fn level(&self, which: Slider) -> f32 {
         match which {
-            Slider::Brightness => self.state.brightness,
+            Slider::Brightness => slider_place(self.state.brightness),
             Slider::Vibration => self.state.vibration,
-            Slider::LockBlur => self.state.lock_blur,
         }
     }
 
-    /// Set a slider to `level` of its span, the brightness no lower than
-    /// its floor, and draw the slider at `track` on the page again.
+    /// Set a slider to `level` of its span, the brightness to the light
+    /// its scale has there, and draw the slider at `track` on the page
+    /// again.
     pub(super) fn set_level(&mut self, t: &Theme, which: Slider, track: Rect, level: f32) {
-        let value = match which {
-            Slider::Brightness => &mut self.state.brightness,
-            Slider::Vibration => &mut self.state.vibration,
-            Slider::LockBlur => &mut self.state.lock_blur,
-        };
-        *value = level.clamp(if which == Slider::Brightness { MIN_BRIGHTNESS } else { 0.0 }, 1.0);
-        let value = *value;
+        let level = level.clamp(0.0, 1.0);
+        match which {
+            Slider::Brightness => self.state.brightness = brightness_at(level),
+            Slider::Vibration => self.state.vibration = level,
+        }
         if let Some(fr) = self.frame.as_mut() {
             fr.canvas.fill_rect(track.x, track.y, track.w, track.h, t.pal.card);
-            widgets::slider(&mut fr.canvas, t, track.x, track.y, track.w, value);
+            widgets::slider(&mut fr.canvas, t, track.x, track.y, track.w, level);
         }
         self.layer = None;
         self.dirty = true;
@@ -434,6 +460,57 @@ mod tests {
     }
 
     #[test]
+    fn the_adb_switch_has_the_runtime_follow_it_and_leaves_file_transfer_alone() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        assert!(app.state.adb, "on until turned off");
+        let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Adb));
+        if y > H as f32 * 0.9 {
+            scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
+        }
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 2000), [Effect::Adb(false)]);
+        assert!(!app.state.adb && app.state.file_transfer, "file transfer stays as it was");
+        assert!(!app.settings().adb && app.settings().file_transfer, "which is what is kept");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 3000), [Effect::FileTransfer(false)]);
+        assert!(!app.state.adb, "and adb stays off as file transfer is turned off");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 4000), [Effect::Adb(true)]);
+        assert!(app.state.adb && !app.state.file_transfer);
+    }
+
+    #[test]
+    fn the_pages_of_an_install_from_a_computer_say_where_the_port_goes_back_to() {
+        let (f, i) = (fonts(), info());
+        // Whether the installing page says `text`, however its lines break.
+        let said = |app: &App, text: Text| {
+            let t = app.theme();
+            crate::canvas::watch_texts();
+            pages::render(Screen::Installing, &Ctx { t: &t, f: &f, info: &i, state: &app.state, term: None, band: None });
+            let drawn: String = crate::canvas::take_watched().drawn.iter().map(|drawn| drawn.text.replace(' ', "")).collect();
+            drawn.contains(&app.state.lang.pick(text).replace(' ', ""))
+        };
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.start_sideload();
+        assert!(said(&app, texts::installing::TO_SIDELOAD), "from adb while adb is on");
+        app.install(Event::Waiting, 0);
+        assert!(said(&app, texts::installing::SIDELOAD_NOTE));
+
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.adb = false;
+        app.start_sideload();
+        assert!(said(&app, texts::installing::TO_SIDELOAD_ADB_OFF) && !said(&app, texts::installing::TO_SIDELOAD));
+        app.install(Event::Waiting, 0);
+        assert!(said(&app, texts::installing::SIDELOAD_NOTE_ADB_OFF), "adb stays off once the wait ends");
+        assert!(!said(&app, texts::installing::SIDELOAD_NOTE));
+
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.adb = false;
+        app.start_rescue();
+        assert!(said(&app, texts::installing::TO_RESCUE_ADB_OFF));
+        app.install(Event::Waiting, 0);
+        assert!(said(&app, texts::installing::RESCUE_NOTE_ADB_OFF) && !said(&app, texts::installing::RESCUE_NOTE));
+    }
+
+    #[test]
     fn theme_previews_switch_the_theme() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
@@ -451,41 +528,17 @@ mod tests {
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::Brightness)).unwrap().rect;
         let y = track.centre().1 - app.top().1;
         let travel = track.w - track.h;
-        assert!(app.touch(Touch::Down(track.x + track.h / 2.0 + travel * 0.25, y), &f, 0).is_empty());
-        assert!((app.panel(0).unwrap() - 0.25).abs() < 1e-5);
-        assert!(app.touch(Touch::Move(track.x + track.h / 2.0 + travel * 0.75, y + 40.0), &f, 0).is_empty());
-        assert!((app.panel(0).unwrap() - 0.75).abs() < 1e-5);
-        assert!(app.touch(Touch::Up, &f, 0).is_empty(), "the panel shows the brightness");
-        assert_eq!(app.state.brightness, 0.75);
-    }
-
-    #[test]
-    fn taking_a_screenshot_from_the_control_center_closes_it() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        app.act(Action::Open(Screen::Control), 0);
-        assert_eq!(app.screen(), Screen::Control);
-        assert_eq!(tap(&mut app, &f, &i, Action::Shot), vec![Effect::Screenshot { storage: false }]);
-        assert_eq!(app.screen(), Screen::Home, "the center goes away as the picture is taken");
-    }
-
-    #[test]
-    fn the_control_centers_brightness_follows_the_finger_even_on_the_knob() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        app.act(Action::Open(Screen::Control), 0);
-        app.state.brightness = 0.5;
-        app.refresh();
-        let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::Brightness)).unwrap().rect;
-        let y = track.centre().1 - app.top().1;
-        let x_at = |level: f32| track.x + track.h / 2.0 + (track.w - track.h) * level;
-        // A finger on the knob must not pull it aside.
-        app.touch(Touch::Down(x_at(0.5), y), &f, 0);
-        assert!((app.state.brightness - 0.5).abs() < 1e-5, "the knob stays under the finger");
-        // Dragged, the knob is where the finger is.
-        app.touch(Touch::Move(x_at(0.75), y), &f, 10);
-        assert!((app.state.brightness - 0.75).abs() < 1e-5);
-        app.touch(Touch::Up, &f, 20);
+        assert!(app.touch(Touch::Down(0, track.x + track.h / 2.0 + travel * 0.25, y), &f, 0).is_empty());
+        assert!((app.panel(0).unwrap() - brightness_at(0.25)).abs() < 1e-5);
+        assert!(app.touch(Touch::Move(0, track.x + track.h / 2.0 + travel * 0.75, y + 40.0), &f, 0).is_empty());
+        assert!((app.panel(0).unwrap() - brightness_at(0.75)).abs() < 1e-5);
+        assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "the panel shows the brightness");
+        assert_eq!(app.state.brightness, brightness_at(0.75));
+        assert!(app.touch(Touch::Down(0, track.x, y), &f, 0).is_empty());
+        assert_eq!(app.panel(0), Some(MIN_BRIGHTNESS), "the left end is the floor");
+        assert!(app.touch(Touch::Move(0, track.x + track.w, y), &f, 0).is_empty());
+        assert_eq!(app.panel(0), Some(1.0), "the right end is the normal maximum");
+        assert!(app.touch(Touch::Up(0), &f, 0).is_empty());
     }
 
     #[test]
@@ -494,16 +547,16 @@ mod tests {
         let mut app = App::new(Screen::Settings, W, H, PPD);
         let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(Slider::Vibration)).unwrap().rect;
         let y = track.centre().1 - app.top().1;
-        assert!(app.touch(Touch::Down(track.x + track.w * 0.25, y), &f, 0).is_empty());
+        assert!(app.touch(Touch::Down(0, track.x + track.w * 0.25, y), &f, 0).is_empty());
         let x = track.x + track.h / 2.0 + (track.w - track.h) * 0.8;
-        assert!(app.touch(Touch::Move(x, y + 40.0), &f, 0).is_empty(), "nothing taps while the finger moves");
-        assert_eq!(app.touch(Touch::Up, &f, 0), vec![Effect::Haptic], "let go, the motor taps");
+        assert!(app.touch(Touch::Move(0, x, y + 40.0), &f, 0).is_empty(), "nothing taps while the finger moves");
+        assert_eq!(app.touch(Touch::Up(0), &f, 0), vec![Effect::Haptic], "let go, the motor taps");
         assert!((app.state.vibration - 0.8).abs() < 1e-5);
-        assert!(app.touch(Touch::Down(track.x - 50.0, y), &f, 0).is_empty());
-        assert!(app.touch(Touch::Up, &f, 0).is_empty(), "touched beside the track, the slider stays");
+        assert!(app.touch(Touch::Down(0, track.x - 50.0, y), &f, 0).is_empty());
+        assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "touched beside the track, the slider stays");
         app.state.vibrate = false;
-        app.touch(Touch::Down(track.x, y), &f, 0);
-        assert!(app.touch(Touch::Up, &f, 0).is_empty(), "with touch vibration off, the motor stays still");
+        app.touch(Touch::Down(0, track.x, y), &f, 0);
+        assert!(app.touch(Touch::Up(0), &f, 0).is_empty(), "with touch vibration off, the motor stays still");
         assert_eq!(app.state.vibration, 0.0, "the strength still moves, down to the slider's left end");
     }
 
@@ -520,7 +573,7 @@ mod tests {
         assert_eq!(app.frame(&f, &i).title, "語言");
         tap_back(&mut app, &f, &i, 0);
         app.tick(1000);
-        assert_eq!((app.screen(), app.frame(&f, &i).title), (Screen::Settings, "設定"), "and so does the page gone back to");
+        assert_eq!((app.screen(), &*app.frame(&f, &i).title), (Screen::Settings, "設定"), "and so does the page gone back to");
         app.set_mounts(Ok(vec![MountRow { base: "odm".into(), point: "/odm".into(), mounted: true, holders: vec!["qseecomd".into()] }]));
         tap(&mut app, &f, &i, Action::Open(Screen::Language));
         tap(&mut app, &f, &i, Action::Language(Lang::En));
@@ -583,7 +636,7 @@ mod tests {
     fn logs_are_exported_as_ticked_where_they_can_go() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Logs, W, H, PPD);
-        let both = Effect::ExportLogs { recovery: true, kernel: true, storage: false };
+        let both = Effect::ExportLogs { logs: vec![Log::Recovery, Log::Kernel], storage: false };
         assert_eq!(tap(&mut app, &f, &i, Action::ExportLogs), vec![both], "both, to the temporary folder, at first");
         tap(&mut app, &f, &i, Action::LogPart(0));
         tap(&mut app, &f, &i, Action::LogsTo(1));
@@ -591,9 +644,33 @@ mod tests {
         app.tick(1000);
         assert_eq!(app.deadline(1000), Some(TOAST_MS), "and says so");
         app.data_waiting(None);
-        assert_eq!(tap(&mut app, &f, &i, Action::ExportLogs), vec![Effect::ExportLogs { recovery: false, kernel: true, storage: true }]);
+        assert_eq!(tap(&mut app, &f, &i, Action::ExportLogs), vec![Effect::ExportLogs { logs: vec![Log::Kernel], storage: true }]);
         tap(&mut app, &f, &i, Action::LogPart(1));
         assert!(tap(&mut app, &f, &i, Action::ExportLogs).is_empty(), "nothing ticked, nothing saved");
+    }
+
+    #[test]
+    fn the_logs_page_offers_the_logs_the_phone_has_now() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Advanced, &f, &i);
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Logs)), vec![Effect::ReadLogSources], "it asks which there are");
+        let offered = |app: &mut App| -> Vec<Action> {
+            app.frame(&f, &i).hits.iter().map(|h| h.action).filter(|a| matches!(a, Action::LogPart(_))).collect()
+        };
+        assert_eq!(offered(&mut app), [Action::LogPart(0), Action::LogPart(1)], "the recovery's and the kernel's are always there");
+        app.set_log_sources(LogSources { system: true, kept: 0 });
+        assert_eq!(offered(&mut app), [Action::LogPart(0), Action::LogPart(1), Action::LogPart(2)], "logd runs");
+        app.set_log_sources(LogSources { system: false, kept: 3 });
+        assert_eq!(offered(&mut app), [Action::LogPart(0), Action::LogPart(1), Action::LogPart(3)], "the kernel kept records");
+        let all_there = Effect::ExportLogs { logs: vec![Log::Recovery, Log::Kernel, Log::LastStart], storage: false };
+        assert_eq!(tap(&mut app, &f, &i, Action::ExportLogs), vec![all_there], "a log the phone has not is not exported, though ticked");
+        app.set_log_sources(LogSources { system: true, kept: 3 });
+        tap(&mut app, &f, &i, Action::LogPart(0));
+        tap(&mut app, &f, &i, Action::LogPart(1));
+        tap(&mut app, &f, &i, Action::LogPart(3));
+        assert_eq!(tap(&mut app, &f, &i, Action::ExportLogs), vec![Effect::ExportLogs { logs: vec![Log::System], storage: false }]);
+        app.set_log_sources(LogSources::default());
+        assert!(tap(&mut app, &f, &i, Action::ExportLogs).is_empty(), "nothing ticked of what there is, nothing saved");
     }
 
     /// Where a zone is in [`TIME_ZONES`], by its name in the tz database.
@@ -719,102 +796,5 @@ mod tests {
         assert_eq!(app.deadline(1000), Some(12_000));
         app.tick(15_000);
         assert!(!app.display_on());
-    }
-}
-
-#[cfg(test)]
-mod control_tests {
-    use super::*;
-    use crate::app::testing::*;
-
-    #[test]
-    fn the_control_center_lists_the_tiles_chosen_and_the_page_chooses_them() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Control, W, H, PPD);
-        assert_eq!(app.screen(), Screen::Control);
-        assert_eq!(app.state.tiles.len(), crate::pages::TILES.len(), "every tile starts shown");
-        // A tile turned off on the chooser leaves the center.
-        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
-        tap(&mut app, &f, &i, Action::ToggleTile(0));
-        assert!(!app.state.tiles.iter().any(|id| id == "wlan"));
-        app.act(Action::Back, 0);
-        assert_eq!(app.screen(), Screen::Control);
-        let frame = app.frame(&f, &i);
-        assert!(!frame.hits.iter().any(|h| h.action == Action::Toggle(Switch::Wlan)), "the tile is gone from the center");
-        // Turned on again, it comes back.
-        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
-        tap(&mut app, &f, &i, Action::ToggleTile(0));
-        app.act(Action::Back, 0);
-        let frame = app.frame(&f, &i);
-        assert!(frame.hits.iter().any(|h| h.action == Action::Toggle(Switch::Wlan)), "the tile is back in the center");
-    }
-
-    #[test]
-    fn a_tile_dragged_down_the_chooser_goes_there() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Control, W, H, PPD);
-        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
-        let frame = app.frame(&f, &i);
-        let row = |k: usize| frame.hits.iter().find(|h| h.action == Action::ToggleTile(k)).expect("a tile row").rect;
-        let (from, to) = (row(0).centre(), row(2).centre());
-        app.touch(Touch::Down(from.0, from.1), &f, 0);
-        app.touch(Touch::Move(to.0, to.1), &f, 0);
-        app.touch(Touch::Up, &f, 0);
-        let order: Vec<&str> = app.state.tiles.iter().map(String::as_str).take(3).collect();
-        assert_eq!(order, ["shot", "sleep", "wlan"], "the tile dragged down stays where it was let go");
-    }
-
-    #[test]
-    fn the_password_may_be_kept_or_taken_away() {
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        assert!(!app.state.remember_password, "nothing is kept until asked");
-        app.act(Action::Toggle(Switch::RememberPassword), 0);
-        assert!(app.state.remember_password);
-        assert_eq!(app.act(Action::Toggle(Switch::RememberPassword), 0), vec![Effect::ForgetPassword], "turned off, it is taken away");
-        assert!(!app.state.remember_password);
-    }
-
-    #[test]
-    fn the_lock_screen_swipes_up_to_the_data_page_and_is_gone_once_it_opens() {
-        let (f, _i) = (fonts(), info());
-        let mut app = App::new(Screen::Decrypt, W, H, PPD);
-        app.show_lock();
-        assert_eq!(app.screen(), Screen::Lock, "the lock lies over the page that opens the data");
-        app.touch(Touch::Down(W as f32 / 2.0, 2000.0), &f, 0);
-        app.touch(Touch::Move(W as f32 / 2.0, 1200.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
-        app.tick(700);
-        assert_eq!(app.screen(), Screen::Decrypt, "swiping the lock up shows the page behind it");
-        let mut app = App::new(Screen::Decrypt, W, H, PPD);
-        app.show_lock();
-        app.state.data = Data::Open;
-        app.data_opened();
-        assert_eq!(app.screen(), Screen::Home, "a lock over an open data partition is no lock");
-        // The unlock page itself is behind the lock: open data, it goes home.
-        let mut app = App::new(Screen::Decrypt, W, H, PPD);
-        app.state.data = Data::Open;
-        app.data_opened();
-        assert_eq!(app.screen(), Screen::Home, "the unlock page goes home once what it unlocks is open");
-    }
-
-    #[test]
-    fn the_control_center_opens_by_dragging_down_and_closes_by_dragging_up() {
-        let (f, _i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        app.touch(Touch::Down(W as f32 / 2.0, 40.0), &f, 0);
-        app.touch(Touch::Move(W as f32 / 2.0, 900.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
-        assert_eq!(app.screen(), Screen::Control, "dragging down the top opens it");
-        app.touch(Touch::Down(W as f32 / 2.0, 2000.0), &f, 0);
-        app.touch(Touch::Move(W as f32 / 2.0, 200.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
-        app.tick(400);
-        assert_eq!(app.screen(), Screen::Home, "dragging it up closes it");
-        // It comes down over any page, from its status bar.
-        let mut app = App::new(Screen::Settings, W, H, PPD);
-        app.touch(Touch::Down(W as f32 / 2.0, 40.0), &f, 0);
-        app.touch(Touch::Move(W as f32 / 2.0, 900.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
-        assert_eq!(app.screen(), Screen::Control, "over the settings too");
     }
 }

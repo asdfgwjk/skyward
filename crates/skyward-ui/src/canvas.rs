@@ -133,51 +133,6 @@ fn kept(n: usize) -> Vec<u8> {
     kept.unwrap_or_else(|| Vec::with_capacity(n))
 }
 
-/// Softens a canvas in place: every pixel becomes the average of the ones
-/// within `reach` of it, three times over, once along each row and once down
-/// each column. A small copy is what a card's ground is made from.
-pub fn soften(c: &mut Canvas, reach: usize) {
-    if reach == 0 || c.w == 0 || c.h == 0 {
-        return;
-    }
-    let (w, h) = (c.w as usize, c.h as usize);
-    let width = (2 * reach + 1) as u32;
-    let mut a = c.data.clone();
-    let mut b = vec![0u8; a.len()];
-    for _ in 0..3 {
-        for y in 0..h {
-            let row = y * w * 4;
-            for ch in 0..4 {
-                let mut sum = a[row + ch] as u32 * (reach as u32 + 1);
-                for k in 1..=reach {
-                    sum += a[row + k.min(w - 1) * 4 + ch] as u32;
-                }
-                for x in 0..w {
-                    b[row + x * 4 + ch] = ((sum + width / 2) / width) as u8;
-                    let gone = a[row + x.saturating_sub(reach) * 4 + ch] as u32;
-                    let come = a[row + (x + reach + 1).min(w - 1) * 4 + ch] as u32;
-                    sum = sum - gone + come;
-                }
-            }
-        }
-        for x in 0..w {
-            for ch in 0..4 {
-                let mut sum = b[x * 4 + ch] as u32 * (reach as u32 + 1);
-                for k in 1..=reach {
-                    sum += b[k.min(h - 1) * w * 4 + x * 4 + ch] as u32;
-                }
-                for y in 0..h {
-                    a[y * w * 4 + x * 4 + ch] = ((sum + width / 2) / width) as u8;
-                    let gone = b[y.saturating_sub(reach) * w * 4 + x * 4 + ch] as u32;
-                    let come = b[(y + reach + 1).min(h - 1) * w * 4 + x * 4 + ch] as u32;
-                    sum = sum - gone + come;
-                }
-            }
-        }
-    }
-    c.data = a;
-}
-
 // Drawing primitives take geometry plus style as plain arguments.
 #[allow(clippy::too_many_arguments)]
 impl Canvas {
@@ -306,22 +261,6 @@ impl Canvas {
             let from = (row * src.w) as usize * 4;
             let to = (((dst_y + row) * self.w + dst_x) as usize) * 4;
             self.data[to..to + row_bytes].copy_from_slice(&src.data[from..from + row_bytes]);
-        }
-    }
-
-    /// Copy what `src` holds, a band of whole rows, into this canvas with
-    /// its first row at `dst_y`: the band a page is drawn a strip at a time.
-    pub fn blit_band(&mut self, src: &Canvas, dst_y: u32) {
-        assert!(self.whole() && src.cols() == (0..self.w), "a band of whole rows is blitted into a whole canvas");
-        let row = self.w as usize * 4;
-        for (n, _) in src.held().enumerate() {
-            let to_row = dst_y as usize + n;
-            if to_row >= self.h as usize {
-                break;
-            }
-            let from = n * row;
-            let to = to_row * row;
-            self.data[to..to + row].copy_from_slice(&src.data[from..from + row]);
         }
     }
 
@@ -1360,7 +1299,7 @@ fn near_segment(x0: f32, y0: f32, x1: f32, y1: f32, y: f32, reach: f32) -> Optio
 
 /// How many deviations out a shadow reaches: beyond, under a 255th of its
 /// colour is left.
-const SHADOW_REACH: f32 = 3.0;
+pub const SHADOW_REACH: f32 = 3.0;
 
 /// The complementary error function, for `x` from 0 on, by a rational
 /// approximation good to 1.5e-7.

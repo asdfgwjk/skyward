@@ -2,19 +2,31 @@
 
 use super::*;
 
+/// Something the recovery started without, as it could not be opened or
+/// read: the pages come up all the same, and the home page tells of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// The vibration motor.
+    Vibration,
+    /// The panel's backlight, so its brightness stays as it is.
+    Brightness,
+    /// The settings kept from the starts before.
+    Settings,
+    /// The phone's details, but for what its configuration tells.
+    Details,
+}
+
 /// Choices the pages show and the user changes, and where installing
 /// stands.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
     /// The language the pages speak.
     pub lang: Lang,
-    /// The control center's tiles, by their names, in the order they are
-    /// shown in: the ones chosen there, and only those.
-    pub tiles: Vec<String>,
     /// The language was chosen on the language page, now or at an earlier
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
     pub dark: bool,
+    /// The screen's brightness, as a share of the panel's normal maximum.
     pub brightness: f32,
     /// How long the screen stays on with nothing touched, by its place in
     /// [`SCREEN_OFF`].
@@ -35,60 +47,21 @@ pub struct State {
     /// pages tell how far each zone is from UTC.
     pub now: i64,
     pub vibrate: bool,
-    /// Two taps on the dark panel light it again.
-    pub double_tap: bool,
-    /// Keep the lock screen's password for the starts that follow.
-    pub remember_password: bool,
-    /// Whether the WLAN joins the saved networks it finds in reach.
-    pub wlan_auto: bool,
-    /// Whether the passwords typed for networks are kept.
-    pub wlan_remember: bool,
-    /// How blurred the lock screen's backdrop is, from 0 to 1.
-    pub lock_blur: f32,
-    /// The pinyin typed but not yet taken as a word.
-    pub composing: String,
-    /// Whether the keyboard writes Chinese: the pinyin typed is offered as
-    /// words, and the one chosen is written.
-    pub chinese: bool,
-    /// Which root patches a new slot's boot after a system update: 0 none,
-    /// 1 KernelSU, 2 Magisk.
-    pub auto_root: usize,
-    /// What the phone runs and KernelSU's payloads offer, as its page last
-    /// read them, or why they could not be read.
-    pub kernel_su: Option<Result<KernelSuStatus, String>>,
-    /// The KMI chosen to write, by its place in the list; the kernel's own
-    /// default until another is chosen.
-    pub kernel_su_kmi: Option<usize>,
-    /// The kernel module chosen instead of the built-in one, by its path.
-    pub kernel_su_ko: Option<String>,
-    /// Whether the latest KernelSU release is fetched for the next write
-    /// instead of the built-in payloads.
-    pub kernel_su_online: bool,
-    /// Writing KernelSU, or how it last ended.
-    pub kernel_su_job: Option<KernelSuJob>,
-    /// What the phone runs and Magisk's payloads say, as its page last read
-    /// them, or why they could not be read.
-    pub magisk: Option<Result<MagiskStatus, String>>,
-    /// Writing Magisk, or how it last ended.
-    pub magisk_job: Option<KernelSuJob>,
-    /// The modules the phone's root manager keeps, read when the page
-    /// opens, or why they could not be read.
-    pub modules: Option<Result<Vec<ModuleRow>, String>>,
-    /// The module whose page is open, by its place in the list.
-    pub module_at: Option<usize>,
-    /// The folder of internal storage a kernel module to write is chosen
-    /// in, its path from the top of the storage.
-    pub ko_storage: Folder,
-    /// The folder of the USB drive a kernel module to write is chosen in.
-    pub ko_drive: Folder,
     /// How strongly the motor taps, from 0 at the slider's left end to 1
     /// at its right.
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// A computer connected over USB gets a root shell over adb.
+    pub adb: bool,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
+    /// Wiping internal storage leaves the backups kept in it.
+    pub keep_backups: bool,
+    /// What the recovery started without, in the order the home page tells
+    /// of it.
+    pub missing: Vec<Missing>,
     /// The phone has a cache partition, which the wipe page then offers.
     pub cache_partition: bool,
     /// How many folders of its own the phone keeps logs in on the data
@@ -126,6 +99,12 @@ pub struct State {
     pub backup_to: Place,
     pub compress: bool,
     pub verify: bool,
+    /// What the backup made next is called, and what is noted of it; none
+    /// where nothing was typed.
+    pub backup_name: Option<String>,
+    pub backup_note: Option<String>,
+    /// A backup's name and note as they are typed on their page.
+    pub naming: Option<Naming>,
     /// The backups found, newest first, those that cannot be read last.
     pub backups: Vec<BackupEntry>,
     /// The backup the restore page shows, as it was found, and which of its
@@ -133,8 +112,10 @@ pub struct State {
     pub restore: Option<(BackupEntry, [bool; 5])>,
     /// Backing up or restoring under way, or how it last ended.
     pub backup_job: Option<BackupJob>,
-    /// Which logs to export: the recovery's, the kernel's.
-    pub logs: [bool; 2],
+    /// Which logs to export, by place in [`LOGS`].
+    pub logs: [bool; LOGS.len()],
+    /// Which of the logs that are not always there the phone has now.
+    pub log_sources: LogSources,
     /// Where the logs go: 0 for the temporary folder, 1 for internal
     /// storage.
     pub logs_to: usize,
@@ -163,13 +144,17 @@ pub struct State {
     /// lock its users' own files wait on.
     pub data: Data,
     pub code: String,
+    /// How the phone's secure hardware turned down the last try at that
+    /// screen lock, until another is begun or the wait it asks for is
+    /// over.
+    pub turned_down: Option<TurnedDown>,
     /// What is typed in the search field.
-    pub search: String,
+    pub search: Line,
     /// The on-screen keyboard's layer.
     pub layer: Layer,
-    /// The key of the on-screen keyboard, or the choice of a list open over
-    /// the page, a finger holds down.
-    pub held: Option<Action>,
+    /// The keys of the on-screen keyboard fingers hold down, and the choice
+    /// of a list open over the page a finger holds down.
+    pub held: Vec<Action>,
     /// The folder the file manager shows.
     pub files: Folder,
     /// The folder of internal storage a file to install is chosen in, its
@@ -179,35 +164,36 @@ pub struct State {
     /// folder of it a file to install is chosen in, its path from the top
     /// of the drive.
     pub usb_drive: Option<UsbDrive>,
-    /// The AVB page: the slots read, which checks its switches would turn
-    /// off, and where the vbmeta copy goes.
-    pub avb: Option<Result<Vec<crate::app::AvbSlot>, String>>,
-    pub avb_off: [bool; 2],
-    pub avb_usb: bool,
-    /// The partition copied out, while it is being copied and once it ends,
-    /// and whether the page is asking which one to copy.
-    pub partitions: Option<Result<Vec<crate::app::PartRow>, String>>,
-    pub part_export: Option<crate::app::PartExport>,
-    pub export_choosing: bool,
     pub drive: Folder,
     /// The entry the file page describes.
     pub file: Option<FileRow>,
     pub fastboot: Fastboot,
     pub erase: Erase,
     pub asked: Asked,
-    /// The entry picked to copy or move, while a folder for it is looked
-    /// for.
+    /// The entries of the folder shown that are ticked, by name, while the
+    /// file manager has its entries ticked to copy, move or delete several
+    /// at once.
+    pub ticked: Option<BTreeSet<String>>,
+    /// The list of what can be done in the folder shown is open under the
+    /// round button that opens it.
+    pub folder_menu: bool,
+    /// The entries picked to copy or move, while a folder for them is
+    /// looked for.
     pub clip: Option<Clip>,
-    /// What is typed as an entry's new name.
-    pub new_name: String,
+    /// What is typed as an entry's new name, or as the name of a folder or
+    /// a file to make.
+    pub new_name: Line,
     /// The text file the editor page shows, as typed so far.
     pub editor: Option<Editor>,
+    /// The text last cut or copied in the editor, kept to put in again
+    /// there or in another file.
+    pub text_clip: Option<String>,
     /// Deleting the entry the file page shows, or the backup the restore
     /// page shows, was asked for; a swipe confirms it.
     pub asking_delete: bool,
     /// A copy or move waiting on what to do with the names taken where it
     /// goes, and those names.
-    pub clash: Option<(Clip, String, Vec<String>)>,
+    pub clash: Option<Clash>,
     /// Work on files under way, or how it last ended.
     pub job: Option<FileJob>,
     /// Giving the data partition's files their SELinux labels under way, or
@@ -229,6 +215,20 @@ pub struct State {
     /// The WLAN, as the runtime last told it; none on a phone whose WLAN the
     /// recovery does not bring up.
     pub wlan: Option<Wlan>,
+    /// The WLAN's switch as it was last turned, which is kept between
+    /// starts: the WLAN comes on again with the recovery where it was on.
+    pub wlan_on: bool,
+    /// The networks joined before, kept between starts with what each was
+    /// joined with, the one joined last first.
+    pub saved: SavedNetworks,
+    /// The networks kept that are not joined by themselves again until the
+    /// recovery starts anew: those the user left, and those that refused
+    /// the password kept for them.
+    pub left: Vec<Vec<u8>>,
+    /// The network the pages last asked the runtime to join, while it is
+    /// the one being joined or the runtime has yet to tell of it; no other
+    /// is joined by itself meanwhile.
+    pub asked_join: Option<AskedJoin>,
     /// The network the password page is for, and what is typed there.
     pub joining: Option<Network>,
     /// The network the details page is of, as it was found.
@@ -237,7 +237,7 @@ pub struct State {
     pub adding: Option<Adding>,
     /// The password typed on the password page or the page that adds a
     /// network, and whether it shows.
-    pub password: String,
+    pub password: Line,
     pub show_password: bool,
     /// The phone maker's update server is known, and the update page asks
     /// it.
@@ -258,10 +258,9 @@ impl Default for State {
     fn default() -> Self {
         State {
             lang: Lang::Hans,
-            tiles: crate::pages::TILES.iter().map(|tile| tile.id.to_string()).collect(),
             language_chosen: false,
             dark: false,
-            brightness: SLIDER_START,
+            brightness: START_BRIGHTNESS,
             // Two minutes.
             screen_off: 3,
             follow_system_zone: true,
@@ -269,29 +268,13 @@ impl Default for State {
             system_zone: None,
             now: 0,
             vibrate: true,
-            double_tap: true,
-            remember_password: false,
-            wlan_auto: true,
-            wlan_remember: true,
-            composing: String::new(),
-            chinese: false,
-            lock_blur: 0.35,
-            auto_root: 0,
-            kernel_su: None,
-            kernel_su_kmi: None,
-            kernel_su_ko: None,
-            kernel_su_online: false,
-            kernel_su_job: None,
-            magisk: None,
-            magisk_job: None,
-            modules: None,
-            module_at: None,
-            ko_storage: Folder::new(""),
-            ko_drive: Folder::new(""),
             vibration: SLIDER_START,
             file_transfer: true,
+            adb: true,
             reboot: 0,
             wipe: [false; WIPES.len()],
+            keep_backups: true,
+            missing: Vec::new(),
             cache_partition: false,
             phone_logs: 0,
             pattern: Vec::new(),
@@ -310,10 +293,14 @@ impl Default for State {
             backup_to: Place::Storage,
             compress: false,
             verify: true,
+            backup_name: None,
+            backup_note: None,
+            naming: None,
             backups: Vec::new(),
             restore: None,
             backup_job: None,
-            logs: [true, true],
+            logs: [true; LOGS.len()],
+            log_sources: LogSources::default(),
             logs_to: 0,
             boot_slots: None,
             next_slot: None,
@@ -324,26 +311,24 @@ impl Default for State {
             system_notice: None,
             data: Data::Closed,
             code: String::new(),
-            search: String::new(),
+            turned_down: None,
+            search: Line::default(),
             layer: Layer::Letters,
-            held: None,
+            held: Vec::new(),
             files: Folder::new("/"),
             storage: Folder::new(""),
             usb_drive: None,
-            avb: None,
-            avb_off: [true, true],
-            avb_usb: false,
-            partitions: None,
-            part_export: None,
-            export_choosing: false,
             drive: Folder::new(""),
             file: None,
             fastboot: Fastboot { running: false, link: UsbLink::Unplugged },
             erase: Erase::default(),
             asked: Asked::default(),
+            ticked: None,
+            folder_menu: false,
             clip: None,
-            new_name: String::new(),
+            new_name: Line::default(),
             editor: None,
+            text_clip: None,
             asking_delete: false,
             clash: None,
             job: None,
@@ -354,10 +339,14 @@ impl Default for State {
             part_work: None,
             update: Standing::None,
             wlan: None,
+            wlan_on: false,
+            saved: SavedNetworks::default(),
+            left: Vec::new(),
+            asked_join: None,
             joining: None,
             details: None,
             adding: None,
-            password: String::new(),
+            password: Line::default(),
             show_password: false,
             update_server: false,
             check: Check::Idle,
@@ -371,12 +360,45 @@ impl Default for State {
 }
 
 impl State {
-    /// The key of the on-screen keyboard a finger holds down.
-    pub fn key_held(&self) -> Option<Cap> {
-        match self.held {
-            Some(Action::Type(cap)) => Some(cap),
-            _ => None,
-        }
+    /// The backups found in internal storage: how many, and the bytes
+    /// those that read take.
+    pub fn storage_backups(&self) -> (usize, u64) {
+        let there = self.backups.iter().filter(|b| b.place == Place::Storage);
+        there.fold((0, 0), |(n, bytes), b| (n + 1, bytes + b.held.as_ref().map_or(0, |h| h.size)))
+    }
+
+    /// Whether wiping internal storage leaves its backups: there are some,
+    /// and the wipe page's switch keeps them.
+    pub fn keeps_backups(&self) -> bool {
+        self.keep_backups && self.storage_backups().0 > 0
+    }
+
+    /// The logs the page offers: the recovery's and the kernel's always,
+    /// the others where the phone has them now.
+    pub fn logs_offered(&self) -> Vec<Log> {
+        let there = |log: &Log| match log {
+            Log::Recovery | Log::Kernel => true,
+            Log::System => self.log_sources.system,
+            Log::LastStart => self.log_sources.kept > 0,
+        };
+        LOGS.into_iter().filter(there).collect()
+    }
+
+    /// The logs an export takes: those offered that are ticked.
+    pub fn logs_chosen(&self) -> Vec<Log> {
+        let ticked = |log: &Log| LOGS.iter().zip(self.logs).any(|(l, on)| l == log && on);
+        self.logs_offered().into_iter().filter(ticked).collect()
+    }
+
+    /// The keys of the on-screen keyboard fingers hold down.
+    pub fn keys_held(&self) -> Vec<Cap> {
+        self.held
+            .iter()
+            .filter_map(|action| match action {
+                Action::Type(cap) => Some(*cap),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The folder the list on page `screen` shows: the file manager's, or
@@ -386,8 +408,6 @@ impl State {
             Screen::Files => &self.files,
             Screen::Choose(Place::Storage) => &self.storage,
             Screen::Choose(Place::UsbDrive) => &self.drive,
-            Screen::ChooseKo(Place::Storage) => &self.ko_storage,
-            Screen::ChooseKo(Place::UsbDrive) => &self.ko_drive,
             other => unreachable!("{other:?} lists no folder"),
         }
     }
@@ -397,8 +417,6 @@ impl State {
             Screen::Files => &mut self.files,
             Screen::Choose(Place::Storage) => &mut self.storage,
             Screen::Choose(Place::UsbDrive) => &mut self.drive,
-            Screen::ChooseKo(Place::Storage) => &mut self.ko_storage,
-            Screen::ChooseKo(Place::UsbDrive) => &mut self.ko_drive,
             other => unreachable!("{other:?} lists no folder"),
         }
     }
@@ -441,6 +459,24 @@ impl State {
     /// Whether Skyward is being updated.
     pub fn updating_skyward(&self) -> bool {
         self.skyward_job.as_ref().is_some_and(|j| j.outcome.is_none())
+    }
+
+    /// What the list open under the file manager's round button offers in
+    /// the folder shown, from the top: having its entries ticked, where it
+    /// lists any and none is picked already, and making a folder or a file
+    /// in it.
+    pub fn folder_menu_items(&self) -> Vec<Action> {
+        let listed = self.files.entries.as_ref().is_ok_and(|entries| !entries.is_empty());
+        let tick = (listed && self.clip.is_none()).then_some(Action::TickEntries);
+        tick.into_iter().chain([Action::NewFolder, Action::NewFile]).collect()
+    }
+
+    /// What the list open under the editor's round button offers, from
+    /// the top: finding and replacing, going to a line, selecting all the
+    /// text, and putting in what was cut or copied, once something was.
+    pub fn editor_menu_items(&self) -> Vec<EditAct> {
+        let paste = self.text_clip.is_some().then_some(EditAct::Paste);
+        [EditAct::Find, EditAct::Goto, EditAct::SelectAll].into_iter().chain(paste).collect()
     }
 
     /// Whether the phone has the page `screen`: the WLAN page where the
