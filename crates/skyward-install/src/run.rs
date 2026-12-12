@@ -911,7 +911,11 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
             let device = dir.join(&partition);
             image::check_super(&mut image::Expanded::new(&mut file, layout), skyward_block::size_bytes(&device)?)?;
             detach_once(ctx)?;
-            write_image(ctx, &mut file, layout, &[device], false)?;
+            // super is the largest image a recovery writes, and its signature
+            // is checked before it is written; reading it back would double
+            // the time for a check the bootloader makes again on its own.
+            let verify = partition != "super";
+            write_image(ctx, &mut file, layout, &[device], false, verify)?;
         }
         Place::Logical => {
             ensure!(slots == [slot], "{partition} is a logical partition of slot {slot:?}, and was sent to {slots:?}");
@@ -919,7 +923,7 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
             detach_once(ctx)?;
             ctx.send(Event::Progress(Stage::Resizing));
             let remade = skyward_vab::remake(slot, &partition, layout.size)?;
-            let written = write_image(ctx, &mut file, layout, std::slice::from_ref(&remade.device), false);
+            let written = write_image(ctx, &mut file, layout, std::slice::from_ref(&remade.device), false, true);
             let settled = skyward_vab::settle(&remade).with_context(|| format!("put the mapping of {} away", remade.name));
             written?;
             settled?;
@@ -930,9 +934,9 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
 
 /// Write the image `file` holds to `devices` as `layout` lays it out and
 /// read it back, telling the screen how far it is.
-fn write_image<R: Read + io::Seek>(ctx: &Context, file: &mut R, layout: &Layout, devices: &[PathBuf], footer: bool) -> Result<()> {
+fn write_image<R: Read + io::Seek>(ctx: &Context, file: &mut R, layout: &Layout, devices: &[PathBuf], footer: bool, verify: bool) -> Result<()> {
     let mut told: Option<Instant> = None;
-    image::write(file, layout, devices, footer, &mut |done, total| {
+    image::write(file, layout, devices, footer, verify, &mut |done, total| {
         if done == total || told.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
             ctx.send(Event::Progress(Stage::Flashing { done, total }));
             told = Some(Instant::now());
@@ -962,7 +966,7 @@ fn write_unmounted<R: Read + io::Seek>(ctx: &Context, file: &mut R, layout: &Lay
         }
         Ok(())
     })();
-    let ended = readied.and_then(|()| write_image(ctx, file, layout, devices, true));
+    let ended = readied.and_then(|()| write_image(ctx, file, layout, devices, true, true));
     for device in unmarked {
         if let Err(e) = skyward_block::set_read_only(device, true) {
             let _ = kmsg(&format!("install: {} is left writable: {e:#}", device.display()));

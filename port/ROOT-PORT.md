@@ -837,3 +837,18 @@ UI 测试 453 通过，clippy 无警告。
 多选版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-multi.img`，104,857,600 B，
 sha256 `0aa28372206bacfa6216e3a717836edb979c4e2432bcadd798f83c561353381d`，
 ramdisk 89,849,202 B，`system/bin/recovery` 20,917,168 B（sha256 `6e97f825…`）。
+
+## super.img 刷写提速
+
+- **super 不再写后读回校验**：`Place::Single` 里只有 `super` 跳过读回（镜像签名在写之前已经验过，bootloader 启动时还会再验；
+  写错误仍由 write 报）。其余分区（boot、逻辑分区等）保持写后读回比对。super 的耗时因此少掉整整一遍读。
+- **缓冲 1 MiB → 4 MiB**：`image::write` 的 CHUNK 提到 4 MiB，少四分之三的 read/write 调用，FUSE/压缩镜像源读也更顺。
+- **零填充走 BLKZEROOUT**：AVB 尾块前的那段零空隙不再用 4 MiB 缓冲逐块写，直接让内核按 512 对齐整段清零；
+  内核不支持时自动回退到写零。
+- **只校验真正有数据的段**：非零 fill 段照常参与哈希与读回；零填段跳过读回（它由内核清零，不是镜像内容）。
+- 测试：`a_write_can_skip_the_read_back`（verify=false 只计写入、数据仍写对）、稀疏镜像的既有测试保持通过；
+  skyward-install 140 项、UI 454 项全过，clippy 无警告。
+
+提速版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-flash.img`，104,857,600 B，
+sha256 `0e401c4986c7f29018d8c76ba6e569fa0a8f366f91f2afe3c723e918af876780`，
+ramdisk 89,850,813 B，`system/bin/recovery` 20,917,168 B（sha256 `e26fcfdd…`）。

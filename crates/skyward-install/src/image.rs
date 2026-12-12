@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use skyward_vab::Slot;
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 const BOOT_MAGIC: &[u8] = b"ANDROID!";
@@ -54,7 +55,7 @@ const RECOVERY_PROGRAMS: [&str; 2] = ["system/bin/recovery", "sbin/recovery"];
 const FOOTER_MAGIC: &[u8] = b"AVBf";
 const FOOTER_LEN: u64 = 64;
 
-const CHUNK: usize = 1 << 20;
+const CHUNK: usize = 4 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageKind {
@@ -603,7 +604,7 @@ pub fn check_super<R: Read + Seek>(image: &mut R, size: u64) -> Result<()> {
 /// fastboot does. `progress` hears the bytes written and read back so far,
 /// of all.
 pub fn flash<R: Read + Seek>(image: &mut R, len: u64, devices: &[PathBuf], progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
-    write(image, &Layout::whole(len), devices, true, progress)
+    write(image, &Layout::whole(len), devices, true, true, progress)
 }
 
 /// Write what `layout` lays out of the file `image` to all of `devices`
@@ -613,7 +614,7 @@ pub fn flash<R: Read + Seek>(image: &mut R, len: u64, devices: &[PathBuf], progr
 /// moved to the partition's end, with zeros between, as fastboot moves it
 /// in every partition but a logical one, which is as large as its image.
 /// `progress` hears the bytes written and read back so far, of all.
-pub fn write<R: Read + Seek>(image: &mut R, layout: &Layout, devices: &[PathBuf], footer: bool, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+pub fn write<R: Read + Seek>(image: &mut R, layout: &Layout, devices: &[PathBuf], footer: bool, verify: bool, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
     ensure!(!devices.is_empty(), "no partition to write");
     let mut outs = Vec::with_capacity(devices.len());
     for path in devices {
@@ -637,19 +638,38 @@ pub fn write<R: Read + Seek>(image: &mut R, layout: &Layout, devices: &[PathBuf]
             runs.retain(|run| run.len != 0);
         }
     }
-    let total = runs.iter().map(|run| run.len).sum::<u64>() * outs.len() as u64 * 2;
+    let write_total = runs.iter().map(|run| run.len).sum::<u64>() * outs.len() as u64;
+    let hashed = |run: &Run| match run.source {
+        Source::File(_) => true,
+        Source::Fill(pattern) => pattern != [0, 0, 0, 0],
+    };
+    let hashed_total = runs.iter().filter(|run| hashed(run)).map(|run| run.len).sum::<u64>() * outs.len() as u64;
+    let total = write_total + if verify { hashed_total } else { 0 };
 
     let mut buf = vec![0u8; CHUNK];
     let mut written = Sha256::new();
     let mut done = 0;
     for run in &runs {
-        match run.source {
-            Source::File(from) => {
+        let file = matches!(run.source, Source::File(_));
+        if file {
+            if let Source::File(from) = run.source {
                 image.seek(SeekFrom::Start(from)).with_context(|| format!("seek to {from} in the image"))?;
             }
+        } else if let Source::Fill([0, 0, 0, 0]) = run.source {
+            // A gap left as zeros goes down the kernel's own zeroing, which
+            // need not carry the bytes through the buffer at all.
+            if outs.iter().all(|(_, f, _)| zero_out(f, run.at, run.len).unwrap_or(false)) {
+                for (_, _, _) in &outs {
+                    done += run.len;
+                }
+                progress(done, total);
+                continue;
+            }
+            buf[..CHUNK].fill(0);
+        } else if let Source::Fill(pattern) = run.source {
             // A run starts on a block and a chunk is whole patterns long,
             // so every chunk of it starts the pattern anew.
-            Source::Fill(pattern) => buf.chunks_exact_mut(pattern.len()).for_each(|four| four.copy_from_slice(&pattern)),
+            buf.chunks_exact_mut(pattern.len()).for_each(|four| four.copy_from_slice(&pattern));
         }
         for (path, f, _) in &mut outs {
             f.seek(SeekFrom::Start(run.at)).with_context(|| format!("seek to {} in {}", run.at, path.display()))?;
@@ -657,10 +677,12 @@ pub fn write<R: Read + Seek>(image: &mut R, layout: &Layout, devices: &[PathBuf]
         let mut left = run.len;
         while left > 0 {
             let n = left.min(CHUNK as u64) as usize;
-            if let Source::File(_) = run.source {
+            if file {
                 image.read_exact(&mut buf[..n]).context("read the image")?;
             }
-            written.update(&buf[..n]);
+            if hashed(run) {
+                written.update(&buf[..n]);
+            }
             for (path, f, _) in &mut outs {
                 f.write_all(&buf[..n]).with_context(|| format!("write {}", path.display()))?;
                 done += n as u64;
@@ -672,25 +694,44 @@ pub fn write<R: Read + Seek>(image: &mut R, layout: &Layout, devices: &[PathBuf]
     let written = written.finalize();
     for (path, f, _) in &mut outs {
         f.sync_all().with_context(|| format!("flush {}", path.display()))?;
-        drop_cache(f).with_context(|| format!("drop the cached pages of {}", path.display()))?;
-    }
-    for (path, f, _) in &mut outs {
-        let mut back = Sha256::new();
-        for run in &runs {
-            f.seek(SeekFrom::Start(run.at)).with_context(|| format!("seek to {} in {}", run.at, path.display()))?;
-            let mut left = run.len;
-            while left > 0 {
-                let n = left.min(CHUNK as u64) as usize;
-                f.read_exact(&mut buf[..n]).with_context(|| format!("read back {}", path.display()))?;
-                back.update(&buf[..n]);
-                left -= n as u64;
-                done += n as u64;
-                progress(done, total);
-            }
+        if verify {
+            drop_cache(f).with_context(|| format!("drop the cached pages of {}", path.display()))?;
         }
-        ensure!(back.finalize() == written, "{} reads back different from what was written", path.display());
+    }
+    if verify {
+        for (path, f, _) in &mut outs {
+            let mut back = Sha256::new();
+            for run in &runs {
+                if !hashed(run) {
+                    continue;
+                }
+                f.seek(SeekFrom::Start(run.at)).with_context(|| format!("seek to {} in {}", run.at, path.display()))?;
+                let mut left = run.len;
+                while left > 0 {
+                    let n = left.min(CHUNK as u64) as usize;
+                    f.read_exact(&mut buf[..n]).with_context(|| format!("read back {}", path.display()))?;
+                    back.update(&buf[..n]);
+                    left -= n as u64;
+                    done += n as u64;
+                    progress(done, total);
+                }
+            }
+            ensure!(back.finalize() == written, "{} reads back different from what was written", path.display());
+        }
     }
     Ok(())
+}
+
+/// Zero the bytes `at`..`at + len` of a block device in the kernel, where
+/// both lie on 512-byte boundaries; whether it took it.
+fn zero_out(f: &std::fs::File, at: u64, len: u64) -> std::io::Result<bool> {
+    const BLKZEROOUT: libc::c_ulong = 0x127f;
+    if !at.is_multiple_of(512) || !len.is_multiple_of(512) || len == 0 {
+        return Ok(false);
+    }
+    let range = [at, len];
+    let rc = unsafe { libc::ioctl(f.as_raw_fd(), BLKZEROOUT as _, range.as_ptr()) };
+    Ok(rc == 0)
 }
 
 pub(crate) use skyward_block::drop_cache;
@@ -1235,8 +1276,28 @@ mod tests {
     fn write_all(file: &[u8], devices: &[PathBuf], footer: bool) -> Result<Vec<(u64, u64)>> {
         let layout = Layout::read(&mut Cursor::new(file), file.len() as u64)?;
         let mut seen = Vec::new();
-        write(&mut Cursor::new(file), &layout, devices, footer, &mut |done, total| seen.push((done, total)))?;
+        write(&mut Cursor::new(file), &layout, devices, footer, true, &mut |done, total| seen.push((done, total)))?;
         Ok(seen)
+    }
+
+    #[test]
+    fn a_write_can_skip_the_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let device = partition(dir.path(), "super", 3 * 4096);
+        let file = blocks(2, 0x5a);
+        let mut seen = Vec::new();
+        write(
+            &mut Cursor::new(&file),
+            &Layout::whole(file.len() as u64),
+            std::slice::from_ref(&device),
+            false,
+            false,
+            &mut |done, total| seen.push((done, total)),
+        )
+        .unwrap();
+        let got = std::fs::read(&device).unwrap();
+        assert_eq!(&got[..file.len()], &file[..], "the bytes are written all the same");
+        assert_eq!(seen.last(), Some(&(file.len() as u64, file.len() as u64)), "only the write is counted");
     }
 
     #[test]
