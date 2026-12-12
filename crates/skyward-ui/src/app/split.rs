@@ -30,6 +30,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::FileJob
         | Screen::Terminal
         | Screen::Serve
+        | Screen::Fetch
         | Screen::Relabel
         | Screen::Filesystems
         | Screen::Filesystem

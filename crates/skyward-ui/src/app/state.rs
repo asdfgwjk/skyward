@@ -34,6 +34,9 @@ pub struct State {
     /// The wireless file transfer's service, and the folder it offers.
     pub serve: Serving,
     pub serve_dir: String,
+    /// The download page's address and how the download stands.
+    pub fetch: Fetch,
+    pub fetch_url: String,
     /// The home page's sections and the entries in them, and the entry
     /// picked to be moved.
     pub home_sections: Vec<Section>,
@@ -308,6 +311,8 @@ impl Default for State {
             accent: None,
             serve: Serving::Off,
             serve_dir: "/data/media/0".into(),
+            fetch: Fetch::Off,
+            fetch_url: String::new(),
             home_sections: default_sections(),
             home_pick: None,
             home_title: String::new(),

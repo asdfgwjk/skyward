@@ -216,6 +216,19 @@ impl App {
                     _ => vec![Effect::ServeFiles { on: true, root }],
                 };
             }
+            Action::FetchStart => {
+                let url = self.state.fetch_url.trim().to_string();
+                if url.is_empty() {
+                    self.say(l.among("先输入一个网址。", "先輸入一個網址。", "Type an address first."), now);
+                } else if !matches!(self.state.fetch, Fetch::Running { .. }) {
+                    return vec![Effect::FetchUrl(url)];
+                }
+            }
+            Action::FetchStop => {
+                if matches!(self.state.fetch, Fetch::Running { .. }) {
+                    return vec![Effect::StopFetch];
+                }
+            }
             Action::HomePick(entry) => {
                 self.state.home_pick = if self.state.home_pick == Some(entry) { None } else { Some(entry) };
                 self.refresh();
@@ -925,7 +938,14 @@ impl App {
                 match a.field {
                     Field::Name => &mut a.name,
                     Field::Password => &mut self.state.password,
-                    Field::Address | Field::Mask | Field::Gateway | Field::Dns | Field::WallpaperDir | Field::HomeTitle | Field::ServeDir => {
+                    Field::Address
+                    | Field::Mask
+                    | Field::Gateway
+                    | Field::Dns
+                    | Field::WallpaperDir
+                    | Field::HomeTitle
+                    | Field::ServeDir
+                    | Field::FetchUrl => {
                         unreachable!("the network page has no address field")
                     }
                 }
@@ -933,12 +953,13 @@ impl App {
             Screen::Wallpaper => &mut self.state.wallpaper_dir,
             Screen::HomeTitle => &mut self.state.home_title,
             Screen::Serve => &mut self.state.serve_dir,
+            Screen::Fetch => &mut self.state.fetch_url,
             Screen::WlanStatic => match self.state.static_field {
                 Field::Address => &mut self.state.static_ip.address,
                 Field::Mask => &mut self.state.static_ip.mask,
                 Field::Gateway => &mut self.state.static_ip.gateway,
                 Field::Dns => &mut self.state.static_ip.dns,
-                Field::Name | Field::Password | Field::WallpaperDir | Field::HomeTitle | Field::ServeDir => {
+                Field::Name | Field::Password | Field::WallpaperDir | Field::HomeTitle | Field::ServeDir | Field::FetchUrl => {
                     unreachable!("the address page has no name or password")
                 }
             },
@@ -1071,6 +1092,10 @@ impl App {
                 // folder typed, or stops it where it runs.
                 Screen::Serve => {
                     return self.act(Action::ServeToggle, now);
+                }
+                // The download page's keyboard starts the download.
+                Screen::Fetch => {
+                    return self.act(Action::FetchStart, now);
                 }
                 // The title page's keyboard takes the title as it is trimmed.
                 Screen::HomeTitle => {

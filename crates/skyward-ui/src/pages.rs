@@ -1,7 +1,7 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keys, Pick, Place, Region, Rows,
-    Screen, Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink,
+    Fetch, Screen, Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink,
     Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
 };
@@ -168,6 +168,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::HomeTitle => home_title(cx),
         Screen::Accent => accent(cx),
         Screen::Serve => serve(cx),
+        Screen::Fetch => fetch(cx),
         Screen::Lock => lock(cx),
         Screen::Root => root(cx),
         Screen::KernelSu => kernel_su(cx),
@@ -495,6 +496,60 @@ pub fn serve(cx: &Ctx) -> Frame {
     };
     keyboard_hits(&mut c, t, f, s, l.among("应用", "套用", "Apply"), &mut out);
     Frame { caret: Some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("无线传输", "無線傳輸", "Wireless transfer"), top) }
+}
+
+/// Downloading one file from an address typed in: the address, the button
+/// that starts or stops it, and how far it has come.
+pub fn fetch(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let y = widgets::section_first(&mut c, t, f, top, l.among("网址", "網址", "Address"));
+    let (below, caret) = widgets::text_field(&mut c, t, f, y, &s.fetch_url);
+    out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::FetchUrl) });
+    let running = matches!(s.fetch, Fetch::Running { .. });
+    let (label, action) = if running {
+        (l.among("停止下载", "停止下載", "Stop"), Action::FetchStop)
+    } else {
+        (l.among("开始下载", "開始下載", "Download"), Action::FetchStart)
+    };
+    let button = widgets::list(&mut c, t, f, below + m.card_gap, &[Row::new(label).icon(if running { RED } else { GREEN }, Icon::Install)]);
+    out.extend(hits(&button.rows, &[action]));
+    let mut y = button.bottom + m.card_gap;
+    match &s.fetch {
+        Fetch::Running { done, total } => {
+            let (fraction, detail) = match total {
+                Some(total) if *total > 0 => {
+                    (Some(*done as f32 / *total as f32), format!("{} / {}", fmt::bytes(*done), fmt::bytes(*total)))
+                }
+                Some(total) => (Some(0.0), format!("{} / {}", fmt::bytes(*done), fmt::bytes(*total))),
+                None => (None, fmt::bytes(*done).to_string()),
+            };
+            y = widgets::progress_card(&mut c, t, f, y, l.among("下载中", "下載中", "Downloading"), &detail, fraction);
+        }
+        Fetch::Done { path, bytes } => {
+            let detail = format!("{path} · {}", fmt::bytes(*bytes));
+            y = widgets::progress_card(&mut c, t, f, y, l.among("下载完成", "下載完成", "Downloaded"), &detail, Some(1.0));
+        }
+        Fetch::Failed(why) => y = widgets::footnote(&mut c, t, f, y, why),
+        Fetch::Off => {
+            y = widgets::footnote(
+                &mut c,
+                t,
+                f,
+                y,
+                l.among(
+                    "文件保存到 /sdcard/Download，名字取网址里最后一段。",
+                    "檔案儲存到 /sdcard/Download，名字取網址裡最後一段。",
+                    "Files are saved in /sdcard/Download, named after the last part of the address.",
+                ),
+            );
+        }
+    }
+    keyboard_hits(&mut c, t, f, s, l.among("下载", "下載", "Download"), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("网络下载", "網路下載", "Download"), top) }
 }
 
 /// The accent colour the pages take: the theme's own, or one of a set.

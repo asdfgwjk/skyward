@@ -152,6 +152,26 @@ mod tests {
     }
 
     #[test]
+    fn the_download_page_starts_a_fetch_and_shows_its_progress() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Fetch, W, H, PPD);
+        app.state.fetch_url = "https://example.com/file.zip".into();
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::FetchStart),
+            vec![Effect::FetchUrl("https://example.com/file.zip".into())],
+            "the address typed is the one fetched"
+        );
+        app.fetch_started();
+        app.fetch_progress(100, Some(200));
+        assert_eq!(app.state.fetch, Fetch::Running { done: 100, total: Some(200) });
+        app.fetch_ended(Ok(("/data/media/0/Download/file.zip".into(), 200)));
+        assert!(matches!(app.state.fetch, Fetch::Done { .. }), "the download ends with its path");
+        app.fetch_started();
+        assert_eq!(tap(&mut app, &f, &i, Action::FetchStop), vec![Effect::StopFetch], "a download under way can be stopped");
+        app.fetch_stopped();
+    }
+
+    #[test]
     fn the_transfer_page_starts_and_stops_the_service() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Serve, W, H, PPD);

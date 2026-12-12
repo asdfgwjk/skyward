@@ -35,6 +35,7 @@ use skyward_net::download::{self, Failure};
 use skyward_net::http::Servers;
 use skyward_net::release::{Installed, Release, Unanswered};
 use skyward_net::wlan::{Power as WlanPower, Stage as Joining, Wlan};
+use crate::fetch;
 use crate::fileserve;
 use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
@@ -829,6 +830,20 @@ impl Pages<'_> {
 
     /// What the partition copy has to say: how far it has come, and how it
     /// ended.
+    /// How the download stands, and how it ended.
+    fn fetch_told(&mut self) {
+        let Some(worker) = &self.fetcher else { return };
+        let (done, total) = worker.progress();
+        self.app.fetch_progress(done, total);
+        let Some(ended) = worker.ended() else { return };
+        self.fetcher = None;
+        match ended {
+            fetch::Ended::Done { path, bytes } => self.app.fetch_ended(Ok((path.display().to_string(), bytes))),
+            fetch::Ended::Failed(why) => self.app.fetch_ended(Err(why)),
+            fetch::Ended::Stopped => self.app.fetch_stopped(),
+        }
+    }
+
     fn export_told(&mut self) {
         let Some(exporter) = &self.exporter else { return };
         let mut last = None;
@@ -1324,6 +1339,8 @@ struct Pages<'a> {
     exporter: Option<partition::Exporter>,
     /// The thread offering a folder to the network, while it runs.
     files: Option<fileserve::Server>,
+    /// The thread fetching a file from an address, while it runs.
+    fetcher: Option<fetch::Worker>,
     shown_clock: String,
     /// The page shown first, until it has been told it shows.
     arriving: Option<Incoming>,
@@ -1621,6 +1638,7 @@ impl<'a> Pages<'a> {
             keeper,
             exporter: None,
             files: None,
+            fetcher: None,
             shown_clock: String::new(),
             arriving: Some(Incoming::Arrived),
             readings,
@@ -1893,6 +1911,7 @@ impl<'a> Pages<'a> {
         self.shell_told()?;
         self.take_in(drive_told, now)?;
         self.export_told();
+        self.fetch_told();
         self.app.data_opened();
         self.offer_storage(now)
     }
@@ -3201,6 +3220,22 @@ impl Pages<'_> {
                 self.pending_code = Some(code.as_bytes().to_vec());
                 let job = decrypt::Job::Unlock { closed: self.closed.clone(), user, credential: code.into_bytes() };
                 self.decryptor = Some(Decryptor::start(job)?);
+            }
+            Effect::FetchUrl(url) => {
+                ensure!(self.fetcher.is_none(), "a file is being downloaded already");
+                let path = std::path::PathBuf::from(format!("/data/media/0/Download/{}", fetch::name_of(&url)));
+                match fetch::Worker::start(url, path, self.servers.clone()) {
+                    Ok(worker) => {
+                        self.fetcher = Some(worker);
+                        self.app.fetch_started();
+                    }
+                    Err(e) => self.app.fetch_ended(Err(format!("{e:#}"))),
+                }
+            }
+            Effect::StopFetch => {
+                if let Some(worker) = self.fetcher.as_ref() {
+                    worker.stop();
+                }
             }
             Effect::ServeFiles { on, root } => {
                 // Letting the old server go closes its port before another

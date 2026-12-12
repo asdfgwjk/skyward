@@ -71,12 +71,14 @@ mod terminal;
 mod testing;
 mod update;
 mod wipe;
+mod fetch;
 mod home;
 mod serve;
 mod look;
 mod wlan;
 
 pub use backup::*;
+pub use fetch::*;
 pub use home::*;
 pub use serve::*;
 pub use decrypt::*;
@@ -119,6 +121,8 @@ pub enum Screen {
     Accent,
     /// The wireless file transfer: a folder offered to the network.
     Serve,
+    /// Downloading one file from an address typed in.
+    Fetch,
     /// The tiles that open the pages the control center holds.
     Control,
     /// The page that chooses which tiles the control center holds, and in
@@ -357,6 +361,9 @@ pub enum Action {
     Accent(Option<(u8, u8, u8)>),
     /// Start or stop offering the transfer folder to the network.
     ServeToggle,
+    /// Start downloading the address in the field, or stop the download.
+    FetchStart,
+    FetchStop,
     /// Write the home layout to its file.
     ExportLayout,
     /// Read the home layout back from its file.
@@ -582,6 +589,10 @@ pub enum Effect {
     ReadWallpaper,
     /// Offer `root` to the network, or stop offering it.
     ServeFiles { on: bool, root: String },
+    /// Download `url` into the download folder.
+    FetchUrl(String),
+    /// Stop the download under way.
+    StopFetch,
     /// Write this layout to the file, telling how it went.
     SaveLayout(String),
     /// Read the layout file back, telling how it went.

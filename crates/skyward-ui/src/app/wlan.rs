@@ -40,6 +40,8 @@ pub enum Field {
     HomeTitle,
     /// The folder the wireless transfer offers.
     ServeDir,
+    /// The address the download page fetches.
+    FetchUrl,
 }
 
 impl crate::settings::StaticV4 {

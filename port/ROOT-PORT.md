@@ -379,3 +379,18 @@ UI 测试 423 通过，clippy 无警告。
 sha256 `76b4efc2f6eb0b160ff2c4b2db36a94371321be7db56a25051ffa34b37a72be0`，
 ramdisk 86,735,264 B，`system/bin/recovery` 20,880,896 B（sha256 `7cf36621…`）。
 UI 测试 424 通过，clippy 无警告。
+
+## 链接下载（网络下载）
+
+- **后端**：`crates/skyward/src/fetch.rs` 从 17 系列 0.5.22 搬来（ureq：HEAD 问长度、GET 流式写入，
+  可停，停下删掉半截文件）；`ui.rs` 每轮 poll 进度与结束。
+- **页面**：`Screen::Fetch`：网址输入、开始/停止、进度卡；文件存到 `/data/media/0/Download`，
+  名字取网址最后一段。
+- 首页「工具」组里有「网络下载」。
+- 与 pudding 的差别：没有二维码门户（另一台设备扫码输入网址代填），也没有
+  `/sdcard/Download/link.txt` 那条读取入口。
+
+链接下载版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-fetch.img`，104,857,600 B，
+sha256 `02fa569dacb0b5045c08ae9b59df06c2a97eedc7cb4a8710862cf14236c735a2`，
+ramdisk 86,744,145 B，`system/bin/recovery` 20,881,776 B（sha256 `7a8b661a…`）。
+UI 测试 425 通过，clippy 无警告。
