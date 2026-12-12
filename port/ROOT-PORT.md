@@ -502,3 +502,16 @@ ramdisk 89,832,606 B，`system/bin/recovery` 20,917,168 B（sha256 `3c39f789…`
 sha256 `90cd19763e9dd73a1b81b4106a26319c90d8a4fff140b1d10fa6ec2c05bcbc3a`，
 ramdisk 89,834,432 B，`system/bin/recovery` 20,917,168 B（sha256 `652c1d23…`）。
 UI 测试 440 通过，clippy 无警告。
+
+## 控制中心长按进编辑（参照 glass 0.5.32 补）
+
+- 磁贴区上方有一句提示：平时「长按磁贴可以摆磁贴」，编辑时「点一枚拿起，再点一枚放到它前面」。
+- 手指按住任一磁贴 550 ms，面板进入编辑（带一下振动），进入后松手不会再当成点了这枚磁贴；
+  亮度条右边的「编辑」仍是另一个入口。
+- 实现：`App` 的 `tile_hold`/`tile_held`；`Touch::Down` 在控制中心记下按住（滑块/编辑/完成/返回除外），
+  `Move` 超过阈值或 `Up` 清掉，`App::tick` 到点触发 `Action::ControlEdit`。
+
+长按编辑版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-hold.img`，104,857,600 B，
+sha256 `3dbb696f52187b76598bb9b656c42941ce784191dc33d3648b617e4abb5808d1`，
+ramdisk 89,835,148 B，`system/bin/recovery` 20,917,168 B（sha256 `2430f380…`）。
+UI 测试 441 通过，clippy 无警告。

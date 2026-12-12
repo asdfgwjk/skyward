@@ -1499,6 +1499,13 @@ pub fn control(cx: &Ctx) -> Frame {
     // as the 17 series draws them. Editing is done here: a pencil in the
     // bar turns it on, each tile then carries a cross, and the tiles left
     // out wait under them to be added.
+    let hint = if s.control_edit {
+        l.among("点一枚拿起，再点一枚放到它前面", "點一枚拿起，再點一枚放到它前面", "Tap a tile, then another to put it before")
+    } else {
+        l.among("长按磁贴可以摆磁贴", "長按磁貼可以擺磁貼", "Hold a tile to choose tiles")
+    };
+    c.text_top(&f.body, hint, m.margin + m.dp(2.0), y, m.dp(11.5), t.pal.subtitle, None);
+    y += m.dp(20.0);
     let (left, right) = (m.margin, m.w as f32 - m.margin);
     let cell = (right - left) / 4.0;
     let side = m.dp(52.0);

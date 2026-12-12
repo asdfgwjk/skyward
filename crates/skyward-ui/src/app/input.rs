@@ -172,6 +172,17 @@ impl App {
                     .filter(|&(a, r)| self.frame.as_ref().is_some_and(|fr| fr.hits.contains(&Hit { rect: r, action: a })))
                     .filter(|&(a, r)| row_wide(&t, r) && !matches!(a, Action::Open(Screen::Search) | Action::Confirm(_) | Action::TypeInto(_)))
                     .map(|(_, r)| r);
+                // A finger held on a control center tile turns the panel
+                // into its editing, the way the phone's own is held.
+                self.tile_hold = None;
+                self.tile_held = false;
+                if self.screen() == Screen::Control
+                    && !self.state.control_edit
+                    && let Some((action, _)) = hit
+                    && !matches!(action, Action::Slider(_) | Action::ControlEdit | Action::ControlDone | Action::Back | Action::Confirm(_) | Action::Pattern)
+                {
+                    self.tile_hold = Some((now, x, y));
+                }
                 self.drag = match hit {
                     Some((Action::Slider(which), track)) => {
                         self.set_slider(&t, which, track, x);
@@ -262,6 +273,7 @@ impl App {
                     };
                     if !matches!(self.drag, Drag::Press { .. }) {
                         self.let_row_go(now);
+                        self.tile_hold = None;
                     }
                 }
                 Drag::Scroll { last } => {
@@ -310,8 +322,16 @@ impl App {
                 }
                 Drag::Idle => {}
             },
-            Touch::Up => match std::mem::replace(&mut self.drag, Drag::Idle) {
+            Touch::Up => {
+                self.tile_hold = None;
+                match std::mem::replace(&mut self.drag, Drag::Idle) {
                 Drag::ControlPanel { .. } => self.control_release(now),
+                Drag::Press { action: Some(_), .. } if self.tile_held => {
+                    // The hold already turned the panel into its editing;
+                    // the tile under it is not pressed as well.
+                    self.tile_held = false;
+                    self.dirty = true;
+                }
                 Drag::Press { action: Some(a), .. } => {
                     if let Some(p) = &mut self.row_press {
                         p.lift(now);
@@ -372,6 +392,7 @@ impl App {
                 // it was left at.
                 Drag::Slider(Slider::Vibration, _) if self.state.vibrate => fx.push(Effect::Haptic),
                 _ => {}
+                }
             },
         }
         if self.pressing() != pressing {

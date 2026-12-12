@@ -1502,6 +1502,10 @@ pub struct App {
     /// The row a finger holds down, or let go of while it fades back, and
     /// the part of the page it lies on as drawn and as drawn held down.
     row_press: Option<RowPress>,
+    /// A finger held on a control center tile, and whether that hold has
+    /// already turned the panel into its editing.
+    tile_hold: Option<(u64, f32, f32)>,
+    tile_held: bool,
     row_art: Option<(Canvas, Canvas)>,
     /// How the page showed on the last frame, while it can be drawn so
     /// again: until it is rendered anew.
@@ -1603,6 +1607,8 @@ impl App {
             caret_shown: false,
             morph: None,
             row_press: None,
+            tile_hold: None,
+            tile_held: false,
             row_art: None,
             shown: None,
             turn: None,
@@ -1884,6 +1890,17 @@ impl App {
     /// deadline goes away.
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
+        if let Some((at, _, _)) = self.tile_hold
+            && now >= at + 550
+            && self.screen() == Screen::Control
+            && !self.state.control_edit
+        {
+            self.tile_hold = None;
+            self.tile_held = true;
+            self.dirty = true;
+            fx.push(Effect::Haptic);
+            fx.extend(self.act(Action::ControlEdit, now));
+        }
         if self.record_tick(now) {
             self.dirty = true;
         }

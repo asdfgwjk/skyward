@@ -201,6 +201,27 @@ mod tests {
     }
 
     #[test]
+    fn holding_a_tile_turns_the_control_center_into_its_editing() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        let mut out = Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        let frame = app.frame(&f, &i);
+        let tile = frame
+            .hits
+            .iter()
+            .find(|h| !matches!(h.action, Action::Slider(_) | Action::ControlEdit | Action::ControlDone))
+            .expect("a tile")
+            .rect
+            .centre();
+        app.touch(Touch::Down(tile.0, tile.1), &f, 0);
+        app.tick(600);
+        assert!(app.state.control_edit, "a hold turns editing on");
+        app.touch(Touch::Up, &f, 700);
+        assert_eq!(app.screen(), Screen::Control, "letting go does not take the tile as well");
+    }
+
+    #[test]
     fn the_control_center_edits_its_tiles_in_place() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
