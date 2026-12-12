@@ -49,6 +49,10 @@ pub struct State {
     pub files_before_usb: Option<String>,
     /// The screen recording and its settings.
     pub record: Record,
+    /// Whether the control center's tiles are being edited, and the one
+    /// picked to be moved.
+    pub control_edit: bool,
+    pub control_pick: Option<usize>,
     /// The images kept of the partitions, the one chosen, and the one being
     /// written back.
     pub image_copies: Option<Result<Vec<ImageCopy>, String>>,
@@ -336,6 +340,8 @@ impl Default for State {
             app_armed: false,
             files_before_usb: None,
             record: Record::default(),
+            control_edit: false,
+            control_pick: None,
             image_copies: None,
             image_pick: None,
             image_restore: None,

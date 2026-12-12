@@ -747,7 +747,7 @@ mod control_tests {
         assert_eq!(app.screen(), Screen::Control);
         assert_eq!(app.state.tiles.len(), crate::pages::TILES.len(), "every tile starts shown");
         // A tile turned off on the chooser leaves the center.
-        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
+        app.act(Action::Open(Screen::Tiles), 0);
         tap(&mut app, &f, &i, Action::ToggleTile(0));
         assert!(!app.state.tiles.iter().any(|id| id == "wlan"));
         app.act(Action::Back, 0);
@@ -755,7 +755,7 @@ mod control_tests {
         let frame = app.frame(&f, &i);
         assert!(!frame.hits.iter().any(|h| h.action == Action::Toggle(Switch::Wlan)), "the tile is gone from the center");
         // Turned on again, it comes back.
-        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
+        app.act(Action::Open(Screen::Tiles), 0);
         tap(&mut app, &f, &i, Action::ToggleTile(0));
         app.act(Action::Back, 0);
         let frame = app.frame(&f, &i);
@@ -766,7 +766,7 @@ mod control_tests {
     fn a_tile_dragged_down_the_chooser_goes_there() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
-        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
+        app.act(Action::Open(Screen::Tiles), 0);
         let frame = app.frame(&f, &i);
         let row = |k: usize| frame.hits.iter().find(|h| h.action == Action::ToggleTile(k)).expect("a tile row").rect;
         let (from, to) = (row(0).centre(), row(2).centre());
@@ -781,7 +781,7 @@ mod control_tests {
     fn a_tile_takes_the_next_colour_of_the_palette() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
-        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
+        app.act(Action::Open(Screen::Tiles), 0);
         // The icon at the left of a row is a button of its own.
         let icon = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::TileColor(0)).expect("a colour button").rect;
         app.touch(Touch::Down(icon.centre().0, icon.centre().1), &f, 0);

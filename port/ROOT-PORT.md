@@ -454,3 +454,18 @@ UI 测试 428 通过，clippy 无警告。
 sha256 `b287653d7d528a2a980bfe78149ba73eb4b4934310bece03d05a163de9e8716b`，
 ramdisk 86,838,323 B，`system/bin/recovery` 20,891,600 B（sha256 `5ebc9b98…`）。
 UI 测试 433 通过，clippy 无警告。
+
+## 控制中心（圆角磁贴 / 面板内编辑 / 添加）
+
+- **外观**：磁贴从圆形改成 pudding 的圆角方块（边 52dp、圆角 15dp），四枚一行，图标居中、名字在下。
+- **编辑**：亮度条右侧的「编辑」进入面板内编辑——每枚磁贴右上角出现叉（点一下拿掉），点一枚拿起、再点另一枚
+  放到它前面；磁贴卡片下面出现「添加磁贴」（还没摆上的，点一下加到最后）与「完成」；「编辑」变成「完成」，点它退出。
+- **实现**：`control_edit`/`control_pick` 状态，`ControlEdit/ControlDone/ControlPick/ControlPlace/ControlRemove/ControlAdd`
+  动作，顺序逻辑在 `app/control.rs`（基于 `pages::shown_tiles`）。
+- 与 pudding 的差别：**没有拖动换位**（点选后放置），没有面板顶部的铅笔（入口仍是亮度条右边的「编辑」），
+  没有长按；磁贴的开关状态仍只对 WLAN/文件传输显示。
+
+控制中心版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-control.img`，104,857,600 B，
+sha256 `d4dda39e2706414fb69556671347cf0d987356deb26e12fbb1964ddd82555f79`，
+ramdisk 86,844,626 B，`system/bin/recovery` 20,891,600 B（sha256 `d71239e2…`）。
+UI 测试 434 通过，clippy 无警告。

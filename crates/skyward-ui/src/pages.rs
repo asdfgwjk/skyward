@@ -1449,12 +1449,16 @@ pub fn control(cx: &Ctx) -> Frame {
     // card.
     c.text_top(&f.body, "Skyward", m.margin, y, m.sub_px * 1.05, t.pal.subtitle, None);
     y += m.sub_px * 1.05 + m.dp(22.0);
-    // The tiles, four to a row, in the card they sit in.
+    // The tiles, four to a row, in the card they sit in: rounded squares,
+    // as the 17 series draws them. Editing is done here: a pencil in the
+    // bar turns it on, each tile then carries a cross, and the tiles left
+    // out wait under them to be added.
     let (left, right) = (m.margin, m.w as f32 - m.margin);
     let cell = (right - left) / 4.0;
-    let radius = m.dp(24.0);
+    let side = m.dp(52.0);
+    let radius = m.dp(15.0);
     let label = m.sub_px * 0.95;
-    let pitch = radius * 2.0 + label + m.dp(18.0);
+    let pitch = side + label + m.dp(20.0);
     let grid_top = y;
     let shown = shown_tiles(s);
     let rows = shown.len().div_ceil(4) as f32;
@@ -1463,26 +1467,37 @@ pub fn control(cx: &Ctx) -> Frame {
     c.fill_round_rect(left, grid_top - m.dp(8.0), right - left, rows * pitch + m.dp(8.0), m.card_radius, t.pal.card);
     let mut at = 0usize;
     let mut place = |c: &mut Canvas, tile: &Tile, on: bool, name: &str, out: &mut Vec<Hit>| {
-        let cx0 = left + cell * (at % 4) as f32 + cell / 2.0;
-        let cy = grid_top + (at / 4) as f32 * pitch + radius;
+        let at_now = at;
         at += 1;
-        let ink = if on {
-            c.fill_circle(cx0, cy, radius, tile_color(s, tile.id).unwrap_or(t.pal.accent));
-            Rgba::rgb(0xff, 0xff, 0xff)
+        let cx0 = left + cell * ((at_now % 4) as f32 + 0.5);
+        let top0 = grid_top + (at_now / 4) as f32 * pitch;
+        let x0 = cx0 - side / 2.0;
+        let fill = if on { tile_color(s, tile.id).unwrap_or(t.pal.accent) } else { t.pal.track };
+        let ink = if on { Rgba::rgb(0xff, 0xff, 0xff) } else { t.pal.text };
+        c.fill_round_rect(x0, top0, side, side, radius, fill);
+        icons::glyph(c, tile.icon, cx0, top0 + side / 2.0, side * 0.55, ink);
+        c.text_center(&f.body, name, cx0, top0 + side + label * 0.9 + m.dp(2.0), label, t.pal.text);
+        let hit = Rect::new(x0, top0, side, side + label + m.dp(8.0));
+        if s.control_edit {
+            let xr = m.dp(10.0);
+            let xx = x0 + side - xr * 0.4;
+            let xy = top0 + xr * 0.4;
+            c.fill_circle(xx, xy, xr, t.pal.card);
+            c.line(xx - xr * 0.4, xy - xr * 0.4, xx + xr * 0.4, xy + xr * 0.4, m.dp(2.0), t.pal.subtitle);
+            c.line(xx - xr * 0.4, xy + xr * 0.4, xx + xr * 0.4, xy - xr * 0.4, m.dp(2.0), t.pal.subtitle);
+            out.push(Hit { rect: Rect::new(xx - xr, xy - xr, xr * 2.0, xr * 2.0), action: Action::ControlRemove(at_now) });
+            let action = if s.control_pick.is_some() { Action::ControlPlace(at_now) } else { Action::ControlPick(at_now) };
+            out.push(Hit { rect: hit, action });
         } else {
-            c.fill_circle(cx0, cy, radius, t.pal.track);
-            t.pal.text
-        };
-        icons::glyph(c, tile.icon, cx0, cy, radius * 1.1, ink);
-        c.text_center(&f.body, name, cx0, cy + radius + label * 0.9 + m.dp(2.0), label, t.pal.text);
-        let action = match tile.action {
-            TileAction::Screen(screen) => Action::Open(screen),
-            TileAction::Toggle(switch) => Action::Toggle(switch),
-            TileAction::Shot => Action::Shot,
-            TileAction::Sleep => Action::Sleep,
-            TileAction::Power => Action::PowerMenu,
-        };
-        out.push(Hit { rect: Rect::new(cx0 - cell / 2.0, cy - radius, cell, radius * 2.0 + label + m.dp(24.0)), action });
+            let action = match tile.action {
+                TileAction::Screen(screen) => Action::Open(screen),
+                TileAction::Toggle(switch) => Action::Toggle(switch),
+                TileAction::Shot => Action::Shot,
+                TileAction::Sleep => Action::Sleep,
+                TileAction::Power => Action::PowerMenu,
+            };
+            out.push(Hit { rect: hit, action });
+        }
     };
     for tile in &shown {
         let (on, name) = match tile.id {
@@ -1493,9 +1508,21 @@ pub fn control(cx: &Ctx) -> Frame {
         place(&mut c, tile, on, &name, &mut out);
     }
     y = grid_top + rows * pitch + m.dp(16.0);
-    // The brightness, with the way to choose the tiles at its right.
+    if s.control_edit {
+        let add_y = widgets::section(&mut c, t, f, y, l.among("添加磁贴", "新增磁貼", "Add tiles"));
+        let missing: Vec<usize> = (0..TILES.len()).filter(|k| !shown.iter().any(|tile| tile.id == TILES[*k].id)).collect();
+        let names: Vec<String> = missing.iter().map(|k| tile_name(l, TILES[*k].id).to_string()).collect();
+        let rows2: Vec<Row> = missing.iter().zip(&names).map(|(k, name)| Row::new(name).icon(TILES[*k].color, TILES[*k].icon)).collect();
+        let add = widgets::list(&mut c, t, f, add_y, &rows2);
+        out.extend(hits(&add.rows, &missing.iter().map(|k| Action::ControlAdd(*k)).collect::<Vec<_>>()));
+        y = add.bottom + m.card_gap;
+        let done = widgets::list(&mut c, t, f, y, &[Row::new(l.among("完成", "完成", "Done")).icon(t.pal.accent, Icon::Backup)]);
+        out.extend(hits(&done.rows, &[Action::ControlDone]));
+        y = done.bottom;
+    }
+    // The brightness, with the way into the tile editing at its right.
     let bar = m.dp(46.0);
-    let edit = l.pick(texts::page::CONTROL_EDIT);
+    let edit = if s.control_edit { l.among("完成", "完成", "Done") } else { l.pick(texts::page::CONTROL_EDIT) };
     let edit_w = c.text_width(&f.value, edit, m.sub_px) + m.dp(34.0);
     c.fill_round_rect(left, y, right - left, bar, bar / 2.0, t.pal.card);
     let track_w = (right - left) - edit_w - m.dp(20.0);
@@ -1507,7 +1534,7 @@ pub fn control(cx: &Ctx) -> Frame {
     widgets::slider(&mut c, t, track_x, track_y, track_w, s.brightness);
     out.push(Hit { rect: Rect::new(track_x, track_y, track_w, m.slider_h), action: Action::Slider(Slider::Brightness) });
     c.text_center(&f.value, edit, right - edit_w / 2.0, y + bar / 2.0, m.sub_px, t.pal.text);
-    out.push(Hit { rect: Rect::new(right - edit_w, y, edit_w, bar), action: Action::Open(Screen::Tiles) });
+    out.push(Hit { rect: Rect::new(right - edit_w, y, edit_w, bar), action: if s.control_edit { Action::ControlDone } else { Action::ControlEdit } });
     y += bar + m.card_gap;
     // What the phone is doing, under it.
     let mut parts = vec![fmt::data(l, &s.data).to_string()];
@@ -1709,8 +1736,12 @@ pub fn settings(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::settings::WALLPAPER)).icon(PURPLE, Icon::Layers).trail(Trail::Value(wallpaper_value)),
         Row::new(l.pick(texts::settings::HOME_LAYOUT)).icon(BLUE, Icon::Backup),
         Row::new(l.among("强调色", "強調色", "Accent colour")).icon(GREEN, Icon::Layers),
+        Row::new(l.among("磁贴", "磁貼", "Tiles")).icon(BLUE, Icon::Gear),
     ]);
-    out.extend(hits(&look.rows, &[Action::OpenWallpaper, Action::Open(Screen::Layout), Action::Open(Screen::Accent)]));
+    out.extend(hits(
+        &look.rows,
+        &[Action::OpenWallpaper, Action::Open(Screen::Layout), Action::Open(Screen::Accent), Action::Open(Screen::Tiles)],
+    ));
     y = widgets::section(&mut c, t, f, look.bottom, "USB");
     let usb = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::settings::FILE_TRANSFER)).icon(BLUE, Icon::Usb).trail(Trail::Switch(s.file_transfer))]);
     out.extend(hits(&usb.rows, &[Action::Toggle(Switch::FileTransfer)]));

@@ -152,6 +152,27 @@ mod tests {
     }
 
     #[test]
+    fn the_control_center_edits_its_tiles_in_place() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        app.state.tiles = vec!["wlan".into(), "shot".into(), "reboot".into(), "settings".into()];
+        tap(&mut app, &f, &i, Action::ControlEdit);
+        assert!(app.state.control_edit, "the chip turns editing on");
+        app.act(Action::ControlRemove(1), 0);
+        assert_eq!(app.state.tiles, ["wlan", "reboot", "settings"], "a tile is taken out");
+        let missing = crate::pages::TILES.iter().position(|tile| !app.state.tiles.iter().any(|id| id == tile.id)).expect("a tile is left out");
+        app.act(Action::ControlAdd(missing), 0);
+        assert_eq!(app.state.tiles.len(), 4, "a left-out tile is added");
+        let last = app.state.tiles.len() - 1;
+        let moved = app.state.tiles[last].clone();
+        app.act(Action::ControlPick(last), 0);
+        app.act(Action::ControlPlace(0), 0);
+        assert_eq!(app.state.tiles[0], moved, "a picked tile moves before the one tapped");
+        tap(&mut app, &f, &i, Action::ControlDone);
+        assert!(!app.state.control_edit, "done leaves the editing");
+    }
+
+    #[test]
     fn the_record_page_starts_and_stops_a_take() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Record, W, H, PPD);

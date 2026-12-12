@@ -72,6 +72,7 @@ mod testing;
 mod update;
 mod wipe;
 mod apps;
+mod control;
 mod fetch;
 mod images;
 mod record;
@@ -400,6 +401,14 @@ pub enum Action {
     RecordToggle,
     /// Step one of the recording's settings.
     RecordSetting(RecordSetting),
+    /// Enter or leave the control center's tile editing.
+    ControlEdit,
+    ControlDone,
+    /// Pick a tile to move, put it before another, take one out, or add one.
+    ControlPick(usize),
+    ControlPlace(usize),
+    ControlRemove(usize),
+    ControlAdd(usize),
     /// Write the home layout to its file.
     ExportLayout,
     /// Read the home layout back from its file.
