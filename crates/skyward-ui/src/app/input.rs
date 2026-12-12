@@ -45,6 +45,11 @@ impl App {
             }
             return Vec::new();
         }
+        // The lock is dragged up, one for one with the finger, and the
+        // page under it comes back when it is let go far enough.
+        if self.screen() == Screen::Lock && self.lock_under.is_some() {
+            return self.lock_touch(ev, now);
+        }
         // A finger landing just after the panel lit only keeps it awake.
         if matches!(ev, Touch::Down(..)) && self.just_woke(now) {
             self.stir(now);
@@ -199,7 +204,8 @@ impl App {
                             self.dirty = true;
                             Drag::Edge { start: x0 + sidebar_w, from_left, armed: false, x: x + sidebar_w, cy: y0 - m.dp(CUE_LIFT_DP) }
                         }
-                        // Swiping up the lock shows the page under it.
+                        // Swiping up a lock without a page under it shows
+                        // the page that opens the data partition.
                         _ if self.screen() == Screen::Lock && dy < -slop => {
                             fx.extend(self.act(Action::Back, now));
                             Drag::Idle

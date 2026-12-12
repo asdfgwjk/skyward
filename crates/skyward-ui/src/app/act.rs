@@ -65,8 +65,12 @@ impl App {
             // The lock screen and the control center come and go at once,
             // over the page under them, with no slide across.
             Action::Back if matches!(self.screen(), Screen::Lock | Screen::Control) && self.stack.len() > 1 => {
+                let lock = self.screen() == Screen::Lock;
                 let control = self.screen() == Screen::Control;
                 self.stack.pop();
+                if lock {
+                    self.clear_lock();
+                }
                 if control {
                     self.clear_control();
                 }

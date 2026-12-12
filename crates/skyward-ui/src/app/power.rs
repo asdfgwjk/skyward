@@ -100,6 +100,9 @@ impl App {
         self.power_menu = None;
         self.power_hits.clear();
         self.power_blur = None;
+        self.lock_away = 0.0;
+        self.lock_drag = None;
+        self.lock_slide = None;
         self.bright = full_brightness();
         match std::mem::replace(&mut self.drag, Drag::Idle) {
             Drag::Confirm { .. } => {

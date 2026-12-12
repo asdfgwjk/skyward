@@ -2961,6 +2961,11 @@ impl Pages<'_> {
     /// under it is the one the pull reveals. Gives whether the touch was the
     /// pull's.
     fn sheet_holds(&mut self, ev: &Event) -> bool {
+        // The lock screen is dragged by the sheet's own finger; a touch at
+        // its top is not the control center's pull.
+        if self.app.screen() == Screen::Lock {
+            return false;
+        }
         let m = self.app.theme().m;
         match ev {
             Event::Touch(Touch::Down(_, y), _) if self.sheet.is_none() && *y < m.dp(48.0) => {
