@@ -3390,22 +3390,12 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
-        Row::new(l.pick(texts::page::PARTITION_MANAGEMENT)).icon(RED, Icon::Mount),
-        Row::new(l.pick(texts::page::AVB)).icon(RED, Icon::Shield),
-        Row::new(l.pick(texts::page::USB_MANAGEMENT)).icon(BLUE, Icon::UsbDrive),
-        Row::new(l.pick(texts::page::LOGS)).icon(ORANGE, Icon::Log),
-        Row::new(l.pick(texts::page::ROOT_MANAGER)).icon(GREEN, Icon::Shield),
         Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
     ]);
     let out = hits(&tools.rows, &[
         Action::Open(Screen::Files),
         Action::Open(Screen::Terminal),
         Action::Open(Screen::Relabel),
-        Action::Open(Screen::Partitions),
-        Action::Open(Screen::Avb),
-        Action::Open(Screen::Usb),
-        Action::Open(Screen::Logs),
-        Action::Open(Screen::Root),
         Action::Open(Screen::Update),
     ]);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)

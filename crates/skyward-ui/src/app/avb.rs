@@ -80,13 +80,18 @@ mod advanced_tests {
     use crate::app::testing::*;
 
     #[test]
-    fn advanced_has_the_root_manager_partitions_avb_and_the_drive() {
+    fn advanced_keeps_the_files_the_terminal_relabelling_and_the_update() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Advanced, W, H, PPD);
         app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
         let acts: Vec<Action> = app.frame.as_ref().unwrap().hits.iter().map(|h| h.action).collect();
-        for wanted in [Screen::Root, Screen::Partitions, Screen::Avb, Screen::Usb] {
+        for wanted in [Screen::Files, Screen::Terminal, Screen::Relabel, Screen::Update] {
             assert!(acts.contains(&Action::Open(wanted)), "advanced opens {wanted:?}");
+        }
+        // These moved out of the advanced page; the home page still holds
+        // their entries.
+        for gone in [Screen::Root, Screen::Partitions, Screen::Avb, Screen::Usb, Screen::Logs] {
+            assert!(!acts.contains(&Action::Open(gone)), "advanced no longer opens {gone:?}");
         }
         assert!(!acts.contains(&Action::Open(Screen::Modules)), "the modules moved into the root manager");
     }

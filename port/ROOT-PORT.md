@@ -530,3 +530,14 @@ servepick 版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-servepick.img`，
 sha256 `259582f472c563058c3f5cf49b8efbdccf380dddf82537fd058df7c55b52418b`，
 ramdisk 89,836,947 B，`system/bin/recovery` 20,917,168 B（sha256 `cace6463…`）。
 UI 测试 443 通过，clippy 无警告。
+
+## 高级页精简
+
+- 按截图标记，从「高级」页移除：分区管理、AVB 校验、U 盘管理、导出日志、Root 管理器。
+- 保留：文件管理、终端、修复 SELinux 上下文、系统更新。
+- 这五页仍可从首页进入（工具组：分区管理/U 盘/导出日志；系统组：AVB/Root），只是不再列在高级页。
+
+高级页精简镜像：`port/skyward-plq110-0.6.0-ossi-20261212-advanced.img`，104,857,600 B，
+sha256 `604c47cecd81a3964133f5409491f4ddb3debc0c488cb617fb0a248501428022`，
+ramdisk 89,836,846 B，`system/bin/recovery` 20,917,168 B（sha256 `02a12d2b…`）。
+UI 测试 443 通过，clippy 无警告。

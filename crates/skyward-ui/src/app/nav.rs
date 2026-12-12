@@ -552,7 +552,7 @@ mod tests {
             (Screen::Home, Screen::Advanced),
             (Screen::Advanced, Screen::Files),
             (Screen::Advanced, Screen::Terminal),
-            (Screen::Advanced, Screen::Logs),
+            (Screen::Advanced, Screen::Relabel),
             (Screen::Settings, Screen::Language),
             (Screen::Settings, Screen::TimeZone),
             (Screen::Settings, Screen::Terminal),
