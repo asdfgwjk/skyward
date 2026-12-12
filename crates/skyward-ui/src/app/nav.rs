@@ -124,6 +124,13 @@ impl App {
             self.leave(true);
         }
         self.stack.pop();
+        // The OTG page borrows the file manager's folder: going back gives
+        // the file manager its own folder again.
+        if left == Screen::FilesOtg
+            && let Some(path) = self.state.files_before_usb.take()
+        {
+            self.state.files = Folder::new(&path);
+        }
         // A page opened from the control center comes back to it, and the
         // panel is put away then: a page that waits behind a panel is not
         // what going back should leave on the screen.
@@ -381,6 +388,7 @@ impl App {
             Screen::Systems => vec![Effect::ReadSystems],
             Screen::Restore => vec![self.find_backups()],
             Screen::Files => vec![Effect::ReadDir(self.state.files.path.clone())],
+            Screen::FilesOtg => vec![Effect::ReadDir("/mnt/usb".into())],
             Screen::Choose(place) if self.state.place_open(place) => vec![Effect::ReadPlace(place, self.state.folder(s).path.clone())],
             Screen::Search => {
                 self.state.search.clear();

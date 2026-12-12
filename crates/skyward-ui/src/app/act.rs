@@ -145,9 +145,10 @@ impl App {
                 }
             }
             Action::OpenUsbFiles => {
+                self.state.files_before_usb = Some(self.state.files.path.clone());
                 self.state.files = Folder::new("/mnt/usb");
-                self.open(Screen::Files);
-                return Vec::new();
+                self.open(Screen::FilesOtg);
+                return vec![Effect::ReadDir("/mnt/usb".into())];
             }
             Action::EjectUsb => return vec![Effect::EjectUsb],
             Action::ScanUsb => return vec![Effect::ScanUsb],

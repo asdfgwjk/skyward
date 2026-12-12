@@ -44,6 +44,9 @@ pub struct State {
     pub system_apps: Option<Result<Vec<AppRow>, String>>,
     pub app_open: Option<AppRow>,
     pub app_armed: bool,
+    /// The folder the file manager was in before the OTG page borrowed it,
+    /// to go back to.
+    pub files_before_usb: Option<String>,
     /// The images kept of the partitions, the one chosen, and the one being
     /// written back.
     pub image_copies: Option<Result<Vec<ImageCopy>, String>>,
@@ -329,6 +332,7 @@ impl Default for State {
             system_apps: None,
             app_open: None,
             app_armed: false,
+            files_before_usb: None,
             image_copies: None,
             image_pick: None,
             image_restore: None,

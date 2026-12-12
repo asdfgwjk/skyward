@@ -426,3 +426,16 @@ UI 测试 426 通过，clippy 无警告。
 sha256 `913b692f34be8aa20dfc0b8c5120e8b7cca1b51c246bff329880c7e0e867eb31`，
 ramdisk 86,771,456 B，`system/bin/recovery` 20,890,096 B（sha256 `6113e0a6…`）。
 UI 测试 427 通过，clippy 无警告。
+
+## U 盘 OTG 文件页
+
+- **页面**：`Screen::FilesOtg`，从 U 盘页的「打开文件」进入，标题是「U 盘」；复用文件管理器的
+  `listing`（它本来就以 `/mnt/usb` 为根，处理没插盘/读不了的状态）。进入前记住文件管理器自己的文件夹，
+  返回时恢复，不再把内部存储的浏览位置留在 U 盘上。
+- 与 pudding 的差别：没有单独的 OTG 状态（借用文件管理器的文件夹与复制/移动/删除），也没有 OTG 页底部的
+  「内部存储」跳转；回到 U 盘页即恢复。
+
+OTG 版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-otg.img`，104,857,600 B，
+sha256 `05d38d005db7a025130bff62bf0dee71fa22acf27bf2a1fb870fab69e7f21a8a`，
+ramdisk 86,772,134 B，`system/bin/recovery` 20,890,096 B（sha256 `76f120b8…`）。
+UI 测试 428 通过，clippy 无警告。

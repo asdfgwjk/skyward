@@ -152,6 +152,20 @@ mod tests {
     }
 
     #[test]
+    fn the_usb_page_opens_the_drive_as_the_otg_page_and_back_returns() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Usb, W, H, PPD);
+        app.state.usb_drive = Some(UsbDrive::Shown);
+        app.state.files = Folder::new("/data/media/0/Download");
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenUsbFiles), vec![Effect::ReadDir("/mnt/usb".into())]);
+        assert_eq!(app.screen(), Screen::FilesOtg, "the drive opens as the OTG page");
+        assert_eq!(app.state.files.path, "/mnt/usb");
+        app.act(Action::Back, 0);
+        assert_eq!(app.screen(), Screen::Usb);
+        assert_eq!(app.state.files.path, "/data/media/0/Download", "the file manager gets its own folder back");
+    }
+
+    #[test]
     fn the_image_backup_page_lists_writes_back_and_deletes_images() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::ImageBackup, W, H, PPD);

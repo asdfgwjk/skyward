@@ -174,6 +174,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::AppInfo => app_info(cx),
         Screen::ImageBackup => image_backup(cx),
         Screen::ImageRestore => image_restore(cx),
+        Screen::FilesOtg => files_otg(cx),
         Screen::Lock => lock(cx),
         Screen::Root => root(cx),
         Screen::KernelSu => kernel_su(cx),
@@ -4281,6 +4282,16 @@ pub fn wlan_network(cx: &Ctx) -> Frame {
 
 /// The file manager, every entry of the folder shown, folders first.
 pub fn files(cx: &Ctx) -> Frame {
+    file_page(cx, false)
+}
+
+/// The USB drive's files, browsed as the OTG page: the same file manager
+/// under the drive's own title.
+pub fn files_otg(cx: &Ctx) -> Frame {
+    file_page(cx, true)
+}
+
+fn file_page(cx: &Ctx, otg: bool) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     // An entry picked to copy or move goes to the folder shown, from the
     // bar held at the bottom.
@@ -4305,7 +4316,8 @@ pub fn files(cx: &Ctx) -> Frame {
     } else {
         None
     };
-    Frame { dock, button, ..listing(cx, &s.files, root, absent, l.pick(texts::files::NONE), Action::OpenEntry, l.pick(texts::page::FILES)) }
+    let title = if otg { l.among("U 盘", "USB 隨身碟", "USB drive") } else { l.pick(texts::page::FILES) };
+    Frame { dock, button, ..listing(cx, &s.files, root, absent, l.pick(texts::files::NONE), Action::OpenEntry, title) }
 }
 
 /// A place's folders and the files in them that can be installed, to

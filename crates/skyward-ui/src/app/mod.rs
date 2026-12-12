@@ -135,6 +135,8 @@ pub enum Screen {
     AppInfo,
     /// The images kept of the partitions, to write back or delete.
     ImageBackup,
+    /// The USB drive's files, browsed as the OTG page.
+    FilesOtg,
     /// Writing one of those images back.
     ImageRestore,
     /// The tiles that open the pages the control center holds.
