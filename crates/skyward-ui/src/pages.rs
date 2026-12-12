@@ -953,20 +953,6 @@ fn systems_value(cx: &Ctx) -> Option<String> {
     }
 }
 
-/// What the advanced page says beside its system update entry: a download
-/// under way, a newer system found, or where an update the system installed
-/// stands.
-fn update_value(cx: &Ctx) -> &'static str {
-    let (s, l) = (cx.state, cx.state.lang);
-    if s.downloading() {
-        return l.pick(texts::update::DOWNLOADING);
-    }
-    if s.newest().is_some_and(|r| cx.info.os_version.as_deref() != Some(r.version.as_str())) {
-        return l.pick(texts::update::NEW_VERSION);
-    }
-    fmt::update_value(l, &s.update)
-}
-
 /// A module the phone's root keeps in its data partition, as its folder and
 /// its `module.prop` say it.
 /// Root's own page: the managers installed, their modules, and the switch
@@ -3390,13 +3376,11 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
-        Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
     ]);
     let out = hits(&tools.rows, &[
         Action::Open(Screen::Files),
         Action::Open(Screen::Terminal),
         Action::Open(Screen::Relabel),
-        Action::Open(Screen::Update),
     ]);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
 }

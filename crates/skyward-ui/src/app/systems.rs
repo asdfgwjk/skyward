@@ -109,7 +109,7 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Advanced, W, H, PPD);
         app.set_update(Standing::Waiting);
-        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Update)), vec![Effect::ReadUpdate], "the page reads where the update stands");
+        assert_eq!(app.act(Action::Open(Screen::Update), 0), vec![Effect::ReadUpdate], "the page reads where the update stands");
         assert_eq!(app.screen(), Screen::Update);
         assert_eq!(swipe(&mut app, &f, &i, Confirm::Merge), vec![Effect::Merge]);
         assert_eq!(app.state.update, Standing::Merging(0.0), "the page turns to the merge at once");
@@ -121,7 +121,7 @@ mod tests {
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Advanced);
         app.set_update(Standing::Installed(Slot::A));
-        tap(&mut app, &f, &i, Action::Open(Screen::Update));
+        app.act(Action::Open(Screen::Update), 0);
         assert!(app.frame(&f, &i).hits.is_empty(), "an update in the other slot merges once that slot has started");
     }
 

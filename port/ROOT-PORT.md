@@ -541,3 +541,14 @@ UI 测试 443 通过，clippy 无警告。
 sha256 `604c47cecd81a3964133f5409491f4ddb3debc0c488cb617fb0a248501428022`，
 ramdisk 89,836,846 B，`system/bin/recovery` 20,917,168 B（sha256 `02a12d2b…`）。
 UI 测试 443 通过，clippy 无警告。
+
+## 高级页再去掉系统更新
+
+- 「高级」页移除「系统更新」一行，现在只剩：文件管理、终端、修复 SELinux 上下文。
+- 系统更新页仍可从首页的更新卡进入；`update_value`（只给高级页那行用）随之删除。
+- 打开更新页的效果没变：`Action::Open(Screen::Update)` 仍返回 `ReadUpdate`（联网时再加 `CheckUpdate`）。
+
+advanced2 镜像：`port/skyward-plq110-0.6.0-ossi-20261212-advanced2.img`，104,857,600 B，
+sha256 `e2463d7e0288d5201c464fd9f0d283d4753ee81703b2570368c42870eb8b2d01`，
+ramdisk 89,834,368 B，`system/bin/recovery` 20,917,168 B（sha256 `704b3903…`）。
+UI 测试 443 通过，clippy 无警告。
