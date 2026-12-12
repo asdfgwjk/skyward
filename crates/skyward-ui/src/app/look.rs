@@ -472,13 +472,14 @@ mod tests {
     fn the_record_page_starts_and_stops_a_take() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Record, W, H, PPD);
-        assert_eq!(tap(&mut app, &f, &i, Action::RecordToggle), vec![Effect::RecordStart], "the button starts a take");
+        assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Confirm(Confirm::Record)), "the slide is on the page");
+        assert_eq!(app.confirmed(Confirm::Record, 0), vec![Effect::RecordStart], "the slide starts a take");
         app.record_started("Screenrecord_x.avi".into(), "600x1300 q75 30fps".into(), 0);
         assert!(app.state.record.on);
         let scale = app.state.record.scale;
         tap(&mut app, &f, &i, Action::RecordSetting(RecordSetting::Scale));
         assert_eq!(app.state.record.scale, scale, "a take under way keeps its settings");
-        assert_eq!(tap(&mut app, &f, &i, Action::RecordToggle), vec![Effect::RecordStop]);
+        assert_eq!(app.confirmed(Confirm::Record, 0), vec![Effect::RecordStop]);
         app.record_stopped("Screenrecord_x.avi".into(), 3, 0);
         assert!(!app.state.record.on);
         tap(&mut app, &f, &i, Action::RecordSetting(RecordSetting::Quality));

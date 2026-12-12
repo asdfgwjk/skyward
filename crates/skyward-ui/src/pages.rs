@@ -96,7 +96,7 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "apps", icon: Icon::Layers, color: SLATE, action: TileAction::Screen(Screen::Advanced) },
     Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
-    Tile { id: "about", icon: Icon::Phone, color: PURPLE, action: TileAction::Screen(Screen::About) },
+    Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Screen(Screen::Record) },
     Tile { id: "terminal", icon: Icon::Terminal, color: SLATE, action: TileAction::Screen(Screen::Terminal) },
     Tile { id: "backup", icon: Icon::Backup, color: BLUE, action: TileAction::Screen(Screen::Backup) },
     Tile { id: "restore", icon: Icon::Restore, color: PURPLE, action: TileAction::Screen(Screen::Restore) },
@@ -111,6 +111,9 @@ fn tile_name(l: Lang, id: &str) -> &'static str {
     if id == "images" {
         return l.among("镜像备份", "映像備份", "Image backup");
     }
+    if id == "record" {
+        return l.among("录屏", "錄影", "Screen recording");
+    }
     l.pick(match id {
         "wlan" => texts::page::WLAN,
         "shot" => texts::page::SCREENSHOT,
@@ -123,7 +126,6 @@ fn tile_name(l: Lang, id: &str) -> &'static str {
         "apps" => texts::page::APP_MANAGEMENT,
         "root" => texts::page::ROOT_MANAGER,
         "partitions" => texts::page::PARTITION_MANAGEMENT,
-        "about" => texts::page::ABOUT,
         "terminal" => texts::page::TERMINAL,
         "backup" => texts::page::BACKUP,
         "restore" => texts::page::RESTORE,
@@ -257,6 +259,14 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
 /// page's as `s` says what it is to do.
 pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
     use texts::confirm;
+    if which == Confirm::Record {
+        let (label, danger) = if s.record.on {
+            (s.lang.among("滑动以停止录制", "滑動以停止錄影", "Slide to stop recording"), true)
+        } else {
+            (s.lang.among("滑动以开始录制", "滑動以開始錄影", "Slide to record"), false)
+        };
+        return (label, danger);
+    }
     let (label, danger) = match which {
         Confirm::Avb => (confirm::AVB, false),
         Confirm::Filesystem => match s.fs_action {
@@ -281,6 +291,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::InstallSystem => (confirm::INSTALL, false),
         Confirm::KernelSu => (texts::kernel_su::INSTALL, true),
         Confirm::Magisk => (texts::magisk::INSTALL, true),
+        Confirm::Record => unreachable!("the recording slide is labelled above"),
     };
     (s.lang.pick(label), danger)
 }
@@ -841,18 +852,19 @@ pub fn record(cx: &Ctx) -> Frame {
             Action::RecordSetting(RecordSetting::Format),
         ],
     ));
-    let doing = if s.record.on { l.among("停止录制", "停止錄影", "Stop recording") } else { l.among("开始录制", "開始錄影", "Start recording") };
-    let button = widgets::list(&mut c, t, f, list.bottom + m.card_gap, &[Row::new(doing).icon(if s.record.on { RED } else { GREEN }, Icon::Phone)]);
-    out.extend(hits(&button.rows, &[Action::RecordToggle]));
+    // A take starts, or stops, with a slide, as the glass build's page does.
+    let (label, danger) = confirm_label(Confirm::Record, s);
+    let track = widgets::confirm(&mut c, t, f, list.bottom + m.card_gap + m.dp(18.0), label, danger, s.confirm);
+    out.push(Hit { rect: track, action: Action::Confirm(Confirm::Record) });
     let y = widgets::footnote(
         &mut c,
         t,
         f,
-        button.bottom,
+        track.y + track.h,
         l.among(
-            "录好的文件在内部存储的 DCIM/Screenrecords，边录边写：断电最多丢最后一秒。",
-            "錄好的檔案在內部儲存的 DCIM/Screenrecords，邊錄邊寫：斷電最多丟最後一秒。",
-            "Takes go to DCIM/Screenrecords on internal storage and are written as they are recorded: a power cut loses the last second at most.",
+            "录好的文件在内部存储的 DCIM/Screenrecords，边录边写：断电最多丢最后一秒。拖动胶囊可以换位置。",
+            "錄好的檔案在內部儲存的 DCIM/Screenrecords，邊錄邊寫：斷電最多丟最後一秒。拖動膠囊可以換位置。",
+            "Takes go to DCIM/Screenrecords on internal storage and are written as they are recorded: a power cut loses the last second at most. Drag the pill anywhere.",
         ),
     );
     Frame::new(t, fit(c, t, y), out, l.among("录屏", "錄影", "Screen recording"), top)
@@ -1562,6 +1574,7 @@ pub fn control(cx: &Ctx) -> Frame {
         let (on, name) = match tile.id {
             "wlan" => (s.wlan.as_ref().is_some_and(|w| w.power == Power::On), tile_name(l, tile.id).to_string()),
             "transfer" => (s.file_transfer, tile_name(l, tile.id).to_string()),
+            "record" => (s.record.on, tile_name(l, tile.id).to_string()),
             _ => (false, tile_name(l, tile.id).to_string()),
         };
         place(&mut c, tile, on, &name, &mut out);

@@ -301,6 +301,8 @@ pub enum Confirm {
     Slot,
     /// Erase all user data, as the system offered when it could not start.
     FactoryReset,
+    /// Start or stop the screen recording.
+    Record,
     /// Delete the entry the file page shows.
     DeleteEntry,
     /// Delete the backup the restore page shows.

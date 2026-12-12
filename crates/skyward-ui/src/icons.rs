@@ -69,6 +69,8 @@ pub enum Icon {
     KernelSu,
     /// Magisk's mask.
     Magisk,
+    /// A camcorder: its body and the lens beside it.
+    Record,
 }
 
 /// The stock icons' box: every outline here is laid out in it.
@@ -273,6 +275,14 @@ const PHONE: &[Part] = &[add(Shape::Fill(
      C9.943,7.886 9.942,7.679 10.023,7.52C10.094,7.381 10.207,7.268 10.346,7.197C10.504,7.117 10.711,7.117 11.125,7.117H16.875Z",
 ))];
 
+const RECORD: &[Part] = &[
+    add(Shape::Fill(
+        "M4.6,11C4.6,9.8 5.6,8.8 6.8,8.8H16.2C17.4,8.8 18.4,9.8 18.4,11V19C18.4,20.2 17.4,21.2 16.2,21.2H6.8\
+         C5.6,21.2 4.6,20.2 4.6,19V11Z",
+    )),
+    add(Shape::Fill("M19.2,12.4L23.4,10.1V19.9L19.2,17.6V12.4Z")),
+];
+
 const LOCK: &[Part] = &[add(Shape::EvenOdd(
     "M11.079,11.281C11.222,11.281 11.371,11.281 11.529,11.281H16.471C16.628,11.281 16.778,11.281 16.919,11.281V9.205\
      C16.919,7.593 15.612,6.285 13.999,6.285C12.387,6.285 11.079,7.593 11.079,9.205V11.281Z\
@@ -387,6 +397,7 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Systems => (SYSTEMS, 1.0),
         Icon::KernelSu => (KERNEL_SU, 1.0),
         Icon::Magisk => (MAGISK, 1.0),
+        Icon::Record => (RECORD, 1.0),
     }
 }
 
