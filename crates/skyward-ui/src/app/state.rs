@@ -328,7 +328,7 @@ impl Default for State {
     fn default() -> Self {
         State {
             lang: Lang::Hans,
-            tiles: crate::pages::TILES.iter().map(|tile| tile.id.to_string()).collect(),
+            tiles: crate::pages::TILES.iter().take(12).map(|tile| tile.id.to_string()).collect(),
             tile_colors: Vec::new(),
             wallpaper_dir: String::new(),
             wallpaper_file: None,

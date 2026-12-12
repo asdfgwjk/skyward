@@ -97,10 +97,20 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
     Tile { id: "about", icon: Icon::Phone, color: PURPLE, action: TileAction::Screen(Screen::About) },
+    Tile { id: "terminal", icon: Icon::Terminal, color: SLATE, action: TileAction::Screen(Screen::Terminal) },
+    Tile { id: "backup", icon: Icon::Backup, color: BLUE, action: TileAction::Screen(Screen::Backup) },
+    Tile { id: "restore", icon: Icon::Restore, color: PURPLE, action: TileAction::Screen(Screen::Restore) },
+    Tile { id: "filesystems", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Filesystems) },
+    Tile { id: "systems", icon: Icon::Systems, color: PURPLE, action: TileAction::Screen(Screen::Systems) },
+    Tile { id: "images", icon: Icon::Backup, color: BLUE, action: TileAction::Screen(Screen::ImageBackup) },
 ];
+
 
 /// What the chooser calls tile `id`.
 fn tile_name(l: Lang, id: &str) -> &'static str {
+    if id == "images" {
+        return l.among("镜像备份", "映像備份", "Image backup");
+    }
     l.pick(match id {
         "wlan" => texts::page::WLAN,
         "shot" => texts::page::SCREENSHOT,
@@ -114,6 +124,11 @@ fn tile_name(l: Lang, id: &str) -> &'static str {
         "root" => texts::page::ROOT_MANAGER,
         "partitions" => texts::page::PARTITION_MANAGEMENT,
         "about" => texts::page::ABOUT,
+        "terminal" => texts::page::TERMINAL,
+        "backup" => texts::page::BACKUP,
+        "restore" => texts::page::RESTORE,
+        "filesystems" => texts::page::FILESYSTEMS,
+        "systems" => texts::page::DUAL_BOOT,
         _ => texts::page::CONTROL_CENTER,
     })
 }
@@ -1462,72 +1477,72 @@ pub fn lock(cx: &Ctx) -> Frame {
 /// under them and the phone's state below. It opens by dragging down from the
 /// top of the pages, and closes by dragging up.
 pub fn control(cx: &Ctx) -> Frame {
-    let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
+    // The control centre is the shade the 17 series draws: a dark sheet over
+    // the page, whatever the pages under it are set to.
+    let dark = Theme::dark(cx.t.m.w, cx.t.m.h, cx.t.m.px_per_dp);
+    let (t, f, s, i, l) = (&dark, cx.f, cx.state, cx.info, cx.state.lang);
     let m = &t.m;
-    let mut c = long_page(cx);
+    let mut c = sheet(cx, m.h * 3, Rgba::rgb(28, 28, 30));
     let mut out = Vec::new();
     let zone = s.zone();
-    // The clock, the date and the network, from the top of the page as the
-    // phone's own control center has them, with no bar above the clock.
-    let top = m.status_cy + m.dp(18.0);
-    let mut y = top;
-    c.text_top(&f.title, &fmt::clock(s.now, zone), m.margin, y, m.title_px * 1.4, t.pal.text, None);
-    if let Some(battery) = &i.battery {
-        let text = format!("{}%", battery.level);
-        let wide = c.text_width(&f.value, &text, m.sub_px * 1.2);
-        c.text_top(&f.value, &text, m.w as f32 - m.margin - wide, y + m.dp(4.0), m.sub_px * 1.2, t.pal.subtitle, None);
-    }
-    y += m.title_px * 1.35 + m.dp(12.0);
-    c.text_top(&f.body, &fmt::date(l, s.now, zone), m.margin, y, m.sub_px * 1.05, t.pal.subtitle, None);
-    y += m.sub_px * 1.05 + m.dp(10.0);
-    // The recovery's own name under the day, not the network joined: the
-    // network is on its tile, and a long name there was squeezed out of the
-    // card.
-    c.text_top(&f.body, "Skyward", m.margin, y, m.sub_px * 1.05, t.pal.subtitle, None);
-    y += m.sub_px * 1.05 + m.dp(22.0);
-    // The tiles, four to a row, in the card they sit in: rounded squares,
-    // as the 17 series draws them. Editing is done here: a pencil in the
-    // bar turns it on, each tile then carries a cross, and the tiles left
-    // out wait under them to be added.
-    let hint = if s.control_edit {
-        l.among("点一枚拿起，再点一枚放到它前面", "點一枚拿起，再點一枚放到它前面", "Tap a tile, then another to put it before")
-    } else {
-        l.among("长按磁贴可以摆磁贴", "長按磁貼可以擺磁貼", "Hold a tile to choose tiles")
-    };
-    c.text_top(&f.body, hint, m.margin + m.dp(2.0), y, m.dp(11.5), t.pal.subtitle, None);
-    y += m.dp(20.0);
     let (left, right) = (m.margin, m.w as f32 - m.margin);
+    // The clock, the date and the recovery's name, at the top left.
+    let top = m.status_cy + m.dp(10.0);
+    let mut y = top;
+    c.text_top(&f.title, &fmt::clock(s.now, zone), m.margin, y, m.title_px * 1.35, t.pal.text, None);
+    // The way into the tile editing, at the top right: a pencil, and once
+    // editing, the tick that puts it away.
+    let d = m.dp(44.0);
+    let (bcx, bcy) = (right - d / 2.0, top + d / 2.0 - m.dp(2.0));
+    c.fill_circle(bcx, bcy, d / 2.0, t.pal.accent);
+    let ink = Rgba::rgb(0xff, 0xff, 0xff);
+    if s.control_edit {
+        c.line(bcx - d * 0.20, bcy + d * 0.02, bcx - d * 0.03, bcy + d * 0.18, m.dp(2.4), ink);
+        c.line(bcx - d * 0.03, bcy + d * 0.18, bcx + d * 0.22, bcy - d * 0.18, m.dp(2.4), ink);
+    } else {
+        // A pencil: its shaft, its tip and the band that holds it.
+        c.line(bcx - d * 0.20, bcy + d * 0.22, bcx + d * 0.14, bcy - d * 0.18, m.dp(2.4), ink);
+        c.line(bcx - d * 0.24, bcy + d * 0.26, bcx - d * 0.13, bcy + d * 0.15, m.dp(2.4), ink);
+        c.line(bcx + d * 0.10, bcy - d * 0.24, bcx + d * 0.20, bcy - d * 0.14, m.dp(2.4), ink);
+    }
+    out.push(Hit {
+        rect: Rect::new(bcx - d / 2.0, bcy - d / 2.0, d, d),
+        action: if s.control_edit { Action::ControlDone } else { Action::ControlEdit },
+    });
+    y += m.title_px * 1.05;
+    c.text_top(&f.body, &fmt::date(l, s.now, zone), m.margin, y, m.sub_px * 1.05, t.pal.subtitle, None);
+    y += m.sub_px * 1.25;
+    c.text_top(&f.body, "Skyward", m.margin, y, m.sub_px * 1.0, t.pal.subtitle, None);
+    y += m.sub_px * 1.0 + m.dp(18.0);
+    // The tiles, four to a row, round and with their names under them: on
+    // ones in the accent, off ones in the shade's grey.
     let cell = (right - left) / 4.0;
-    let side = m.dp(52.0);
-    let radius = m.dp(15.0);
+    let side = m.dp(56.0);
     let label = m.sub_px * 0.95;
-    let pitch = side + label + m.dp(20.0);
+    let pitch = side + label + m.dp(16.0);
     let grid_top = y;
     let shown = shown_tiles(s);
     let rows = shown.len().div_ceil(4) as f32;
-    // The same left and right edges as the brightness and the phone's
-    // state under it: one card wider than the others read as a mistake.
-    c.fill_round_rect(left, grid_top - m.dp(8.0), right - left, rows * pitch + m.dp(8.0), m.card_radius, t.pal.card);
     let mut at = 0usize;
     let mut place = |c: &mut Canvas, tile: &Tile, on: bool, name: &str, out: &mut Vec<Hit>| {
         let at_now = at;
         at += 1;
         let cx0 = left + cell * ((at_now % 4) as f32 + 0.5);
         let top0 = grid_top + (at_now / 4) as f32 * pitch;
-        let x0 = cx0 - side / 2.0;
+        let cy0 = top0 + side / 2.0;
         let fill = if on { tile_color(s, tile.id).unwrap_or(t.pal.accent) } else { t.pal.track };
-        let ink = if on { Rgba::rgb(0xff, 0xff, 0xff) } else { t.pal.text };
-        c.fill_round_rect(x0, top0, side, side, radius, fill);
-        icons::glyph(c, tile.icon, cx0, top0 + side / 2.0, side * 0.55, ink);
-        c.text_center(&f.body, name, cx0, top0 + side + label * 0.9 + m.dp(2.0), label, t.pal.text);
-        let hit = Rect::new(x0, top0, side, side + label + m.dp(8.0));
+        let icon_ink = if on { Rgba::rgb(0xff, 0xff, 0xff) } else { t.pal.text };
+        c.fill_circle(cx0, cy0, side / 2.0, fill);
+        icons::glyph(c, tile.icon, cx0, cy0, side * 0.5, icon_ink);
+        c.text_center(&f.body, name, cx0, cy0 + side / 2.0 + label * 0.9 + m.dp(2.0), label, t.pal.subtitle);
+        let hit = Rect::new(cx0 - side / 2.0, top0, side, side + label + m.dp(8.0));
         if s.control_edit {
-            let xr = m.dp(10.0);
-            let xx = x0 + side - xr * 0.4;
-            let xy = top0 + xr * 0.4;
+            let xr = m.dp(11.0);
+            let xx = cx0 + side * 0.36;
+            let xy = cy0 - side * 0.36;
             c.fill_circle(xx, xy, xr, t.pal.card);
-            c.line(xx - xr * 0.4, xy - xr * 0.4, xx + xr * 0.4, xy + xr * 0.4, m.dp(2.0), t.pal.subtitle);
-            c.line(xx - xr * 0.4, xy + xr * 0.4, xx + xr * 0.4, xy - xr * 0.4, m.dp(2.0), t.pal.subtitle);
+            c.line(xx - xr * 0.4, xy - xr * 0.4, xx + xr * 0.4, xy + xr * 0.4, m.dp(2.0), t.pal.text);
+            c.line(xx - xr * 0.4, xy + xr * 0.4, xx + xr * 0.4, xy - xr * 0.4, m.dp(2.0), t.pal.text);
             out.push(Hit { rect: Rect::new(xx - xr, xy - xr, xr * 2.0, xr * 2.0), action: Action::ControlRemove(at_now) });
             let action = if s.control_pick.is_some() { Action::ControlPlace(at_now) } else { Action::ControlPick(at_now) };
             out.push(Hit { rect: hit, action });
@@ -1550,51 +1565,86 @@ pub fn control(cx: &Ctx) -> Frame {
         };
         place(&mut c, tile, on, &name, &mut out);
     }
-    y = grid_top + rows * pitch + m.dp(16.0);
+    y = grid_top + rows * pitch + m.dp(10.0);
     if s.control_edit {
-        let add_y = widgets::section(&mut c, t, f, y, l.among("添加磁贴", "新增磁貼", "Add tiles"));
+        // The tiles left out, as round buttons of their own under the grid.
         let missing: Vec<usize> = (0..TILES.len()).filter(|k| !shown.iter().any(|tile| tile.id == TILES[*k].id)).collect();
-        let names: Vec<String> = missing.iter().map(|k| tile_name(l, TILES[*k].id).to_string()).collect();
-        let rows2: Vec<Row> = missing.iter().zip(&names).map(|(k, name)| Row::new(name).icon(TILES[*k].color, TILES[*k].icon)).collect();
-        let add = widgets::list(&mut c, t, f, add_y, &rows2);
-        out.extend(hits(&add.rows, &missing.iter().map(|k| Action::ControlAdd(*k)).collect::<Vec<_>>()));
-        y = add.bottom + m.card_gap;
-        let done = widgets::list(&mut c, t, f, y, &[Row::new(l.among("完成", "完成", "Done")).icon(t.pal.accent, Icon::Backup)]);
-        out.extend(hits(&done.rows, &[Action::ControlDone]));
-        y = done.bottom;
+        let add_y = widgets::section(&mut c, t, f, y, l.among("添加磁贴", "新增磁貼", "Add tiles"));
+        let cell6 = (right - left) / 6.0;
+        let small = m.dp(46.0);
+        let mut row_top = add_y;
+        for (k, chunk) in missing.chunks(6).enumerate() {
+            let _ = k;
+            for (col, idx) in chunk.iter().enumerate() {
+                let tile = &TILES[*idx];
+                let cx0 = left + cell6 * (col as f32 + 0.5);
+                let cy0 = row_top + small / 2.0;
+                c.fill_circle(cx0, cy0, small / 2.0, t.pal.track);
+                icons::glyph(&mut c, tile.icon, cx0, cy0, small * 0.45, t.pal.text);
+                let name = tile_name(l, tile.id);
+                c.text_center(&f.body, name, cx0, cy0 + small / 2.0 + m.dp(16.0), label * 0.82, t.pal.subtitle);
+                out.push(Hit { rect: Rect::new(cx0 - small / 2.0, row_top, small, small + m.dp(24.0)), action: Action::ControlAdd(*idx) });
+            }
+            row_top += small + m.dp(26.0);
+        }
+        y = row_top + m.dp(2.0);
     }
-    // The brightness, with the way into the tile editing at its right.
-    let bar = m.dp(46.0);
-    let edit = if s.control_edit { l.among("完成", "完成", "Done") } else { l.pick(texts::page::CONTROL_EDIT) };
-    let edit_w = c.text_width(&f.value, edit, m.sub_px) + m.dp(34.0);
-    c.fill_round_rect(left, y, right - left, bar, bar / 2.0, t.pal.card);
-    let track_w = (right - left) - edit_w - m.dp(20.0);
-    // The track is drawn inside the card, and the touch finds exactly it:
-    // a hit rect that started at the card's edge put the knob beside the
-    // finger by the inset and the knob's own half.
-    let track_x = left + m.dp(10.0);
-    let track_y = y + (bar - m.slider_h) / 2.0;
-    widgets::slider(&mut c, t, track_x, track_y, track_w, s.brightness);
-    out.push(Hit { rect: Rect::new(track_x, track_y, track_w, m.slider_h), action: Action::Slider(Slider::Brightness) });
-    c.text_center(&f.value, edit, right - edit_w / 2.0, y + bar / 2.0, m.sub_px, t.pal.text);
-    out.push(Hit { rect: Rect::new(right - edit_w, y, edit_w, bar), action: if s.control_edit { Action::ControlDone } else { Action::ControlEdit } });
-    y += bar + m.card_gap;
-    // What the phone is doing, under it.
-    let mut parts = vec![fmt::data(l, &s.data).to_string()];
+    // The brightness and the vibration, as two capsules side by side.
+    let gap = m.dp(12.0);
+    let capsule_w = (right - left - gap) / 2.0;
+    let capsule_h = m.dp(56.0);
+    let capsules = [(Slider::Brightness, s.brightness), (Slider::Vibration, s.vibration)];
+    let white = Rgba::rgb(0xff, 0xff, 0xff);
+    for (k, (which, level)) in capsules.iter().enumerate() {
+        let x = left + k as f32 * (capsule_w + gap);
+        c.fill_round_rect(x, y, capsule_w, capsule_h, capsule_h / 2.0, t.pal.track);
+        let filled = (capsule_w * level.clamp(0.0, 1.0)).max(capsule_h);
+        c.fill_round_rect(x, y, filled, capsule_h, capsule_h / 2.0, t.pal.accent);
+        c.fill_circle(x + capsule_h / 2.0, y + capsule_h / 2.0, capsule_h / 2.0, t.pal.accent);
+        let (icx, icy) = (x + capsule_h / 2.0, y + capsule_h / 2.0);
+        let r = capsule_h * 0.5;
+        if k == 0 {
+            // The sun: its disc and eight rays.
+            c.fill_circle(icx, icy, r * 0.34, white);
+            for ray in 0..8 {
+                let a = ray as f32 * std::f32::consts::PI / 4.0;
+                let (sin, cos) = a.sin_cos();
+                c.line(icx + cos * r * 0.58, icy + sin * r * 0.58, icx + cos * r * 0.86, icy + sin * r * 0.86, m.dp(2.0), white);
+            }
+        } else {
+            // The motor: three bars of different heights.
+            for (k, h) in [0.5f32, 0.9, 0.65].into_iter().enumerate() {
+                let bx = icx + (k as f32 - 1.0) * r * 0.34 - r * 0.08;
+                c.fill_round_rect(bx, icy - r * h / 2.0, r * 0.16, r * h, r * 0.08, white);
+            }
+        }
+        out.push(Hit { rect: Rect::new(x, y, capsule_w, capsule_h), action: Action::Slider(*which) });
+    }
+    y += capsule_h + m.dp(14.0);
+    // What the phone is doing, on a card of its own.
+    let mut parts: Vec<String> = vec![fmt::data(l, &s.data).to_string()];
     if let Some(slot) = i.slot {
-        parts.push(format!("{slot:?}"));
+        parts.push(format!("{} {}", l.among("槽位", "槽位", "Slot"), slot.letter()));
     }
     if let Some(battery) = &i.battery {
         parts.push(format!("{}%", battery.level));
         if let Some(temp) = battery.temp {
-            parts.push(format!("{:.1} C", temp as f32 / 10.0));
+            parts.push(format!("{:.1}°C", temp as f32 / 10.0));
         }
     }
-    let status = widgets::device_card_plain(&mut c, t, f, y, l.pick(texts::page::CONTROL_STATUS), &parts.join(" · "));
+    let card_h = m.dp(92.0);
+    c.fill_round_rect(left, y, right - left, card_h, m.card_radius, Rgba::rgb(35, 35, 38));
+    let icon_side = m.dp(44.0);
+    c.fill_round_rect(left + m.dp(18.0), y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
+    icons::glyph(&mut c, Icon::Phone, left + m.dp(18.0) + icon_side / 2.0, y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
+    let text_x = left + m.dp(18.0) + icon_side + m.dp(16.0);
+    c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, y + m.dp(18.0), m.row_title_px, t.pal.text, None);
+    c.text_top(&f.body, &parts.join(" · "), text_x, y + m.dp(52.0), m.sub_px, t.pal.subtitle, None);
+    y += card_h;
     // The panel ends under the phone's state, not at the foot of the screen:
     // the page under it shows below, and the two bottom corners are rounded
     // by the panel that draws it.
-    let panel = ((status.bottom + m.bottom_margin).ceil() as u32).min(c.h);
+    let panel = ((y + m.bottom_margin).ceil() as u32).min(c.h);
     Frame { back: false, header: false, ..Frame::new(t, c.crop_height(panel), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 

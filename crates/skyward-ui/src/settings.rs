@@ -135,9 +135,10 @@ pub struct HomeSection {
 }
 
 /// The tiles every control center starts with, in the order the pages
-/// offer them.
+/// offer them: the first twelve, the rest waiting in the tile editing to
+/// be added.
 fn every_tile() -> Vec<String> {
-    crate::pages::TILES.iter().map(|tile| tile.id.to_string()).collect()
+    crate::pages::TILES.iter().take(12).map(|tile| tile.id.to_string()).collect()
 }
 
 /// The install page's options.
@@ -366,8 +367,8 @@ impl Settings {
         state.home_title = self.home_title.trim().to_string();
         if tiles.is_empty() {
             // A list this version does not know, such as one kept before the
-            // tiles were renamed, starts again from every tile offered.
-            tiles = crate::pages::TILES.iter().map(|tile| tile.id.to_string()).collect();
+            // tiles were renamed, starts again from the twelve it starts with.
+            tiles = every_tile();
         }
         state.tiles = tiles;
         state.check_signature = self.install.check_signature;

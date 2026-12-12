@@ -745,7 +745,7 @@ mod control_tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
         assert_eq!(app.screen(), Screen::Control);
-        assert_eq!(app.state.tiles.len(), crate::pages::TILES.len(), "every tile starts shown");
+        assert_eq!(app.state.tiles.len(), 12, "twelve tiles start shown, the rest wait to be added");
         // A tile turned off on the chooser leaves the center.
         app.act(Action::Open(Screen::Tiles), 0);
         tap(&mut app, &f, &i, Action::ToggleTile(0));

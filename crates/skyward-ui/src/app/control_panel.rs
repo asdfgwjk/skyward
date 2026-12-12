@@ -105,6 +105,9 @@ impl App {
         }
         if let Some(canvas) = &self.control_under_canvas {
             out.blit_at(canvas, 0, 0);
+            // The page shows behind the shade, dimmed, as the phone's own
+            // control centre leaves it.
+            out.dim(0.55);
         }
         let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
         let frame = pages::render(Screen::Control, &cx);
