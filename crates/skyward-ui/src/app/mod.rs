@@ -1857,8 +1857,10 @@ impl App {
     /// panel should dim or go off.
     pub fn deadline(&self, now: u64) -> Option<u64> {
         let sliding = matches!(self.button, Some((_, Press::Slide { .. }))) && self.state.confirm < 1.0;
+        let spinning = self.display_on && self.screen() == Screen::Decrypt && matches!(self.state.data, Data::Closed | Data::Opening);
         let moving = self.display_on
-            && (self.fling.is_some()
+            && (spinning
+                || self.fling.is_some()
                 || self.glide.is_some()
                 || self.bounce.is_some()
                 || self.seek.is_some()

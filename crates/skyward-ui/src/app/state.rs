@@ -108,6 +108,8 @@ pub struct State {
     /// The time, in Unix seconds and to the minute, at which the time zone
     /// pages tell how far each zone is from UTC.
     pub now: i64,
+    /// The frame's own clock, for what moves between frames.
+    pub anim: u64,
     pub vibrate: bool,
     /// Two taps on the dark panel light it again.
     pub double_tap: bool,
@@ -390,6 +392,7 @@ impl Default for State {
             time_zone: listed(FIRST_ZONE).expect("the first zone is one listed"),
             system_zone: None,
             now: 0,
+            anim: 0,
             vibrate: true,
             double_tap: true,
             remember_password: false,

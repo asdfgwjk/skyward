@@ -2155,6 +2155,16 @@ fn data_status(cx: &Ctx, mut c: Canvas, icon: Icon, title: &str, note: Option<&s
     let sign_cy = m.dp(150.0);
     c.fill_circle(x, sign_cy, m.dp(30.0), t.pal.card);
     icons::glyph(&mut c, icon, x, sign_cy, m.dp(40.0), t.pal.accent);
+    // While the partition is being opened, a ring of dots turns round it.
+    if matches!(cx.state.data, Data::Closed | Data::Opening) {
+        let phase = (cx.state.anim / 90) as usize % 8;
+        for dot in 0..8 {
+            let angle = dot as f32 * std::f32::consts::TAU / 8.0;
+            let lit = (phase + 8 - dot) % 8 < 2;
+            let color = if lit { t.pal.accent } else { t.pal.chevron };
+            c.fill_circle(x + m.dp(40.0) * angle.cos(), sign_cy + m.dp(40.0) * angle.sin(), m.dp(4.0), color);
+        }
+    }
     // What stands under the title moves down by the lines the title takes.
     let room = m.w as f32 - m.title_x * 2.0;
     let more = widgets::centred(&mut c, &f.heading, title, x, sign_cy + m.dp(64.0), m.dp(24.0), m.dp(TITLE_PITCH), t.pal.text, room);

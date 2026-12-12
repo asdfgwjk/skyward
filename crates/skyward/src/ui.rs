@@ -1754,6 +1754,7 @@ impl<'a> Pages<'a> {
     /// start left under way, and bring the port and the WLAN to where the
     /// pages start from.
     fn begin(&mut self) -> Result<()> {
+        self.boot_animation()?;
         let cfg = self.cfg;
         match &self.request.work {
             Work::WipeData { reformat } => {
@@ -2049,6 +2050,30 @@ impl<'a> Pages<'a> {
     /// Put the page on the panel where it changed, and light the panel,
     /// rest it or turn it off as the page asks. Gives whether the panel is
     /// lit, and whether a frame was shown.
+    /// The wordmark and its turning dots, shown while the recovery comes up,
+    /// before the page the request asks for.
+    fn boot_animation(&mut self) -> Result<()> {
+        let t = self.app.theme();
+        let (w, h) = (t.m.w, t.m.h);
+        let mut c = Canvas::new(w, h);
+        self.backlight.show(Some(0.55))?;
+        for frame in 0..24u64 {
+            c.clear(t.pal.bg);
+            c.text_center(&self.fonts.title, "Skyward", w as f32 / 2.0, h as f32 / 2.0 - t.m.dp(12.0), t.m.title_px * 1.9, t.pal.text);
+            let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0 + t.m.dp(64.0));
+            for dot in 0..8u64 {
+                let angle = dot as f32 * std::f32::consts::TAU / 8.0;
+                let lit = (frame + 8 - dot) % 8 < 2;
+                let color = if lit { t.pal.accent } else { t.pal.chevron };
+                c.fill_circle(cx + t.m.dp(16.0) * angle.cos(), cy + t.m.dp(16.0) * angle.sin(), t.m.dp(4.0), color);
+            }
+            self.surface.present(&c)?;
+            self.surface.settle()?;
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        Ok(())
+    }
+
     fn show(&mut self, now: u64) -> Result<(bool, bool)> {
         let panel = self.app.panel(now);
         let mut shown = false;

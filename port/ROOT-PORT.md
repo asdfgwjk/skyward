@@ -852,3 +852,18 @@ ramdisk 89,849,202 B，`system/bin/recovery` 20,917,168 B（sha256 `6e97f825…`
 提速版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-flash.img`，104,857,600 B，
 sha256 `0e401c4986c7f29018d8c76ba6e569fa0a8f366f91f2afe3c723e918af876780`，
 ramdisk 89,850,813 B，`system/bin/recovery` 20,917,168 B（sha256 `e26fcfdd…`）。
+
+## 进场动画与 data 解密动画
+
+- **进入 recovery 的启动动画**：`Pages::begin()` 最前面先播 24 帧（30 ms/帧，约 0.7 s）：屏幕底色上居中「Skyward」字标，
+  下面一圈 8 个圆点绕圈点亮；期间背光先提到 55%，播完再交给正常的首帧。动画走 KMS 的 present/settle，
+  不占 UI 的帧循环。
+- **data 解密动画**：解密页在 `Data::Closed` / `Data::Opening`（正在读锁、正在打开分区）时，锁图标外面一圈 8 点
+  随时间转动（亮的两点跟一圈），相位来自新的 `state.anim` 帧时钟；`deadline` 在这两个状态下持续要帧，
+  打开完成/失败/进入锁屏输入后自然停下。
+- `state.anim` 在每帧 `compose` 开头写入，供页面做逐帧动画（以后别的页面也能用）。
+
+动画版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-anim.img`，104,857,600 B，
+sha256 `cd797c54c9cfd87499ec3e218e50ba172bcb16e1bce7f9d1941c724b37264e5f`，
+ramdisk 89,852,191 B，`system/bin/recovery` 20,917,168 B（sha256 `9f7f7667…`）。
+UI 454 项、install 140 项测试全过，clippy 无警告。
