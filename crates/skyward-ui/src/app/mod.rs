@@ -290,6 +290,14 @@ pub enum Screen {
     WlanStatic,
 }
 
+/// How the file manager orders its list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileSort {
+    Name,
+    Changed,
+    Type,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirm {
     Reboot,
@@ -392,6 +400,11 @@ pub enum Action {
     /// Choose the folder the transfer offers in the file manager, and take
     /// the folder shown there.
     ServePick,
+    FileStorage(usize),
+    FileSort,
+    FileOrder,
+    FileDirs,
+    FileMulti,
     WallpaperPickFolder,
     WallpaperUseHere,
     ServeUseHere,

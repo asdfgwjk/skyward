@@ -315,6 +315,47 @@ impl App {
                 }
             }
             Action::StopRestore => return vec![Effect::StopRestore],
+            Action::FileStorage(k) => {
+                let root = match k {
+                    0 => "/",
+                    1 => "/sdcard",
+                    2 => "/mnt/media_rw",
+                    _ => "/mnt/usb",
+                };
+                self.state.file_multi = false;
+                self.state.file_selected.clear();
+                self.state.files = Folder::new(root);
+                return vec![Effect::ReadDir(root.into())];
+            }
+            Action::FileSort => {
+                self.state.file_sort_set = true;
+                self.state.file_sort = match self.state.file_sort {
+                    FileSort::Name => FileSort::Changed,
+                    FileSort::Changed => FileSort::Type,
+                    FileSort::Type => FileSort::Name,
+                };
+                self.state.file_selected.clear();
+                self.refresh();
+                return Vec::new();
+            }
+            Action::FileOrder => {
+                self.state.file_sort_set = true;
+                self.state.file_desc = !self.state.file_desc;
+                self.refresh();
+                return Vec::new();
+            }
+            Action::FileDirs => {
+                self.state.file_sort_set = true;
+                self.state.file_dirs_first = !self.state.file_dirs_first;
+                self.refresh();
+                return Vec::new();
+            }
+            Action::FileMulti => {
+                self.state.file_multi = !self.state.file_multi;
+                self.state.file_selected.clear();
+                self.refresh();
+                return Vec::new();
+            }
             Action::ServePick => {
                 self.state.serve_picking = true;
                 let folder = self.state.serve_dir.trim().to_string();
@@ -818,7 +859,12 @@ impl App {
                 self.refresh();
             }
             Action::OpenEntry(i) => {
-                let entry = self.state.files.entry(i).clone();
+                let order = match &self.state.files.entries {
+                    Ok(entries) => crate::files::order(&self.state, entries),
+                    Err(_) => Vec::new(),
+                };
+                let at = order.get(i).copied().unwrap_or(i);
+                let entry = self.state.files.entry(at).clone();
                 match entry.kind {
                     FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {
                         let scroll = self.top().1;

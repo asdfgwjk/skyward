@@ -34,6 +34,14 @@ pub struct State {
     /// The wireless file transfer's service, and the folder it offers.
     pub serve: Serving,
     pub serve_dir: String,
+    /// How the file manager orders its list, and which way.
+    pub file_sort: FileSort,
+    pub file_sort_set: bool,
+    pub file_desc: bool,
+    pub file_dirs_first: bool,
+    /// Whether the file manager is picking several entries, and which.
+    pub file_multi: bool,
+    pub file_selected: Vec<String>,
     /// Whether the file manager is picking the folder the transfer offers.
     pub serve_picking: bool,
     /// Whether the file manager is picking the folder the wallpaper is read from.
@@ -343,6 +351,12 @@ impl Default for State {
             accent: None,
             serve: Serving::Off,
             serve_dir: "/data/media/0".into(),
+            file_sort: FileSort::Name,
+            file_sort_set: false,
+            file_desc: false,
+            file_dirs_first: false,
+            file_multi: false,
+            file_selected: Vec::new(),
             serve_picking: false,
             wallpaper_picking: false,
             typing: false,

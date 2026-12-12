@@ -220,7 +220,12 @@ impl App {
     /// Open what can be done with entry `i` of the folder shown, held long
     /// enough to, with a tap of the motor.
     pub(super) fn held_entry(&mut self, i: usize) -> Vec<Effect> {
-        let entry = self.state.files.entry(i).clone();
+        let order = match &self.state.files.entries {
+            Ok(entries) => crate::files::order(&self.state, entries),
+            Err(_) => Vec::new(),
+        };
+        let at = order.get(i).copied().unwrap_or(i);
+        let entry = self.state.files.entry(at).clone();
         self.state.file = Some(entry);
         self.state.asking_delete = false;
         self.open(Screen::FileInfo);
@@ -680,7 +685,7 @@ mod tests {
         let mut app = App::new(Screen::Files, W, H, PPD);
         app.set_files("/data".into(), Err("read /data: Permission denied (os error 13)".into()), LISTED);
         let fr = app.frame(&f, &i);
-        assert!(fr.hits.is_empty() && fr.rows.is_none());
+        assert!(!fr.hits.iter().any(|h| matches!(h.action, Action::OpenEntry(_))) && fr.rows.is_none());
     }
 
     #[test]

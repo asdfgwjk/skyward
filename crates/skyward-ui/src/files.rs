@@ -1,4 +1,4 @@
-use crate::app::{Action, FileKind, FileRow, Hit, Pinned, Rows};
+use crate::app::{Action, FileKind, FileRow, FileSort, Hit, Pinned, Rows, State};
 use crate::canvas::Canvas;
 use crate::color::{mix, Rgba};
 use crate::fmt;
@@ -26,8 +26,10 @@ const PILL_TEXT_DP: f32 = 10.9;
 /// Space either side of the arrow between two capsules.
 const ARROW_GAP_DP: f32 = 6.0;
 const ARROW_DP: f32 = 14.0;
-/// Where the first row starts on an unscrolled page.
-pub const ROWS_TOP_DP: f32 = 223.7;
+/// Where the first row starts on an unscrolled page, under the chips that
+/// switch what is shown and how it is ordered.
+pub const CHIPS_DP: f32 = 84.0;
+pub const ROWS_TOP_DP: f32 = 223.7 + CHIPS_DP;
 const ROW_DP: f32 = 72.0;
 /// What a second line of name adds to a row.
 const NAME_LINE_DP: f32 = 22.33;
@@ -452,6 +454,86 @@ fn arrow(c: &mut Canvas, t: &Theme, x: f32, cy: f32, color: Rgba) {
 /// `top`, and the folder shown last in amber; each earlier one goes up to
 /// its folder. A path longer than the strip shows its end, as the stock
 /// strip does scrolled to it.
+/// The order the list shows the folder's entries in: the chosen field, the
+/// chosen way, the folders kept on top where that is asked.
+pub fn order(s: &State, entries: &[FileRow]) -> Vec<usize> {
+    if !s.file_sort_set {
+        // The folder arrives in the order the phone read it, by name.
+        return (0..entries.len()).collect();
+    }
+    let folder = |e: &FileRow| matches!(e.kind, FileKind::Folder { .. } | FileKind::Link { folder: true, .. });
+    let mut idx: Vec<usize> = (0..entries.len()).collect();
+    idx.sort_by(|&a, &b| {
+        let (ea, eb) = (&entries[a], &entries[b]);
+        let mut ord = match s.file_sort {
+            FileSort::Name => ea.name.cmp(&eb.name),
+            FileSort::Changed => ea.modified.cmp(&eb.modified).then_with(|| ea.name.cmp(&eb.name)),
+            FileSort::Type => folder(ea).cmp(&folder(eb)).reverse().then_with(|| ea.name.cmp(&eb.name)),
+        };
+        if s.file_desc {
+            ord = ord.reverse();
+        }
+        if s.file_dirs_first && folder(ea) != folder(eb) {
+            return if folder(ea) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
+        }
+        ord
+    });
+    idx
+}
+
+/// The chips under the path: the storage to look in, the field and the way
+/// the list is ordered, and the way into selecting several entries.
+pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, out: &mut Vec<Hit>) -> f32 {
+    let m = &t.m;
+    let p = palette(t);
+    let l = s.lang;
+    let y0 = m.dp(STRIP_TOP_DP + STRIP_DP + 6.0);
+    let h = m.dp(30.0);
+    let gap = m.dp(7.0);
+    let px = m.dp(11.0);
+    let here = |on: bool| if on { (p.here, p.here_text) } else { (p.pill, p.pill_text) };
+    let in_sdcard = s.files.path.starts_with("/sdcard");
+    let in_sd = s.files.path.starts_with("/mnt/media_rw");
+    let in_usb = s.files.path.starts_with("/mnt/usb");
+    let internal = !in_sdcard && !in_sd && !in_usb;
+    let storage = [
+        (l.among("内部存储", "內部儲存", "Internal").to_string(), internal, Action::FileStorage(0)),
+        ("sdcard".to_string(), in_sdcard, Action::FileStorage(1)),
+        (l.among("SD 卡", "SD 卡", "SD card").to_string(), in_sd, Action::FileStorage(2)),
+        (l.among("U 盘", "USB 隨身碟", "USB drive").to_string(), in_usb, Action::FileStorage(3)),
+    ];
+    let sort = match s.file_sort {
+        FileSort::Name => l.among("名称", "名稱", "Name"),
+        FileSort::Changed => l.among("修改时间", "修改時間", "Modified"),
+        FileSort::Type => l.among("类型", "類型", "Type"),
+    };
+    let other = [
+        (sort.to_string(), false, Action::FileSort),
+        ((if s.file_desc { l.among("降序 ↓", "降序 ↓", "Down ↓") } else { l.among("升序 ↑", "升序 ↑", "Up ↑") }).to_string(), false, Action::FileOrder),
+        ((if s.file_dirs_first { l.among("文件夹置顶", "資料夾置頂", "Folders first") } else { l.among("混合排列", "混合排列", "Mixed") }).to_string(), false, Action::FileDirs),
+    ];
+    let mut y = y0;
+    let picking = s.serve_picking || s.wallpaper_picking;
+    let rows: Vec<&[(String, bool, Action)]> = if picking { vec![&storage[..]] } else { vec![&storage[..], &other[..]] };
+    for row in rows {
+        let mut x = side(t);
+        for (name, on, action) in row {
+            let w = c.text_width(&f.value, name, px) + m.dp(24.0);
+            if x + w > m.w as f32 - side(t) && x > side(t) {
+                x = side(t);
+                y += h + gap;
+            }
+            let (fill, ink) = here(*on);
+            c.fill_round_rect(x, y, w, h, h / 2.0, fill);
+            c.text_center(&f.value, name, x + w / 2.0, y + h / 2.0, px, ink);
+            out.push(Hit { rect: Rect::new(x, y, w, h), action: *action });
+            x += w + gap;
+        }
+        y += h + gap;
+    }
+    y + m.dp(4.0) - y0
+}
+
 pub fn strip(t: &Theme, f: &Fonts, top: &str, folder: &str) -> Pinned {
     let m = &t.m;
     let p = palette(t);

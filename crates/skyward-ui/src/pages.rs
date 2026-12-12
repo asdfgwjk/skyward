@@ -4585,6 +4585,8 @@ fn listing(
     let (t, f) = (cx.t, cx.f);
     let bg = files::page(t);
     let mut c = sheet(cx, t.m.h, bg);
+    let mut chips = Vec::new();
+    files::chips(&mut c, t, f, cx.state, &mut chips);
     let rows = match (absent, &folder.entries) {
         (Some((note, why)), _) => {
             files::note(&mut c, t, f, note, Some(why));
@@ -4598,10 +4600,14 @@ fn listing(
             files::note(&mut c, t, f, empty, None);
             None
         }
-        (None, Ok(entries)) => Some(files::rows(t, f, entries, action)),
+        (None, Ok(entries)) => {
+            let order = files::order(cx.state, entries);
+            let shown: Vec<_> = order.iter().map(|&k| entries[k].clone()).collect();
+            Some(files::rows(t, f, &shown, action))
+        }
     };
     let pinned = Some(files::strip(t, f, top, &folder.path));
-    Frame { bg, rows, pinned, ..Frame::new(t, c, Vec::new(), title, t.m.dp(files::STRIP_TOP_DP)) }
+    Frame { bg, rows, pinned, hits: chips, ..Frame::new(t, c, Vec::new(), title, t.m.dp(files::STRIP_TOP_DP)) }
 }
 
 /// Row `i` of the page's long list over the whole of `c`, sized for it,
