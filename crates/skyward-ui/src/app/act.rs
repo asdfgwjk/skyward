@@ -1030,7 +1030,9 @@ impl App {
                     | Field::WallpaperDir
                     | Field::HomeTitle
                     | Field::ServeDir
-                    | Field::FetchUrl => {
+                    | Field::FetchUrl
+                    | Field::AppsSearch
+                    | Field::ModulesSearch => {
                         unreachable!("the network page has no address field")
                     }
                 }
@@ -1039,12 +1041,14 @@ impl App {
             Screen::HomeTitle => &mut self.state.home_title,
             Screen::Serve => &mut self.state.serve_dir,
             Screen::Fetch => &mut self.state.fetch_url,
+            Screen::DataApps | Screen::SystemApps => &mut self.state.apps_search,
+            Screen::Modules => &mut self.state.modules_search,
             Screen::WlanStatic => match self.state.static_field {
                 Field::Address => &mut self.state.static_ip.address,
                 Field::Mask => &mut self.state.static_ip.mask,
                 Field::Gateway => &mut self.state.static_ip.gateway,
                 Field::Dns => &mut self.state.static_ip.dns,
-                Field::Name | Field::Password | Field::WallpaperDir | Field::HomeTitle | Field::ServeDir | Field::FetchUrl => {
+                Field::Name | Field::Password | Field::WallpaperDir | Field::HomeTitle | Field::ServeDir | Field::FetchUrl | Field::AppsSearch | Field::ModulesSearch => {
                     unreachable!("the address page has no name or password")
                 }
             },

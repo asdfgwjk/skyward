@@ -489,3 +489,16 @@ UI 测试 435 通过，clippy 无警告。
 emoji 版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-emoji.img`，104,857,600 B，
 sha256 `465c086cdf89d02fabef38618c35d91b5a26309407976a6300477057bf1314a0`，
 ramdisk 89,832,606 B，`system/bin/recovery` 20,917,168 B（sha256 `3c39f789…`）。
+
+## 应用管理与模块页的搜索（参照 glass 0.5.32 补）
+
+- **应用管理/系统应用**：页面顶部加搜索框（`Field::AppsSearch`），按应用名或包名过滤；列表的命中仍按原始下标
+  （`OpenDataApp/OpenSystemApp`），过滤后切到空列表给「没有匹配的应用」。
+- **模块**：页面顶部加搜索框（`Field::ModulesSearch`），按模块名、about、note 过滤；开关命中按原始
+  `ModuleOpen` 下标；没有匹配给「没有匹配的模块」。
+- 两处都带屏上键盘（回车位是「完成」），`apps_search`/`modules_search` 存在 state 里，切页不丢。
+
+搜索版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-search.img`，104,857,600 B，
+sha256 `90cd19763e9dd73a1b81b4106a26319c90d8a4fff140b1d10fa6ec2c05bcbc3a`，
+ramdisk 89,834,432 B，`system/bin/recovery` 20,917,168 B（sha256 `652c1d23…`）。
+UI 测试 440 通过，clippy 无警告。

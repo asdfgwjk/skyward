@@ -42,6 +42,9 @@ pub enum Field {
     ServeDir,
     /// The address the download page fetches.
     FetchUrl,
+    /// The search typed on the application and module pages.
+    AppsSearch,
+    ModulesSearch,
 }
 
 impl crate::settings::StaticV4 {

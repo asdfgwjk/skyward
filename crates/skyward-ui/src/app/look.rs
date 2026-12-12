@@ -152,6 +152,46 @@ mod tests {
     }
 
     #[test]
+    fn the_application_and_module_pages_narrow_their_lists() {
+        let (f, i) = (fonts(), info());
+        let row = |package: &str| AppRow {
+            package: package.into(),
+            dir: format!("/data/app/{package}-1"),
+            size: 10,
+            installed: 0,
+            updated: 0,
+            system: false,
+            disabled: false,
+        };
+        let mut app = App::new(Screen::DataApps, W, H, PPD);
+        app.set_apps(false, Ok(vec![row("com.alpha.one"), row("com.beta.two")]));
+        app.state.apps_search = "beta".into();
+        let frame = app.frame(&f, &i);
+        let hits = &frame.hits;
+        assert!(hits.iter().any(|h| h.action == Action::OpenDataApp(1)), "the matching app is listed");
+        assert!(!hits.iter().any(|h| h.action == Action::OpenDataApp(0)), "the other is narrowed out");
+        assert!(hits.iter().any(|h| h.action == Action::TypeInto(Field::AppsSearch)), "and the page has its search field");
+
+        let module = |name: &str| ModuleRow {
+            id: name.into(),
+            name: name.into(),
+            note: String::new(),
+            about: String::new(),
+            enabled: true,
+            removing: false,
+            pending: false,
+            editable: true,
+        };
+        let mut app = App::new(Screen::Modules, W, H, PPD);
+        app.set_modules(Ok(vec![module("alpha-mod"), module("beta-mod")]));
+        app.state.modules_search = "beta".into();
+        let frame = app.frame(&f, &i);
+        let hits = &frame.hits;
+        assert!(hits.iter().any(|h| h.action == Action::ModuleOpen(1)), "the matching module is listed");
+        assert!(!hits.iter().any(|h| h.action == Action::ModuleOpen(0)), "the other is narrowed out");
+    }
+
+    #[test]
     fn a_link_is_taken_from_the_file_the_computer_put_it_in() {
         let mut app = App::new(Screen::Fetch, W, H, PPD);
         app.fetch_link_from("\n  https://example.com/a.zip \nignored\n", 0);

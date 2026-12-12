@@ -44,6 +44,9 @@ pub struct State {
     pub system_apps: Option<Result<Vec<AppRow>, String>>,
     pub app_open: Option<AppRow>,
     pub app_armed: bool,
+    /// The search typed on the application and module pages.
+    pub apps_search: String,
+    pub modules_search: String,
     /// The folder the file manager was in before the OTG page borrowed it,
     /// to go back to.
     pub files_before_usb: Option<String>,
@@ -338,6 +341,8 @@ impl Default for State {
             system_apps: None,
             app_open: None,
             app_armed: false,
+            apps_search: String::new(),
+            modules_search: String::new(),
             files_before_usb: None,
             record: Record::default(),
             control_edit: false,

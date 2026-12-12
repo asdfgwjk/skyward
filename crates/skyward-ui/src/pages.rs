@@ -584,28 +584,45 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
     let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = m.content_top;
+    // The search narrows the list while it is typed: a name or a package.
+    let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索", "搜尋", "Search"));
+    let (below, _caret) = widgets::text_field(&mut c, t, f, field_y, &s.apps_search);
+    out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::AppsSearch) });
+    let list_top = below + m.card_gap;
+    let query = s.apps_search.trim().to_lowercase();
     let listed = if system { &s.system_apps } else { &s.data_apps };
     let mut y = match listed {
-        None => widgets::footnote(&mut c, t, f, top, l.among("正在读取应用", "正在讀取應用", "Reading applications")),
-        Some(Err(error)) => widgets::footnote(&mut c, t, f, top, error),
-        Some(Ok(rows)) if rows.is_empty() => widgets::footnote(&mut c, t, f, top, l.among("这里没有应用", "這裡沒有應用", "No applications here")),
+        None => widgets::footnote(&mut c, t, f, list_top, l.among("正在读取应用", "正在讀取應用", "Reading applications")),
+        Some(Err(error)) => widgets::footnote(&mut c, t, f, list_top, error),
+        Some(Ok(rows)) if rows.is_empty() => widgets::footnote(&mut c, t, f, list_top, l.among("这里没有应用", "這裡沒有應用", "No applications here")),
         Some(Ok(rows)) => {
-            let details: Vec<String> = rows.iter().map(|app| format!("{} · {}", fmt::bytes(app.size), app.dir)).collect();
-            let widgets_rows: Vec<Row> = rows
+            let shown: Vec<usize> = rows
                 .iter()
-                .zip(&details)
-                .map(|(app, detail)| {
-                    let mut row = Row::new(app.label()).icon(if app.disabled { SLATE } else { BLUE }, Icon::Layers).subtitle(detail);
-                    if app.disabled {
-                        row = row.trail(Trail::Value(l.among("已停用", "已停用", "Off")));
-                    }
-                    row
-                })
+                .enumerate()
+                .filter(|(_, app)| query.is_empty() || app.label().to_lowercase().contains(&query) || app.package.to_lowercase().contains(&query))
+                .map(|(at, _)| at)
                 .collect();
-            let list = widgets::list(&mut c, t, f, top, &widgets_rows);
-            let actions: Vec<Action> = (0..rows.len()).map(|at| if system { Action::OpenSystemApp(at) } else { Action::OpenDataApp(at) }).collect();
-            out.extend(hits(&list.rows, &actions));
-            list.bottom
+            if shown.is_empty() {
+                widgets::footnote(&mut c, t, f, list_top, l.among("没有匹配的应用", "沒有符合的應用", "No application matches"))
+            } else {
+                let details: Vec<String> = shown.iter().map(|&at| format!("{} · {}", fmt::bytes(rows[at].size), rows[at].dir)).collect();
+                let widgets_rows: Vec<Row> = shown
+                    .iter()
+                    .zip(&details)
+                    .map(|(&at, detail)| {
+                        let app = &rows[at];
+                        let mut row = Row::new(app.label()).icon(if app.disabled { SLATE } else { BLUE }, Icon::Layers).subtitle(detail);
+                        if app.disabled {
+                            row = row.trail(Trail::Value(l.among("已停用", "已停用", "Off")));
+                        }
+                        row
+                    })
+                    .collect();
+                let list = widgets::list(&mut c, t, f, list_top, &widgets_rows);
+                let actions: Vec<Action> = shown.iter().map(|&at| if system { Action::OpenSystemApp(at) } else { Action::OpenDataApp(at) }).collect();
+                out.extend(hits(&list.rows, &actions));
+                list.bottom
+            }
         }
     };
     let other = if system {
@@ -616,6 +633,7 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
     let switch = widgets::list(&mut c, t, f, y + m.card_gap, &[other]);
     out.extend(hits(&switch.rows, &[Action::Open(if system { Screen::DataApps } else { Screen::SystemApps })]));
     y = switch.bottom;
+    keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
     Frame::new(t, fit(c, t, y), out, if system { l.among("系统应用", "系統應用", "System applications") } else { l.among("应用管理", "應用管理", "Applications") }, top)
 }
 
@@ -1285,11 +1303,19 @@ pub fn magisk(cx: &Ctx) -> Frame {
 /// The modules the phone's own system loads, each with its switch.
 pub fn modules(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
     let mut c = long_page(cx);
-    let top = t.m.content_top;
+    let top = m.content_top;
     let mut out = Vec::new();
+    // The search narrows the modules while it is typed: a name, or what a
+    // module says of itself.
+    let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索", "搜尋", "Search"));
+    let (below, _caret) = widgets::text_field(&mut c, t, f, field_y, &s.modules_search);
+    out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::ModulesSearch) });
+    let list_top = below + m.card_gap;
+    let query = s.modules_search.trim().to_lowercase();
     let mut rows = Vec::new();
-    let mut opens = Vec::new();
+    let mut shown: Vec<usize> = Vec::new();
     match &s.modules {
         None => rows.push(Row::new(l.pick(texts::modules::READING))),
         Some(Err(why)) => {
@@ -1299,33 +1325,47 @@ pub fn modules(cx: &Ctx) -> Frame {
         }
         Some(Ok(list)) if list.is_empty() => rows.push(Row::new(l.pick(texts::modules::EMPTY))),
         Some(Ok(list)) => {
-            for (at, m) in list.iter().enumerate() {
-                let sub = match (m.editable, m.enabled, m.removing, m.pending, m.note.is_empty()) {
+            for (at, module) in list.iter().enumerate() {
+                if !query.is_empty()
+                    && !(module.name.to_lowercase().contains(&query) || module.about.to_lowercase().contains(&query) || module.note.to_lowercase().contains(&query))
+                {
+                    continue;
+                }
+                shown.push(at);
+                let sub = match (module.editable, module.enabled, module.removing, module.pending, module.note.is_empty()) {
                     (false, ..) => l.pick(texts::modules::READ_ONLY),
                     (true, _, true, _, _) => l.pick(texts::modules::REMOVING),
                     (true, true, false, true, _) => l.pick(texts::modules::PENDING),
                     (true, false, false, _, _) => l.pick(texts::local::AVB_OFF),
-                    (true, true, false, false, false) => m.note.as_str(),
-                    (true, true, false, false, true) => m.about.as_str(),
+                    (true, true, false, false, false) => module.note.as_str(),
+                    (true, true, false, false, true) => module.about.as_str(),
                 };
-                let trail = if m.editable { Trail::Switch(m.enabled) } else { Trail::None };
-                rows.push(Row::new(&m.name).icon(BLUE, Icon::Layers).subtitle(sub).trail(trail));
-                opens.push(Action::ModuleOpen(at));
+                let trail = if module.editable { Trail::Switch(module.enabled) } else { Trail::None };
+                rows.push(Row::new(&module.name).icon(BLUE, Icon::Layers).subtitle(sub).trail(trail));
+            }
+            if shown.is_empty() {
+                rows.push(Row::new(l.among("没有匹配的模块", "沒有符合的模組", "No module matches")));
             }
         }
     }
-    let list = widgets::list(&mut c, t, f, top, &rows);
-    out.extend(hits(&list.rows, &opens));
+    let list = widgets::list(&mut c, t, f, list_top, &rows);
+    if rows.len() == shown.len() {
+        let opens: Vec<Action> = shown.iter().map(|&at| Action::ModuleOpen(at)).collect();
+        out.extend(hits(&list.rows, &opens));
+    }
     // The switch is part of the row that opens the module, so its own
     // touch target goes over the row: the switch turns it off and on, the
     // rest of the row opens it.
-    for (at, row) in list.rows.iter().enumerate() {
-        if matches!(s.modules.as_ref(), Some(Ok(list)) if list.get(at).is_some_and(|m| m.editable)) {
+    for (k, row) in list.rows.iter().enumerate() {
+        if let Some(&at) = shown.get(k)
+            && matches!(s.modules.as_ref(), Some(Ok(list)) if list.get(at).is_some_and(|m| m.editable))
+        {
             let w = t.m.dp(88.0);
             out.push(Hit { rect: Rect::new(row.x + row.w - w, row.y, w, row.h), action: Action::ModuleToggle(at) });
         }
     }
     let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::modules::NOTE));
+    keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
     Frame::new(t, fit(c, t, y), out, l.pick(texts::modules::TITLE), top)
 }
 
