@@ -31,6 +31,9 @@ pub struct State {
     /// The accent colour chosen, as red, green and blue; none is the
     /// theme's own.
     pub accent: Option<(u8, u8, u8)>,
+    /// The wireless file transfer's service, and the folder it offers.
+    pub serve: Serving,
+    pub serve_dir: String,
     /// The home page's sections and the entries in them, and the entry
     /// picked to be moved.
     pub home_sections: Vec<Section>,
@@ -303,6 +306,8 @@ impl Default for State {
             wallpaper_pan_x: 0.5,
             wallpaper_pan_y: 0.5,
             accent: None,
+            serve: Serving::Off,
+            serve_dir: "/data/media/0".into(),
             home_sections: default_sections(),
             home_pick: None,
             home_title: String::new(),

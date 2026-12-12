@@ -365,3 +365,17 @@ pudding UI 版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-puddingui.img`�
 sha256 `65266be1737e5b83055575d18011737246036fd0526d8a9f379cda6e2cff1dde`，
 ramdisk 86,723,544 B，`system/bin/recovery` 20,878,224 B（sha256 `8698a8ec…`）。
 UI 测试 423 通过，clippy 无警告。
+
+## 文件服务（无线传输）
+
+- **后端**：`crates/skyward/src/fileserve.rs` 从 17 系列 0.5.22 原样搬来（纯 std：目录页、下载、上传，端口 8080，每个请求一个线程，关闭时 join）；
+  `ui.rs` 持有 `Option<fileserve::Server>`，`Effect::ServeFiles` 起停。
+- **页面**：`Screen::Serve`，首页「工具」组里的「无线传输」。文件夹可填（默认 `/data/media/0`），
+  开关启动/停止；地址取 WLAN 已连接时的 IPv4，拼成 `http://<ip>:8080`，没连 WLAN 时显示 `<phone>`。
+- 与 pudding 的差别：没有二维码/门户页（另一台设备扫码输入网址那条），也没有文件选择器选文件夹；
+  目录列表、下载、上传本身相同。
+
+文件服务版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-serve.img`，104,857,600 B，
+sha256 `76b4efc2f6eb0b160ff2c4b2db36a94371321be7db56a25051ffa34b37a72be0`，
+ramdisk 86,735,264 B，`system/bin/recovery` 20,880,896 B（sha256 `7cf36621…`）。
+UI 测试 424 通过，clippy 无警告。

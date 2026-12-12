@@ -35,6 +35,7 @@ use skyward_net::download::{self, Failure};
 use skyward_net::http::Servers;
 use skyward_net::release::{Installed, Release, Unanswered};
 use skyward_net::wlan::{Power as WlanPower, Stage as Joining, Wlan};
+use crate::fileserve;
 use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
 use skyward_systems::Who;
@@ -1321,6 +1322,8 @@ struct Pages<'a> {
     backlight: Backlight,
     keeper: Keeper,
     exporter: Option<partition::Exporter>,
+    /// The thread offering a folder to the network, while it runs.
+    files: Option<fileserve::Server>,
     shown_clock: String,
     /// The page shown first, until it has been told it shows.
     arriving: Option<Incoming>,
@@ -1617,6 +1620,7 @@ impl<'a> Pages<'a> {
             backlight,
             keeper,
             exporter: None,
+            files: None,
             shown_clock: String::new(),
             arriving: Some(Incoming::Arrived),
             readings,
@@ -3197,6 +3201,27 @@ impl Pages<'_> {
                 self.pending_code = Some(code.as_bytes().to_vec());
                 let job = decrypt::Job::Unlock { closed: self.closed.clone(), user, credential: code.into_bytes() };
                 self.decryptor = Some(Decryptor::start(job)?);
+            }
+            Effect::ServeFiles { on, root } => {
+                // Letting the old server go closes its port before another
+                // is opened on it.
+                self.files = None;
+                if on {
+                    let root = if root.trim().is_empty() { "/data/media/0".to_string() } else { root };
+                    match fileserve::Server::start(std::path::PathBuf::from(&root)) {
+                        Ok(server) => {
+                            let at = match self.app.state.wlan.as_ref().and_then(|w| w.joined.as_ref()).map(|j| &j.stage) {
+                                Some(Joining::Connected(link)) => format!("http://{}:{}", link.address, fileserve::PORT),
+                                _ => format!("http://<phone>:{}", fileserve::PORT),
+                            };
+                            self.files = Some(server);
+                            self.app.serve_started(root, at);
+                        }
+                        Err(e) => self.app.serve_failed(format!("{e:#}")),
+                    }
+                } else {
+                    self.app.serve_stopped();
+                }
             }
             Effect::ReadWallpaper => {
                 let dir = self.app.state.wallpaper_dir.trim().to_string();

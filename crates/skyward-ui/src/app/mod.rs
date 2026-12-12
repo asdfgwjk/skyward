@@ -72,11 +72,13 @@ mod testing;
 mod update;
 mod wipe;
 mod home;
+mod serve;
 mod look;
 mod wlan;
 
 pub use backup::*;
 pub use home::*;
+pub use serve::*;
 pub use decrypt::*;
 pub use entry::*;
 pub use filesystem::*;
@@ -115,6 +117,8 @@ pub enum Screen {
     HomeTitle,
     /// The accent colour the pages take.
     Accent,
+    /// The wireless file transfer: a folder offered to the network.
+    Serve,
     /// The tiles that open the pages the control center holds.
     Control,
     /// The page that chooses which tiles the control center holds, and in
@@ -351,6 +355,8 @@ pub enum Action {
     HomeReset,
     /// Take this accent colour, or the theme's own where none is given.
     Accent(Option<(u8, u8, u8)>),
+    /// Start or stop offering the transfer folder to the network.
+    ServeToggle,
     /// Write the home layout to its file.
     ExportLayout,
     /// Read the home layout back from its file.
@@ -574,6 +580,8 @@ pub enum Effect {
     Reboot(Target),
     /// Read the wallpaper folder, telling what it holds.
     ReadWallpaper,
+    /// Offer `root` to the network, or stop offering it.
+    ServeFiles { on: bool, root: String },
     /// Write this layout to the file, telling how it went.
     SaveLayout(String),
     /// Read the layout file back, telling how it went.

@@ -152,6 +152,26 @@ mod tests {
     }
 
     #[test]
+    fn the_transfer_page_starts_and_stops_the_service() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Serve, W, H, PPD);
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::ServeToggle),
+            vec![Effect::ServeFiles { on: true, root: "/data/media/0".into() }],
+            "the folder offered first is internal storage"
+        );
+        app.serve_started("/data/media/0".into(), "http://192.168.1.5:8080".into());
+        assert!(matches!(app.state.serve, Serving::Running { .. }));
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::ServeToggle),
+            vec![Effect::ServeFiles { on: false, root: String::new() }],
+            "turned off, the server goes"
+        );
+        app.serve_stopped();
+        assert_eq!(app.state.serve, Serving::Off);
+    }
+
+    #[test]
     fn an_accent_colour_is_chosen_and_the_theme_takes_it() {
         use crate::color::Rgba;
         let (f, i) = (fonts(), info());

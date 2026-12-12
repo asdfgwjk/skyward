@@ -209,6 +209,13 @@ impl App {
                     self.refresh();
                 }
             }
+            Action::ServeToggle => {
+                let root = self.state.serve_dir.trim().to_string();
+                return match &self.state.serve {
+                    Serving::Running { .. } => vec![Effect::ServeFiles { on: false, root: String::new() }],
+                    _ => vec![Effect::ServeFiles { on: true, root }],
+                };
+            }
             Action::HomePick(entry) => {
                 self.state.home_pick = if self.state.home_pick == Some(entry) { None } else { Some(entry) };
                 self.refresh();
@@ -918,19 +925,20 @@ impl App {
                 match a.field {
                     Field::Name => &mut a.name,
                     Field::Password => &mut self.state.password,
-                    Field::Address | Field::Mask | Field::Gateway | Field::Dns | Field::WallpaperDir | Field::HomeTitle => {
+                    Field::Address | Field::Mask | Field::Gateway | Field::Dns | Field::WallpaperDir | Field::HomeTitle | Field::ServeDir => {
                         unreachable!("the network page has no address field")
                     }
                 }
             }
             Screen::Wallpaper => &mut self.state.wallpaper_dir,
             Screen::HomeTitle => &mut self.state.home_title,
+            Screen::Serve => &mut self.state.serve_dir,
             Screen::WlanStatic => match self.state.static_field {
                 Field::Address => &mut self.state.static_ip.address,
                 Field::Mask => &mut self.state.static_ip.mask,
                 Field::Gateway => &mut self.state.static_ip.gateway,
                 Field::Dns => &mut self.state.static_ip.dns,
-                Field::Name | Field::Password | Field::WallpaperDir | Field::HomeTitle => {
+                Field::Name | Field::Password | Field::WallpaperDir | Field::HomeTitle | Field::ServeDir => {
                     unreachable!("the address page has no name or password")
                 }
             },
@@ -1058,6 +1066,11 @@ impl App {
                             return fx;
                         }
                     }
+                }
+                // The transfer page's keyboard starts the service on the
+                // folder typed, or stops it where it runs.
+                Screen::Serve => {
+                    return self.act(Action::ServeToggle, now);
                 }
                 // The title page's keyboard takes the title as it is trimmed.
                 Screen::HomeTitle => {

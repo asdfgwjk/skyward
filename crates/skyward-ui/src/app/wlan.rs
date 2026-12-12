@@ -38,6 +38,8 @@ pub enum Field {
     WallpaperDir,
     /// The title the home page shows.
     HomeTitle,
+    /// The folder the wireless transfer offers.
+    ServeDir,
 }
 
 impl crate::settings::StaticV4 {

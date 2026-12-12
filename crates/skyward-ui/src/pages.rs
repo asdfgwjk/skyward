@@ -1,7 +1,8 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keys, Pick, Place, Region, Rows,
-    Screen, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink, Wipe,
+    Screen, Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink,
+    Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
 };
 use crate::canvas::Canvas;
@@ -166,6 +167,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::HomeOrder => home_order(cx),
         Screen::HomeTitle => home_title(cx),
         Screen::Accent => accent(cx),
+        Screen::Serve => serve(cx),
         Screen::Lock => lock(cx),
         Screen::Root => root(cx),
         Screen::KernelSu => kernel_su(cx),
@@ -450,6 +452,49 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         std::borrow::Cow::Owned(cx.state.home_title.clone())
     };
     Frame { back: false, fold: Some(fold), ..Frame::new(t, c.crop_height(height), out, title, cards_top) }
+}
+
+/// The wireless file transfer: the folder offered, whether the service
+/// runs, and the address a browser on the same network opens.
+pub fn serve(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let y = widgets::section_first(&mut c, t, f, top, l.among("文件夹", "資料夾", "Folder"));
+    let (below, caret) = widgets::text_field(&mut c, t, f, y, &s.serve_dir);
+    out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::ServeDir) });
+    let on = matches!(s.serve, Serving::Running { .. });
+    let line = Row::new(l.among("启动服务", "啟動服務", "Serve"))
+        .icon(if on { GREEN } else { SLATE }, Icon::Globe)
+        .trail(Trail::Switch(on));
+    let run = widgets::list(&mut c, t, f, below + m.card_gap, &[line]);
+    out.extend(hits(&run.rows, &[Action::ServeToggle]));
+    let below = run.bottom + m.card_gap;
+    let y = match &s.serve {
+        Serving::Running { at, .. } => {
+            let info = widgets::list(&mut c, t, f, below, &[Row::new(l.among("地址", "位址", "Address")).subtitle(at)]);
+            widgets::footnote(
+                &mut c,
+                t,
+                f,
+                info.bottom,
+                l.among(
+                    "在同一网络下用浏览器打开这个地址，即可上传或下载这个文件夹里的文件。",
+                    "在同一網路下用瀏覽器開啟這個位址，即可上傳或下載這個資料夾裡的檔案。",
+                    "Open this address in a browser on the same network to move files in and out of the folder.",
+                ),
+            )
+        }
+        Serving::Failed(why) => {
+            let y = widgets::footnote(&mut c, t, f, below, why);
+            widgets::footnote(&mut c, t, f, y, l.among("服务没有起来。", "服務沒有起來。", "The service did not start."))
+        }
+        Serving::Off => widgets::footnote(&mut c, t, f, below, l.among("WLAN 需先连接。", "Wi-Fi 需先連線。", "Wi-Fi has to be joined first.")),
+    };
+    keyboard_hits(&mut c, t, f, s, l.among("应用", "套用", "Apply"), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("无线传输", "無線傳輸", "Wireless transfer"), top) }
 }
 
 /// The accent colour the pages take: the theme's own, or one of a set.
