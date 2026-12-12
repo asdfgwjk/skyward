@@ -163,6 +163,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Tiles => tiles(cx),
         Screen::Wallpaper => wallpaper(cx),
         Screen::Layout => layout(cx),
+        Screen::HomeOrder => home_order(cx),
+        Screen::HomeTitle => home_title(cx),
         Screen::Lock => lock(cx),
         Screen::Root => root(cx),
         Screen::KernelSu => kernel_su(cx),
@@ -396,31 +398,109 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         out.extend(hits(&first.rows, &opens));
         y = first.bottom + t.m.card_gap;
     }
-    let tool_screens = [Screen::Install, Screen::Backup, Screen::Restore, Screen::Mount, Screen::Decrypt];
-    let tools_active = active.and_then(|a| tool_screens.iter().position(|&s| s == a));
-    let tools = widgets::list_active(&mut c, t, f, y, &[
-        Row::new(l.pick(texts::page::INSTALL)).icon(GREEN, Icon::Install),
-        Row::new(l.pick(texts::page::BACKUP)).icon(BLUE, Icon::Backup),
-        Row::new(l.pick(texts::page::RESTORE)).icon(PURPLE, Icon::Restore),
-        Row::new(l.pick(texts::page::MOUNT)).icon(SLATE, Icon::Mount),
-        Row::new(l.pick(texts::page::DECRYPT)).icon(BLUE, Icon::Lock).trail(Trail::Value(fmt::data(l, &cx.state.data))),
-    ], tools_active);
-    out.extend(hits(&tools.rows, &tool_screens.map(Action::Open)));
-    y = tools.bottom + t.m.card_gap;
-    let target = l.pick(REBOOT_TARGETS[cx.state.reboot].0);
-    let system_screens = [Screen::Wipe, Screen::Advanced, Screen::Settings, Screen::Reboot];
-    let system_active = active.and_then(|a| system_screens.iter().position(|&s| s == a));
-    let system = widgets::list_active(&mut c, t, f, y, &[
-        Row::new(l.pick(texts::page::WIPE)).icon(RED, Icon::Wipe),
-        Row::new(l.pick(texts::page::ADVANCED)).icon(SLATE, Icon::More),
-        Row::new(l.pick(texts::page::SETTINGS)).icon(SLATE, Icon::Gear),
-        Row::new(l.pick(texts::page::REBOOT)).icon(ORANGE, Icon::Power).trail(Trail::Value(target)),
-    ], system_active);
-    out.extend(hits(&system.rows, &system_screens.map(Action::Open)));
+    // The sections the home page holds, each a card: its name and the
+    // entries under it, in the order the user arranged.
+    for section in &cx.state.home_sections {
+        let entries: Vec<crate::app::Entry> =
+            section.entries.iter().copied().filter(|entry| cx.state.offers(entry.screen())).collect();
+        if entries.is_empty() {
+            continue;
+        }
+        let heading = if section.name.is_empty() { l.among("更多", "更多", "More") } else { section.name.as_str() };
+        let top = widgets::section(&mut c, t, f, y, heading);
+        let rows: Vec<Row> = entries.iter().map(|entry| Row::new(entry.name(l)).icon(entry.color(), entry.icon())).collect();
+        let list = widgets::list(&mut c, t, f, top, &rows);
+        let acts: Vec<Action> = entries.iter().map(|entry| entry.action()).collect();
+        out.extend(hits(&list.rows, &acts));
+        y = list.bottom + t.m.card_gap;
+    }
     // However little it holds, the page scrolls far enough to fold its bar
     // away.
-    let height = fitted(t, system.bottom).max(t.m.h + fold.span.ceil() as u32);
-    Frame { back: false, fold: Some(fold), ..Frame::new(t, c.crop_height(height), out, HOME_TITLE, cards_top) }
+    let height = fitted(t, y).max(t.m.h + fold.span.ceil() as u32);
+    let title = if cx.state.home_title.is_empty() {
+        std::borrow::Cow::Borrowed(HOME_TITLE)
+    } else {
+        std::borrow::Cow::Owned(cx.state.home_title.clone())
+    };
+    Frame { back: false, fold: Some(fold), ..Frame::new(t, c.crop_height(height), out, title, cards_top) }
+}
+
+/// The home page's sections and the entries in them, to arrange: tap an
+/// entry to pick it, then tap another to put it before that one; the title
+/// opens its own page.
+pub fn home_order(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let title = if s.home_title.is_empty() { HOME_TITLE } else { s.home_title.as_str() };
+    let y = widgets::section_first(&mut c, t, f, top, l.among("标题", "標題", "Title"));
+    let heading = widgets::list(&mut c, t, f, y, &[Row::new(title).trail(Trail::Arrow)]);
+    out.extend(hits(&heading.rows, &[Action::Open(Screen::HomeTitle)]));
+    let mut y = heading.bottom + m.card_gap;
+    for section in &s.home_sections {
+        if section.entries.is_empty() {
+            continue;
+        }
+        let name = if section.name.is_empty() { l.among("更多", "更多", "More") } else { section.name.as_str() };
+        let start = widgets::section(&mut c, t, f, y, name);
+        let rows: Vec<Row> = section
+            .entries
+            .iter()
+            .map(|entry| {
+                let row = Row::new(entry.name(l)).icon(entry.color(), entry.icon());
+                if s.home_pick == Some(*entry) {
+                    row.trail(Trail::Value(l.among("已拿起", "已拿起", "Picked")))
+                } else {
+                    row.trail(Trail::None)
+                }
+            })
+            .collect();
+        let list = widgets::list(&mut c, t, f, start, &rows);
+        for (entry, rect) in section.entries.iter().zip(&list.rows) {
+            let action = if s.home_pick.is_some() && s.home_pick != Some(*entry) { Action::HomePlace(*entry) } else { Action::HomePick(*entry) };
+            out.push(Hit { rect: *rect, action });
+        }
+        y = list.bottom + m.card_gap;
+    }
+    let reset = widgets::list(&mut c, t, f, y, &[
+        Row::new(l.among("恢复默认分组", "恢復預設分組", "Reset sections")).icon(SLATE, Icon::Restore),
+    ]);
+    out.extend(hits(&reset.rows, &[Action::HomeReset]));
+    let note = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        reset.bottom,
+        l.among(
+            "点一条拿起，再点另一条放到它前面；点已拿起的那条放下。",
+            "點一條拿起，再點另一條放到它前面；點已拿起的那條放下。",
+            "Tap an entry to pick it, then tap another to put it before that one.",
+        ),
+    );
+    Frame::new(t, c.crop_height(fitted(t, note)), out, l.among("首页排序", "首頁排序", "Home order"), top)
+}
+
+/// The title the home page shows, typed on the keyboard.
+pub fn home_title(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let y = widgets::section_first(&mut c, t, f, top, l.among("标题", "標題", "Title"));
+    let (below, caret) = widgets::text_field(&mut c, t, f, y, &s.home_title);
+    out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::HomeTitle) });
+    let note = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        below + m.card_gap,
+        l.among("留空则显示 Skyward。", "留空則顯示 Skyward。", "Empty shows Skyward."),
+    );
+    keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
+    Frame { caret: Some(caret), ..Frame::new(t, c.crop_height(fitted(t, note)), out, l.among("标题", "標題", "Title"), top) }
 }
 
 /// What the home page says beside its entry to the systems: the one that

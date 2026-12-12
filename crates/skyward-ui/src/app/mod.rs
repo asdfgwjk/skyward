@@ -71,10 +71,12 @@ mod terminal;
 mod testing;
 mod update;
 mod wipe;
+mod home;
 mod look;
 mod wlan;
 
 pub use backup::*;
+pub use home::*;
 pub use decrypt::*;
 pub use entry::*;
 pub use filesystem::*;
@@ -107,6 +109,10 @@ pub enum Screen {
     Wallpaper,
     /// The home layout, written to a file and read back.
     Layout,
+    /// The home page's sections and the entries in them, to arrange.
+    HomeOrder,
+    /// The title the home page shows.
+    HomeTitle,
     /// The tiles that open the pages the control center holds.
     Control,
     /// The page that chooses which tiles the control center holds, and in
@@ -335,6 +341,12 @@ pub enum Action {
     WallpaperSystem,
     /// Take the wallpaper at that place in the folder's list.
     WallpaperPick(usize),
+    /// Pick the entry at this place of the home page, or place the one
+    /// picked before it.
+    HomePick(Entry),
+    HomePlace(Entry),
+    /// Put the home page's sections back as they start.
+    HomeReset,
     /// Write the home layout to its file.
     ExportLayout,
     /// Read the home layout back from its file.
@@ -1322,7 +1334,7 @@ pub struct App {
     /// The current page's large and bar titles, for their words and the
     /// theme, with their blurred versions as they are needed. A page can
     /// change its title in place, as work on files does once it ends.
-    titles: Option<((&'static str, bool), Blurs, Blurs)>,
+    titles: Option<((String, bool), Blurs, Blurs)>,
     /// The icon and words of the current page's folding search bar, for
     /// its words and the theme.
     search_words: Option<((&'static str, bool), Canvas)>,

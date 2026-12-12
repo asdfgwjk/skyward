@@ -34,6 +34,17 @@ impl Lang {
     }
 
     /// Of something written in the two kinds of Chinese characters and in
+    /// English alone, the one this language reads: its own, or else the
+    /// English.
+    pub fn pick3(self, each: [&'static str; 3]) -> &'static str {
+        match self {
+            Lang::Hans => each[0],
+            Lang::Hant => each[1],
+            _ => each[2],
+        }
+    }
+
+    /// Of something written in the two kinds of Chinese characters and in
     /// English alone, as a phone's own description of itself is, the one
     /// this language reads: its own, or else the English.
     pub fn among<T>(self, hans: T, hant: T, en: T) -> T {

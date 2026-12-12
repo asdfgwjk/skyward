@@ -89,6 +89,21 @@ pub struct Settings {
     /// The picture chosen from it; none is the installed system's wallpaper.
     #[serde(default)]
     pub wallpaper_file: Option<String>,
+    /// The home page's sections, and the entries in them.
+    #[serde(default)]
+    pub home_sections: Vec<HomeSection>,
+    /// The title the home page shows, where one was written.
+    #[serde(default)]
+    pub home_title: String,
+}
+
+/// A section of the home page as its file keeps it: a name and the entries
+/// under it, by their short names.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomeSection {
+    pub name: String,
+    pub entries: Vec<String>,
 }
 
 /// The tiles every control center starts with, in the order the pages
@@ -206,6 +221,15 @@ impl Settings {
             tile_colors: state.tile_colors.clone(),
             wallpaper_dir: state.wallpaper_dir.clone(),
             wallpaper_file: state.wallpaper_file.clone(),
+            home_sections: state
+                .home_sections
+                .iter()
+                .map(|section| HomeSection {
+                    name: section.name.clone(),
+                    entries: section.entries.iter().map(|entry| entry.id().to_string()).collect(),
+                })
+                .collect(),
+            home_title: state.home_title.clone(),
         }
     }
 
@@ -282,6 +306,18 @@ impl Settings {
         state.tile_colors = self.tile_colors.iter().filter(|c| c.split_once(':').is_some()).cloned().collect();
         state.wallpaper_dir = self.wallpaper_dir.trim().to_string();
         state.wallpaper_file = self.wallpaper_file.clone();
+        let mut sections: Vec<crate::app::Section> = self
+            .home_sections
+            .iter()
+            .map(|section| crate::app::Section {
+                name: section.name.clone(),
+                entries: section.entries.iter().filter_map(|id| crate::app::Entry::from_id(id)).collect(),
+            })
+            .filter(|section| !section.entries.is_empty())
+            .collect();
+        crate::app::normalize(&mut sections);
+        state.home_sections = if sections.is_empty() { crate::app::default_sections() } else { sections };
+        state.home_title = self.home_title.trim().to_string();
         if tiles.is_empty() {
             // A list this version does not know, such as one kept before the
             // tiles were renamed, starts again from every tile offered.

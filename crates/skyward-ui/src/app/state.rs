@@ -22,6 +22,12 @@ pub struct State {
     /// says where there are none.
     pub wallpaper_files: Vec<String>,
     pub wallpaper_note: Option<String>,
+    /// The home page's sections and the entries in them, and the entry
+    /// picked to be moved.
+    pub home_sections: Vec<Section>,
+    pub home_pick: Option<Entry>,
+    /// The title the home page shows, where one was written.
+    pub home_title: String,
     /// The language was chosen on the language page, now or at an earlier
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
@@ -283,6 +289,9 @@ impl Default for State {
             wallpaper_file: None,
             wallpaper_files: Vec::new(),
             wallpaper_note: None,
+            home_sections: default_sections(),
+            home_pick: None,
+            home_title: String::new(),
             language_chosen: false,
             dark: false,
             brightness: SLIDER_START,

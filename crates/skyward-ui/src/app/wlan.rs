@@ -36,6 +36,8 @@ pub enum Field {
     Dns,
     /// The folder the wallpaper pictures are read from.
     WallpaperDir,
+    /// The title the home page shows.
+    HomeTitle,
 }
 
 impl crate::settings::StaticV4 {

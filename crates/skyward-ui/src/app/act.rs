@@ -209,6 +209,33 @@ impl App {
                     self.refresh();
                 }
             }
+            Action::HomePick(entry) => {
+                self.state.home_pick = if self.state.home_pick == Some(entry) { None } else { Some(entry) };
+                self.refresh();
+            }
+            Action::HomePlace(entry) => {
+                let Some(picked) = self.state.home_pick.take() else { return Vec::new() };
+                if picked == entry {
+                    self.refresh();
+                    return Vec::new();
+                }
+                for section in &mut self.state.home_sections {
+                    section.entries.retain(|e| *e != picked);
+                }
+                if let Some(section) = self.state.home_sections.iter_mut().find(|s| s.entries.contains(&entry)) {
+                    let at = section.entries.iter().position(|e| *e == entry).unwrap_or(0);
+                    section.entries.insert(at, picked);
+                } else {
+                    self.state.home_sections.push(crate::app::Section { name: String::new(), entries: vec![picked] });
+                }
+                crate::app::normalize(&mut self.state.home_sections);
+                self.refresh();
+            }
+            Action::HomeReset => {
+                self.state.home_sections = crate::app::default_sections();
+                self.state.home_pick = None;
+                self.refresh();
+            }
             Action::ExportLayout => return vec![Effect::SaveLayout(self.layout_text())],
             Action::ImportLayout => return vec![Effect::LoadLayout],
             Action::AutoRoot(which) => {
@@ -887,18 +914,21 @@ impl App {
                 match a.field {
                     Field::Name => &mut a.name,
                     Field::Password => &mut self.state.password,
-                    Field::Address | Field::Mask | Field::Gateway | Field::Dns | Field::WallpaperDir => {
+                    Field::Address | Field::Mask | Field::Gateway | Field::Dns | Field::WallpaperDir | Field::HomeTitle => {
                         unreachable!("the network page has no address field")
                     }
                 }
             }
             Screen::Wallpaper => &mut self.state.wallpaper_dir,
+            Screen::HomeTitle => &mut self.state.home_title,
             Screen::WlanStatic => match self.state.static_field {
                 Field::Address => &mut self.state.static_ip.address,
                 Field::Mask => &mut self.state.static_ip.mask,
                 Field::Gateway => &mut self.state.static_ip.gateway,
                 Field::Dns => &mut self.state.static_ip.dns,
-                Field::Name | Field::Password | Field::WallpaperDir => unreachable!("the address page has no name or password"),
+                Field::Name | Field::Password | Field::WallpaperDir | Field::HomeTitle => {
+                    unreachable!("the address page has no name or password")
+                }
             },
             s => panic!("{s:?} has no text field"),
         }
@@ -1024,6 +1054,11 @@ impl App {
                             return fx;
                         }
                     }
+                }
+                // The title page's keyboard takes the title as it is trimmed.
+                Screen::HomeTitle => {
+                    self.state.home_title = self.state.home_title.trim().to_string();
+                    return self.back(now);
                 }
                 // The wallpaper page's keyboard reads the folder again.
                 Screen::Wallpaper => {

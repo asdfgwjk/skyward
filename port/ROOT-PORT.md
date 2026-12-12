@@ -325,3 +325,21 @@ UI 测试 417 通过，clippy 无警告。
 sha256 `d964d7874dc80ad509845b2d184c1727b2e75df478fe1cb1cc7ad6278a10cced`，
 ramdisk 86,695,966 B，`system/bin/recovery` 20,867,224 B（sha256 `62056ca2…`）。
 UI 测试 419 通过，clippy 无警告。
+
+## 移植 pudding 首页（分组/排序/标题）
+
+- **分组**：首页不再是一张固定列表，而是按分组摆条目——默认「刷机与备份」「工具」「系统」「设置」，
+  每组一张卡，组名是 `@install`/`@tools`/`@system`/`@settings` 这类键，切语言后组名跟着变。
+- **排序**：默认「设置」组里有「首页排序」一条；排序页里点一条拿起、再点另一条放到它前面
+  （可跨组，落到那条所在的分组），再点已拿起的那条放下；底部「恢复默认分组」回到初始布局。
+- **标题**：排序页顶部一行打开标题页，输入后首页大标题与折叠栏都用它；留空显示 `Skyward`。
+- 实现：`skyward-ui/src/app/home.rs`（Entry/Section/default_sections/normalize/section_name）、
+  `settings.rs` 的 `home_sections`/`home_title`、`Frame.title` 改为 `Cow` 以承载设置的标题、
+  首页与排序页在 `pages.rs`，动作在 `act.rs` 的 `HomePick`/`HomePlace`/`HomeReset`。
+- 还没搬的 pudding 首页件：账号卡上的头像与设备名、首页「四框」统计的充电功率（要接 pudding 的
+  charge 后端）；壁纸缩略图/滑杆与强调色在下一阶段。
+
+首页版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-home.img`，104,857,600 B，
+sha256 `8fc0955d4988860c66ced2751bdf46fdaf8ec449c8c4dcd97d14d2f9588bdb54`，
+ramdisk 86,708,136 B，`system/bin/recovery` 20,875,272 B（sha256 `3f22e920…`）。
+UI 测试 421 通过，clippy 无警告。

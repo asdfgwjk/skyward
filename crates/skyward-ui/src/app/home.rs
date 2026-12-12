@@ -1,0 +1,290 @@
+//! The home page's sections: which entries it holds, and in what order.
+//! Every entry names a page; a section is a name and the entries under it.
+
+use crate::color::Rgba;
+use crate::icons::Icon;
+
+/// One entry the home page may hold. The short names are what the settings
+/// file keeps; they must not change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Entry {
+    Install,
+    Backup,
+    Restore,
+    Mount,
+    Decrypt,
+    Files,
+    Modules,
+    Partitions,
+    Usb,
+    Relabel,
+    Terminal,
+    Logs,
+    Update,
+    Avb,
+    Root,
+    Advanced,
+    Settings,
+    Reboot,
+    Wipe,
+    SkywardUpdate,
+    HomeOrder,
+}
+
+impl Entry {
+    pub fn id(self) -> &'static str {
+        match self {
+            Entry::Install => "install",
+            Entry::Backup => "backup",
+            Entry::Restore => "restore",
+            Entry::Mount => "mount",
+            Entry::Decrypt => "decrypt",
+            Entry::Files => "files",
+            Entry::Modules => "modules",
+            Entry::Partitions => "partitions",
+            Entry::Usb => "usb",
+            Entry::Relabel => "relabel",
+            Entry::Terminal => "terminal",
+            Entry::Logs => "logs",
+            Entry::Update => "update",
+            Entry::Avb => "avb",
+            Entry::Root => "root",
+            Entry::Advanced => "advanced",
+            Entry::Settings => "settings",
+            Entry::Reboot => "reboot",
+            Entry::Wipe => "wipe",
+            Entry::SkywardUpdate => "skyward_update",
+            Entry::HomeOrder => "home_order",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Entry> {
+        Some(match id {
+            "install" => Entry::Install,
+            "backup" => Entry::Backup,
+            "restore" => Entry::Restore,
+            "mount" => Entry::Mount,
+            "decrypt" => Entry::Decrypt,
+            "files" => Entry::Files,
+            "modules" => Entry::Modules,
+            "partitions" => Entry::Partitions,
+            "usb" => Entry::Usb,
+            "relabel" => Entry::Relabel,
+            "terminal" => Entry::Terminal,
+            "logs" => Entry::Logs,
+            "update" => Entry::Update,
+            "avb" => Entry::Avb,
+            "root" => Entry::Root,
+            "advanced" => Entry::Advanced,
+            "settings" => Entry::Settings,
+            "reboot" => Entry::Reboot,
+            "wipe" => Entry::Wipe,
+            "skyward_update" => Entry::SkywardUpdate,
+            "home_order" => Entry::HomeOrder,
+            _ => return None,
+        })
+    }
+
+    /// The page the entry opens.
+    pub fn screen(self) -> crate::app::Screen {
+        use crate::app::Screen;
+        match self {
+            Entry::Install => Screen::Install,
+            Entry::Backup => Screen::Backup,
+            Entry::Restore => Screen::Restore,
+            Entry::Mount => Screen::Mount,
+            Entry::Decrypt => Screen::Decrypt,
+            Entry::Files => Screen::Files,
+            Entry::Modules => Screen::Modules,
+            Entry::Partitions => Screen::Partitions,
+            Entry::Usb => Screen::Usb,
+            Entry::Relabel => Screen::Relabel,
+            Entry::Terminal => Screen::Terminal,
+            Entry::Logs => Screen::Logs,
+            Entry::Update => Screen::Update,
+            Entry::Avb => Screen::Avb,
+            Entry::Root => Screen::Root,
+            Entry::Advanced => Screen::Advanced,
+            Entry::Settings => Screen::Settings,
+            Entry::Reboot => Screen::Reboot,
+            Entry::Wipe => Screen::Wipe,
+            Entry::SkywardUpdate => Screen::SkywardUpdate,
+            Entry::HomeOrder => Screen::HomeOrder,
+        }
+    }
+
+    pub fn action(self) -> crate::app::Action {
+        crate::app::Action::Open(self.screen())
+    }
+
+    pub fn name(self, l: crate::lang::Lang) -> &'static str {
+        use crate::texts;
+        match self {
+            Entry::Install => l.pick(texts::page::INSTALL),
+            Entry::Backup => l.pick(texts::page::BACKUP),
+            Entry::Restore => l.pick(texts::page::RESTORE),
+            Entry::Mount => l.pick(texts::page::MOUNT),
+            Entry::Decrypt => l.pick(texts::page::DECRYPT),
+            Entry::Files => l.pick(texts::page::FILES),
+            Entry::Modules => l.among("模块管理", "模組管理", "Modules"),
+            Entry::Partitions => l.pick(texts::page::PARTITION_MANAGEMENT),
+            Entry::Usb => l.pick(texts::page::USB_MANAGEMENT),
+            Entry::Relabel => l.pick(texts::page::RELABEL),
+            Entry::Terminal => l.pick(texts::page::TERMINAL),
+            Entry::Logs => l.pick(texts::page::LOGS),
+            Entry::Update => l.pick(texts::page::UPDATE),
+            Entry::Avb => l.pick(texts::page::AVB),
+            Entry::Root => l.pick(texts::page::ROOT_MANAGER),
+            Entry::Advanced => l.pick(texts::page::ADVANCED),
+            Entry::Settings => l.pick(texts::page::SETTINGS),
+            Entry::Reboot => l.pick(texts::page::REBOOT),
+            Entry::Wipe => l.pick(texts::page::WIPE),
+            Entry::SkywardUpdate => l.pick(texts::page::SKYWARD_UPDATE),
+            Entry::HomeOrder => l.among("首页排序", "首頁排序", "Home order"),
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Entry::Install => Icon::Install,
+            Entry::Backup => Icon::Backup,
+            Entry::Restore => Icon::Restore,
+            Entry::Mount => Icon::Mount,
+            Entry::Decrypt => Icon::Lock,
+            Entry::Files => Icon::Folder,
+            Entry::Modules => Icon::Layers,
+            Entry::Partitions => Icon::Mount,
+            Entry::Usb => Icon::UsbDrive,
+            Entry::Relabel => Icon::More,
+            Entry::Terminal => Icon::Terminal,
+            Entry::Logs => Icon::Log,
+            Entry::Update => Icon::Install,
+            Entry::Avb => Icon::Shield,
+            Entry::Root => Icon::Shield,
+            Entry::Advanced => Icon::More,
+            Entry::Settings => Icon::Gear,
+            Entry::Reboot => Icon::Power,
+            Entry::Wipe => Icon::Wipe,
+            Entry::SkywardUpdate => Icon::Install,
+            Entry::HomeOrder => Icon::More,
+        }
+    }
+
+    pub fn color(self) -> Rgba {
+        match self {
+            Entry::Install | Entry::Update | Entry::SkywardUpdate => GREEN,
+            Entry::Backup | Entry::Files | Entry::Decrypt => BLUE,
+            Entry::Restore | Entry::Modules => PURPLE,
+            Entry::Mount | Entry::Terminal | Entry::Logs | Entry::Advanced | Entry::HomeOrder => SLATE,
+            Entry::Partitions | Entry::Wipe => RED,
+            Entry::Usb | Entry::Relabel => SLATE,
+            Entry::Avb | Entry::Root => GREEN,
+            Entry::Settings => SLATE,
+            Entry::Reboot => ORANGE,
+        }
+    }
+}
+
+const BLUE: Rgba = Rgba::rgb(0x34, 0x82, 0xff);
+const GREEN: Rgba = Rgba::rgb(0x1d, 0xcd, 0x3a);
+const PURPLE: Rgba = Rgba::rgb(0x77, 0x67, 0xf9);
+const SLATE: Rgba = Rgba::rgb(0x8c, 0x9d, 0xb0);
+const ORANGE: Rgba = Rgba::rgb(0xff, 0x69, 0x00);
+const RED: Rgba = Rgba::rgb(0xfa, 0x38, 0x2e);
+
+/// A section of the home page: a name and the entries under it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Section {
+    pub name: String,
+    pub entries: Vec<Entry>,
+}
+
+impl Section {
+    fn of(name: &str, entries: &[Entry]) -> Section {
+        Section { name: name.to_string(), entries: entries.to_vec() }
+    }
+}
+
+/// The sections a home page starts with, before it is arranged. Their names
+/// are the keys the pages read, so a language chosen later still writes
+/// them.
+pub fn default_sections() -> Vec<Section> {
+    vec![
+        Section::of("@install", &[Entry::Install, Entry::Backup, Entry::Restore, Entry::Mount, Entry::Decrypt]),
+        Section::of("@tools", &[Entry::Files, Entry::Modules, Entry::Partitions, Entry::Usb, Entry::Relabel, Entry::Terminal, Entry::Logs]),
+        Section::of("@system", &[Entry::Update, Entry::Avb, Entry::Root, Entry::Advanced]),
+        Section::of("@settings", &[Entry::Settings, Entry::Reboot, Entry::Wipe, Entry::SkywardUpdate, Entry::HomeOrder]),
+    ]
+}
+
+/// What a section is called: the pages' own word for one of the sections
+/// every home page starts with, or the name the user gave it.
+pub fn section_name(l: crate::lang::Lang, name: &str) -> &str {
+    match name {
+        "@install" => l.among("刷机与备份", "刷機與備份", "Install and backup"),
+        "@tools" => l.among("工具", "工具", "Tools"),
+        "@system" => l.among("系统", "系統", "System"),
+        "@settings" => l.among("设置", "設定", "Settings"),
+        "" => l.among("更多", "更多", "More"),
+        _ => name,
+    }
+}
+
+/// Put every entry the sections name once and only once, in the order they
+/// are first named: an entry the settings name twice, or name and no longer
+/// knows, does not take a place. Entries the sections leave out are left out
+/// of the home page too, as the user arranged.
+pub fn normalize(sections: &mut Vec<Section>) {
+    let mut seen = std::collections::BTreeSet::new();
+    for section in sections.iter_mut() {
+        section.entries.retain(|entry| seen.insert(*entry));
+    }
+    sections.retain(|section| !section.entries.is_empty() || !section.name.is_empty());
+}
+
+/// Every entry named, in the order the sections show them.
+pub fn flattened(sections: &[Section]) -> Vec<Entry> {
+    sections.iter().flat_map(|section| section.entries.iter().copied()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::testing::*;
+    use crate::app::{Action, App, Cap, Screen};
+
+    #[test]
+    fn the_home_page_lists_its_sections_and_arranges_them() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let fr = app.frame(&f, &i);
+        assert!(fr.hits.iter().any(|h| h.action == Action::Open(Screen::Install)), "the install section is on the page");
+        assert!(fr.hits.iter().any(|h| h.action == Action::Open(Screen::HomeOrder)), "and the way to arrange it");
+        tap(&mut app, &f, &i, Action::Open(Screen::HomeOrder));
+        assert_eq!(app.screen(), Screen::HomeOrder);
+        tap(&mut app, &f, &i, Action::HomePick(Entry::Install));
+        tap(&mut app, &f, &i, Action::HomePlace(Entry::Settings));
+        let flat = flattened(&app.state.home_sections);
+        let at = flat.iter().position(|entry| *entry == Entry::Install).expect("the entry stays");
+        assert_eq!(flat[at + 1], Entry::Settings, "install sits before the settings entry");
+        tap(&mut app, &f, &i, Action::HomeReset);
+        assert_eq!(flattened(&app.state.home_sections), flattened(&default_sections()));
+    }
+
+    #[test]
+    fn the_home_title_is_typed_and_shown() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::HomeOrder));
+        tap(&mut app, &f, &i, Action::Open(Screen::HomeTitle));
+        assert_eq!(app.screen(), Screen::HomeTitle);
+        for ch in "recovery".chars() {
+            tap(&mut app, &f, &i, Action::Type(Cap::Char(ch)));
+        }
+        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert_eq!(app.screen(), Screen::HomeOrder, "the title page goes back to the arrangement");
+        assert_eq!(app.state.home_title, "recovery");
+        app.act(Action::Back, 0);
+        assert_eq!(app.frame(&f, &i).title.as_ref(), "recovery", "the home page's title is the one typed");
+    }
+}
