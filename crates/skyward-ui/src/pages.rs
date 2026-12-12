@@ -977,7 +977,6 @@ pub fn root(cx: &Ctx) -> Frame {
     let mut acts = Vec::new();
     let kernel = kernel_su_value(cx);
     let magisk = magisk_value(cx);
-    let modules = modules_value(cx);
     rows.push(
         Row::new(l.pick(texts::kernel_su::TITLE))
             .icon(Rgba::rgb(0x1e, 0x11, 0x0d), Icon::KernelSu)
@@ -990,10 +989,6 @@ pub fn root(cx: &Ctx) -> Frame {
             .trail(magisk.as_deref().map_or(Trail::Arrow, Trail::Value)),
     );
     acts.push(Action::Open(Screen::Magisk));
-    rows.push(
-        Row::new(l.pick(texts::modules::TITLE)).icon(PURPLE, Icon::Layers).trail(modules.as_deref().map_or(Trail::Arrow, Trail::Value)),
-    );
-    acts.push(Action::Open(Screen::Modules));
     let list = widgets::list(&mut c, t, f, top, &rows);
     let mut out = hits(&list.rows, &acts);
     let section = widgets::section(&mut c, t, f, list.bottom + t.m.card_gap, l.pick(texts::root::AUTO_PATCH));
@@ -1029,16 +1024,6 @@ fn magisk_value(cx: &Ctx) -> Option<String> {
         Some(Err(_)) => Some(l.pick(texts::kernel_su::NOT_READ).to_string()),
         Some(Ok(status)) if status.installed => Some(status.version.clone().unwrap_or_else(|| l.pick(texts::kernel_su::INSTALLED).to_string())),
         Some(Ok(_)) => Some(l.pick(texts::kernel_su::NOT_INSTALLED).to_string()),
-    }
-}
-
-/// What the page says beside its module entry once the folders are read.
-fn modules_value(cx: &Ctx) -> Option<String> {
-    let l = cx.state.lang;
-    match &cx.state.modules {
-        None => None,
-        Some(Err(_)) => Some(l.pick(texts::modules::NOT_READ).to_string()),
-        Some(Ok(list)) => Some(list.len().to_string()),
     }
 }
 
@@ -1805,11 +1790,10 @@ pub fn settings(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::settings::WALLPAPER)).icon(PURPLE, Icon::Layers).trail(Trail::Value(wallpaper_value)),
         Row::new(l.pick(texts::settings::HOME_LAYOUT)).icon(BLUE, Icon::Backup),
         Row::new(l.among("强调色", "強調色", "Accent colour")).icon(GREEN, Icon::Layers),
-        Row::new(l.among("磁贴", "磁貼", "Tiles")).icon(BLUE, Icon::Gear),
     ]);
     out.extend(hits(
         &look.rows,
-        &[Action::OpenWallpaper, Action::Open(Screen::Layout), Action::Open(Screen::Accent), Action::Open(Screen::Tiles)],
+        &[Action::OpenWallpaper, Action::Open(Screen::Layout), Action::Open(Screen::Accent)],
     ));
     y = widgets::section(&mut c, t, f, look.bottom, "USB");
     let usb = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::settings::FILE_TRANSFER)).icon(BLUE, Icon::Usb).trail(Trail::Switch(s.file_transfer))]);
@@ -1820,35 +1804,9 @@ pub fn settings(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         ]);
     out.extend(hits(&debug.rows, &[Action::Open(Screen::Terminal)]));
-    y = widgets::section(&mut c, t, f, debug.bottom, l.pick(texts::settings::ABOUT));
-    let mut rows = vec![Row::new(l.pick(texts::page::ABOUT)).trail(Trail::Value(VERSION))];
-    let mut opens = vec![Action::Open(Screen::About)];
-    if s.offers(Screen::SkywardUpdate) {
-        let row = Row::new(l.pick(texts::page::SKYWARD_UPDATE));
-        rows.push(match skyward_value(cx) {
-            Some(value) => row.trail(Trail::Value(value)),
-            None => row,
-        });
-        opens.push(Action::Open(Screen::SkywardUpdate));
-    }
-    let about = widgets::list(&mut c, t, f, y, &rows);
-    out.extend(hits(&about.rows, &opens));
-    Frame::new(t, fit(c, t, about.bottom), out, l.pick(texts::page::SETTINGS), top)
+    Frame::new(t, fit(c, t, debug.bottom), out, l.pick(texts::page::SETTINGS), top)
 }
 
-/// What the settings page says beside its Skyward update entry: an update
-/// under way, or a newer release found.
-fn skyward_value(cx: &Ctx) -> Option<&'static str> {
-    let (s, l) = (cx.state, cx.state.lang);
-    if s.updating_skyward() {
-        return Some(l.pick(texts::skyward_update::UPDATING));
-    }
-    match (s.skyward_newest(), &s.skyward_job) {
-        (_, Some(SkywardJob { outcome: Some(SkywardEnd::Updated(_)), .. })) => Some(l.pick(texts::skyward_update::UPDATED)),
-        (Some(n), _) if n.newer && n.build.is_some() => Some(l.pick(texts::update::NEW_VERSION)),
-        _ => None,
-    }
-}
 
 /// How long the screen stays on with nothing touched, opened from the
 /// settings.
@@ -3398,12 +3356,10 @@ pub fn advanced(cx: &Ctx) -> Frame {
     let mut c = page(cx);
     let top = t.m.content_top;
     let tools = widgets::list(&mut c, t, f, top, &[
-        Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
     ]);
     let out = hits(&tools.rows, &[
-        Action::Open(Screen::Files),
         Action::Open(Screen::Terminal),
         Action::Open(Screen::Relabel),
     ]);

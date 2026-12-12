@@ -108,15 +108,10 @@ mod tests {
     fn skyward_updates_from_its_newest_release_and_its_page_stays_until_the_build_is_in() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
-        app.refresh();
-        let offered = |app: &mut App| app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Open(Screen::SkywardUpdate));
-        assert!(!offered(&mut app), "a phone whose WLAN the recovery does not bring up");
         app.state.wlan = Some(Wlan::default());
-        app.refresh();
-        assert!(!offered(&mut app), "a phone that keeps no recovery partition in each slot");
         app.state.recovery_partitions = true;
         app.refresh();
-        assert!(tap(&mut app, &f, &i, Action::Open(Screen::SkywardUpdate)).is_empty(), "nothing is asked without a network");
+        assert!(app.act(Action::Open(Screen::SkywardUpdate), 0).is_empty(), "nothing is asked without a network");
         assert!(tap(&mut app, &f, &i, Action::CheckSkyward).is_empty());
         assert_eq!(app.screen(), Screen::Wlan, "asking takes a network, which the WLAN page joins");
         app.key(Key::Back, 0);
@@ -154,13 +149,13 @@ mod tests {
         app.state.wlan = Some(connected("Skyward"));
         app.state.recovery_partitions = true;
         app.refresh();
-        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::SkywardUpdate)), vec![Effect::CheckSkyward]);
+        assert_eq!(app.act(Action::Open(Screen::SkywardUpdate), 0), vec![Effect::CheckSkyward]);
         app.skyward_checked(Err(Unanswered::Failed("GitHub answered 403 Forbidden: API rate limit exceeded".into())));
         app.key(Key::Back, 0);
-        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::SkywardUpdate)), vec![Effect::CheckSkyward], "a failed check is tried again");
+        assert_eq!(app.act(Action::Open(Screen::SkywardUpdate), 0), vec![Effect::CheckSkyward], "a failed check is tried again");
         app.skyward_checked(Ok(skyward_newest(false)));
         assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::UpdateSkyward), "nothing newer to update to");
         app.key(Key::Back, 0);
-        assert!(tap(&mut app, &f, &i, Action::Open(Screen::SkywardUpdate)).is_empty(), "an answer heard is not asked again");
+        assert!(app.act(Action::Open(Screen::SkywardUpdate), 0).is_empty(), "an answer heard is not asked again");
     }
 }

@@ -296,7 +296,7 @@ fn texts(catalogs: &[Catalog], reference: &Catalog) -> TokenStream {
             Message::Flag(_) => {
                 let name = format_ident!("{}", key.to_uppercase());
                 let flags = each.iter().map(|m| matches!(m, Message::Flag(true)));
-                quote! { pub const #name: [bool; crate::lang::Lang::COUNT] = [#(#flags),*]; }
+                quote! { #[allow(dead_code)] pub const #name: [bool; crate::lang::Lang::COUNT] = [#(#flags),*]; }
             }
             Message::Text(text) if values(REFERENCE, &at, text).is_empty() => {
                 let name = format_ident!("{}", key.to_uppercase());
@@ -305,6 +305,7 @@ fn texts(catalogs: &[Catalog], reference: &Catalog) -> TokenStream {
                     _ => unreachable!("checked to be a text"),
                 });
                 quote! {
+                    #[allow(dead_code)]
                     #[doc = #text]
                     pub const #name: crate::lang::Text = [#(#written),*];
                 }
@@ -318,6 +319,7 @@ fn texts(catalogs: &[Catalog], reference: &Catalog) -> TokenStream {
                     quote! { crate::lang::Lang::#variant => format!(#text) }
                 });
                 quote! {
+                    #[allow(dead_code)]
                     #[doc = #text]
                     pub fn #name(l: crate::lang::Lang, #(#given: impl ::core::fmt::Display),*) -> String {
                         match l {

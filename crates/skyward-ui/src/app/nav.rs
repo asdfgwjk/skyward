@@ -562,7 +562,7 @@ mod tests {
             (Screen::Home, Screen::Backup),
             (Screen::Home, Screen::Restore),
             (Screen::Home, Screen::Advanced),
-            (Screen::Advanced, Screen::Files),
+            (Screen::Home, Screen::Files),
             (Screen::Advanced, Screen::Terminal),
             (Screen::Advanced, Screen::Relabel),
             (Screen::Settings, Screen::Language),

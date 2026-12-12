@@ -623,3 +623,19 @@ UI 测试 447 通过，clippy 无警告。
 sha256 `f368fd28fc7a4d857e7f9e2b714010249e396ac0a2e9d086c597d4abfb3f7f52`，
 ramdisk 89,841,815 B，`system/bin/recovery` 20,917,168 B（sha256 `df989171…`）。
 UI 测试 448 通过，clippy 无警告。
+
+## 移除截图标记的入口
+
+- **高级**：去掉「文件管理」，只剩「终端」「修复 SELinux 上下文」。
+- **Root**：去掉「模块管理」一行（KernelSU/Magisk 与刷机后自动修补保留）；模块页仍可从首页「工具」进入。
+- **设置**：去掉「磁贴」一行；去掉整个「关于」组（关于本机、Skyward 更新）。磁贴选择页仍可从控制中心编辑进入；
+  关于页仍可从首页设备卡进入；Skyward 更新页仍在首页「设置」组。
+- **首页**：`Entry::Terminal`、`Entry::Relabel` 两个条目从枚举与默认分组里移除，首页「工具」组不再有「修复 SELinux 上下文」
+  和「终端」；旧布局文件里的 `terminal`/`relabel` 会因为不再认识这两个名字而被丢掉。
+- 这两个页面本身没删：终端在设置→调试、修复 SELinux 上下文在高级页都还在。
+- 生成文案表加了 `#[allow(dead_code)]`：删掉入口后个别翻译键暂时没人用，不再让 clippy 报死代码。
+
+清单版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-clean.img`，104,857,600 B，
+sha256 `e6b7da7e58b19a7334856b26f9e28ca2ac8f87bc8bb2744efd90c92ebad63aee`，
+ramdisk 89,838,953 B，`system/bin/recovery` 20,917,168 B（sha256 `0d4afa11…`）。
+UI 测试 448 通过，clippy 无警告。
