@@ -232,13 +232,6 @@ impl App {
         if self.toast.as_ref().is_some_and(|m| now >= m.1) {
             self.toast = None;
         }
-        // The lock is a sheet of its own over the page it was raised on:
-        // the page is drawn under it, and the lock as far up as a finger
-        // has carried it.
-        if self.screen() == Screen::Lock && self.lock_under.is_some() {
-            self.compose_lock(out, f, info, now);
-            return;
-        }
         if self.screen() == Screen::Control && self.control_under.is_some() {
             self.compose_control_panel(out, f, info);
             return;

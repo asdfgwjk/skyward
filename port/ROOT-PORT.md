@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.5.2-root.img   104857600 B
-sha256 5f22d7d4d8ea37b0585089653dbc33ad3eb3043f70ad403b1ba43af33424e538
+sha256 87a01461d8f02f3063fb84afc39705be29d919b8afe7765cb09b47216df409d9
 ```
 
-ramdisk 86,619,496 B，`system/bin/recovery` 20,790,872 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,618,418 B，`system/bin/recovery` 20,788,248 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -254,3 +254,7 @@ ramdisk 86,619,496 B，`system/bin/recovery` 20,790,872 B（含 8 个 KMI + ksud
   代码里的周期扫描、已保存网络和 30 秒重试不变。
 - 同时把 alias 配置里的 `ota_devices = ["OP6113L1"]` 写进 device.toml（当前解析器忽略，
   不影响手刷）。
+
+- 锁屏按 alias 镜像改回**静态页**：整页锁屏（壁纸 + 模糊 + 时钟/日期/电量 + 上滑提示），
+  上滑/点提示直接回下面那页；去掉了之前的跟手拖动 sheet、回弹动画和 1:1 位移代码。
+  alias 锁屏没有的拖动/速度参数也一并删除。

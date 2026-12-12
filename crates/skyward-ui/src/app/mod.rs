@@ -49,7 +49,6 @@ mod input;
 mod install;
 mod kernel_su;
 mod keys;
-mod lock_slide;
 mod magisk;
 mod manager;
 mod modules;
@@ -1244,11 +1243,6 @@ pub struct App {
     /// The softened copy of the page the power menu stands on, made once
     /// while it stands.
     power_blur: Option<Canvas>,
-    /// The page the lock lies over, at the scroll it had, and its drawn
-    /// canvas; the lock's own offset, the finger dragging it, and the slide
-    /// carrying it once the finger lets go.
-    lock_under: Option<(Screen, f32)>,
-    lock_under_canvas: Option<Canvas>,
     /// The page the control center's panel lies over, at its scroll, and its
     /// drawn canvas.
     control_under: Option<(Screen, f32)>,
@@ -1258,10 +1252,6 @@ pub struct App {
     control_away: f32,
     control_last: Option<(u64, f32)>,
     control_slide: Option<control_panel::PanelSlide>,
-    lock_away: f32,
-    lock_drag: Option<f32>,
-    lock_last: Option<(u64, f32)>,
-    lock_slide: Option<lock_slide::LockSlide>,
     /// The page scrolling of its own accord, to show the control the keys
     /// moved to or to fold its search bar whole or not at all: where it
     /// comes to rest, and the spring taking it there.
@@ -1412,17 +1402,11 @@ impl App {
             power_menu: None,
             power_hits: Vec::new(),
             power_blur: None,
-            lock_under: None,
-            lock_under_canvas: None,
             control_under: None,
             control_under_canvas: None,
             control_away: 0.0,
             control_last: None,
             control_slide: None,
-            lock_away: 0.0,
-            lock_drag: None,
-            lock_last: None,
-            lock_slide: None,
             seek: None,
             knob: None,
             adjusting: false,
@@ -1573,7 +1557,6 @@ impl App {
         }
         self.stack.clear();
         self.stack.push((Screen::Home, 0.0, Focus::Unset));
-        self.clear_lock();
         self.settle_page();
         self.refresh();
     }
@@ -1582,7 +1565,6 @@ impl App {
     /// that a swipe up shows that page at once rather than opening another.
     pub fn show_lock(&mut self) {
         if self.screen() == Screen::Decrypt && !self.stack.iter().any(|(screen, ..)| *screen == Screen::Lock) {
-            self.arm_lock();
             self.push(Screen::Lock);
         }
     }
@@ -1593,15 +1575,11 @@ impl App {
     /// there still shows it, so the password can be entered.
     pub(super) fn lock_on_wake(&mut self) {
         if self.screen() == Screen::Lock {
-            self.lock_away = 0.0;
-            self.lock_drag = None;
-            self.lock_slide = None;
             return;
         }
         if self.screen() != Screen::Decrypt {
             self.go_home();
         }
-        self.arm_lock();
         self.push(Screen::Lock);
     }
 
@@ -1676,7 +1654,6 @@ impl App {
                 || self.bar.moving(now)
                 || self.morph.is_some()
                 || self.turn.is_some()
-                || self.lock_slide.is_some()
                 || self.power_menu_moving(now)
                 || self.control_slide.is_some()
                 || self.row_press.is_some_and(|p| p.changing(now) || p.gone(now))
@@ -1702,7 +1679,7 @@ impl App {
         // The power key waits for volume down as long as any key does, and
         // only then waits on for the power menu; a volume key alone waits
         // out its pairing and does what it does.
-        if self.lock_slide.is_some() || self.control_slide.is_some() || self.power_menu_moving(now) {
+        if self.control_slide.is_some() || self.power_menu_moving(now) {
             return Some(0);
         }
         let chord = self.chord.map(|(key, at)| {
@@ -1740,9 +1717,6 @@ impl App {
     /// deadline goes away.
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
-        if self.lock_tick(now) {
-            self.dirty = true;
-        }
         if self.control_tick(now) {
             self.dirty = true;
         }
