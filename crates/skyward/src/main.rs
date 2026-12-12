@@ -12,6 +12,8 @@ mod backup;
 #[cfg(target_os = "android")]
 mod decrypt;
 #[cfg(target_os = "android")]
+mod apps;
+mod appstate;
 mod fetch;
 mod fileserve;
 mod filework;

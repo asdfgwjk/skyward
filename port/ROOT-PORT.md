@@ -394,3 +394,20 @@ UI 测试 424 通过，clippy 无警告。
 sha256 `02fa569dacb0b5045c08ae9b59df06c2a97eedc7cb4a8710862cf14236c735a2`，
 ramdisk 86,744,145 B，`system/bin/recovery` 20,881,776 B（sha256 `7a8b661a…`）。
 UI 测试 425 通过，clippy 无警告。
+
+## 应用管理 / 系统应用
+
+- **后端**：新 `crates/skyward/src/apps.rs` 读 `/data/app`（包名取文件夹名 `-` 前那段，大小递归求和，
+  安装/更新时间从 `/data/system/packages.xml` 的 `first-install-time`/`last-update-time` 取）与六个系统应用目录；
+  `appstate.rs` 从 0.5.22 原样搬来（停用/启用排队给系统启动后的 `pm` 脚本执行）。
+- **页面**：`Screen::DataApps`（应用管理）与 `Screen::SystemApps`（系统应用）两张列表，
+  点一行进 `Screen::AppInfo`：导出 APK（复制到 `/data/media/0/Skyward/apks/<包名>.apk`）、
+  停用/启用（排队）、删除（只限 `/data/app/`，要点两次确认）；两页底部互相切换。
+- 首页「工具」组里有「应用管理」「系统应用」。
+- 与 pudding 的差别：**没有解析 APK 里的应用名、版本和图标**（行首只显示包名，图标是统一的 Layers），
+  系统应用按目录名取包名；pudding 的 AXML/ARSC 解析、图标解码那一套没有搬。
+
+应用管理版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-apps.img`，104,857,600 B，
+sha256 `b6eaeaa716feb3edfbc5eb196963ca60dd5cad693c785ec5372ff93e109c0bf2`，
+ramdisk 86,760,856 B，`system/bin/recovery` 20,888,576 B（sha256 `af4840bf…`）。
+UI 测试 426 通过，clippy 无警告。

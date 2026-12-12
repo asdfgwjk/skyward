@@ -35,6 +35,7 @@ use skyward_net::download::{self, Failure};
 use skyward_net::http::Servers;
 use skyward_net::release::{Installed, Release, Unanswered};
 use skyward_net::wlan::{Power as WlanPower, Stage as Joining, Wlan};
+use crate::apps;
 use crate::fetch;
 use crate::fileserve;
 use skyward_sys::sleep::{Sleeper, Slept};
@@ -3220,6 +3221,37 @@ impl Pages<'_> {
                 self.pending_code = Some(code.as_bytes().to_vec());
                 let job = decrypt::Job::Unlock { closed: self.closed.clone(), user, credential: code.into_bytes() };
                 self.decryptor = Some(Decryptor::start(job)?);
+            }
+            Effect::ReadApps { system } => {
+                let rows = apps::read(system)
+                    .map(|list| {
+                        list.into_iter()
+                            .map(|app| skyward_ui::app::AppRow {
+                                package: app.package,
+                                dir: app.dir,
+                                size: app.size,
+                                installed: app.installed,
+                                updated: app.updated,
+                                system: app.system,
+                                disabled: app.disabled,
+                            })
+                            .collect()
+                    })
+                    .map_err(|e| format!("{e:#}"));
+                self.app.set_apps(system, rows);
+            }
+            Effect::ExportApk { dir, package } => {
+                let result = apps::export_apk(&dir, &package).map(|path| path.display().to_string()).map_err(|e| format!("{e:#}"));
+                self.app.app_exported(result, now);
+            }
+            Effect::RemoveApp { dir, package } => {
+                let _ = package;
+                let result = apps::remove_app(&dir).map_err(|e| format!("{e:#}"));
+                self.app.app_removed(result, now);
+            }
+            Effect::ToggleApp { package, disable } => {
+                let result = crate::appstate::queue(&package, disable).map_err(|e| format!("{e:#}"));
+                self.app.app_toggled(result, now);
             }
             Effect::FetchUrl(url) => {
                 ensure!(self.fetcher.is_none(), "a file is being downloaded already");

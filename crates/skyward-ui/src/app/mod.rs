@@ -71,6 +71,7 @@ mod terminal;
 mod testing;
 mod update;
 mod wipe;
+mod apps;
 mod fetch;
 mod home;
 mod serve;
@@ -78,6 +79,7 @@ mod look;
 mod wlan;
 
 pub use backup::*;
+pub use apps::*;
 pub use fetch::*;
 pub use home::*;
 pub use serve::*;
@@ -123,6 +125,12 @@ pub enum Screen {
     Serve,
     /// Downloading one file from an address typed in.
     Fetch,
+    /// The applications the data partition holds.
+    DataApps,
+    /// The applications the system came with.
+    SystemApps,
+    /// One application's own page.
+    AppInfo,
     /// The tiles that open the pages the control center holds.
     Control,
     /// The page that chooses which tiles the control center holds, and in
@@ -364,6 +372,13 @@ pub enum Action {
     /// Start downloading the address in the field, or stop the download.
     FetchStart,
     FetchStop,
+    /// Open a row of the user applications, or of the system's.
+    OpenDataApp(usize),
+    OpenSystemApp(usize),
+    /// Take the application's APK out, remove it, or queue its state.
+    AppExport,
+    AppRemove,
+    AppToggle,
     /// Write the home layout to its file.
     ExportLayout,
     /// Read the home layout back from its file.
@@ -593,6 +608,14 @@ pub enum Effect {
     FetchUrl(String),
     /// Stop the download under way.
     StopFetch,
+    /// List the applications the data partition holds, or the system's.
+    ReadApps { system: bool },
+    /// Copy this application's APK out.
+    ExportApk { dir: String, package: String },
+    /// Remove this user application.
+    RemoveApp { dir: String, package: String },
+    /// Queue this application to be disabled or enabled.
+    ToggleApp { package: String, disable: bool },
     /// Write this layout to the file, telling how it went.
     SaveLayout(String),
     /// Read the layout file back, telling how it went.

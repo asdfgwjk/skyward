@@ -31,6 +31,9 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::Terminal
         | Screen::Serve
         | Screen::Fetch
+        | Screen::DataApps
+        | Screen::SystemApps
+        | Screen::AppInfo
         | Screen::Relabel
         | Screen::Filesystems
         | Screen::Filesystem
@@ -1056,7 +1059,7 @@ mod tests {
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Settings))));
 
         // Opening Search from Sidebar with Power and closing via Key::Back returns focus to Sidebar.
-        for ms in 1..=20u64 {
+        for ms in 1..=40u64 {
             press(&mut app, Key::VolumeUp, 8300 + ms * 10);
             if lit(&mut app, &f, &i) == Some(Stop::Hit(Action::Open(Screen::Search))) {
                 break;

@@ -152,6 +152,37 @@ mod tests {
     }
 
     #[test]
+    fn the_app_pages_list_what_is_installed_and_work_on_one() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::DataApps, W, H, PPD);
+        let row = |package: &str, dir: &str, size: u64, disabled: bool| AppRow { package: package.into(), dir: dir.into(), size, installed: 0, updated: 0, system: false, disabled };
+        app.set_apps(false, Ok(vec![row("com.example.one", "/data/app/com.example.one-1", 1000, false), row("com.example.two", "/data/app/com.example.two-2", 2000, true)]));
+        tap(&mut app, &f, &i, Action::OpenDataApp(1));
+        assert_eq!(app.screen(), Screen::AppInfo);
+        assert_eq!(app.state.app_open.as_ref().expect("one app is open").package, "com.example.two");
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::AppExport),
+            vec![Effect::ExportApk { dir: "/data/app/com.example.two-2".into(), package: "com.example.two".into() }]
+        );
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::AppToggle),
+            vec![Effect::ToggleApp { package: "com.example.two".into(), disable: false }],
+            "a disabled app is queued to be enabled"
+        );
+        assert!(tap(&mut app, &f, &i, Action::AppRemove).is_empty(), "removal is armed first");
+        assert!(app.state.app_armed);
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::AppRemove),
+            vec![Effect::RemoveApp { dir: "/data/app/com.example.two-2".into(), package: "com.example.two".into() }],
+            "the second tap removes it"
+        );
+        app.app_removed(Ok(()), 0);
+        assert_eq!(app.screen(), Screen::AppInfo);
+        app.act(Action::Back, 0);
+        assert_eq!(app.screen(), Screen::DataApps, "back goes to the list");
+    }
+
+    #[test]
     fn the_download_page_starts_a_fetch_and_shows_its_progress() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Fetch, W, H, PPD);

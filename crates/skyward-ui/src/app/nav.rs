@@ -364,6 +364,14 @@ impl App {
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Avb => vec![Effect::ReadAvb],
             Screen::Partitions => vec![Effect::ReadPartitions],
+            Screen::DataApps => {
+                self.state.data_apps = None;
+                vec![Effect::ReadApps { system: false }]
+            }
+            Screen::SystemApps => {
+                self.state.system_apps = None;
+                vec![Effect::ReadApps { system: true }]
+            }
             Screen::Usb => vec![Effect::ScanUsb],
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],

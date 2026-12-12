@@ -169,6 +169,9 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Accent => accent(cx),
         Screen::Serve => serve(cx),
         Screen::Fetch => fetch(cx),
+        Screen::DataApps => data_apps(cx),
+        Screen::SystemApps => system_apps(cx),
+        Screen::AppInfo => app_info(cx),
         Screen::Lock => lock(cx),
         Screen::Root => root(cx),
         Screen::KernelSu => kernel_su(cx),
@@ -550,6 +553,86 @@ pub fn fetch(cx: &Ctx) -> Frame {
     }
     keyboard_hits(&mut c, t, f, s, l.among("下载", "下載", "Download"), &mut out);
     Frame { caret: Some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("网络下载", "網路下載", "Download"), top) }
+}
+
+/// The applications the data partition holds.
+pub fn data_apps(cx: &Ctx) -> Frame {
+    apps_page(cx, false)
+}
+
+/// The applications the system came with.
+pub fn system_apps(cx: &Ctx) -> Frame {
+    apps_page(cx, true)
+}
+
+fn apps_page(cx: &Ctx, system: bool) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let listed = if system { &s.system_apps } else { &s.data_apps };
+    let mut y = match listed {
+        None => widgets::footnote(&mut c, t, f, top, l.among("正在读取应用", "正在讀取應用", "Reading applications")),
+        Some(Err(error)) => widgets::footnote(&mut c, t, f, top, error),
+        Some(Ok(rows)) if rows.is_empty() => widgets::footnote(&mut c, t, f, top, l.among("这里没有应用", "這裡沒有應用", "No applications here")),
+        Some(Ok(rows)) => {
+            let details: Vec<String> = rows.iter().map(|app| format!("{} · {}", fmt::bytes(app.size), app.dir)).collect();
+            let widgets_rows: Vec<Row> = rows
+                .iter()
+                .zip(&details)
+                .map(|(app, detail)| {
+                    let mut row = Row::new(app.label()).icon(if app.disabled { SLATE } else { BLUE }, Icon::Layers).subtitle(detail);
+                    if app.disabled {
+                        row = row.trail(Trail::Value(l.among("已停用", "已停用", "Off")));
+                    }
+                    row
+                })
+                .collect();
+            let list = widgets::list(&mut c, t, f, top, &widgets_rows);
+            let actions: Vec<Action> = (0..rows.len()).map(|at| if system { Action::OpenSystemApp(at) } else { Action::OpenDataApp(at) }).collect();
+            out.extend(hits(&list.rows, &actions));
+            list.bottom
+        }
+    };
+    let other = if system {
+        Row::new(l.among("用户应用", "使用者應用", "Installed by you")).icon(BLUE, Icon::Layers)
+    } else {
+        Row::new(l.among("系统应用", "系統應用", "System applications")).icon(SLATE, Icon::Gear)
+    };
+    let switch = widgets::list(&mut c, t, f, y + m.card_gap, &[other]);
+    out.extend(hits(&switch.rows, &[Action::Open(if system { Screen::DataApps } else { Screen::SystemApps })]));
+    y = switch.bottom;
+    Frame::new(t, fit(c, t, y), out, if system { l.among("系统应用", "系統應用", "System applications") } else { l.among("应用管理", "應用管理", "Applications") }, top)
+}
+
+/// One application's own page: what it is, and what can be done with it.
+pub fn app_info(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let Some(app) = &s.app_open else {
+        return Frame::new(t, fit(c, t, top), Vec::new(), l.among("应用", "應用", "Application"), top);
+    };
+    let info = format!("{} · {}\n{}\n{}", fmt::bytes(app.size), app.dir, if app.system { l.among("系统应用", "系統應用", "System application") } else { l.among("用户应用", "使用者應用", "Installed by you") }, if app.disabled { l.among("已停用", "已停用", "Disabled") } else { l.among("已启用", "已啟用", "Enabled") });
+    let mut y = widgets::paragraph(&mut c, t, f, top, &info);
+    let mut rows = vec![Row::new(l.among("导出 APK", "匯出 APK", "Export the APK")).icon(GREEN, Icon::Backup)];
+    let mut actions = vec![Action::AppExport];
+    rows.push(Row::new(if app.disabled { l.among("启用", "啟用", "Enable") } else { l.among("停用", "停用", "Disable") }).icon(ORANGE, Icon::Shield));
+    actions.push(Action::AppToggle);
+    if !app.system {
+        rows.push(Row::new(if s.app_armed { l.among("再点一次删除", "再點一次刪除", "Tap again to remove") } else { l.among("删除应用", "刪除應用", "Remove") }).icon(RED, Icon::Wipe));
+        actions.push(Action::AppRemove);
+    }
+    let list = widgets::list(&mut c, t, f, y + m.card_gap, &rows);
+    out.extend(hits(&list.rows, &actions));
+    y = list.bottom;
+    if app.system {
+        y = widgets::footnote(&mut c, t, f, y, l.among("系统应用只能停用，不能删除。", "系統應用只能停用，不能刪除。", "A system application can be disabled, not removed."));
+    }
+    Frame::new(t, fit(c, t, y), out, app.label().to_string(), top)
 }
 
 /// The accent colour the pages take: the theme's own, or one of a set.

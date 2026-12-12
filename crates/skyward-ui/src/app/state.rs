@@ -37,6 +37,13 @@ pub struct State {
     /// The download page's address and how the download stands.
     pub fetch: Fetch,
     pub fetch_url: String,
+    /// The applications the data partition holds, and the system's, as the
+    /// pages last read them; the one whose own page is open, and whether
+    /// its removal is armed.
+    pub data_apps: Option<Result<Vec<AppRow>, String>>,
+    pub system_apps: Option<Result<Vec<AppRow>, String>>,
+    pub app_open: Option<AppRow>,
+    pub app_armed: bool,
     /// The home page's sections and the entries in them, and the entry
     /// picked to be moved.
     pub home_sections: Vec<Section>,
@@ -313,6 +320,10 @@ impl Default for State {
             serve_dir: "/data/media/0".into(),
             fetch: Fetch::Off,
             fetch_url: String::new(),
+            data_apps: None,
+            system_apps: None,
+            app_open: None,
+            app_armed: false,
             home_sections: default_sections(),
             home_pick: None,
             home_title: String::new(),

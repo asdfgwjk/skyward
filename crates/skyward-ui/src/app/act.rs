@@ -216,6 +216,46 @@ impl App {
                     _ => vec![Effect::ServeFiles { on: true, root }],
                 };
             }
+            Action::OpenDataApp(at) => {
+                if let Some(Ok(list)) = &self.state.data_apps
+                    && let Some(app) = list.get(at)
+                {
+                    let app = app.clone();
+                    self.app_opened(app);
+                    self.open(Screen::AppInfo);
+                }
+            }
+            Action::OpenSystemApp(at) => {
+                if let Some(Ok(list)) = &self.state.system_apps
+                    && let Some(app) = list.get(at)
+                {
+                    let app = app.clone();
+                    self.app_opened(app);
+                    self.open(Screen::AppInfo);
+                }
+            }
+            Action::AppExport => {
+                if let Some(app) = &self.state.app_open {
+                    return vec![Effect::ExportApk { dir: app.dir.clone(), package: app.package.clone() }];
+                }
+            }
+            Action::AppToggle => {
+                if let Some(app) = &self.state.app_open {
+                    return vec![Effect::ToggleApp { package: app.package.clone(), disable: !app.disabled }];
+                }
+            }
+            Action::AppRemove => match &self.state.app_open {
+                Some(app) if app.system => self.say(l.among("系统应用不能这样删除。", "系統應用不能這樣刪除。", "A system application cannot be removed this way."), now),
+                Some(app) if !self.state.app_armed => {
+                    self.state.app_armed = true;
+                    self.refresh();
+                }
+                Some(app) => {
+                    let (dir, package) = (app.dir.clone(), app.package.clone());
+                    return vec![Effect::RemoveApp { dir, package }];
+                }
+                None => {}
+            },
             Action::FetchStart => {
                 let url = self.state.fetch_url.trim().to_string();
                 if url.is_empty() {
