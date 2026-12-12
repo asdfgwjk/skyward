@@ -1,7 +1,7 @@
 //! Copying a partition out into an image file, a chunk at a time, so the
 //! page stays alive while a whole super partition goes by.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -117,4 +117,87 @@ impl Exporter {
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
+}
+
+/// One image the card's Skyward folder keeps, named for the partition it
+/// came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageCopy {
+    pub partition: String,
+    pub path: String,
+    pub bytes: u64,
+}
+
+/// The images the recovery has written out, by partition.
+pub fn images() -> Vec<ImageCopy> {
+    let dir = "/data/media/0/Skyward/partitions";
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "img") {
+                let partition = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
+                let bytes = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+                out.push(ImageCopy { partition, path: path.display().to_string(), bytes });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.partition.cmp(&b.partition));
+    out
+}
+
+/// Writing an image back into the partition it names, a chunk at a time.
+pub struct Restorer {
+    stop: Arc<AtomicBool>,
+    events: Receiver<Event>,
+}
+
+impl Restorer {
+    pub fn start(image: PathBuf, name: String) -> std::io::Result<Self> {
+        let device = device(&name)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, events) = mpsc::channel();
+        let flag = stop.clone();
+        std::thread::Builder::new().name("restore".into()).spawn(move || {
+            let result = write_image(&image, &device, &flag, &tx);
+            if let Err(why) = result {
+                let _ = tx.send(Event::Failed(why));
+            }
+        })?;
+        Ok(Restorer { stop, events })
+    }
+
+    pub fn poll(&self) -> Option<Event> {
+        self.events.try_recv().ok()
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+fn write_image(image: &std::path::Path, device: &std::path::Path, stop: &AtomicBool, tell: &mpsc::Sender<Event>) -> Result<(), String> {
+    let total = fs::metadata(image).map(|meta| meta.len()).map_err(|e| format!("{e:#}"))?;
+    let mut src = File::open(image).map_err(|e| format!("{e:#}"))?;
+    let mut dst = OpenOptions::new().write(true).open(device).map_err(|e| format!("{e:#}"))?;
+    let mut buf = vec![0u8; CHUNK];
+    let mut done = 0u64;
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            let _ = tell.send(Event::Stopped);
+            return Ok(());
+        }
+        let n = src.read(&mut buf).map_err(|e| format!("{e:#}"))?;
+        if n == 0 {
+            break;
+        }
+        dst.write_all(&buf[..n]).map_err(|e| format!("{e:#}"))?;
+        done += n as u64;
+        if done % TELL < n as u64 {
+            let _ = tell.send(Event::Progress { done, total });
+        }
+    }
+    dst.sync_all().map_err(|e| format!("{e:#}"))?;
+    let _ = tell.send(Event::Done { bytes: done });
+    Ok(())
 }

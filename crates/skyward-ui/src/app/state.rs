@@ -44,6 +44,11 @@ pub struct State {
     pub system_apps: Option<Result<Vec<AppRow>, String>>,
     pub app_open: Option<AppRow>,
     pub app_armed: bool,
+    /// The images kept of the partitions, the one chosen, and the one being
+    /// written back.
+    pub image_copies: Option<Result<Vec<ImageCopy>, String>>,
+    pub image_pick: Option<usize>,
+    pub image_restore: Option<PartExport>,
     /// The home page's sections and the entries in them, and the entry
     /// picked to be moved.
     pub home_sections: Vec<Section>,
@@ -324,6 +329,9 @@ impl Default for State {
             system_apps: None,
             app_open: None,
             app_armed: false,
+            image_copies: None,
+            image_pick: None,
+            image_restore: None,
             home_sections: default_sections(),
             home_pick: None,
             home_title: String::new(),

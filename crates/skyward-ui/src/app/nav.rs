@@ -364,6 +364,10 @@ impl App {
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Avb => vec![Effect::ReadAvb],
             Screen::Partitions => vec![Effect::ReadPartitions],
+            Screen::ImageBackup => {
+                self.state.image_copies = None;
+                vec![Effect::ReadImages]
+            }
             Screen::DataApps => {
                 self.state.data_apps = None;
                 vec![Effect::ReadApps { system: false }]

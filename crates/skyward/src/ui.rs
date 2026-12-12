@@ -845,6 +845,31 @@ impl Pages<'_> {
         }
     }
 
+    /// How writing an image back stands, and how it ended.
+    fn restore_told(&mut self) {
+        let Some(restorer) = &self.restorer else { return };
+        let mut last = None;
+        while let Some(event) = restorer.poll() {
+            last = Some(event);
+        }
+        match last {
+            Some(partition::Event::Progress { done, total }) => self.app.image_restore_progress(done, total),
+            Some(partition::Event::Done { bytes }) => {
+                self.app.image_restore_ended(Ok(bytes));
+                self.restorer = None;
+            }
+            Some(partition::Event::Stopped) => {
+                self.app.image_restore_ended(Err("stopped".into()));
+                self.restorer = None;
+            }
+            Some(partition::Event::Failed(why)) => {
+                self.app.image_restore_ended(Err(why));
+                self.restorer = None;
+            }
+            None => {}
+        }
+    }
+
     fn export_told(&mut self) {
         let Some(exporter) = &self.exporter else { return };
         let mut last = None;
@@ -1342,6 +1367,8 @@ struct Pages<'a> {
     files: Option<fileserve::Server>,
     /// The thread fetching a file from an address, while it runs.
     fetcher: Option<fetch::Worker>,
+    /// The thread writing an image back into its partition, while it runs.
+    restorer: Option<partition::Restorer>,
     shown_clock: String,
     /// The page shown first, until it has been told it shows.
     arriving: Option<Incoming>,
@@ -1640,6 +1667,7 @@ impl<'a> Pages<'a> {
             exporter: None,
             files: None,
             fetcher: None,
+            restorer: None,
             shown_clock: String::new(),
             arriving: Some(Incoming::Arrived),
             readings,
@@ -1912,6 +1940,7 @@ impl<'a> Pages<'a> {
         self.shell_told()?;
         self.take_in(drive_told, now)?;
         self.export_told();
+        self.restore_told();
         self.fetch_told();
         self.app.data_opened();
         self.offer_storage(now)
@@ -3252,6 +3281,31 @@ impl Pages<'_> {
             Effect::ToggleApp { package, disable } => {
                 let result = crate::appstate::queue(&package, disable).map_err(|e| format!("{e:#}"));
                 self.app.app_toggled(result, now);
+            }
+            Effect::ReadImages => {
+                let copies = partition::images()
+                    .into_iter()
+                    .map(|copy| skyward_ui::app::ImageCopy { partition: copy.partition, path: copy.path, bytes: copy.bytes })
+                    .collect();
+                self.app.set_images(Ok(copies));
+            }
+            Effect::RestoreImage { image, partition } => {
+                ensure!(self.restorer.is_none(), "an image is being written back already");
+                let total = std::fs::metadata(&image).map(|meta| meta.len()).unwrap_or(0);
+                self.app.image_restore_began(partition.clone(), image.clone(), total);
+                match partition::Restorer::start(std::path::PathBuf::from(&image), partition) {
+                    Ok(restorer) => self.restorer = Some(restorer),
+                    Err(e) => self.app.image_restore_ended(Err(format!("{e:#}"))),
+                }
+            }
+            Effect::DeleteImage { path } => {
+                let result = std::fs::remove_file(&path).map_err(|e| format!("{e:#}"));
+                self.app.image_deleted(result, now);
+            }
+            Effect::StopRestore => {
+                if let Some(restorer) = self.restorer.as_ref() {
+                    restorer.stop();
+                }
             }
             Effect::FetchUrl(url) => {
                 ensure!(self.fetcher.is_none(), "a file is being downloaded already");

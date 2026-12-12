@@ -172,6 +172,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::DataApps => data_apps(cx),
         Screen::SystemApps => system_apps(cx),
         Screen::AppInfo => app_info(cx),
+        Screen::ImageBackup => image_backup(cx),
+        Screen::ImageRestore => image_restore(cx),
         Screen::Lock => lock(cx),
         Screen::Root => root(cx),
         Screen::KernelSu => kernel_su(cx),
@@ -633,6 +635,96 @@ pub fn app_info(cx: &Ctx) -> Frame {
         y = widgets::footnote(&mut c, t, f, y, l.among("系统应用只能停用，不能删除。", "系統應用只能停用，不能刪除。", "A system application can be disabled, not removed."));
     }
     Frame::new(t, fit(c, t, y), out, app.label().to_string(), top)
+}
+
+/// The images kept of the partitions: copy one out, write one back, or let
+/// one go.
+pub fn image_backup(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let y = widgets::section_first(&mut c, t, f, top, l.among("导出成镜像", "匯出成映像檔", "Export as an image"));
+    let y = match &s.partitions {
+        None => widgets::footnote(&mut c, t, f, y, l.among("正在读取分区", "正在讀取分割區", "Reading partitions")),
+        Some(Err(error)) => widgets::footnote(&mut c, t, f, y, error),
+        Some(Ok(parts)) => {
+            let sizes: Vec<String> = parts.iter().map(|part| fmt::bytes(part.size)).collect();
+            let rows: Vec<Row> = parts.iter().zip(&sizes).map(|(part, size)| Row::new(&part.name).subtitle(size)).collect();
+            let list = widgets::list(&mut c, t, f, y, &rows);
+            out.extend(hits(&list.rows, &(0..parts.len()).map(Action::ExportPartition).collect::<Vec<_>>()));
+            list.bottom
+        }
+    };
+    let y = widgets::section(&mut c, t, f, y + m.card_gap, l.among("已有的镜像", "已有的映像檔", "Images kept"));
+    let y = match &s.image_copies {
+        None => widgets::footnote(&mut c, t, f, y, l.among("正在读取", "正在讀取", "Reading")),
+        Some(Err(error)) => widgets::footnote(&mut c, t, f, y, error),
+        Some(Ok(list)) if list.is_empty() => widgets::footnote(&mut c, t, f, y, l.among("这里还没有镜像", "這裡還沒有映像檔", "No images here yet")),
+        Some(Ok(list)) => {
+            let details: Vec<String> = list.iter().map(|copy| format!("{} · {}", copy.partition, fmt::bytes(copy.bytes))).collect();
+            let rows: Vec<Row> = list
+                .iter()
+                .zip(&details)
+                .enumerate()
+                .map(|(at, (copy, detail))| Row::new(&copy.partition).subtitle(detail).trail(Trail::Check(s.image_pick == Some(at))))
+                .collect();
+            let list = widgets::list(&mut c, t, f, y, &rows);
+            out.extend(hits(&list.rows, &(0..list.rows.len()).map(Action::PickImage).collect::<Vec<_>>()));
+            list.bottom
+        }
+    };
+    let mut y = y;
+    if let Some(Ok(list)) = &s.image_copies
+        && let Some(copy) = s.image_pick.and_then(|at| list.get(at))
+    {
+        let label = format!("{} {}", l.among("写回", "寫回", "Write back"), copy.partition);
+        let rows = [
+            Row::new(&label).icon(GREEN, Icon::Install),
+            Row::new(l.among("删除镜像", "刪除映像檔", "Delete the image")).icon(RED, Icon::Wipe),
+        ];
+        let actions = [Action::RestoreImage, Action::DeleteImage];
+        let list = widgets::list(&mut c, t, f, y + m.card_gap, &rows);
+        out.extend(hits(&list.rows, &actions));
+        y = list.bottom;
+    }
+    y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.among(
+            "镜像保存在 /sdcard/Skyward/partitions，名字就是分区名；写回会把镜像原样写进同名分区。",
+            "映像檔保存在 /sdcard/Skyward/partitions，名字就是分割區名；寫回會把映像原樣寫進同名分割區。",
+            "Images live in /sdcard/Skyward/partitions, named for their partition; writing one back writes it over the partition of that name.",
+        ),
+    );
+    Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("镜像备份", "映像備份", "Image backup"), top)
+}
+
+/// Writing one image back into its partition.
+pub fn image_restore(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let Some(job) = &s.image_restore else {
+        return Frame::new(t, { let mut c = long_page(cx); let y = widgets::paragraph(&mut c, t, f, t.m.content_top, l.among("没有正在写回的镜像", "沒有正在寫回的映像檔", "No image is being written back")); fit(c, t, y) }, Vec::new(), l.among("镜像备份", "映像備份", "Image backup"), t.m.content_top);
+    };
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let (title, detail, done) = match &job.end {
+        None => {
+            let done = if job.total == 0 { 0.0 } else { job.done as f32 / job.total as f32 };
+            (l.among("正在写回", "正在寫回", "Writing back").to_string(), format!("{} · {}", job.name, fmt::bytes(job.done)), Some(done))
+        }
+        Some(Ok(bytes)) => (l.among("已写回", "已寫回", "Written").to_string(), format!("{} · {}", job.name, fmt::bytes(*bytes)), Some(1.0)),
+        Some(Err(why)) => (l.among("写回失败", "寫回失敗", "Failed").to_string(), why.clone(), None),
+    };
+    let y = widgets::progress_card(&mut c, t, f, top, &title, &detail, done);
+    let label = l.pick(if job.end.is_some() { texts::common::DONE } else { texts::common::STOP });
+    let row = widgets::list(&mut c, t, f, y + t.m.dp(16.0), &[Row::new(label).trail(Trail::None)]);
+    out.push(Hit { rect: row.rows[0], action: if job.end.is_some() { Action::Back } else { Action::StopRestore } });
+    Frame::new(t, fit(c, t, row.bottom), out, l.among("镜像备份", "映像備份", "Image backup"), top)
 }
 
 /// The accent colour the pages take: the theme's own, or one of a set.
@@ -3165,6 +3257,7 @@ pub fn partitions(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::partition::EXPORT)).icon(BLUE, Icon::Backup).subtitle(l.pick(texts::partition::EXPORT_NOTE)),
         Row::new(l.pick(texts::partition::FILESYSTEM)).icon(RED, Icon::Mount).subtitle(l.pick(texts::partition::FILESYSTEM_NOTE)),
         Row::new(l.pick(texts::partition::MOUNT)).icon(PURPLE, Icon::Mount).subtitle(l.pick(texts::partition::MOUNT_NOTE)),
+        Row::new(l.among("镜像备份", "映像備份", "Image backup")).icon(BLUE, Icon::Backup),
     ];
     let list = widgets::list(&mut c, t, f, top, &rows);
     out.extend(hits(&list.rows, &[
@@ -3172,6 +3265,7 @@ pub fn partitions(cx: &Ctx) -> Frame {
         Action::ChooseExport,
         Action::Open(Screen::Filesystems),
         Action::Open(Screen::Mount),
+        Action::Open(Screen::ImageBackup),
     ]));
     let mut y = widgets::section(&mut c, t, f, list.bottom, l.pick(texts::mount::PARTITIONS));
     let choosing = s.export_choosing;

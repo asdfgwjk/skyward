@@ -256,6 +256,22 @@ impl App {
                 }
                 None => {}
             },
+            Action::PickImage(at) => self.choose_image(at),
+            Action::RestoreImage => {
+                if let Some(Ok(list)) = &self.state.image_copies
+                    && let Some(Some(copy)) = self.state.image_pick.and_then(|at| list.get(at)).map(Some)
+                {
+                    return vec![Effect::RestoreImage { image: copy.path.clone(), partition: copy.partition.clone() }];
+                }
+            }
+            Action::DeleteImage => {
+                if let Some(Ok(list)) = &self.state.image_copies
+                    && let Some(copy) = self.state.image_pick.and_then(|at| list.get(at))
+                {
+                    return vec![Effect::DeleteImage { path: copy.path.clone() }];
+                }
+            }
+            Action::StopRestore => return vec![Effect::StopRestore],
             Action::FetchStart => {
                 let url = self.state.fetch_url.trim().to_string();
                 if url.is_empty() {

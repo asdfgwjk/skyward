@@ -411,3 +411,18 @@ UI 测试 425 通过，clippy 无警告。
 sha256 `b6eaeaa716feb3edfbc5eb196963ca60dd5cad693c785ec5372ff93e109c0bf2`，
 ramdisk 86,760,856 B，`system/bin/recovery` 20,888,576 B（sha256 `af4840bf…`）。
 UI 测试 426 通过，clippy 无警告。
+
+## 镜像备份
+
+- **后端**：`partition.rs` 增加 `images()`（列 `/data/media/0/Skyward/partitions/*.img`）与 `Restorer`
+  （把镜像分块写回同名分区，可停，进度经事件回报）。
+- **页面**：`Screen::ImageBackup`（分区页里的「镜像备份」、首页「工具」组）：上半把分区导出成镜像
+  （复用原有 `ExportPartition`），下半列出已有镜像，选中后可「写回同名分区」或「删除」；
+  `Screen::ImageRestore` 显示写回进度，可停。
+- 与 pudding 的差别：只能读写 `/sdcard/Skyward/partitions`（没有存放位置选择、没有镜像时间/校验显示），
+  写回按文件名找分区、**没有二次确认**；pudding 的镜像列表信息更全。
+
+镜像备份版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-images.img`，104,857,600 B，
+sha256 `913b692f34be8aa20dfc0b8c5120e8b7cca1b51c246bff329880c7e0e867eb31`，
+ramdisk 86,771,456 B，`system/bin/recovery` 20,890,096 B（sha256 `6113e0a6…`）。
+UI 测试 427 通过，clippy 无警告。

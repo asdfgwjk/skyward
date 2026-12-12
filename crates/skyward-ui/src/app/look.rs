@@ -152,6 +152,31 @@ mod tests {
     }
 
     #[test]
+    fn the_image_backup_page_lists_writes_back_and_deletes_images() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::ImageBackup, W, H, PPD);
+        app.state.partitions = Some(Ok(vec![PartRow { name: "boot_a".into(), size: 4096, filesystem: None }]));
+        app.set_images(Ok(vec![ImageCopy { partition: "boot_a".into(), path: "/data/media/0/Skyward/partitions/boot_a.img".into(), bytes: 4096 }]));
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::ExportPartition(0)),
+            vec![Effect::ExportPartition("boot_a".into())],
+            "a partition is copied out as an image"
+        );
+        app.act(Action::Back, 0);
+        tap(&mut app, &f, &i, Action::PickImage(0));
+        assert_eq!(app.state.image_pick, Some(0));
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::RestoreImage),
+            vec![Effect::RestoreImage { image: "/data/media/0/Skyward/partitions/boot_a.img".into(), partition: "boot_a".into() }],
+            "the image goes back into the partition it is named for"
+        );
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::DeleteImage),
+            vec![Effect::DeleteImage { path: "/data/media/0/Skyward/partitions/boot_a.img".into() }]
+        );
+    }
+
+    #[test]
     fn the_app_pages_list_what_is_installed_and_work_on_one() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::DataApps, W, H, PPD);

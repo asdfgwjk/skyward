@@ -73,6 +73,7 @@ mod update;
 mod wipe;
 mod apps;
 mod fetch;
+mod images;
 mod home;
 mod serve;
 mod look;
@@ -81,6 +82,7 @@ mod wlan;
 pub use backup::*;
 pub use apps::*;
 pub use fetch::*;
+pub use images::*;
 pub use home::*;
 pub use serve::*;
 pub use decrypt::*;
@@ -131,6 +133,10 @@ pub enum Screen {
     SystemApps,
     /// One application's own page.
     AppInfo,
+    /// The images kept of the partitions, to write back or delete.
+    ImageBackup,
+    /// Writing one of those images back.
+    ImageRestore,
     /// The tiles that open the pages the control center holds.
     Control,
     /// The page that chooses which tiles the control center holds, and in
@@ -379,6 +385,11 @@ pub enum Action {
     AppExport,
     AppRemove,
     AppToggle,
+    /// Choose an image, write it back, or delete it.
+    PickImage(usize),
+    RestoreImage,
+    DeleteImage,
+    StopRestore,
     /// Write the home layout to its file.
     ExportLayout,
     /// Read the home layout back from its file.
@@ -616,6 +627,14 @@ pub enum Effect {
     RemoveApp { dir: String, package: String },
     /// Queue this application to be disabled or enabled.
     ToggleApp { package: String, disable: bool },
+    /// List the images the card keeps.
+    ReadImages,
+    /// Write `image` back into `partition`.
+    RestoreImage { image: String, partition: String },
+    /// Delete the image at `path`.
+    DeleteImage { path: String },
+    /// Stop writing the image back.
+    StopRestore,
     /// Write this layout to the file, telling how it went.
     SaveLayout(String),
     /// Read the layout file back, telling how it went.
