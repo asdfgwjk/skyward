@@ -405,6 +405,10 @@ pub enum Action {
     FileOrder,
     FileDirs,
     FileMulti,
+    FileSelect(usize),
+    FileSelectAll,
+    ClipSelected(FileOp),
+    DeleteSelected,
     WallpaperPickFolder,
     WallpaperUseHere,
     ServeUseHere,
@@ -822,7 +826,7 @@ pub enum Effect {
     TermInput(Vec<u8>),
     /// Copy or move an entry into a folder; with no choice made yet, a name
     /// taken there is told with [`App::file_clash`] instead of going on.
-    Paste { op: FileOp, path: String, into: String, clash: Option<ClashChoice> },
+    Paste { op: FileOp, paths: Vec<String>, into: String, clash: Option<ClashChoice> },
     /// Give an entry a new name; how it went comes back with
     /// [`App::renamed`].
     Rename { path: String, name: String },
@@ -837,8 +841,8 @@ pub enum Effect {
     /// it has beside them; how it went comes back with
     /// [`App::text_saved`].
     SaveText { path: String, text: String },
-    /// Delete an entry, folders whole.
-    Delete(String),
+    /// Delete entries, folders whole.
+    Delete(Vec<String>),
     /// Stop the work on files under way.
     StopJob,
     /// Give the data partition's files the SELinux labels the installed

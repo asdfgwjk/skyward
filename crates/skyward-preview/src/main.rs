@@ -411,7 +411,7 @@ fn main() -> Result<()> {
         app.state.file = sample_download().into_iter().find(|e| e.name == name);
     };
     let ota = "/sdcard/Download/OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip";
-    let copying = || FileTask::Copy { path: ota.into(), into: "/sdcard/Skyward".into() };
+    let copying = || FileTask::Copy { paths: vec![ota.into()], into: "/sdcard/Skyward".into() };
     let from_storage = |app: &mut App, install: Install| {
         app.state.source = Source::File(Place::Storage);
         app.state.install = install;
@@ -996,7 +996,7 @@ fn main() -> Result<()> {
         }),
         ("76-files-picked-light", Screen::Files, false, &|app| {
             app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
-            app.state.clip = Some(Clip { op: FileOp::Move, path: "/sdcard/README.txt".into() });
+            app.state.clip = Some(Clip { op: FileOp::Move, paths: vec!["/sdcard/README.txt".into()] });
         }),
         ("77-folder-info-dark", Screen::FileInfo, true, &|app| in_download(app, "安装包")),
         ("78-file-info-light-deleting", Screen::FileInfo, false, &|app| {
@@ -1008,20 +1008,20 @@ fn main() -> Result<()> {
             app.state.new_name = "README-old.txt".into();
         }),
         ("80-clash-dark", Screen::Clash, true, &|app| {
-            app.file_clash(FileOp::Copy, "/sdcard/README.txt".into(), "/sdcard/Download".into(), vec!["README.txt".into()])
+            app.file_clash(FileOp::Copy, vec!["/sdcard/README.txt".into()], "/sdcard/Download".into(), vec!["README.txt".into()])
         }),
         ("81-file-job-light", Screen::Files, false, &|app| {
             app.file_job_started(copying());
             app.file_progress((2_934_000_000, 7_014_220_000), (0, 1));
         }),
-        ("82-file-job-dark-measuring", Screen::Files, true, &|app| app.file_job_started(FileTask::Delete { path: "/sdcard/DCIM".into() })),
+        ("82-file-job-dark-measuring", Screen::Files, true, &|app| app.file_job_started(FileTask::Delete { paths: vec!["/sdcard/DCIM".into()] })),
         ("83-file-job-light-stopped", Screen::Files, false, &|app| {
             app.file_job_started(copying());
             app.file_progress((2_934_000_000, 7_014_220_000), (0, 1));
             app.file_job_ended(JobEnd::Stopped, 0);
         }),
         ("84-file-job-dark-failed", Screen::Files, true, &|app| {
-            app.file_job_started(FileTask::Move { path: "/tmp/skyward.log".into(), into: "/sdcard/Download".into() });
+            app.file_job_started(FileTask::Move { paths: vec!["/tmp/skyward.log".into()], into: "/sdcard/Download".into() });
             app.file_progress((0, 18_000), (0, 1));
             app.file_job_ended(JobEnd::Failed("make /sdcard/Download/skyward.log: Read-only file system (os error 30)".into()), 0);
         }),

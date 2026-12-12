@@ -4494,14 +4494,25 @@ fn file_page(cx: &Ctx, otg: bool) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     // An entry picked to copy or move goes to the folder shown, from the
     // bar held at the bottom.
-    let dock = s.clip.as_ref().map(|clip| {
-        let go = l.pick(match clip.op {
-            FileOp::Copy => texts::files::COPY_HERE,
-            FileOp::Move => texts::files::MOVE_HERE,
-        });
-        let (canvas, rects) = widgets::dock_bar(t, f, files::page(t), &[l.pick(texts::common::CANCEL), go]);
-        Dock { canvas, hits: hits(&rects, &[Action::Unpick, Action::Paste]) }
-    });
+    let dock = if s.file_multi {
+        let labels = [
+            l.among("全选", "全選", "All"),
+            l.among("复制", "複製", "Copy"),
+            l.among("移动", "移動", "Move"),
+            l.among("删除", "刪除", "Delete"),
+        ];
+        let (canvas, rects) = widgets::dock_bar(t, f, files::page(t), &labels);
+        Some(Dock { canvas, hits: hits(&rects, &[Action::FileSelectAll, Action::ClipSelected(FileOp::Copy), Action::ClipSelected(FileOp::Move), Action::DeleteSelected]) })
+    } else {
+        s.clip.as_ref().map(|clip| {
+            let go = l.pick(match clip.op {
+                FileOp::Copy => texts::files::COPY_HERE,
+                FileOp::Move => texts::files::MOVE_HERE,
+            });
+            let (canvas, rects) = widgets::dock_bar(t, f, files::page(t), &[l.pick(texts::common::CANCEL), go]);
+            Dock { canvas, hits: hits(&rects, &[Action::Unpick, Action::Paste]) }
+        })
+    };
     let button = Some(if s.serve_picking {
         (widgets::Glyph::Done, Action::ServeUseHere)
     } else if s.wallpaper_picking {
@@ -4587,6 +4598,7 @@ fn listing(
     let mut c = sheet(cx, t.m.h, bg);
     let mut chips = Vec::new();
     files::chips(&mut c, t, f, cx.state, &mut chips);
+    let action = if cx.state.file_multi { Action::FileSelect } else { action };
     let rows = match (absent, &folder.entries) {
         (Some((note, why)), _) => {
             files::note(&mut c, t, f, note, Some(why));
@@ -4617,7 +4629,13 @@ pub fn row(screen: Screen, cx: &Ctx, i: usize, c: &mut Canvas) {
         Screen::Files | Screen::Choose(_) | Screen::ChooseKo(_) => {
             let folder = cx.state.folder(screen);
             let entries = folder.entries.as_ref().expect("a folder listed draws its rows");
-            files::row(c, cx.t, cx.f, cx.state.lang, &entries[i], folder.listed, cx.state.zone());
+            let order = files::order(cx.state, entries);
+            let entry = &entries[order.get(i).copied().unwrap_or(i)];
+            let check = cx.state.file_multi.then(|| {
+                let path = std::path::Path::new(&folder.path).join(&entry.name).to_string_lossy().into_owned();
+                cx.state.file_selected.contains(&path)
+            });
+            files::row(c, cx.t, cx.f, cx.state.lang, entry, folder.listed, cx.state.zone(), check);
         }
         Screen::Installing => widgets::output_row(c, cx.t, cx.f, &cx.state.script_output, i),
         Screen::PartWork => {
@@ -4754,7 +4772,10 @@ pub fn rename(cx: &Ctx) -> Frame {
 pub fn clash(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let (clip, into, _) = s.clash.as_ref().expect("the clash page shows a clash");
-    let name = Path::new(&clip.path).file_name().map_or_else(|| clip.path.clone(), |n| n.to_string_lossy().into_owned());
+    let name = clip
+        .paths
+        .first()
+        .map_or_else(String::new, |p| Path::new(p).file_name().map_or_else(|| p.clone(), |n| n.to_string_lossy().into_owned()));
     use texts::files::clash as said;
     let skip = l.pick(match clip.op {
         FileOp::Copy => said::SKIP_COPY,
@@ -4782,10 +4803,12 @@ pub fn file_job(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let job = s.job.as_ref().expect("the job page shows work on files");
     let path = match &job.task {
-        FileTask::Copy { path, .. } | FileTask::Move { path, .. } | FileTask::Delete { path } => path,
+        FileTask::Copy { paths, .. } | FileTask::Move { paths, .. } | FileTask::Delete { paths } => {
+            paths.first().cloned().unwrap_or_default()
+        }
     };
     use texts::files::job as said;
-    let name = Path::new(path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
+    let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
     let share = |(done, total): (u64, u64)| if total == 0 { 0.0 } else { done as f32 / total as f32 };
     // The bar stays while the work measures, so that the button under it
     // does not move. Deleting, and copying entries that hold no bytes, is

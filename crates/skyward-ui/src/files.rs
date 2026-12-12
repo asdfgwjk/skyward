@@ -240,7 +240,7 @@ pub fn rows(t: &Theme, f: &Fonts, entries: &[FileRow], action: fn(usize) -> Acti
 /// on up to two lines, the line under it in `l` with dates told against
 /// `now` in `zone`, and a chevron for what opens as a folder.
 #[allow(clippy::too_many_arguments)]
-pub fn row(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, e: &FileRow, now: i64, zone: &TimeZone) {
+pub fn row(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, e: &FileRow, now: i64, zone: &TimeZone, check: Option<bool>) {
     let m = &t.m;
     let p = palette(t);
     c.clear(p.page);
@@ -262,9 +262,20 @@ pub fn row(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, e: &FileRow, now: i64,
     for (k, line) in lines.iter().enumerate() {
         c.text_top(&f.heading, line, x, m.dp(NAME_TOP_DP + NAME_LINE_DP * k as f32), m.dp(NAME_DP), p.name, None);
     }
+    if let Some(on) = check {
+        let r = m.dp(11.0);
+        let cx = m.w as f32 - side(t) - r;
+        if on {
+            c.fill_circle(cx, cy, r, t.pal.accent);
+            c.line(cx - r * 0.45, cy, cx - r * 0.1, cy + r * 0.35, m.dp(2.0), Rgba::rgb(255, 255, 255));
+            c.line(cx - r * 0.1, cy + r * 0.35, cx + r * 0.45, cy - r * 0.35, m.dp(2.0), Rgba::rgb(255, 255, 255));
+        } else {
+            c.fill_circle(cx, cy, r, p.pill);
+        }
+    }
     let base = m.dp(LINE_BASE_DP + NAME_LINE_DP * (lines.len() - 1) as f32);
     c.text(&f.value, &fmt::file_line(l, e, now, zone), x, base, m.dp(LINE_DP), p.line, Some(w));
-    if folder {
+    if folder && check.is_none() {
         chevron(c, t, cy, p.chevron);
     }
 }
@@ -511,6 +522,7 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, out: &mut Vec<Hit>
         (sort.to_string(), false, Action::FileSort),
         ((if s.file_desc { l.among("降序 ↓", "降序 ↓", "Down ↓") } else { l.among("升序 ↑", "升序 ↑", "Up ↑") }).to_string(), false, Action::FileOrder),
         ((if s.file_dirs_first { l.among("文件夹置顶", "資料夾置頂", "Folders first") } else { l.among("混合排列", "混合排列", "Mixed") }).to_string(), false, Action::FileDirs),
+        (l.among("多选", "多選", "Select").to_string(), s.file_multi, Action::FileMulti),
     ];
     let mut y = y0;
     let picking = s.serve_picking || s.wallpaper_picking;

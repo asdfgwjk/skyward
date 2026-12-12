@@ -43,8 +43,8 @@ pub enum FileOp {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Clip {
     pub op: FileOp,
-    /// Where the entry is.
-    pub path: String,
+    /// Where the entries are.
+    pub paths: Vec<String>,
 }
 
 /// What to do with an entry of the same name already where one goes.
@@ -61,9 +61,9 @@ pub enum ClashChoice {
 /// Work on files as its page shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileTask {
-    Copy { path: String, into: String },
-    Move { path: String, into: String },
-    Delete { path: String },
+    Copy { paths: Vec<String>, into: String },
+    Move { paths: Vec<String>, into: String },
+    Delete { paths: Vec<String> },
 }
 
 /// How work on files ended.
@@ -238,8 +238,8 @@ impl App {
 
     /// Names are taken in `into` where a copy or move of `path` goes: what
     /// to do with them is the user's to choose.
-    pub fn file_clash(&mut self, op: FileOp, path: String, into: String, taken: Vec<String>) {
-        self.state.clash = Some((Clip { op, path }, into, taken));
+    pub fn file_clash(&mut self, op: FileOp, paths: Vec<String>, into: String, taken: Vec<String>) {
+        self.state.clash = Some((Clip { op, paths }, into, taken));
         self.open(Screen::Clash);
     }
 
@@ -544,13 +544,13 @@ mod tests {
         hold_entry(&mut app, &f, &i, 1);
         assert!(tap(&mut app, &f, &i, Action::PickEntry(FileOp::Copy)).is_empty());
         assert_eq!(app.screen(), Screen::Files, "back to the folders to pick one");
-        assert_eq!(app.state.clip, Some(Clip { op: FileOp::Copy, path: "/sdcard/a.zip".into() }));
+        assert_eq!(app.state.clip, Some(Clip { op: FileOp::Copy, paths: vec!["/sdcard/a.zip".into()] }));
         assert!(app.frame(&f, &i).dock.is_some(), "the bar is held at the bottom");
         assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(0)), vec![Effect::ReadDir("/sdcard/DCIM".into())]);
         app.set_files("/sdcard/DCIM".into(), Ok(Vec::new()), LISTED);
-        let paste = Effect::Paste { op: FileOp::Copy, path: "/sdcard/a.zip".into(), into: "/sdcard/DCIM".into(), clash: None };
+        let paste = Effect::Paste { op: FileOp::Copy, paths: vec!["/sdcard/a.zip".into()], into: "/sdcard/DCIM".into(), clash: None };
         assert_eq!(tap(&mut app, &f, &i, Action::Paste), vec![paste]);
-        app.file_job_started(FileTask::Copy { path: "/sdcard/a.zip".into(), into: "/sdcard/DCIM".into() });
+        app.file_job_started(FileTask::Copy { paths: vec!["/sdcard/a.zip".into()], into: "/sdcard/DCIM".into() });
         assert_eq!(app.state.clip, None, "the entry is put down once the copy starts");
         assert_eq!(app.screen(), Screen::FileJob);
         app.file_progress((50, 100), (0, 1));
@@ -566,7 +566,7 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
         let paste = |app: &mut App, op: FileOp, path: &str| {
-            app.state.clip = Some(Clip { op, path: path.into() });
+            app.state.clip = Some(Clip { op, paths: vec![path.into()] });
             app.toast = None;
             app.refresh();
             tap(app, &f, &i, Action::Paste)
@@ -576,7 +576,7 @@ mod tests {
         assert!(paste(&mut app, FileOp::Move, "/sdcard/a.zip").is_empty());
         assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("\"a.zip\"已在该文件夹中"));
         assert!(app.state.clip.is_some(), "the entry stays picked, for another folder");
-        let copy = Effect::Paste { op: FileOp::Copy, path: "/sdcard/a.zip".into(), into: "/sdcard".into(), clash: None };
+        let copy = Effect::Paste { op: FileOp::Copy, paths: vec!["/sdcard/a.zip".into()], into: "/sdcard".into(), clash: None };
         assert_eq!(paste(&mut app, FileOp::Copy, "/sdcard/a.zip"), vec![copy], "a copy where the entry is makes a second one");
     }
 
@@ -584,17 +584,17 @@ mod tests {
     fn a_taken_name_waits_for_the_user_to_choose() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
-        app.state.clip = Some(Clip { op: FileOp::Move, path: "/tmp/a.zip".into() });
-        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()]);
+        app.state.clip = Some(Clip { op: FileOp::Move, paths: vec!["/tmp/a.zip".into()] });
+        app.file_clash(FileOp::Move, vec!["/tmp/a.zip".into()], "/sdcard".into(), vec!["a.zip".into()]);
         assert_eq!(app.screen(), Screen::Clash);
-        let paste = Effect::Paste { op: FileOp::Move, path: "/tmp/a.zip".into(), into: "/sdcard".into(), clash: Some(ClashChoice::KeepBoth) };
+        let paste = Effect::Paste { op: FileOp::Move, paths: vec!["/tmp/a.zip".into()], into: "/sdcard".into(), clash: Some(ClashChoice::KeepBoth) };
         assert_eq!(tap(&mut app, &f, &i, Action::Resolve(ClashChoice::KeepBoth)), vec![paste]);
         assert_eq!(app.screen(), Screen::Files);
-        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()]);
+        app.file_clash(FileOp::Move, vec!["/tmp/a.zip".into()], "/sdcard".into(), vec!["a.zip".into()]);
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Files, "turning the choice down goes back to the folder");
         assert!(app.state.clip.is_some(), "with the entry still picked, for another folder");
-        app.file_clash(FileOp::Move, "/tmp/a.zip".into(), "/sdcard".into(), vec!["a.zip".into()]);
+        app.file_clash(FileOp::Move, vec!["/tmp/a.zip".into()], "/sdcard".into(), vec!["a.zip".into()]);
         assert!(tap(&mut app, &f, &i, Action::Resolve(ClashChoice::Skip)).is_empty(), "skipping the entry leaves nothing to do");
         assert_eq!(app.screen(), Screen::Files);
         assert_eq!(app.state.clip, None, "and nothing picked");
@@ -614,6 +614,29 @@ mod tests {
         app.set_files(drive.clone(), Ok(vec![entry("boot.img", FileKind::File)]), LISTED);
         assert_eq!(tap_at(&mut app, &f, &i, Action::OpenEntry(0), 2000), vec![Effect::InstallPath(format!("{drive}/boot.img"))]);
         assert_eq!(app.state.source, Source::Opened { drive: true }, "the page warns about pulling the drive out");
+    }
+
+    #[test]
+    fn several_entries_are_picked_at_once_to_copy_or_delete() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        tap(&mut app, &f, &i, Action::FileMulti);
+        assert!(app.state.file_multi);
+        tap(&mut app, &f, &i, Action::FileSelect(0));
+        tap(&mut app, &f, &i, Action::FileSelect(1));
+        assert_eq!(app.state.file_selected.len(), 2, "two entries are picked");
+        tap(&mut app, &f, &i, Action::ClipSelected(FileOp::Copy));
+        let clip = app.state.clip.clone().expect("the pair is picked up");
+        assert_eq!(clip.paths.len(), 2);
+        assert!(!app.state.file_multi, "the picking ends when the pair is picked up");
+        // Picking them all and deleting takes two taps.
+        tap(&mut app, &f, &i, Action::FileMulti);
+        tap(&mut app, &f, &i, Action::FileSelectAll);
+        assert_eq!(app.state.file_selected.len(), 2);
+        tap(&mut app, &f, &i, Action::DeleteSelected);
+        assert!(app.state.file_delete_armed, "the first tap only arms it");
+        let fx = tap(&mut app, &f, &i, Action::DeleteSelected);
+        assert!(matches!(fx.as_slice(), [Effect::Delete(paths)] if paths.len() == 2));
     }
 
     #[test]
@@ -655,8 +678,8 @@ mod tests {
         hold_entry(&mut app, &f, &i, 1);
         assert!(app.frame(&f, &i).hits.iter().all(|h| h.action != Action::Confirm(Confirm::DeleteEntry)));
         tap(&mut app, &f, &i, Action::AskDelete);
-        assert_eq!(swipe(&mut app, &f, &i, Confirm::DeleteEntry), vec![Effect::Delete("/sdcard/a.zip".into())]);
-        app.file_job_started(FileTask::Delete { path: "/sdcard/a.zip".into() });
+        assert_eq!(swipe(&mut app, &f, &i, Confirm::DeleteEntry), vec![Effect::Delete(vec!["/sdcard/a.zip".into()])]);
+        app.file_job_started(FileTask::Delete { paths: vec!["/sdcard/a.zip".into()] });
         assert_eq!(app.screen(), Screen::FileJob);
         assert_eq!(tap(&mut app, &f, &i, Action::StopJob), vec![Effect::StopJob]);
         app.key(Key::Back, 0);
@@ -671,7 +694,7 @@ mod tests {
     fn work_that_ends_on_its_page_takes_the_title_of_how_it_ended() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
-        app.file_job_started(FileTask::Copy { path: "/sdcard/a.zip".into(), into: "/tmp".into() });
+        app.file_job_started(FileTask::Copy { paths: vec!["/sdcard/a.zip".into()], into: "/tmp".into() });
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
         app.file_job_ended(JobEnd::Stopped, 0);

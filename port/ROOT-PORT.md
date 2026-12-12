@@ -819,3 +819,21 @@ UI 测试 453 通过，clippy 无警告。
 sha256 `220bce9d7c5d8b6d3162b1ae896b3f019da188be56c362fcf38511be4984d807`，
 ramdisk 89,846,943 B，`system/bin/recovery` 20,917,168 B（sha256 `3b98dbbd…`）。
 UI 测试 453 通过，clippy 无警告。
+
+## 文件管理：多选与批量操作
+
+- 芯片栏补回「多选」。进入后每行右侧是勾选圈（选中的实心蓝底白勾，未选空圈），点行只勾选/取消，不开文件；
+  底部换成操作条：**全选 / 复制 / 移动 / 删除**。
+- 复制/移动：把选中的绝对路径放进 clip，退出多选；导航到目标文件夹后底部条变成「复制到此处/移动到此处」，
+  一次把整组交出去。后端 `Effect::Paste`/`FileTask`/`filework::Task` 的 from 从单个改成列表，
+  `skyward_files::copy/move_into/delete` 本来就收切片，名冲突仍走原来的冲突页（选择作用于整组）。
+- 删除：第一次点「删除」只进入待确认，再点一次才发出 `Effect::Delete(Vec<...>)`；后端 `Delete` 也改成列表，
+  一个 worker 一次删完。
+- 排序列的显示顺序问题一并修了：行画布现在按 `files::order` 取条目（之前排序后可见行与点击目标会错位）。
+- 测试：`several_entries_are_picked_at_once_to_copy_or_delete`（勾选两条、复制成 clip、全选、两次删除确认）；
+  UI 测试 454 通过，clippy 无警告。
+- 480dpi 预览：`port/preview/files-480-multi.png`。
+
+多选版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-multi.img`，104,857,600 B，
+sha256 `0aa28372206bacfa6216e3a717836edb979c4e2432bcadd798f83c561353381d`，
+ramdisk 89,849,202 B，`system/bin/recovery` 20,917,168 B（sha256 `6e97f825…`）。

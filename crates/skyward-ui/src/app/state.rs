@@ -42,6 +42,8 @@ pub struct State {
     /// Whether the file manager is picking several entries, and which.
     pub file_multi: bool,
     pub file_selected: Vec<String>,
+    /// Whether the delete of the picked entries waits for a second tap.
+    pub file_delete_armed: bool,
     /// Whether the file manager is picking the folder the transfer offers.
     pub serve_picking: bool,
     /// Whether the file manager is picking the folder the wallpaper is read from.
@@ -357,6 +359,7 @@ impl Default for State {
             file_dirs_first: false,
             file_multi: false,
             file_selected: Vec::new(),
+            file_delete_armed: false,
             serve_picking: false,
             wallpaper_picking: false,
             typing: false,

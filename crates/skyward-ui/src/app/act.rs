@@ -353,8 +353,69 @@ impl App {
             Action::FileMulti => {
                 self.state.file_multi = !self.state.file_multi;
                 self.state.file_selected.clear();
+                self.state.file_delete_armed = false;
                 self.refresh();
                 return Vec::new();
+            }
+            Action::FileSelect(i) => {
+                let order = match &self.state.files.entries {
+                    Ok(entries) => crate::files::order(&self.state, entries),
+                    Err(_) => Vec::new(),
+                };
+                if let Some(entry) = order.get(i).and_then(|&at| self.state.files.entries.as_ref().ok().and_then(|e| e.get(at))) {
+                    let path = std::path::Path::new(&self.state.files.path).join(&entry.name).to_string_lossy().into_owned();
+                    if let Some(at) = self.state.file_selected.iter().position(|p| p == &path) {
+                        self.state.file_selected.remove(at);
+                    } else {
+                        self.state.file_selected.push(path);
+                    }
+                    self.state.file_delete_armed = false;
+                    self.refresh();
+                }
+                return Vec::new();
+            }
+            Action::FileSelectAll => {
+                let all: Vec<String> = match &self.state.files.entries {
+                    Ok(entries) => crate::files::order(&self.state, entries)
+                        .iter()
+                        .map(|&at| std::path::Path::new(&self.state.files.path).join(&entries[at].name).to_string_lossy().into_owned())
+                        .collect(),
+                    Err(_) => Vec::new(),
+                };
+                if self.state.file_selected.len() == all.len() {
+                    self.state.file_selected.clear();
+                } else {
+                    self.state.file_selected = all;
+                }
+                self.refresh();
+                return Vec::new();
+            }
+            Action::ClipSelected(op) => {
+                if self.state.file_selected.is_empty() {
+                    self.say(l.among("先选几个文件", "先選幾個檔案", "Pick some files first"), now);
+                    return Vec::new();
+                }
+                let paths = std::mem::take(&mut self.state.file_selected);
+                self.state.file_multi = false;
+                self.state.clip = Some(Clip { op, paths });
+                self.refresh();
+                return Vec::new();
+            }
+            Action::DeleteSelected => {
+                if self.state.file_selected.is_empty() {
+                    self.say(l.among("先选几个文件", "先選幾個檔案", "Pick some files first"), now);
+                    return Vec::new();
+                }
+                if !self.state.file_delete_armed {
+                    self.state.file_delete_armed = true;
+                    self.say(l.among("再点一次「删除」确认", "再點一次「刪除」確認", "Tap delete again to confirm"), now);
+                    return Vec::new();
+                }
+                let paths = std::mem::take(&mut self.state.file_selected);
+                self.state.file_multi = false;
+                self.state.file_delete_armed = false;
+                self.refresh();
+                return vec![Effect::Delete(paths)];
             }
             Action::ServePick => {
                 self.state.serve_picking = true;
@@ -418,7 +479,7 @@ impl App {
                 }
                 let Some(entry) = &self.state.file else { return Vec::new() };
                 let path = std::path::Path::new(&self.state.files.path).join(&entry.name).to_string_lossy().into_owned();
-                self.state.clip = Some(Clip { op, path });
+                self.state.clip = Some(Clip { op, paths: vec![path] });
                 if to_drive {
                     self.state.files_before_usb.get_or_insert_with(|| self.state.files.path.clone());
                     self.state.files = Folder::new("/mnt/usb");
@@ -658,7 +719,7 @@ impl App {
             }
             Action::PickEntry(op) => {
                 let path = self.entry_path();
-                self.state.clip = Some(Clip { op, path });
+                self.state.clip = Some(Clip { op, paths: vec![path] });
                 return self.back(now);
             }
             // A folder cannot go inside itself, and an entry moved to the
@@ -666,15 +727,22 @@ impl App {
             // folder.
             Action::Paste => {
                 let clip = self.state.clip.clone().expect("only a picked entry is pasted");
-                let (path, folder) = (std::path::Path::new(&clip.path), std::path::Path::new(&self.state.files.path));
-                let name = path.file_name().map_or_else(|| clip.path.clone(), |n| n.to_string_lossy().into_owned());
-                if folder.starts_with(path) {
-                    self.say(&texts::toast::inside_itself(l, name), now);
-                } else if clip.op == FileOp::Move && path.parent() == Some(folder) {
-                    self.say(&texts::toast::already_there(l, name), now);
-                } else {
-                    return vec![Effect::Paste { op: clip.op, path: clip.path, into: self.state.files.path.clone(), clash: None }];
+                let folder = std::path::Path::new(&self.state.files.path).to_path_buf();
+                let fx = Vec::new();
+                for path in &clip.paths {
+                    let path = std::path::Path::new(path);
+                    let name = path.file_name().map_or_else(|| path.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
+                    if folder.starts_with(path) {
+                        self.say(&texts::toast::inside_itself(l, name), now);
+                        return fx;
+                    }
                 }
+                if clip.op == FileOp::Move && clip.paths.iter().all(|p| std::path::Path::new(p).parent() == Some(folder.as_path())) {
+                    let name = clip.paths.first().and_then(|p| std::path::Path::new(p).file_name()).map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                    self.say(&texts::toast::already_there(l, name), now);
+                    return fx;
+                }
+                return vec![Effect::Paste { op: clip.op, paths: clip.paths, into: self.state.files.path.clone(), clash: None }];
             }
             Action::Unpick => {
                 self.state.clip = None;
@@ -715,7 +783,7 @@ impl App {
                     self.state.clip = None;
                     return Vec::new();
                 }
-                return vec![Effect::Paste { op: clip.op, path: clip.path, into, clash: Some(choice) }];
+                return vec![Effect::Paste { op: clip.op, paths: clip.paths, into, clash: Some(choice) }];
             }
             Action::StopJob => {
                 let job = self.state.job.as_mut().expect("only work under way is stopped");
@@ -1478,7 +1546,7 @@ impl App {
                     fx.push(Effect::Merge);
                 }
             }
-            Confirm::DeleteEntry => fx.push(Effect::Delete(self.entry_path())),
+            Confirm::DeleteEntry => fx.push(Effect::Delete(vec![self.entry_path()])),
             Confirm::Avb => fx.extend(self.apply_avb()),
             // The partition has to be open; whether its users have unlocked
             // their own files makes no difference.
