@@ -178,6 +178,53 @@ mod tests {
     }
 
     #[test]
+    fn every_keypad_fits_the_screen_it_is_drawn_on() {
+        let (f, i) = (fonts(), info());
+        for screen in [Screen::Wallpaper, Screen::Serve, Screen::Fetch, Screen::DataApps, Screen::Modules, Screen::HomeTitle] {
+            let mut app = App::new(screen, W, H, PPD);
+            if screen == Screen::HomeTitle {
+                app.state.home_title = "x".into();
+            }
+            let field = match screen {
+                Screen::Wallpaper => Field::WallpaperDir,
+                Screen::Serve => Field::ServeDir,
+                Screen::Fetch => Field::FetchUrl,
+                Screen::DataApps => Field::AppsSearch,
+                Screen::Modules => Field::ModulesSearch,
+                _ => Field::HomeTitle,
+            };
+            tap(&mut app, &f, &i, Action::TypeInto(field));
+            assert!(app.state.typing, "{screen:?} types");
+            let frame = app.frame(&f, &i);
+            assert!(frame.canvas.h >= H, "{screen:?} keeps the keypad in the canvas: {}", frame.canvas.h);
+            let q = frame.hits.iter().find(|h| h.action == Action::Type(Cap::Char('q')));
+            if let Some(q) = q {
+                assert!(q.rect.y + q.rect.h <= H as f32 + 1.0, "{screen:?} shows the whole keypad: {:?}", q.rect);
+            }
+        }
+    }
+
+    #[test]
+    fn the_keyboard_stays_at_the_foot_of_the_screen_while_the_page_is_dragged() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Wallpaper, W, H, PPD);
+        tap(&mut app, &f, &i, Action::TypeInto(Field::WallpaperDir));
+        assert!(app.state.typing);
+        let before = app.frame(&f, &i);
+        let q0 = before.hits.iter().find(|h| h.action == Action::Type(Cap::Char('q'))).expect("a q").rect;
+        assert!(q0.y >= H as f32 - widgets::keyboard_height(&app.theme()) - 1.0, "the keypad sits at the foot: {q0:?}");
+        // A drag up the page would once have carried the keypad with it.
+        app.touch(Touch::Down(W as f32 / 2.0, 1500.0), &f, 0);
+        app.touch(Touch::Move(W as f32 / 2.0, 700.0), &f, 10);
+        app.touch(Touch::Up, &f, 20);
+        assert_eq!(app.top().1, 0.0, "the page stays where it is");
+        let after = app.frame(&f, &i);
+        let q1 = after.hits.iter().find(|h| h.action == Action::Type(Cap::Char('q'))).expect("a q").rect;
+        assert_eq!((q1.x, q1.y), (q0.x, q0.y), "the keypad did not move");
+        assert!(app.state.typing);
+    }
+
+    #[test]
     fn the_back_gesture_puts_the_keyboard_away_before_leaving_the_page() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);

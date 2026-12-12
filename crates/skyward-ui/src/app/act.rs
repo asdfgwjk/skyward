@@ -970,7 +970,14 @@ impl App {
                     | Screen::DataApps
                     | Screen::SystemApps
                     | Screen::Modules
-                    | Screen::HomeTitle => self.state.typing = true,
+                    | Screen::HomeTitle => {
+                        self.state.typing = true;
+                        // The keypad is drawn at the foot of the screen
+                        // whatever the page holds, so the page starts from
+                        // its top while it is typed into.
+                        self.top_mut().1 = 0.0;
+                        self.fling = None;
+                    }
                     _ => {
                         if let Some(a) = self.state.adding.as_mut()
                             && a.field != field

@@ -161,6 +161,10 @@ impl App {
     /// down the page or up it, or moves a slider that takes the keys, the
     /// strength slider tapping the motor as strongly as it was moved to.
     pub(super) fn volume(&mut self, down: bool, now: u64) -> Vec<Effect> {
+        // A keypad up holds the page where it is.
+        if self.state.typing {
+            return Vec::new();
+        }
         let pane = self.focus_pane();
         if self.pane_frame(pane).is_none() {
             return Vec::new();

@@ -264,6 +264,10 @@ impl App {
                                 Drag::Press { x: x0, y: y0, action, edge: at_edge, at }
                             }
                         }
+                        // With a keypad up the page stays put: the keypad
+                        // is drawn at the foot of the screen, and a page
+                        // sliding under it would take the keypad with it.
+                        _ if self.state.typing => Drag::Press { x: x0, y: y0, action, edge: at_edge, at },
                         _ if dy.abs() > slop => {
                             let history = self.frame.as_ref().and_then(|fr| fr.scrollback).filter(|(r, _)| r.contains(x0, y0 + scroll));
                             if let Some((_, pitch)) = history {

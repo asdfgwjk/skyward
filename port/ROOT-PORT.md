@@ -689,3 +689,19 @@ ramdisk 89,839,288 B，`system/bin/recovery` 20,917,168 B（sha256 `d030b185…`
 sha256 `5510fff22e0c35f642af5beb1d3485f9ee14d29d9f8fd9fcaa21814888f5545b`，
 ramdisk 89,839,782 B，`system/bin/recovery` 20,917,168 B（sha256 `a28d1463…`）。
 UI 测试 450 通过，clippy 无警告。
+
+## 键盘固定在屏幕底部，不再跟着页面走
+
+屏上键盘是画在页面画布上的（`keyboard_hits` 把它画在画布 `m.h - keyboard_height` 处），页面一滚，
+键盘就跟着升上去。现在：
+
+- 点输入框进入打字时，页面回到顶部（键盘正好落在屏幕底部），并清掉正在进行的滑动。
+- 键盘弹出期间**页面冻结**：背景拖动不再滚页，音量键也不再挪页；键盘按键、滚动条、翻页都不受影响。
+  需要滚页时按返回收起键盘（第一下只收键盘）再滚。
+- 测试：`the_keyboard_stays_at_the_foot_of_the_screen_while_the_page_is_dragged`（拖动后页面位置、
+  键盘 q 键坐标都不变）、`every_keypad_fits_the_screen_it_is_drawn_on`（六个输入页的键盘都在屏内）。
+
+固定键盘版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-kb2.img`，104,857,600 B，
+sha256 `17a099df0f0871ab51eb0146dc9faee140c903d7e4cc2cd016927e052bd1b734`，
+ramdisk 89,839,954 B，`system/bin/recovery` 20,917,168 B（sha256 `fb4f6f6a…`）。
+UI 测试 452 通过，clippy 无警告。
