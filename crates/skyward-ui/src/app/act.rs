@@ -294,6 +294,53 @@ impl App {
                 }
             }
             Action::StopRestore => return vec![Effect::StopRestore],
+            Action::ServePick => {
+                self.state.serve_picking = true;
+                let folder = self.state.serve_dir.trim().to_string();
+                self.state.files = Folder::new(&folder);
+                self.open(Screen::Files);
+                return vec![Effect::ReadDir(folder)];
+            }
+            Action::ServeUseHere => {
+                let folder = self.state.files.path.clone();
+                let was = matches!(self.state.serve, Serving::Running { .. });
+                self.state.serve_dir = folder.clone();
+                self.state.serve_picking = false;
+                // The file manager was opened from the transfer page: leave
+                // it for the page under it rather than climbing its folders.
+                let mut fx = Vec::new();
+                if !self.try_leave(Screen::Files, false, now, &mut fx) {
+                    return fx;
+                }
+                self.leave(true);
+                self.stack.pop();
+                self.settle_page();
+                self.refresh();
+                if was {
+                    fx.push(Effect::ServeFiles { on: true, root: folder });
+                }
+                return fx;
+            }
+            Action::ToDrive(op) | Action::ToPhone(op) => {
+                let to_drive = matches!(action, Action::ToDrive(_));
+                if to_drive && !matches!(self.state.usb_drive, Some(UsbDrive::Shown)) {
+                    self.say(l.among("请先连接 U 盘", "請先連接 USB 隨身碟", "Connect a USB drive first"), now);
+                    return Vec::new();
+                }
+                let Some(entry) = &self.state.file else { return Vec::new() };
+                let path = std::path::Path::new(&self.state.files.path).join(&entry.name).to_string_lossy().into_owned();
+                self.state.clip = Some(Clip { op, path });
+                if to_drive {
+                    self.state.files_before_usb.get_or_insert_with(|| self.state.files.path.clone());
+                    self.state.files = Folder::new("/mnt/usb");
+                    self.open(Screen::FilesOtg);
+                    return vec![Effect::ReadDir("/mnt/usb".into())];
+                }
+                let back = self.state.files_before_usb.take().unwrap_or_else(|| "/data/media/0".into());
+                self.state.files = Folder::new(&back);
+                self.open(Screen::Files);
+                return vec![Effect::ReadDir(back)];
+            }
             Action::FetchFromFile => {
                 let at = "/sdcard/Download/link.txt";
                 match std::fs::read_to_string(at) {

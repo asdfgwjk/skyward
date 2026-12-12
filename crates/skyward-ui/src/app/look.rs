@@ -152,6 +152,42 @@ mod tests {
     }
 
     #[test]
+    fn the_transfer_folder_is_chosen_in_the_file_manager() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Serve, W, H, PPD);
+        app.state.serve_dir = "/data/media/0/Download".into();
+        assert_eq!(tap(&mut app, &f, &i, Action::ServePick), vec![Effect::ReadDir("/data/media/0/Download".into())]);
+        assert!(app.state.serve_picking);
+        assert_eq!(app.screen(), Screen::Files);
+        app.state.files.path = "/data/media/0/DCIM".into();
+        app.act(Action::ServeUseHere, 0);
+        assert_eq!(app.screen(), Screen::Serve, "the folder taken goes back to the transfer page");
+        assert_eq!(app.state.serve_dir, "/data/media/0/DCIM");
+        assert!(!app.state.serve_picking);
+    }
+
+    #[test]
+    fn a_file_is_copied_to_the_drive_and_back_to_the_phone() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::FileInfo, W, H, PPD);
+        app.state.files = Folder::new("/data/media/0/Download");
+        app.state.file = Some(entry("photo.jpg", FileKind::File));
+        app.state.usb_drive = Some(UsbDrive::Shown);
+        assert_eq!(tap(&mut app, &f, &i, Action::ToDrive(FileOp::Copy)), vec![Effect::ReadDir("/mnt/usb".into())]);
+        assert_eq!(app.state.clip.as_ref().map(|clip| clip.op), Some(FileOp::Copy), "the entry is on the clipboard");
+        assert_eq!(app.state.files.path, "/mnt/usb");
+        assert_eq!(app.screen(), Screen::FilesOtg, "the drive is where it is put down");
+        let mut app = App::new(Screen::FileInfo, W, H, PPD);
+        app.state.files = Folder::new("/mnt/usb");
+        app.state.files_before_usb = Some("/data/media/0/Download".into());
+        app.state.file = Some(entry("photo.jpg", FileKind::File));
+        assert_eq!(tap(&mut app, &f, &i, Action::ToPhone(FileOp::Move)), vec![Effect::ReadDir("/data/media/0/Download".into())]);
+        assert_eq!(app.state.clip.as_ref().map(|clip| clip.op), Some(FileOp::Move));
+        assert_eq!(app.state.files.path, "/data/media/0/Download");
+        assert_eq!(app.screen(), Screen::Files);
+    }
+
+    #[test]
     fn the_application_and_module_pages_narrow_their_lists() {
         let (f, i) = (fonts(), info());
         let row = |package: &str| AppRow {

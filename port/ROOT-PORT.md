@@ -515,3 +515,18 @@ UI 测试 440 通过，clippy 无警告。
 sha256 `3dbb696f52187b76598bb9b656c42941ce784191dc33d3648b617e4abb5808d1`，
 ramdisk 89,835,148 B，`system/bin/recovery` 20,917,168 B（sha256 `2430f380…`）。
 UI 测试 441 通过，clippy 无警告。
+
+## 文件服务选文件夹与 U 盘快捷复制/移动（参照 glass 0.5.32 补）
+
+- **文件服务选文件夹**：Serve 页新增「从文件管理器选择」，打开文件管理（从当前 `serve_dir` 开始），
+  右下角圆钮变成「用这个文件夹」（勾）；选中后回到传输页，`serve_dir` 取当前文件夹；若服务在跑，
+  随之用新文件夹重启。
+- **U 盘快捷动作**：文件详情页在内部存储、且插着 U 盘时给「复制到 U 盘」「移动到 U 盘」；在 `/mnt/usb`
+  上时给「复制到手机」「移动到手机」。一键把该条目放上剪贴板并跳到目标文件夹（U 盘页/内部存储），
+  底部的粘贴条确认落位。
+- 实现：`Action::ServePick/ServeUseHere/ToDrive/ToPhone`，`state.serve_picking`，文件页圆钮按 picking 切换。
+
+servepick 版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-servepick.img`，104,857,600 B，
+sha256 `259582f472c563058c3f5cf49b8efbdccf380dddf82537fd058df7c55b52418b`，
+ramdisk 89,836,947 B，`system/bin/recovery` 20,917,168 B（sha256 `cace6463…`）。
+UI 测试 443 通过，clippy 无警告。

@@ -387,6 +387,13 @@ pub enum Action {
     FetchStop,
     /// Take the link from /sdcard/Download/link.txt.
     FetchFromFile,
+    /// Choose the folder the transfer offers in the file manager, and take
+    /// the folder shown there.
+    ServePick,
+    ServeUseHere,
+    /// Copy or move the entry shown to the USB drive, or back to the phone.
+    ToDrive(FileOp),
+    ToPhone(FileOp),
     /// Open a row of the user applications, or of the system's.
     OpenDataApp(usize),
     OpenSystemApp(usize),

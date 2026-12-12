@@ -25,23 +25,23 @@
    - up-full 没有 `emoji.rs`、没有这两个字体、没有 emoji 许可页；文字里的 emoji 只会落成缺字。
    - **17 系列 0.5.22 的源码树里已经有整套实现**（`crates/skyward-ui/src/emoji.rs` 699 行、canvas 的
      `emoji_art` 绘制、`resources/fonts/NotoColorEmoji*.ttf` 与许可文件），可以从那里搬。
-2. **从 `/sdcard/Download/link.txt` 读链接**
+2. **从 `/sdcard/Download/link.txt` 读链接**（已补）
    - glass：`Take the link from /sdcard/Download/link.txt`、`A link`、`The link was taken from the file`。
    - up-full：下载页只能手输网址，没有这条。
    - 0.5.22 源码里有 `Action::FetchFromFile`（读文件第一行非空行，填进地址框并提示）。
-3. **应用管理 / 模块页的搜索**
+3. **应用管理 / 模块页的搜索**（已补）
    - glass：`Search apps`、`Search modules`、`apps; type a name or package`、`modules; type a name or folder`、
      `No apps in the data partition` 等。
    - up-full：只有全局 Search 页（搜页面），应用列表与模块列表本身没有搜索框。
    - 0.5.22 源码有 `SearchScope::Apps/Modules` 与对应页面。
-4. **控制中心长按进编辑**
+4. **控制中心长按进编辑**（已补）
    - glass：`Hold here to choose tiles`、`Pick a few from below`、`Add a tile`、`Every tile is on the sheet`。
    - up-full：靠亮度条右侧「编辑」进入，没有长按磁贴区这个入口；添加磁贴的文案是「Add tiles」。
    - 0.5.22 的 `app/draw.rs` 在磁贴区画了这句提示，长按磁贴区进入编辑。
-5. **文件服务选文件夹**
+5. **文件服务选文件夹**（已补：见 ROOT-PORT 同名一节）
    - glass：文件管理页有 `Serve this folder`（挑一个文件夹给无线传输用）。
    - up-full：`Screen::Serve` 用文本框填路径，没有从文件管理器挑文件夹的入口。
-6. **文件管理器的 U 盘快捷动作**
+6. **文件管理器的 U 盘快捷动作**（已补：见 ROOT-PORT 同名一节）
    - glass：`Copy to drive`、`Move to drive`、`Copy to phone`、`Move to phone`。
    - up-full：复制/移动是剪贴板 + 粘贴（可以粘贴到 `/mnt/usb`），但没有这两个一键动作与文案。
 7. **其它小差异**（先记下，未排期）

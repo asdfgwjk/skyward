@@ -476,6 +476,11 @@ pub fn serve(cx: &Ctx) -> Frame {
     let y = widgets::section_first(&mut c, t, f, top, l.among("文件夹", "資料夾", "Folder"));
     let (below, caret) = widgets::text_field(&mut c, t, f, y, &s.serve_dir);
     out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::ServeDir) });
+    let pick = widgets::list(&mut c, t, f, below + m.card_gap, &[
+        Row::new(l.among("从文件管理器选择", "從檔案管理員選擇", "Choose in File manager")).icon(BLUE, Icon::Folder),
+    ]);
+    out.extend(hits(&pick.rows, &[Action::ServePick]));
+    let below = pick.bottom;
     let on = matches!(s.serve, Serving::Running { .. });
     let line = Row::new(l.among("启动服务", "啟動服務", "Serve"))
         .icon(if on { GREEN } else { SLATE }, Icon::Globe)
@@ -4463,7 +4468,11 @@ fn file_page(cx: &Ctx, otg: bool) -> Frame {
         let (canvas, rects) = widgets::dock_bar(t, f, files::page(t), &[l.pick(texts::common::CANCEL), go]);
         Dock { canvas, hits: hits(&rects, &[Action::Unpick, Action::Paste]) }
     });
-    let button = Some((widgets::Glyph::Terminal, Action::TerminalHere));
+    let button = Some(if s.serve_picking {
+        (widgets::Glyph::Done, Action::ServeUseHere)
+    } else {
+        (widgets::Glyph::Terminal, Action::TerminalHere)
+    });
     let root = l.pick(texts::files::ROOT);
     // The drive's folder is empty on purpose: it is the drive that is not
     // there, not a folder with nothing in it.
@@ -4618,6 +4627,21 @@ pub fn file_info(cx: &Ctx) -> Frame {
     }
     rows.extend([Row::new(l.pick(texts::files::COPY)), Row::new(l.pick(texts::files::MOVE_TO)), Row::new(l.pick(texts::files::RENAME))]);
     acts.extend([Action::PickEntry(FileOp::Copy), Action::PickEntry(FileOp::Move), Action::RenameEntry]);
+    // One step to the drive in the port, or back to the phone from it.
+    let on_drive = s.files.path.starts_with("/mnt/usb");
+    if on_drive {
+        rows.extend([
+            Row::new(l.among("复制到手机", "複製到手機", "Copy to phone")).icon(BLUE, Icon::Phone),
+            Row::new(l.among("移动到手机", "移動到手機", "Move to phone")).icon(BLUE, Icon::Phone),
+        ]);
+        acts.extend([Action::ToPhone(FileOp::Copy), Action::ToPhone(FileOp::Move)]);
+    } else if matches!(s.usb_drive, Some(UsbDrive::Shown)) {
+        rows.extend([
+            Row::new(l.among("复制到 U 盘", "複製到 USB", "Copy to drive")).icon(BLUE, Icon::UsbDrive),
+            Row::new(l.among("移动到 U 盘", "移動到 USB", "Move to drive")).icon(BLUE, Icon::UsbDrive),
+        ]);
+        acts.extend([Action::ToDrive(FileOp::Copy), Action::ToDrive(FileOp::Move)]);
+    }
     // A link's own permissions mean nothing; its target is changed where
     // it is.
     if !matches!(e.kind, FileKind::Link { .. }) {
