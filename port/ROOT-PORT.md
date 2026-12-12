@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.6.0-ossi.img  104857600 B
-sha256 bf39791c0bb983abc15eb856c027743d952d43a7e93b7a6745f56e76fb57f11f
+sha256 c14bac8b2d9357a71830ad3f529508cbd8272dd55d7be4a5ae9be9e5e7324279
 ```
 
-ramdisk 81,041,065 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 81,041,240 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -266,3 +266,6 @@ ramdisk 81,041,065 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud
 - UI 已整体换成上游 0.6.0 的页面/运行时（含编辑器、备份命名、Logs、文件多选、新设置等）。
   注意：上游 UI 没有本移植后来加的锁屏、电源菜单、AVB、分区管理、USB 和根管理页面，
   这一版不包含它们；需要时按上游接口重新移植。
+
+- 上游 UI 启动日志里 battery 读 0%：init 的 `on init` 在 /vendor 挂载前执行
+  `gauge_authenticate`，电量计没有认证。配置里补一条 oneshot 服务，在挂载后运行它。

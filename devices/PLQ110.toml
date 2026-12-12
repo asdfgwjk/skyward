@@ -168,6 +168,16 @@ oneshot = true
 user = "root"
 groups = ["root", "system", "wakelock", "graphics"]
 
+# init runs gauge_authenticate in its own `on init`, before /vendor is
+# mounted, so that exec fails and the fuel gauge never authenticates; the
+# capacity then reads zero. Run it here, after the mounts.
+[[service]]
+path = "/system/bin/sh"
+args = ["-c", "if [ -x /vendor/bin/gauge_authenticate ]; then echo skyward-chg: authenticating > /dev/kmsg; /vendor/bin/gauge_authenticate; echo skyward-chg: done > /dev/kmsg; else echo skyward-chg: no gauge_authenticate > /dev/kmsg; fi"]
+oneshot = true
+user = "root"
+groups = ["root"]
+
 # No key programs of its own here, and no NFC or secure element services, and
 # no [[owners]] for their nodes.
 #
