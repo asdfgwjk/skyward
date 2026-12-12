@@ -474,3 +474,18 @@ UI 测试 434 通过，clippy 无警告。
 sha256 `78aa38b5ab2c8961a247d24fdbe55261f9d97949d5eadc0ec20ff92a479a1934`，
 ramdisk 86,845,341 B，`system/bin/recovery` 20,891,600 B（sha256 `c869122a…`）。
 UI 测试 435 通过，clippy 无警告。
+
+## emoji 彩色字体与渲染（参照 glass 0.5.32 补）
+
+- **模块**：`emoji.rs`（699 行）从 17 系列 0.5.22 源码搬到 `skyward-ui`；COLR/CPAL 的矢量 emoji 按层取轮廓上色，
+  国旗用 CBDT 位图的 `NotoColorEmojiFlags.ttf`；两份字体在 `/skyward/` 找不到时再找已安装系统的
+  `/mnt/system`、`/system`、`/vendor`。
+- **接线**：`Face`/`Fonts` 共享一个 `emoji::Slot`；`Canvas::text_width` 与 `text_with` 遇到两个区域指示符先拼旗，
+  再按单个 emoji 取图贴上去，变体选择符/零宽连接符/键帽合成符不占位；界面字体没有的形状不再画成方框。
+- **字体与许可**：`resources/fonts/NotoColorEmoji.ttf`、`NotoColorEmojiFlags.ttf`、`NotoColorEmoji-OFL.txt`，
+  打包脚本校验三份的 SHA-256 并用 `--also` 放进 `skyward/`；字体许可页新增 Emoji 一节。
+- 测试：emoji 模块 3 个（含逐字形画图）与 `font` 的 grinning face 测试；UI 测试 439 通过。
+
+emoji 版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-emoji.img`，104,857,600 B，
+sha256 `465c086cdf89d02fabef38618c35d91b5a26309407976a6300477057bf1314a0`，
+ramdisk 89,832,606 B，`system/bin/recovery` 20,917,168 B（sha256 `3c39f789…`）。

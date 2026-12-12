@@ -9,6 +9,9 @@ use std::rc::Rc;
 /// every UI weight is the same file with a different `wght` coordinate.
 pub struct Face {
     pub(crate) font: FontRef<'static>,
+    /// The phone's coloured emoji typeface, shared by every weight: asked
+    /// for a picture when a text holds an emoji.
+    pub(crate) emoji: Rc<crate::emoji::Slot>,
     upem: f32,
     height: f32,
     /// What drawing text in the face has worked out, kept: outlining a
@@ -48,13 +51,25 @@ struct Known {
 }
 
 impl Face {
-    fn new(data: &'static [u8], index: u32, weight: f32) -> Result<Self> {
+    fn new(data: &'static [u8], index: u32, weight: f32, emoji: Rc<crate::emoji::Slot>) -> Result<Self> {
         let mut font =
             FontRef::try_from_slice_and_index(data, index).map_err(|e| anyhow!("parse font: {e}"))?;
         font.set_variation(b"wght", weight);
         let upem = font.units_per_em().ok_or_else(|| anyhow!("font has no units-per-em"))?;
         let height = font.height_unscaled();
-        Ok(Face { font, upem, height, known: RefCell::new(Known::default()) })
+        Ok(Face { font, emoji, upem, height, known: RefCell::new(Known::default()) })
+    }
+
+    /// The picture of `ch` at `px`, where this phone's emoji typeface draws
+    /// one.
+    pub(crate) fn emoji_art(&self, ch: char, px: f32) -> Option<Rc<crate::emoji::Art>> {
+        self.emoji.art(ch, px)
+    }
+
+    /// The picture of the flag `first` and `second` make together, where
+    /// the flags typeface draws it.
+    pub(crate) fn emoji_flag(&self, first: char, second: char, px: f32) -> Option<Rc<crate::emoji::Art>> {
+        self.emoji.flag(first, second, px)
     }
 
     /// The glyph for `ch`, and how far it advances the pen at `scale`.
@@ -213,6 +228,8 @@ pub struct Fonts {
     pub mono_info: FontInfo,
     data: &'static [u8],
     index: u32,
+    /// The coloured emoji typeface every face of the UI shares.
+    emoji: Rc<crate::emoji::Slot>,
 }
 
 /// A typeface's own name, version and copyright, from its name table.
@@ -259,7 +276,8 @@ impl Fonts {
         // One copy of the bytes backs every weight instance.
         let data = leak(path.as_ref())?;
         let mono_data = leak(mono.as_ref())?;
-        let face = |wght: f32| Face::new(data, index, wght);
+        let emoji = Rc::new(crate::emoji::Slot::default());
+        let face = |wght: f32| Face::new(data, index, wght, emoji.clone());
         Ok(Fonts {
             title: face(w.title)?,
             heading: face(w.heading)?,
@@ -272,17 +290,18 @@ impl Fonts {
             speed: face(w.speed)?,
             display: face(w.display)?,
             // A single-weight file: the coordinate asks for the weight it is.
-            mono: Face::new(mono_data, 0, 400.0)?,
+            mono: Face::new(mono_data, 0, 400.0, emoji.clone())?,
             info: FontInfo::read(data, index)?,
             mono_info: FontInfo::read(mono_data, 0)?,
             data,
             index,
+            emoji,
         })
     }
 
     /// An extra instance at an arbitrary `wght` coordinate.
     pub fn face(&self, weight: f32) -> Result<Face> {
-        Face::new(self.data, self.index, weight)
+        Face::new(self.data, self.index, weight, self.emoji.clone())
     }
 
     /// `(tag, min, default, max)` for every variation axis.
@@ -306,6 +325,14 @@ pub(crate) fn bundled() -> Fonts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_emoji_is_drawn_from_the_coloured_typeface_it_comes_with() {
+        let f = bundled();
+        let art = f.body.emoji_art('\u{1f600}', 48.0).expect("the bundled emoji face draws a grinning face");
+        assert!(art.canvas.w > 0 && art.canvas.h > 0, "the picture has a size");
+        assert!(art.advance > 0.0, "and takes room in the line");
+    }
 
     #[test]
     fn a_line_is_as_tall_as_the_stock_search_fields_cursor() {

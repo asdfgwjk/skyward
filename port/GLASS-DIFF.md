@@ -18,7 +18,7 @@
 
 ## 差异（按可移植性排序）
 
-1. **emoji 彩色字体与渲染**（最大一项）
+1. **emoji 彩色字体与渲染**（最大一项，已补：见 ROOT-PORT 的「emoji 彩色字体与渲染」）
    - glass ramdisk 带 `skyward/NotoColorEmoji.ttf`（2,992,136 B）、`skyward/NotoColorEmojiFlags.ttf`（872,756 B）、
      `skyward/NotoColorEmoji-OFL.txt`；二进制里有 `Noto Color Emoji`、`emoji`、`/vendor/fonts/NotoColorEmoji.ttf`、
      `The full licence is at /skyward/NotoColorEmoji-OFL.txt` 等字样。

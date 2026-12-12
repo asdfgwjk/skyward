@@ -23,6 +23,9 @@ STOCK_SHA=315f4aac8c30c9989ad59ec1021aba0cb338235f00eb9522c8c9f70560e01887
 # The two typefaces that go into the ramdisk, as this tree carries them.
 MISANS_SHA=0ddef90648998900175cfdca9a6f087a2544c182f130b0ad4f7e94a03a115e79
 KIRKMONO_SHA=91f87957434d381a03f52c5d8348f22ba676ca6232730b5a106387ba75b18264
+NOTO_SHA=469e3b92d63cfc203789f8742f1835b8672c7b5995ab4a832f1699b712a5afcc
+NOTO_FLAGS_SHA=509d49e189802591da8db061038409c91811916198ba6b4ba7ef360ccb166f99
+NOTO_OFL_SHA=0dab92d0544f7b233403f14b84a663bdbfa746982eda629e7f4f9ffe1b036feb
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 cd "$REPO"
@@ -47,7 +50,14 @@ check_fonts() {
     [ "$actual" = "$MISANS_SHA" ] || die "resources/fonts/MiSansVF.ttf is $actual, not $MISANS_SHA"
     actual=$(hash_of resources/fonts/KirkMono-Regular.ttf)
     [ "$actual" = "$KIRKMONO_SHA" ] || die "resources/fonts/KirkMono-Regular.ttf is $actual, not $KIRKMONO_SHA"
-    say "fonts: MiSansVF.ttf and KirkMono-Regular.ttf check out"
+    for pair in "NotoColorEmoji.ttf:$NOTO_SHA" "NotoColorEmojiFlags.ttf:$NOTO_FLAGS_SHA" "NotoColorEmoji-OFL.txt:$NOTO_OFL_SHA"; do
+        name=${pair%%:*}
+        want=${pair#*:}
+        [ -f "resources/fonts/$name" ] || die "resources/fonts/$name is missing"
+        actual=$(hash_of "resources/fonts/$name")
+        [ "$actual" = "$want" ] || die "resources/fonts/$name is $actual, not $want"
+    done
+    say "fonts: MiSansVF.ttf, KirkMono-Regular.ttf and the Noto emoji faces check out"
 }
 
 resolve_stock() {
@@ -125,6 +135,9 @@ set -- recovery \
     --font resources/fonts/MiSansVF.ttf \
     --mono resources/fonts/KirkMono-Regular.ttf \
     --mono-license resources/fonts/KirkMono-OFL.txt \
+    --also resources/fonts/NotoColorEmoji.ttf:skyward/NotoColorEmoji.ttf:0644 \
+    --also resources/fonts/NotoColorEmojiFlags.ttf:skyward/NotoColorEmojiFlags.ttf:0644 \
+    --also resources/fonts/NotoColorEmoji-OFL.txt:skyward/NotoColorEmoji-OFL.txt:0644 \
     --out "$OUT"
 # A real 7-Zip some install scripts call, where the one to carry is given.
 if [ -n "${SEVEN_ZIP:-}" ]; then

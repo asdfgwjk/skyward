@@ -4902,8 +4902,20 @@ pub fn font_license(cx: &Ctx) -> Frame {
         (copyright, holders.join("\n")),
         (l.pick(texts::license::TERMS_TITLE), l.pick(texts::fonts::OFL).to_string()),
     ]);
-    let bottom = widgets::paragraph(&mut c, t, f, y + t.m.dp(4.0), l.pick(texts::fonts::MONO));
-    Frame::new(t, fit(c, t, bottom), Vec::new(), l.pick(texts::page::FONTS), top)
+    let y = widgets::paragraph(&mut c, t, f, y + t.m.dp(4.0), l.pick(texts::fonts::MONO));
+    let y = widgets::section(&mut c, t, f, y, l.among("Emoji", "Emoji", "Emoji"));
+    let y = widgets::paragraph(
+        &mut c,
+        t,
+        f,
+        y,
+        l.among(
+            "名字里的 emoji 使用 Google 的 Noto Color Emoji 与 Noto Color Emoji Flags 字体，依据 SIL 开源字体许可证 1.1 版随 Skyward 附带，字体文件未经修改。许可证全文位于 /skyward/NotoColorEmoji-OFL.txt，也可在 openfontlicense.org 查看。",
+            "名字裡的 emoji 使用 Google 的 Noto Color Emoji 與 Noto Color Emoji Flags 字型，依 SIL 開源字型授權 1.1 版隨 Skyward 附帶，字型檔案未經修改。授權全文位於 /skyward/NotoColorEmoji-OFL.txt，也可在 openfontlicense.org 查看。",
+            "Emoji in names use Google's Noto Color Emoji and Noto Color Emoji Flags, bundled with Skyward unmodified under the SIL Open Font License 1.1. The full licence is at /skyward/NotoColorEmoji-OFL.txt, and at openfontlicense.org.",
+        ),
+    );
+    Frame::new(t, fit(c, t, y), Vec::new(), l.pick(texts::page::FONTS), top)
 }
 
 /// Which slot the phone starts from next, as the boot control holds it,
