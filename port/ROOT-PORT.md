@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.6.0-ossi.img  104857600 B
-sha256 6c63496c5ce6dba962b128539a26e4b14f8686adcefe94bcf42968d6a3261f14
+sha256 9ac295c9ccdd73d00e557dc14d9db6b99d56e6346cdb8df210685d4402f836bb
 ```
 
-ramdisk 81,041,528 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 81,041,444 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -274,3 +274,6 @@ ramdisk 81,041,528 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud
   并把 /dev/hbp0、/dev/hbp_core 交给 system；输入层才有触摸设备。
 - 亮度失效：OPPO 面板不在 Xiaomi 的 normal-max 属性里，上游查找失败后整个背光不打开；
   找不到时回退到 `max_brightness`，亮度条恢复。
+
+- 亮度改用直线刻度（上游 0.6 的 HLG 曲线在 50% 只有约 10% 光，太低）：滑块一半
+  就是面板 normal max 的一半，和本移植旧版一致。
