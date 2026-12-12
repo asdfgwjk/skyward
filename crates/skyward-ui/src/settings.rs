@@ -89,6 +89,10 @@ pub struct Settings {
     /// The picture chosen from it; none is the installed system's wallpaper.
     #[serde(default)]
     pub wallpaper_file: Option<String>,
+    /// The accent colour chosen, as red, green and blue; none is the
+    /// theme's own.
+    #[serde(default)]
+    pub accent: Option<[u8; 3]>,
     /// The home page's sections, and the entries in them.
     #[serde(default)]
     pub home_sections: Vec<HomeSection>,
@@ -221,6 +225,7 @@ impl Settings {
             tile_colors: state.tile_colors.clone(),
             wallpaper_dir: state.wallpaper_dir.clone(),
             wallpaper_file: state.wallpaper_file.clone(),
+            accent: state.accent.map(|(r, g, b)| [r, g, b]),
             home_sections: state
                 .home_sections
                 .iter()
@@ -306,6 +311,7 @@ impl Settings {
         state.tile_colors = self.tile_colors.iter().filter(|c| c.split_once(':').is_some()).cloned().collect();
         state.wallpaper_dir = self.wallpaper_dir.trim().to_string();
         state.wallpaper_file = self.wallpaper_file.clone();
+        state.accent = self.accent.map(|[r, g, b]| (r, g, b));
         let mut sections: Vec<crate::app::Section> = self
             .home_sections
             .iter()

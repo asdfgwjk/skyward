@@ -113,6 +113,8 @@ pub enum Screen {
     HomeOrder,
     /// The title the home page shows.
     HomeTitle,
+    /// The accent colour the pages take.
+    Accent,
     /// The tiles that open the pages the control center holds.
     Control,
     /// The page that chooses which tiles the control center holds, and in
@@ -347,6 +349,8 @@ pub enum Action {
     HomePlace(Entry),
     /// Put the home page's sections back as they start.
     HomeReset,
+    /// Take this accent colour, or the theme's own where none is given.
+    Accent(Option<(u8, u8, u8)>),
     /// Write the home layout to its file.
     ExportLayout,
     /// Read the home layout back from its file.
@@ -1686,11 +1690,15 @@ impl App {
 
     pub fn theme(&self) -> Theme {
         let w = self.pane_w();
-        if self.state.dark {
+        let mut t = if self.state.dark {
             Theme::dark(w, self.h, self.px_per_dp)
         } else {
             Theme::light(w, self.h, self.px_per_dp)
+        };
+        if let Some((r, g, b)) = self.state.accent {
+            t.pal.accent = crate::color::Rgba::rgb(r, g, b);
         }
+        t
     }
 
     pub fn screen(&self) -> Screen {

@@ -103,6 +103,21 @@ mod tests {
     }
 
     #[test]
+    fn an_accent_colour_is_chosen_and_the_theme_takes_it() {
+        use crate::color::Rgba;
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Accent, W, H, PPD);
+        let own = app.theme().pal.accent;
+        tap(&mut app, &f, &i, Action::Accent(Some((0x1d, 0xcd, 0x3a))));
+        assert_eq!(app.state.accent, Some((0x1d, 0xcd, 0x3a)));
+        assert_eq!(app.theme().pal.accent, Rgba::rgb(0x1d, 0xcd, 0x3a), "the theme takes the colour");
+        assert_eq!(app.settings().accent, Some([0x1d, 0xcd, 0x3a]), "and the settings keep it");
+        tap(&mut app, &f, &i, Action::Accent(None));
+        assert_eq!(app.theme().pal.accent, own, "the default is the theme's own again");
+        assert_eq!(app.settings().accent, None);
+    }
+
+    #[test]
     fn a_layout_written_out_reads_back_the_tiles_and_their_colours() {
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.state.tiles = vec!["wlan".into(), "shot".into()];

@@ -231,6 +231,10 @@ impl App {
                 crate::app::normalize(&mut self.state.home_sections);
                 self.refresh();
             }
+            Action::Accent(rgb) => {
+                self.state.accent = rgb;
+                self.refresh();
+            }
             Action::HomeReset => {
                 self.state.home_sections = crate::app::default_sections();
                 self.state.home_pick = None;

@@ -56,7 +56,8 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::Wallpaper
         | Screen::Layout
         | Screen::HomeOrder
-        | Screen::HomeTitle => Some(Screen::Settings),
+        | Screen::HomeTitle
+        | Screen::Accent => Some(Screen::Settings),
         Screen::Reboot => Some(Screen::Reboot),
         Screen::Home | Screen::Search | Screen::Fastboot | Screen::CantStart | Screen::Unhandled => None,
     }

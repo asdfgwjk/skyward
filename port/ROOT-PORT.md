@@ -308,6 +308,8 @@ ramdisk 86,662,906 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud
   补进名单再 pin（`skyward/src/main.rs` 的 `ourselves()`、`skyward-config` 的 `Service::at`）。
 - **磁贴颜色**：控制中心选择页点左侧图标循环换色（8 色），颜色存进设置，控制中心磁贴
   亮起时用这色；没选过仍是强调色（`pages.rs` 的 `TILE_COLORS`、`Action::TileColor`）。
+- **强调色**：设置 → 外观 → 强调色，9 种预设加「默认」；选中的颜色存进设置，页面主题的
+  accent 立刻用它（`app/state.rs` 的 `accent`、`App::theme()`、`pages.rs` 的 `accent`）。
 
 - **壁纸文件夹**：设置「外观 → 壁纸」填一个文件夹（jpg/png），页面列出其中的图片供选；
   锁屏背景用选中的那张，没选或读不到时回到安装系统的壁纸。
@@ -343,3 +345,8 @@ UI 测试 419 通过，clippy 无警告。
 sha256 `8fc0955d4988860c66ced2751bdf46fdaf8ec449c8c4dcd97d14d2f9588bdb54`，
 ramdisk 86,708,136 B，`system/bin/recovery` 20,875,272 B（sha256 `3f22e920…`）。
 UI 测试 421 通过，clippy 无警告。
+
+首页+强调色版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-home-accent.img`，104,857,600 B，
+sha256 `f9994b2ba1c5b01a27942a018c7672360dd86e2c42fd7083aba730829e9bfc4f`，
+ramdisk 86,713,412 B，`system/bin/recovery` 20,876,400 B（sha256 `c6a9e58c…`）。
+UI 测试 422 通过，clippy 无警告。

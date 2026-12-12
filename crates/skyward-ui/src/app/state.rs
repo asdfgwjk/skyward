@@ -22,6 +22,9 @@ pub struct State {
     /// says where there are none.
     pub wallpaper_files: Vec<String>,
     pub wallpaper_note: Option<String>,
+    /// The accent colour chosen, as red, green and blue; none is the
+    /// theme's own.
+    pub accent: Option<(u8, u8, u8)>,
     /// The home page's sections and the entries in them, and the entry
     /// picked to be moved.
     pub home_sections: Vec<Section>,
@@ -289,6 +292,7 @@ impl Default for State {
             wallpaper_file: None,
             wallpaper_files: Vec::new(),
             wallpaper_note: None,
+            accent: None,
             home_sections: default_sections(),
             home_pick: None,
             home_title: String::new(),

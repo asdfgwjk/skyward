@@ -165,6 +165,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Layout => layout(cx),
         Screen::HomeOrder => home_order(cx),
         Screen::HomeTitle => home_title(cx),
+        Screen::Accent => accent(cx),
         Screen::Lock => lock(cx),
         Screen::Root => root(cx),
         Screen::KernelSu => kernel_su(cx),
@@ -423,6 +424,34 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         std::borrow::Cow::Owned(cx.state.home_title.clone())
     };
     Frame { back: false, fold: Some(fold), ..Frame::new(t, c.crop_height(height), out, title, cards_top) }
+}
+
+/// The accent colour the pages take: the theme's own, or one of a set.
+#[allow(clippy::type_complexity)]
+pub fn accent(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let top = t.m.content_top;
+    const CHOICES: [(&str, &str, &str, (u8, u8, u8)); 9] = [
+        ("红", "紅", "Red", (0xfa, 0x38, 0x2e)),
+        ("橙", "橙", "Orange", (0xff, 0x69, 0x00)),
+        ("琥珀", "琥珀", "Amber", (0xf5, 0xa6, 0x23)),
+        ("绿", "綠", "Green", (0x1d, 0xcd, 0x3a)),
+        ("青", "青", "Teal", (0x00, 0xb8, 0xc8)),
+        ("蓝", "藍", "Blue", (0x34, 0x82, 0xff)),
+        ("靛", "靛", "Indigo", (0x5b, 0x5b, 0xf0)),
+        ("紫", "紫", "Purple", (0x77, 0x67, 0xf9)),
+        ("粉", "粉", "Pink", (0xff, 0x4f, 0xa0)),
+    ];
+    let mut rows = vec![Row::new(l.among("默认", "預設", "Default")).icon(t.pal.accent, Icon::Layers).trail(Trail::Check(s.accent.is_none()))];
+    let mut acts = vec![Action::Accent(None)];
+    for (hans, hant, en, (r, g, b)) in CHOICES {
+        rows.push(Row::new(l.among(hans, hant, en)).icon(Rgba::rgb(r, g, b), Icon::Layers).trail(Trail::Check(s.accent == Some((r, g, b)))));
+        acts.push(Action::Accent(Some((r, g, b))));
+    }
+    let list = widgets::list(&mut c, t, f, top, &rows);
+    let out = hits(&list.rows, &acts);
+    Frame::new(t, c.crop_height(fitted(t, list.bottom)), out, l.among("强调色", "強調色", "Accent colour"), top)
 }
 
 /// The home page's sections and the entries in them, to arrange: tap an
@@ -1264,8 +1293,9 @@ pub fn settings(cx: &Ctx) -> Frame {
     let look = widgets::list(&mut c, t, f, y, &[
         Row::new(l.pick(texts::settings::WALLPAPER)).icon(PURPLE, Icon::Layers).trail(Trail::Value(wallpaper_value)),
         Row::new(l.pick(texts::settings::HOME_LAYOUT)).icon(BLUE, Icon::Backup),
+        Row::new(l.among("强调色", "強調色", "Accent colour")).icon(GREEN, Icon::Layers),
     ]);
-    out.extend(hits(&look.rows, &[Action::OpenWallpaper, Action::Open(Screen::Layout)]));
+    out.extend(hits(&look.rows, &[Action::OpenWallpaper, Action::Open(Screen::Layout), Action::Open(Screen::Accent)]));
     y = widgets::section(&mut c, t, f, look.bottom, "USB");
     let usb = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::settings::FILE_TRANSFER)).icon(BLUE, Icon::Usb).trail(Trail::Switch(s.file_transfer))]);
     out.extend(hits(&usb.rows, &[Action::Toggle(Switch::FileTransfer)]));
