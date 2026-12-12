@@ -1501,7 +1501,7 @@ pub fn control(cx: &Ctx) -> Frame {
     // The clock, the date and the recovery's name, at the top left.
     let top = m.status_cy + m.dp(10.0);
     let mut y = top;
-    c.text_top(&f.title, &fmt::clock(s.now, zone), m.margin, y, m.title_px * 1.35, t.pal.text, None);
+    c.text_top(&f.title, &fmt::clock(s.now, zone), m.margin, y, m.title_px * 1.25, t.pal.text, None);
     // The way into the tile editing, at the top right: a pencil, and once
     // editing, the tick that puts it away.
     let d = m.dp(44.0);
@@ -1531,7 +1531,7 @@ pub fn control(cx: &Ctx) -> Frame {
     let cell = (right - left) / 4.0;
     let side = m.dp(56.0);
     let label = m.sub_px * 0.95;
-    let pitch = side + label + m.dp(16.0);
+    let pitch = side + label + m.dp(28.0);
     let grid_top = y;
     let shown = shown_tiles(s);
     let rows = shown.len().div_ceil(4) as f32;
@@ -1604,13 +1604,14 @@ pub fn control(cx: &Ctx) -> Frame {
         y = row_top + m.dp(2.0);
     }
     // The brightness and the vibration, as two capsules side by side.
-    let gap = m.dp(12.0);
-    let capsule_w = (right - left - gap) / 2.0;
-    let capsule_h = m.dp(56.0);
+    let inset = m.dp(14.0);
+    let gap = m.dp(32.0);
+    let capsule_w = (right - left - inset * 2.0 - gap) / 2.0;
+    let capsule_h = m.dp(44.0);
     let capsules = [(Slider::Brightness, s.brightness), (Slider::Vibration, s.vibration)];
     let white = Rgba::rgb(0xff, 0xff, 0xff);
     for (k, (which, level)) in capsules.iter().enumerate() {
-        let x = left + k as f32 * (capsule_w + gap);
+        let x = left + inset + k as f32 * (capsule_w + gap);
         c.fill_round_rect(x, y, capsule_w, capsule_h, capsule_h / 2.0, t.pal.card);
         let filled = (capsule_w * level.clamp(0.0, 1.0)).max(capsule_h);
         c.fill_round_rect(x, y, filled, capsule_h, capsule_h / 2.0, t.pal.accent);
@@ -1646,9 +1647,9 @@ pub fn control(cx: &Ctx) -> Frame {
             parts.push(format!("{:.1}°C", temp as f32 / 10.0));
         }
     }
-    let card_h = m.dp(92.0);
+    let card_h = m.dp(90.0);
     c.fill_round_rect(left, y, right - left, card_h, m.card_radius, t.pal.card);
-    let icon_side = m.dp(44.0);
+    let icon_side = m.dp(40.0);
     c.fill_round_rect(left + m.dp(18.0), y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
     icons::glyph(&mut c, Icon::Phone, left + m.dp(18.0) + icon_side / 2.0, y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
     let text_x = left + m.dp(18.0) + icon_side + m.dp(16.0);
