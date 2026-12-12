@@ -72,11 +72,6 @@ const LEAVE_AFTER_MS: u64 = 1500;
 /// none by then, the pages are worked with the keys, their light shown.
 const TOUCH_WAIT: Duration = Duration::from_secs(5);
 
-/// How long a panel gone dark rests, ready to light again at once, before
-/// the display turns off; the phone's own system keeps its panel dozing
-/// about as long after the screen goes off.
-const REST: Duration = Duration::from_secs(5);
-
 /// Where logs saved to the temporary folder go, in the recovery service's
 /// own folder, and where in internal storage the others do.
 const TMP_LOGS: &str = "/skyward/run/logs";
@@ -1416,7 +1411,6 @@ struct Pages<'a> {
     /// panel; cleared once a real frame is shown again.
     blanked: bool,
     /// When the panel gone dark began to rest.
-    rested_at: Option<Instant>,
     /// When the dark panel was last tapped, for the second tap that lights
     /// it again.
     last_tap: Option<u64>,
@@ -1707,7 +1701,6 @@ impl<'a> Pages<'a> {
             read_at,
             asked: None,
             blanked: false,
-            rested_at: None,
             last_tap: None,
             sheet: None,
             under: None,
@@ -2120,18 +2113,12 @@ impl<'a> Pages<'a> {
             // Lit, a panel that came on again switches to its fastest
             // refresh.
             self.surface.speed_up()?;
-            self.rested_at = None;
-        } else if self.surface.is_on() {
-            // With the backlight off, the panel rests, and the touch
-            // controller following it stops drawing power.
-            self.surface.rest()?;
-            self.rested_at = Some(Instant::now());
-        } else if self.rested_at.is_some_and(|at| at.elapsed() >= REST) {
-            // Rested long enough, the display goes off: the panel and the
-            // display processor feeding it stop drawing power.
-            self.surface.turn_off()?;
-            self.rested_at = None;
         }
+        // With the backlight off the display stays on, a black frame in its
+        // memory: the touch controller follows the panel, and resting the
+        // display puts the controller to sleep with it, taking the double tap
+        // on the dark panel with it. A recovery is short-lived; it can afford
+        // to keep the panel awake for the next touch.
         Ok((panel.is_some(), shown))
     }
 
@@ -2147,9 +2134,7 @@ impl<'a> Pages<'a> {
         // gets at least a millisecond.
         let floor = if shown { 0 } else { 1 };
         let until_due = self.app.deadline(now).map(|d| d.saturating_sub(now) as i32);
-        // A resting panel turns off once its rest is over.
-        let rest_left = self.rested_at.map(|at| REST.saturating_sub(at.elapsed()).as_millis() as i32);
-        let timeout = if ahead { 0 } else { until_due.into_iter().chain(rest_left).min().map_or(1000, |t| t.clamp(floor, 1000)) };
+        let timeout = if ahead { 0 } else { until_due.map_or(1000, |t| t.clamp(floor, 1000)) };
         sleeper.allow(self.may_sleep()?);
         let mut fds = vec![self.inputs.fd(), uevents.fd(), sleeper.fd()];
         if let Some(i) = &self.installer {
