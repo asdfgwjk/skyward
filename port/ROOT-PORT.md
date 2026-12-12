@@ -439,3 +439,18 @@ OTG 版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-otg.img`，104,857,600 
 sha256 `05d38d005db7a025130bff62bf0dee71fa22acf27bf2a1fb870fab69e7f21a8a`，
 ramdisk 86,772,134 B，`system/bin/recovery` 20,890,096 B（sha256 `76f120b8…`）。
 UI 测试 428 通过，clippy 无警告。
+
+## 录屏
+
+- **模块**：`record.rs`（MJPEG 的 AVI/MP4，编码线程 + 写线程、边录边写）与 `mp4.rs` 从 0.5.22 原样搬进
+  `skyward-ui`，`Cargo.toml` 只加 `image` 的 jpeg 特性。
+- **页面**：`Screen::Record`：状态/已录/文件/规格、四档设置（分辨率/画质/帧率/容器，录制中锁住）、开始/停止；
+  文件写到内部存储的 `DCIM/Screenrecords`。
+- **接线**：`ui.rs` 每帧 compose 后 `push` 给录像器，停止时 `finish` 收尾；`App::tick` 按秒更新已录时长。
+- 与 pudding 的差别：**没有录制中的悬浮胶囊**（暂停/继续、结束、可拖动），也没有暂停；没有滑动确认，
+  直接按钮开始/停止。
+
+录屏版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-record.img`，104,857,600 B，
+sha256 `b287653d7d528a2a980bfe78149ba73eb4b4934310bece03d05a163de9e8716b`，
+ramdisk 86,838,323 B，`system/bin/recovery` 20,891,600 B（sha256 `5ebc9b98…`）。
+UI 测试 433 通过，clippy 无警告。

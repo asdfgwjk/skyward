@@ -870,6 +870,36 @@ impl Pages<'_> {
         }
     }
 
+    /// Begin a take: the folder made, the file opened, the encoders and the
+    /// writer started.
+    fn start_recording(&mut self) -> Result<(skyward_ui::record::Recorder, String, String)> {
+        let (w, h) = self.surface.size();
+        ensure!(w > 0 && h > 0, "the panel has no size");
+        let folder = std::path::Path::new(skyward_crypto::data::SDCARD).join("DCIM/Screenrecords");
+        let there = folder.ancestors().find(|p| p.exists()).context("the root is always there")?;
+        let own = ownership(there)?;
+        skyward_files::make_folders(&folder, own)?;
+        let r = &self.app.state.record;
+        let format = if r.format == 0 { skyward_ui::record::Format::Avi } else { skyward_ui::record::Format::Mp4 };
+        let name = skyward_ui::fmt::record_name(unix_ms_now()?, self.app.state.zone(), format.ext());
+        let path = folder.join(&name);
+        let file = skyward_files::make_file(&path, own)?;
+        let settings = skyward_ui::record::Settings::of((w, h), r.scale, r.quality, r.fps).with_format(format);
+        let rec = skyward_ui::record::Recorder::start(file, path, (w, h), settings)?;
+        let spec = format!(
+            "{}×{} · q{} · {} fps · {}",
+            settings.width,
+            settings.height,
+            settings.quality,
+            settings.fps,
+            match format {
+                skyward_ui::record::Format::Avi => "AVI/MJPEG",
+                skyward_ui::record::Format::Mp4 => "MP4/MJPEG",
+            }
+        );
+        Ok((rec, name, spec))
+    }
+
     fn export_told(&mut self) {
         let Some(exporter) = &self.exporter else { return };
         let mut last = None;
@@ -1369,6 +1399,8 @@ struct Pages<'a> {
     fetcher: Option<fetch::Worker>,
     /// The thread writing an image back into its partition, while it runs.
     restorer: Option<partition::Restorer>,
+    /// The recorder, while a take runs.
+    recorder: Option<skyward_ui::record::Recorder>,
     shown_clock: String,
     /// The page shown first, until it has been told it shows.
     arriving: Option<Incoming>,
@@ -1668,6 +1700,7 @@ impl<'a> Pages<'a> {
             files: None,
             fetcher: None,
             restorer: None,
+            recorder: None,
             shown_clock: String::new(),
             arriving: Some(Incoming::Arrived),
             readings,
@@ -2055,6 +2088,9 @@ impl<'a> Pages<'a> {
                         let frame = skyward_ui::pages::render(Screen::Control, &cx);
                         self.screen.blit_band(&frame.canvas, 0);
                     }
+                }
+                if let Some(rec) = &self.recorder {
+                    rec.push(&self.screen);
                 }
                 self.surface.present(&self.screen)?;
                 eprintln!("frame {:?} in {} ms", self.app.screen(), t0.elapsed().as_millis());
@@ -3281,6 +3317,27 @@ impl Pages<'_> {
             Effect::ToggleApp { package, disable } => {
                 let result = crate::appstate::queue(&package, disable).map_err(|e| format!("{e:#}"));
                 self.app.app_toggled(result, now);
+            }
+            Effect::RecordStart => match self.start_recording() {
+                Ok((rec, name, spec)) => {
+                    self.recorder = Some(rec);
+                    self.app.record_started(name, spec, now);
+                    skyward_sys::kmsg("record: started")?;
+                }
+                Err(e) => self.app.record_failed(&format!("{e:#}"), now),
+            },
+            Effect::RecordStop => {
+                if let Some(rec) = self.recorder.take() {
+                    match rec.finish() {
+                        Ok(done) => {
+                            let name = done.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            let secs = (done.millis + 500) / 1000;
+                            skyward_sys::kmsg(&format!("record: stopped after {} frames, {} bytes in {}", done.frames, done.bytes, done.path.display()))?;
+                            self.app.record_stopped(name, secs, now);
+                        }
+                        Err(e) => self.app.record_failed(&format!("{e:#}"), now),
+                    }
+                }
             }
             Effect::ReadImages => {
                 let copies = partition::images()

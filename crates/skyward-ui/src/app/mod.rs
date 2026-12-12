@@ -74,6 +74,7 @@ mod wipe;
 mod apps;
 mod fetch;
 mod images;
+mod record;
 mod home;
 mod serve;
 mod look;
@@ -83,6 +84,7 @@ pub use backup::*;
 pub use apps::*;
 pub use fetch::*;
 pub use images::*;
+pub use record::*;
 pub use home::*;
 pub use serve::*;
 pub use decrypt::*;
@@ -137,6 +139,8 @@ pub enum Screen {
     ImageBackup,
     /// The USB drive's files, browsed as the OTG page.
     FilesOtg,
+    /// Screen recording.
+    Record,
     /// Writing one of those images back.
     ImageRestore,
     /// The tiles that open the pages the control center holds.
@@ -392,6 +396,10 @@ pub enum Action {
     RestoreImage,
     DeleteImage,
     StopRestore,
+    /// Start or stop recording the panel.
+    RecordToggle,
+    /// Step one of the recording's settings.
+    RecordSetting(RecordSetting),
     /// Write the home layout to its file.
     ExportLayout,
     /// Read the home layout back from its file.
@@ -637,6 +645,9 @@ pub enum Effect {
     DeleteImage { path: String },
     /// Stop writing the image back.
     StopRestore,
+    /// Start recording the panel, or stop the take under way.
+    RecordStart,
+    RecordStop,
     /// Write this layout to the file, telling how it went.
     SaveLayout(String),
     /// Read the layout file back, telling how it went.
@@ -1862,6 +1873,9 @@ impl App {
     /// deadline goes away.
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
+        if self.record_tick(now) {
+            self.dirty = true;
+        }
         if self.lock_tick(now) {
             self.dirty = true;
         }

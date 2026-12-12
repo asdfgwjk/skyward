@@ -257,6 +257,10 @@ impl App {
                 }
                 None => {}
             },
+            Action::RecordToggle => {
+                return if self.state.record.on { vec![Effect::RecordStop] } else { vec![Effect::RecordStart] };
+            }
+            Action::RecordSetting(which) => self.record_setting(which),
             Action::PickImage(at) => self.choose_image(at),
             Action::RestoreImage => {
                 if let Some(Ok(list)) = &self.state.image_copies

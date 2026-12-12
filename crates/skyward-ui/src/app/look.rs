@@ -152,6 +152,26 @@ mod tests {
     }
 
     #[test]
+    fn the_record_page_starts_and_stops_a_take() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Record, W, H, PPD);
+        assert_eq!(tap(&mut app, &f, &i, Action::RecordToggle), vec![Effect::RecordStart], "the button starts a take");
+        app.record_started("Screenrecord_x.avi".into(), "600x1300 q75 30fps".into(), 0);
+        assert!(app.state.record.on);
+        let scale = app.state.record.scale;
+        tap(&mut app, &f, &i, Action::RecordSetting(RecordSetting::Scale));
+        assert_eq!(app.state.record.scale, scale, "a take under way keeps its settings");
+        assert_eq!(tap(&mut app, &f, &i, Action::RecordToggle), vec![Effect::RecordStop]);
+        app.record_stopped("Screenrecord_x.avi".into(), 3, 0);
+        assert!(!app.state.record.on);
+        tap(&mut app, &f, &i, Action::RecordSetting(RecordSetting::Quality));
+        assert_ne!(app.state.record.quality, 1, "settings step once no take runs");
+        app.record_started("a.avi".into(), "spec".into(), 10_000);
+        assert!(app.record_tick(13_400));
+        assert_eq!(app.state.record.elapsed, "00:03", "the take's length counts up");
+    }
+
+    #[test]
     fn the_usb_page_opens_the_drive_as_the_otg_page_and_back_returns() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Usb, W, H, PPD);

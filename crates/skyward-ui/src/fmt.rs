@@ -1178,6 +1178,20 @@ pub fn screenshot_name(unix_ms: i64, zone: &TimeZone) -> String {
     )
 }
 
+/// The name a screen recording is saved under, for the local time it began at.
+pub fn record_name(unix_ms: i64, zone: &TimeZone, ext: &str) -> String {
+    let t = local(unix_ms.div_euclid(1000), zone);
+    format!(
+        "Screenrecord_{:04}-{:02}-{:02}-{:02}-{:02}-{:02}.{ext}",
+        t.year(),
+        t.month(),
+        t.day(),
+        t.hour(),
+        t.minute(),
+        t.second()
+    )
+}
+
 /// What the terminal is told while a command it runs holds it.
 pub const TERMINAL_BUSY: Text = texts::terminal::BUSY;
 

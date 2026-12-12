@@ -37,6 +37,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::AppInfo
         | Screen::ImageBackup
         | Screen::ImageRestore
+        | Screen::Record
         | Screen::Relabel
         | Screen::Filesystems
         | Screen::Filesystem
@@ -1084,16 +1085,18 @@ mod tests {
         let mut short = App::new(Screen::Home, TW, 1400, TPPD);
         let mut short_out = Canvas::new(TW, 1400);
         short.compose(&mut short_out, &f, &i, "12:00", 0);
-        for ms in 1..=30u64 {
+        for ms in 1..=60u64 {
             press(&mut short, Key::VolumeDown, ms * 10);
             if short.focus_pane() == Pane::Sidebar && short.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Reboot))) {
                 break;
             }
         }
         short.tick(3000);
+        short.compose(&mut short_out, &f, &i, "12:00", 3000);
         assert_eq!(lit(&mut short, &f, &i), Some(Stop::Hit(Action::Open(Screen::Reboot))));
         let reboot = short.lit().unwrap();
         let scroll = short.split.as_ref().unwrap().scroll;
+        eprintln!("reboot spot {:?} scroll {scroll} shows {}", reboot.rect, short.shows_on(Pane::Sidebar, &reboot, scroll));
         assert!(scroll > 0.0, "short split sidebar scrolled to reveal Reboot");
         assert!(short.shows_on(Pane::Sidebar, &reboot, scroll), "Reboot shown in sidebar viewport");
     }

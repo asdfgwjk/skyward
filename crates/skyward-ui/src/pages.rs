@@ -1,6 +1,6 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keys, Pick, Place, Region, Rows,
+    FileOp, FileTask, Fold, Folder, Frame, FsAction, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keys, Pick, Place, Region, Rows,
     Fetch, Screen, Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink,
     Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
@@ -175,6 +175,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::ImageBackup => image_backup(cx),
         Screen::ImageRestore => image_restore(cx),
         Screen::FilesOtg => files_otg(cx),
+        Screen::Record => record(cx),
         Screen::Lock => lock(cx),
         Screen::Root => root(cx),
         Screen::KernelSu => kernel_su(cx),
@@ -332,7 +333,10 @@ pub fn home(cx: &Ctx) -> Frame {
 pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
     let m = &t.m;
-    let mut c = long_page(cx);
+    // A short panel holds fewer rows than the home page has once apps,
+    // images and recordings are all on it: let it scroll through all of
+    // them rather than crop the last section.
+    let mut c = sheet(cx, if m.h < 1600 { m.h * 6 } else { m.h * 3 }, t.pal.bg);
     let mut out = Vec::new();
     // The search bar is left room on the page and drawn over it, folding
     // away as the page scrolls up.
@@ -726,6 +730,78 @@ pub fn image_restore(cx: &Ctx) -> Frame {
     let row = widgets::list(&mut c, t, f, y + t.m.dp(16.0), &[Row::new(label).trail(Trail::None)]);
     out.push(Hit { rect: row.rows[0], action: if job.end.is_some() { Action::Back } else { Action::StopRestore } });
     Frame::new(t, fit(c, t, row.bottom), out, l.among("镜像备份", "映像備份", "Image backup"), top)
+}
+
+/// Screen recording: the take's state, how it records, and the button that
+/// starts or stops it.
+pub fn record(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let y = widgets::section_first(&mut c, t, f, top, l.among("这一段", "這一段", "This take"));
+    let state = if s.record.on { l.among("正在录制", "正在錄影", "Recording") } else { l.among("没有在录", "沒有在錄", "Not recording") };
+    let length = if s.record.on { s.record.elapsed.as_str() } else { "—" };
+    let file = if s.record.file.is_empty() { l.among("还没有录过", "還沒有錄過", "None yet") } else { s.record.file.as_str() };
+    let spec = if s.record.spec.is_empty() { "—" } else { s.record.spec.as_str() };
+    let labels = [l.among("状态", "狀態", "State"), l.among("已录", "已錄", "Length"), l.among("文件", "檔案", "File"), l.among("规格", "規格", "Format")];
+    let details = [state, length, file, spec];
+    let rows: Vec<Row> = labels.iter().zip(&details).map(|(label, detail)| Row::new(label).subtitle(detail)).collect();
+    let card = widgets::list(&mut c, t, f, y, &rows);
+    let y = widgets::section(&mut c, t, f, card.bottom + m.card_gap, l.among("录成什么样", "錄成什麼樣", "How it records"));
+    let panel = (m.w, m.h);
+    let sizes: Vec<String> = (0..crate::record::SCALES.len())
+        .map(|k| {
+            let z = crate::record::Settings::of(panel, k, s.record.quality, s.record.fps);
+            format!("{}×{}", z.width, z.height)
+        })
+        .collect();
+    let scale_names = [l.among("原画", "原畫", "Full"), l.among("高清", "高清", "Sharp"), l.among("标准", "標準", "Std"), l.among("流畅", "流暢", "Smooth")];
+    let quality_names = [l.among("高", "高", "High"), l.among("中", "中", "Mid"), l.among("低", "低", "Low")];
+    let chosen = crate::record::Settings::of(panel, s.record.scale, s.record.quality, s.record.fps);
+    let per_minute = chosen.per_frame() as f64 * chosen.fps as f64 * 60.0 / 1e6;
+    let values = [
+        format!("{} {}", scale_names[s.record.scale.min(3)], sizes[s.record.scale.min(3)]),
+        quality_names[s.record.quality.min(2)].to_string(),
+        format!("{:.0} fps", crate::record::RATES[s.record.fps.min(3)]),
+        if s.record.format == 0 { "AVI".to_string() } else { "MP4".to_string() },
+    ];
+    let sized = format!("{}×{} · 每分钟约 {per_minute:.0} MB", chosen.width, chosen.height);
+    let locked = l.among("正在录制，停下这一段才能改", "正在錄影，停下這一段才能改", "Recording: stop this take to change it");
+    let setting_labels = [l.among("分辨率", "解析度", "Size"), l.among("画质", "畫質", "Quality"), l.among("帧率", "幀率", "Frame rate"), l.among("容器", "容器", "Container")];
+    let setting_notes = [sized.as_str(), l.among("画质越高越清楚，文件也越大", "畫質越高越清楚，檔案也越大", "Higher quality is sharper and bigger"), l.among("60 帧最顺，15 帧最省", "60 幀最順，15 幀最省", "60 is smoothest, 15 the lightest"), l.among("AVI 到处都能放；MP4 相册更认", "AVI 到處都能放；MP4 相簿更認", "AVI plays anywhere; MP4 suits galleries")];
+    let rows: Vec<Row> = setting_labels
+        .iter()
+        .zip(&values)
+        .zip(&setting_notes)
+        .map(|((label, value), note)| Row::new(label).subtitle(if s.record.on { locked } else { note }).trail(Trail::Value(value.as_str())))
+        .collect();
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(
+        &list.rows,
+        &[
+            Action::RecordSetting(RecordSetting::Scale),
+            Action::RecordSetting(RecordSetting::Quality),
+            Action::RecordSetting(RecordSetting::Fps),
+            Action::RecordSetting(RecordSetting::Format),
+        ],
+    ));
+    let doing = if s.record.on { l.among("停止录制", "停止錄影", "Stop recording") } else { l.among("开始录制", "開始錄影", "Start recording") };
+    let button = widgets::list(&mut c, t, f, list.bottom + m.card_gap, &[Row::new(doing).icon(if s.record.on { RED } else { GREEN }, Icon::Phone)]);
+    out.extend(hits(&button.rows, &[Action::RecordToggle]));
+    let y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        button.bottom,
+        l.among(
+            "录好的文件在内部存储的 DCIM/Screenrecords，边录边写：断电最多丢最后一秒。",
+            "錄好的檔案在內部儲存的 DCIM/Screenrecords，邊錄邊寫：斷電最多丟最後一秒。",
+            "Takes go to DCIM/Screenrecords on internal storage and are written as they are recorded: a power cut loses the last second at most.",
+        ),
+    );
+    Frame::new(t, fit(c, t, y), out, l.among("录屏", "錄影", "Screen recording"), top)
 }
 
 /// The accent colour the pages take: the theme's own, or one of a set.
