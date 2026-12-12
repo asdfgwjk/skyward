@@ -311,3 +311,8 @@ ramdisk 86,662,906 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud
 
 17 系列 v0.5.23 的 eSE/`serve_elements` 没有搬：Ace 6 没有 weaver，密钥只走 TEE。
 壁纸文件夹与首页布局备份尚未移植（17 系列那套 UI 与这里的页面结构不同，需要另做）。
+
+镜像：`port/skyward-plq110-0.6.0-ossi-20261212.img`，104,857,600 B，
+sha256 `f7359e7025e1feca6c46b05819d9acda5770c1ae30bf1837882c0a49f9ac114d`，
+ramdisk 86,681,039 B，`system/bin/recovery` 20,859,688 B（sha256 `e4183559…`）。
+UI 测试 417 通过，clippy 无警告。
