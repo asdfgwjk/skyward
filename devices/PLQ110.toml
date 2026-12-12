@@ -168,6 +168,24 @@ oneshot = true
 user = "root"
 groups = ["root", "system", "wakelock", "graphics"]
 
+# The touchscreen's frames are carried by the HBP core to its report device;
+# OPLUS's own recovery init.rc starts this service, which turns them into
+# touches. It runs without waiting on registration, so a failure cannot hold
+# up the keys.
+[[service]]
+path = "/odm/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service"
+libraries = ["/system/lib64", "/vendor/lib64", "/odm/lib64"]
+user = "root"
+groups = ["root", "system", "readproc"]
+capabilities = ["SYS_NICE"]
+
+# The nodes the HBP core makes; the phone's own init gives them to system.
+[[owners]]
+user = "system"
+group = "system"
+mode = 0o660
+paths = ["/dev/hbp0", "/dev/hbp_core"]
+
 # init runs gauge_authenticate in its own `on init`, before /vendor is
 # mounted, so that exec fails and the fuel gauge never authenticates; the
 # capacity then reads zero. Run it here, after the mounts.

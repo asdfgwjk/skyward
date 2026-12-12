@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.6.0-ossi.img  104857600 B
-sha256 c14bac8b2d9357a71830ad3f529508cbd8272dd55d7be4a5ae9be9e5e7324279
+sha256 6c63496c5ce6dba962b128539a26e4b14f8686adcefe94bcf42968d6a3261f14
 ```
 
-ramdisk 81,041,240 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 81,041,528 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -269,3 +269,8 @@ ramdisk 81,041,240 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud
 
 - 上游 UI 启动日志里 battery 读 0%：init 的 `on init` 在 /vendor 挂载前执行
   `gauge_authenticate`，电量计没有认证。配置里补一条 oneshot 服务，在挂载后运行它。
+
+- 上游 UI 下触控失效：启动 OPLUS 的 HBP5 触控服务（/odm/bin/hw/...hbp5-service），
+  并把 /dev/hbp0、/dev/hbp_core 交给 system；输入层才有触摸设备。
+- 亮度失效：OPPO 面板不在 Xiaomi 的 normal-max 属性里，上游查找失败后整个背光不打开；
+  找不到时回退到 `max_brightness`，亮度条恢复。
