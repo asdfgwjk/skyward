@@ -275,7 +275,7 @@ impl App {
         // the page is drawn under it, and the lock as far up as a finger
         // has carried it.
         if self.screen() == Screen::Lock && self.lock_under.is_some() {
-            self.compose_lock(out, f, info, now);
+            self.compose_lock(out, f, info, clock, now);
             return;
         }
         if self.screen() == Screen::Control && self.control_under.is_some() {

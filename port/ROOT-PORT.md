@@ -867,3 +867,18 @@ ramdisk 89,850,813 B，`system/bin/recovery` 20,917,168 B（sha256 `e26fcfdd…`
 sha256 `cd797c54c9cfd87499ec3e218e50ba172bcb16e1bce7f9d1941c724b37264e5f`，
 ramdisk 89,852,191 B，`system/bin/recovery` 20,917,168 B（sha256 `9f7f7667…`）。
 UI 454 项、install 140 项测试全过，clippy 无警告。
+
+## 锁屏也显示状态栏
+
+锁屏拉起时（`Screen::Lock` 盖在页面上的那条路径）之前只画锁屏页面、不画状态栏，而上游的状态栏是每页都画的。
+现在 `compose_lock` 画完锁屏画布后，按当前页面同样的 `bar(clock, info)` 画一条状态栏，固定在屏幕顶部（锁屏上滑时它不动）：
+
+- 有壁纸时用白色（和锁屏上的大时钟同色）；
+- 没有壁纸时用主题的 `pal.status`；
+- 内容照旧：时间、槽位、data 锁、电量、温度。
+
+启动时直接落在锁屏（没有下垫页面）的那条路径本来就有状态栏，现在两条路径一致。
+lockbar 版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-lockbar.img`，104,857,600 B，
+sha256 `872060753581880b5e1ff8978b0970c68e3e02a4409b7d1b51bcced7a1189fc0`，
+ramdisk 89,852,263 B，`system/bin/recovery` 20,917,168 B（sha256 `d3786947…`）。
+UI 454 项测试全过，clippy 无警告。

@@ -114,7 +114,7 @@ impl App {
 
     /// Draw the page under the lock and the lock over it, carried up by
     /// however far it has been dragged.
-    pub(super) fn compose_lock(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, now: u64) {
+    pub(super) fn compose_lock(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, clock: &str, now: u64) {
         let t = self.theme();
         let m = t.m;
         if self.lock_under_canvas.is_none()
@@ -135,6 +135,10 @@ impl App {
         out.put(&frame.canvas, -(self.lock_away.round() as i32));
         self.height = m.h as f32;
         self.frame = Some(frame);
+        // The status bar stays with the lock, as the phone's own lock screen
+        // keeps it: white over a picture, the page's own ink otherwise.
+        let ink = if self.state.wallpaper_file.is_some() { Rgba::rgb(0xff, 0xff, 0xff) } else { t.pal.status };
+        widgets::status_bar(out, &t, f, &self.bar(clock, info), ink);
         let _ = now;
     }
 }
