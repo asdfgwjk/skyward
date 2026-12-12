@@ -3430,10 +3430,16 @@ pub fn advanced(cx: &Ctx) -> Frame {
     let top = t.m.content_top;
     let tools = widgets::list(&mut c, t, f, top, &[
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
+        Row::new(l.pick(texts::page::WIRELESS_TRANSFER)).icon(BLUE, Icon::Globe),
+        Row::new(l.among("网络下载", "網路下載", "Download")).icon(GREEN, Icon::Globe),
+        Row::new(l.among("录屏", "錄影", "Screen recording")).icon(ORANGE, Icon::Record),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
     ]);
     let out = hits(&tools.rows, &[
         Action::Open(Screen::Terminal),
+        Action::Open(Screen::Serve),
+        Action::Open(Screen::Fetch),
+        Action::Open(Screen::Record),
         Action::Open(Screen::Relabel),
     ]);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)

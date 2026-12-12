@@ -783,3 +783,22 @@ UI 测试 453 通过，clippy 无警告。
 sha256 `650adaa87dcfa3b968ee5f2f5a5c9a0b05e8c5704e48bbe6b7f680ea12988ba7`，
 ramdisk 89,839,614 B，`system/bin/recovery` 20,917,168 B（sha256 `3ee3653a…`）。
 UI 测试 453 通过，clippy 无警告。
+
+## 高级页加上无线传输、网络下载、录屏
+
+按截图里圈的三项，在高级页（“高级”）的列表里补上：
+
+- 终端（原有）
+- **无线传输**（蓝色地球，进 Serve 页）
+- **网络下载**（绿色地球，进 Fetch 页）
+- **录屏**（橙色摄像机，进 Record 页）
+- 修复 SELinux 上下文（原有）
+
+顺序参照截图（Serve/Fetch 在终端之后，录屏在修复上下文之前）。测试：
+`advanced_keeps_the_tools_that_were_asked_for` 检查这五项都在；路线测试也补了
+(Advanced → Serve/Fetch/Record)。480dpi 预览：`port/preview/advanced-480-tools.png`。
+
+工具版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-tools.img`，104,857,600 B，
+sha256 `de0896c722b4e1b9ff3b21f4ce113a0c8c0ac2a73042cd3646a3837f82032a6a`，
+ramdisk 89,839,847 B，`system/bin/recovery` 20,917,168 B（sha256 `9b5a073a…`）。
+UI 测试 453 通过，clippy 无警告。
