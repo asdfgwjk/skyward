@@ -89,6 +89,15 @@ pub struct Settings {
     /// The picture chosen from it; none is the installed system's wallpaper.
     #[serde(default)]
     pub wallpaper_file: Option<String>,
+    /// How the chosen picture is shown: dimmed, zoomed, and which part.
+    #[serde(default = "dim")]
+    pub wallpaper_dim: f32,
+    #[serde(default = "one")]
+    pub wallpaper_zoom: f32,
+    #[serde(default = "half")]
+    pub wallpaper_pan_x: f32,
+    #[serde(default = "half")]
+    pub wallpaper_pan_y: f32,
     /// The accent colour chosen, as red, green and blue; none is the
     /// theme's own.
     #[serde(default)]
@@ -99,6 +108,21 @@ pub struct Settings {
     /// The title the home page shows, where one was written.
     #[serde(default)]
     pub home_title: String,
+}
+
+/// How dark a wallpaper starts out, so the clock reads on it.
+fn dim() -> f32 {
+    0.35
+}
+
+/// One, for a setting whose first value is the whole of it.
+fn one() -> f32 {
+    1.0
+}
+
+/// A half, for a setting whose first value is the middle.
+fn half() -> f32 {
+    0.5
 }
 
 /// A section of the home page as its file keeps it: a name and the entries
@@ -225,6 +249,10 @@ impl Settings {
             tile_colors: state.tile_colors.clone(),
             wallpaper_dir: state.wallpaper_dir.clone(),
             wallpaper_file: state.wallpaper_file.clone(),
+            wallpaper_dim: state.wallpaper_dim,
+            wallpaper_zoom: state.wallpaper_zoom,
+            wallpaper_pan_x: state.wallpaper_pan_x,
+            wallpaper_pan_y: state.wallpaper_pan_y,
             accent: state.accent.map(|(r, g, b)| [r, g, b]),
             home_sections: state
                 .home_sections
@@ -311,6 +339,18 @@ impl Settings {
         state.tile_colors = self.tile_colors.iter().filter(|c| c.split_once(':').is_some()).cloned().collect();
         state.wallpaper_dir = self.wallpaper_dir.trim().to_string();
         state.wallpaper_file = self.wallpaper_file.clone();
+        if (0.0..=1.0).contains(&self.wallpaper_dim) {
+            state.wallpaper_dim = self.wallpaper_dim;
+        }
+        if (1.0..=4.0).contains(&self.wallpaper_zoom) {
+            state.wallpaper_zoom = self.wallpaper_zoom;
+        }
+        if (0.0..=1.0).contains(&self.wallpaper_pan_x) {
+            state.wallpaper_pan_x = self.wallpaper_pan_x;
+        }
+        if (0.0..=1.0).contains(&self.wallpaper_pan_y) {
+            state.wallpaper_pan_y = self.wallpaper_pan_y;
+        }
         state.accent = self.accent.map(|[r, g, b]| (r, g, b));
         let mut sections: Vec<crate::app::Section> = self
             .home_sections

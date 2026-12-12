@@ -350,3 +350,18 @@ UI 测试 421 通过，clippy 无警告。
 sha256 `f9994b2ba1c5b01a27942a018c7672360dd86e2c42fd7083aba730829e9bfc4f`，
 ramdisk 86,713,412 B，`system/bin/recovery` 20,876,400 B（sha256 `c6a9e58c…`）。
 UI 测试 422 通过，clippy 无警告。
+
+## 移植 pudding 壁纸浏览、四框与布局备份补全
+
+- **壁纸浏览页**：文件夹里的图以两列缩略图列出（最多 6 张），选中那张加描边；下面四根滑杆调
+  压暗、缩放、左右、上下，锁屏背景按这些值重采样。缩略图与原图都在 `wallpaper.rs` 里解码，
+  缩略图有缓存；`Canvas::paint_picture_in()` 负责把图铺进页面（分条绘制时也成立）。
+- **四框**：首页设备卡下新增一张四格卡——当前槽位、数据分区、可用空间、电量，对应 pudding
+  首页账号卡下的四格读数。
+- **布局备份补全**：`Skyward/layout.txt` 现在也写首页分组（`section=`/`entry=`），导入时一并恢复；
+  旧的只有 `tile=`/`color=` 的文件仍能读。
+
+pudding UI 版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-puddingui.img`，104,857,600 B，
+sha256 `65266be1737e5b83055575d18011737246036fd0526d8a9f379cda6e2cff1dde`，
+ramdisk 86,723,544 B，`system/bin/recovery` 20,878,224 B（sha256 `8698a8ec…`）。
+UI 测试 423 通过，clippy 无警告。

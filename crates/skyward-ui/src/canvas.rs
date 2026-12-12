@@ -309,6 +309,38 @@ impl Canvas {
         }
     }
 
+    /// Paint `src` into the part of this canvas from (`x`, `top`) `w` × `h`,
+    /// scaled to it. Rows outside the band held are left out, so a page drawn
+    /// a strip at a time may hold a picture.
+    pub fn paint_picture_in(&mut self, src: &Canvas, x: f32, top: f32, w: f32, h: f32) {
+        if w <= 0.0 || h <= 0.0 || src.w == 0 || src.h == 0 {
+            return;
+        }
+        let x0 = x.round().max(0.0) as i32;
+        let y0 = top.round().max(0.0) as i32;
+        let cw = w.round().max(1.0) as u32;
+        let ch = h.round().max(1.0) as u32;
+        for dy in 0..ch {
+            let py = y0 + dy as i32;
+            if py < self.top as i32 || py >= self.bottom as i32 {
+                continue;
+            }
+            let sy = (dy as f32 / ch as f32 * src.h as f32) as u32;
+            let sy = sy.min(src.h - 1);
+            for dx in 0..cw {
+                let px = x0 + dx as i32;
+                if px < self.left as i32 || px >= (self.left + self.span) as i32 || px >= self.w as i32 {
+                    continue;
+                }
+                let sx = (dx as f32 / cw as f32 * src.w as f32) as u32;
+                let sx = sx.min(src.w - 1);
+                let from = ((sy * src.w + sx) * 4) as usize;
+                let to = self.at(px, py);
+                self.data[to..to + 4].copy_from_slice(&src.data[from..from + 4]);
+            }
+        }
+    }
+
     /// Copy what `src` holds, a band of whole rows, into this canvas with
     /// its first row at `dst_y`: the band a page is drawn a strip at a time.
     pub fn blit_band(&mut self, src: &Canvas, dst_y: u32) {

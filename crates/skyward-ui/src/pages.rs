@@ -322,6 +322,7 @@ pub fn home(cx: &Ctx) -> Frame {
 /// [`home`] with `active` screen highlighted for split-pane navigation sidebars.
 pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
+    let m = &t.m;
     let mut c = long_page(cx);
     let mut out = Vec::new();
     // The search bar is left room on the page and drawn over it, folding
@@ -375,6 +376,31 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     out.push(Hit { rect: card.rows[0], action: Action::Open(Screen::About) });
     out.extend(card.rows[1..].iter().zip(&opens).filter_map(|(&rect, open)| open.map(|action| Hit { rect, action })));
     y = card.bottom + t.m.card_gap;
+    // The four readings the pudding home keeps under the phone's name, in
+    // a card of their own: the slot, the data partition, the room left and
+    // the charge.
+    let slot = i.slot.map(Slot::letter).unwrap_or("\u{2014}");
+    let data = fmt::data(l, &cx.state.data).to_string();
+    let free = i.storage.as_ref().and_then(|storage| storage.free).map(fmt::gb).unwrap_or_else(|| "\u{2014}".to_owned());
+    let charge = match &i.battery {
+        Some(b) => format!("{}%", b.level),
+        None => "\u{2014}".to_owned(),
+    };
+    let readings = [
+        (slot.to_string(), l.among("当前槽位", "當前槽位", "Current slot")),
+        (data, l.among("数据分区", "資料分區", "Data")),
+        (free, l.among("可用空间", "可用空間", "Free")),
+        (charge, l.among("电量", "電量", "Battery")),
+    ];
+    let (left, right) = (m.margin, m.w as f32 - m.margin);
+    let box_h = m.dp(76.0);
+    c.fill_round_rect(left, y, right - left, box_h, m.card_radius, t.pal.card);
+    for (k, (value, label)) in readings.iter().enumerate() {
+        let cx = left + (right - left) * (k as f32 + 0.5) / 4.0;
+        c.text_center(&f.value, value, cx, y + box_h * 0.4, m.sub_px * 1.15, t.pal.text);
+        c.text_center(&f.body, label, cx, y + box_h * 0.74, m.sub_px * 0.9, t.pal.subtitle);
+    }
+    y += box_h + t.m.card_gap;
     // On a phone whose WLAN the recovery brings up, the WLAN comes first
     // under the device, as on the stock settings home; with it, where the
     // phone can hold a second system, the two systems.
@@ -998,7 +1024,7 @@ pub fn lock(cx: &Ctx) -> Frame {
     let m = &t.m;
     // The wallpaper the installed system keeps, blurred as the settings page
     // asks, under the clock; without one the page is painted plain.
-    let photo = crate::wallpaper::backdrop(s.wallpaper_file.as_deref(), m.w, m.h, s.lock_blur);
+    let photo = crate::wallpaper::backdrop(s.wallpaper_file.as_deref(), m.w, m.h, s.lock_blur, s.wallpaper_dim, s.wallpaper_zoom, s.wallpaper_pan_x, s.wallpaper_pan_y);
     let on_photo = photo.is_some();
     let mut c = match photo {
         Some(mut bg) => {
@@ -1156,7 +1182,7 @@ pub fn control(cx: &Ctx) -> Frame {
 pub fn wallpaper(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::wallpaper::FOLDER));
@@ -1166,22 +1192,59 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::wallpaper::SYSTEM)).trail(Trail::Check(s.wallpaper_file.is_none())),
     ]);
     out.extend(hits(&system.rows, &[Action::WallpaperSystem]));
-    let mut y = system.bottom;
+    let mut y = system.bottom + m.card_gap;
+    // The pictures, two to a row, each with its own preview.
     if !s.wallpaper_files.is_empty() {
-        let section = widgets::section(&mut c, t, f, y, l.pick(texts::wallpaper::PICTURES));
-        let rows: Vec<Row> = s
-            .wallpaper_files
-            .iter()
-            .map(|path| {
+        let heading = widgets::section(&mut c, t, f, y, l.pick(texts::wallpaper::PICTURES));
+        let gap = m.dp(12.0);
+        let cell_w = (m.w as f32 - m.margin * 2.0 - gap) / 2.0;
+        let cell_h = (cell_w * 0.56).round();
+        let name_h = m.dp(22.0);
+        let mut row_top = heading;
+        // Three rows hold six, which is what a page three screens tall
+        // holds with the sliders under them.
+        const SHOWN: usize = 6;
+        for row in s.wallpaper_files.iter().take(SHOWN).collect::<Vec<_>>().chunks(2) {
+            for (column, path) in row.iter().enumerate() {
+                let x = m.margin + column as f32 * (cell_w + gap);
+                c.fill_round_rect(x, row_top, cell_w, cell_h, m.card_radius, t.pal.card);
+                if let Some(thumb) = crate::wallpaper::thumbnail(path.as_str(), cell_w.round() as u32, cell_h.round() as u32) {
+                    c.paint_picture_in(&thumb, x, row_top, cell_w, cell_h);
+                }
                 let name = path.rsplit('/').next().unwrap_or(path);
-                Row::new(name).trail(Trail::Check(s.wallpaper_file.as_deref() == Some(path.as_str())))
-            })
-            .collect();
-        let list = widgets::list(&mut c, t, f, section, &rows);
-        let picks: Vec<Action> = (0..s.wallpaper_files.len()).map(Action::WallpaperPick).collect();
-        out.extend(hits(&list.rows, &picks));
-        y = list.bottom;
+                c.text_top(&f.body, name, x + m.inner, row_top + cell_h + m.dp(4.0), m.dp(11.0), t.pal.subtitle, Some(cell_w - m.inner * 2.0));
+                if s.wallpaper_file.as_deref() == Some(path.as_str()) {
+                    c.stroke_round_rect(x, row_top, cell_w, cell_h, m.card_radius, m.dp(3.0), t.pal.accent);
+                }
+                let at = s.wallpaper_files.iter().position(|kept| kept == *path).unwrap_or(0);
+                out.push(Hit { rect: Rect::new(x, row_top, cell_w, cell_h + name_h), action: Action::WallpaperPick(at) });
+            }
+            row_top += cell_h + name_h + gap;
+        }
+        y = row_top + m.dp(2.0);
     }
+    // How the chosen picture is shown.
+    let section = widgets::section(&mut c, t, f, y + m.card_gap, l.among("调整", "調整", "Adjust"));
+    let sliders: [(Slider, &'static str); 4] = [
+        (Slider::WallpaperDim, l.among("压暗", "壓暗", "Dim")),
+        (Slider::WallpaperZoom, l.among("缩放", "縮放", "Zoom")),
+        (Slider::WallpaperPanX, l.among("左右", "左右", "Left / right")),
+        (Slider::WallpaperPanY, l.among("上下", "上下", "Up / down")),
+    ];
+    let mut at = section;
+    for (which, label) in sliders {
+        let level = match which {
+            Slider::WallpaperDim => s.wallpaper_dim,
+            Slider::WallpaperZoom => (s.wallpaper_zoom - 1.0) / 3.0,
+            Slider::WallpaperPanX => s.wallpaper_pan_x,
+            Slider::WallpaperPanY => s.wallpaper_pan_y,
+            _ => 0.0,
+        };
+        let card = widgets::slider_card(&mut c, t, f, at, Caption::Sun, label, level, None);
+        out.push(Hit { rect: card.track, action: Action::Slider(which) });
+        at = card.bottom + m.card_gap;
+    }
+    y = at;
     let note = s.wallpaper_note.as_deref().unwrap_or(if s.wallpaper_dir.trim().is_empty() {
         l.pick(texts::wallpaper::NOTE)
     } else if s.wallpaper_files.is_empty() {

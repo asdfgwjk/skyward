@@ -32,10 +32,21 @@ impl App {
         self.say(l.pick(crate::texts::layout::FAILED), now);
     }
 
-    /// The home layout as its file keeps it: the tiles shown, in order, and
-    /// the colours they were given.
+    /// The home layout as its file keeps it: the home page's sections and
+    /// the entries in them, then the control center's tiles and the colours
+    /// they were given.
     pub fn layout_text(&self) -> String {
         let mut out = String::new();
+        for section in &self.state.home_sections {
+            out.push_str("section=");
+            out.push_str(&section.name);
+            out.push('\n');
+            for entry in &section.entries {
+                out.push_str("entry=");
+                out.push_str(entry.id());
+                out.push('\n');
+            }
+        }
         for id in &self.state.tiles {
             out.push_str("tile=");
             out.push_str(id);
@@ -49,15 +60,28 @@ impl App {
         out
     }
 
-    /// Take a layout read from its file: the tiles the pages offer, in the
-    /// order written, and the colours given to them. Says whether anything
-    /// was taken; a file naming no tile the pages offer leaves the layout
-    /// as it is.
+    /// Take a layout read from its file: the home page's sections and the
+    /// entries in them, and the control center's tiles and colours, as far
+    /// as the pages offer them. Says whether anything was taken; a file
+    /// naming nothing the pages offer leaves the layout as it is.
     pub fn apply_layout(&mut self, text: &str) -> bool {
         let mut tiles: Vec<String> = Vec::new();
         let mut colours: Vec<String> = Vec::new();
+        let mut sections: Vec<Section> = Vec::new();
+        let mut at: Option<usize> = None;
         for line in text.lines() {
-            if let Some(id) = line.trim().strip_prefix("tile=")
+            let line = line.trim();
+            if let Some(name) = line.strip_prefix("section=") {
+                sections.push(Section { name: name.to_string(), entries: Vec::new() });
+                at = Some(sections.len() - 1);
+            } else if let Some(id) = line.strip_prefix("entry=") {
+                if let Some(section) = at.and_then(|at| sections.get_mut(at))
+                    && let Some(entry) = Entry::from_id(id)
+                    && !section.entries.contains(&entry)
+                {
+                    section.entries.push(entry);
+                }
+            } else if let Some(id) = line.strip_prefix("tile=")
                 && crate::pages::TILES.iter().any(|tile| tile.id == id)
                 && !tiles.iter().any(|tile| tile == id)
             {
@@ -71,11 +95,18 @@ impl App {
                 colours.push(colour.to_string());
             }
         }
-        if tiles.is_empty() {
+        normalize(&mut sections);
+        let home = sections.iter().any(|section| !section.entries.is_empty());
+        if tiles.is_empty() && !home {
             return false;
         }
-        self.state.tiles = tiles;
-        self.state.tile_colors = colours;
+        if home {
+            self.state.home_sections = sections;
+        }
+        if !tiles.is_empty() {
+            self.state.tiles = tiles;
+            self.state.tile_colors = colours;
+        }
         self.refresh();
         true
     }
@@ -103,6 +134,24 @@ mod tests {
     }
 
     #[test]
+    fn the_wallpaper_page_shows_the_pictures_and_adjusts_the_one_taken() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Wallpaper, W, H, PPD);
+        app.set_wallpaper_files(vec!["/pics/one.jpg".into(), "/pics/two.png".into()], None);
+        tap(&mut app, &f, &i, Action::WallpaperPick(1));
+        assert_eq!(app.state.wallpaper_file.as_deref(), Some("/pics/two.png"), "the second picture is taken");
+        let dim = app.state.wallpaper_dim;
+        tap(&mut app, &f, &i, Action::Slider(crate::app::Slider::WallpaperDim));
+        assert_ne!(app.state.wallpaper_dim, dim, "the dim slider moves the value");
+        let zoom = app.state.wallpaper_zoom;
+        let track = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Slider(crate::app::Slider::WallpaperZoom)).expect("the zoom slider").rect;
+        let t = app.theme();
+        app.set_slider(&t, crate::app::Slider::WallpaperZoom, track, track.centre().0);
+        assert_ne!(app.state.wallpaper_zoom, zoom, "the zoom slider moves it too");
+        assert!(app.state.wallpaper_zoom >= 1.0);
+    }
+
+    #[test]
     fn an_accent_colour_is_chosen_and_the_theme_takes_it() {
         use crate::color::Rgba;
         let (f, i) = (fonts(), info());
@@ -122,11 +171,13 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.state.tiles = vec!["wlan".into(), "shot".into()];
         app.state.tile_colors = vec!["wlan:3".into()];
+        app.state.home_sections = default_sections();
         let text = app.layout_text();
         let mut other = App::new(Screen::Home, W, H, PPD);
         assert!(other.apply_layout(&text));
         assert_eq!(other.state.tiles, ["wlan", "shot"]);
         assert_eq!(other.state.tile_colors, ["wlan:3"]);
+        assert_eq!(other.state.home_sections, default_sections(), "the home page's sections come back too");
         assert!(!other.apply_layout("tile=not-a-tile"), "a file naming no tile the pages offer changes nothing");
     }
 }

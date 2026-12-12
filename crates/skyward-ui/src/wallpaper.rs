@@ -15,49 +15,144 @@ const CANDIDATES: [&str; 4] = [
 /// How many pixels across the sample the wallpaper is taken at.
 const SAMPLE_W: u32 = 54;
 
-/// The backdrop made last, by its size and blur: reading and blurring the
-/// picture again for every frame of the clock would be slow.
+/// The backdrop made last, by everything that goes into it: reading and
+/// blurring the picture again for every frame of the clock would be slow.
 struct Kept {
     picture: Option<String>,
     w: u32,
     h: u32,
-    key: u32,
+    blur: u32,
+    dim: u32,
+    zoom: u32,
+    pan_x: u32,
+    pan_y: u32,
     canvas: Canvas,
 }
 
 static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
 
+/// A picture taken from a folder, as the browse page shows it.
+static THUMBS: std::sync::Mutex<Vec<(String, u32, u32, Canvas)>> = std::sync::Mutex::new(Vec::new());
+
 /// The lock screen's backdrop, `w` × `h`, the wallpaper blurred more the
-/// larger `blur` is from 0 to 1. `picture` is the one taken from the
+/// larger `blur` is from 0 to 1, dimmed more the larger `dim` is, and
+/// zoomed and panned by the rest. `picture` is the one taken from the
 /// wallpaper folder, where one was; otherwise the installed system's is
 /// read.
-pub fn backdrop(picture: Option<&str>, w: u32, h: u32, blur: f32) -> Option<Canvas> {
-    let key = (blur.clamp(0.0, 1.0) * 100.0).round() as u32;
+#[allow(clippy::too_many_arguments)]
+pub fn backdrop(
+    picture: Option<&str>,
+    w: u32,
+    h: u32,
+    blur: f32,
+    dim: f32,
+    zoom: f32,
+    pan_x: f32,
+    pan_y: f32,
+) -> Option<Canvas> {
+    let blur = (blur.clamp(0.0, 1.0) * 100.0).round() as u32;
+    let dim = (dim.clamp(0.0, 1.0) * 100.0).round() as u32;
+    let zoom = ((zoom.clamp(1.0, 4.0) - 1.0) * 100.0).round() as u32;
+    let pan_x = (pan_x.clamp(0.0, 1.0) * 100.0).round() as u32;
+    let pan_y = (pan_y.clamp(0.0, 1.0) * 100.0).round() as u32;
     let chosen = picture.map(str::to_string);
     if let Ok(kept) = KEPT.lock()
         && let Some(kept) = &*kept
-        && (kept.w, kept.h, kept.key) == (w, h, key)
+        && (kept.w, kept.h, kept.blur, kept.dim, kept.zoom, kept.pan_x, kept.pan_y) == (w, h, blur, dim, zoom, pan_x, pan_y)
         && kept.picture == chosen
     {
         return Some(kept.canvas.clone());
     }
-    let made = backdrop_made(chosen.as_deref(), w, h, blur)?;
+    let made = backdrop_made(chosen.as_deref(), w, h, blur as f32 / 100.0, dim as f32 / 100.0, 1.0 + zoom as f32 / 100.0, pan_x as f32 / 100.0, pan_y as f32 / 100.0)?;
     if let Ok(mut kept) = KEPT.lock() {
-        *kept = Some(Kept { picture: chosen, w, h, key, canvas: made.clone() });
+        *kept = Some(Kept { picture: chosen, w, h, blur, dim, zoom, pan_x, pan_y, canvas: made.clone() });
     }
     Some(made)
 }
 
-fn backdrop_made(picture: Option<&str>, w: u32, h: u32, blur: f32) -> Option<Canvas> {
+#[allow(clippy::too_many_arguments)]
+fn backdrop_made(picture: Option<&str>, w: u32, h: u32, blur: f32, dim: f32, zoom: f32, pan_x: f32, pan_y: f32) -> Option<Canvas> {
     let bytes = picture
         .and_then(|at| std::fs::read(at).ok())
         .or_else(|| CANDIDATES.iter().find_map(|at| std::fs::read(at).ok()))?;
     let (sw, sh, rgb) = decode(&bytes)?;
     let sample_h = (SAMPLE_W as f32 * h as f32 / w as f32).round().max(8.0) as u32;
-    let small = sample(&rgb, sw, sh, SAMPLE_W, sample_h);
+    let (x0, y0, cw, ch) = crop(sw, sh, w, h, zoom, pan_x, pan_y);
+    let small = sample_region(&rgb, sw, sh, x0, y0, cw, ch, SAMPLE_W, sample_h);
     let radius = (1.0 + blur.clamp(0.0, 1.0) * 10.0).round() as u32;
     let blurred = box_blur(&small, SAMPLE_W, sample_h, radius);
-    Some(upscale(&blurred, SAMPLE_W, sample_h, w, h))
+    let mut out = upscale(&blurred, SAMPLE_W, sample_h, w, h);
+    if dim > 0.0 {
+        let keep = 1.0 - dim.clamp(0.0, 1.0);
+        for px in out.data.as_chunks_mut::<4>().0 {
+            for channel in &mut px[..3] {
+                *channel = (*channel as f32 * keep).round() as u8;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The part of a `sw` × `sh` picture shown when it fills `w` × `h` at
+/// `zoom`, moved by `pan_x` and `pan_y` from 0 to 1, as a top left corner
+/// and a size.
+fn crop(sw: u32, sh: u32, w: u32, h: u32, zoom: f32, pan_x: f32, pan_y: f32) -> (f32, f32, f32, f32) {
+    let zoom = zoom.clamp(1.0, 4.0);
+    let target = w as f32 / h as f32;
+    let (base_w, base_h) = if sw as f32 / sh as f32 > target {
+        (sh as f32 * target, sh as f32)
+    } else {
+        (sw as f32, sw as f32 / target)
+    };
+    let cw = base_w / zoom;
+    let ch = base_h / zoom;
+    let x0 = (sw as f32 - cw).max(0.0) * pan_x.clamp(0.0, 1.0);
+    let y0 = (sh as f32 - ch).max(0.0) * pan_y.clamp(0.0, 1.0);
+    (x0, y0, cw, ch)
+}
+
+/// A small canvas of the picture at `path`, kept for the browse page.
+pub fn thumbnail(path: &str, w: u32, h: u32) -> Option<Canvas> {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    if let Ok(kept) = THUMBS.lock()
+        && let Some((_, _, _, canvas)) = kept.iter().find(|(at, tw, th, _)| at == path && *tw == w && *th == h)
+    {
+        return Some(canvas.clone());
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let (sw, sh, rgb) = decode(&bytes)?;
+    let small = sample(&rgb, sw, sh, w, h);
+    let mut canvas = Canvas::new(w, h);
+    for (pixel, rgb) in canvas.data.as_chunks_mut::<4>().0.iter_mut().zip(small.as_chunks::<3>().0) {
+        pixel.copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+    }
+    if let Ok(mut kept) = THUMBS.lock() {
+        if kept.len() >= 64 {
+            kept.remove(0);
+        }
+        kept.push((path.to_string(), w, h, canvas.clone()));
+    }
+    Some(canvas)
+}
+
+/// The picture as it shows through the part `x0`, `y0`, `cw` × `ch` of it,
+/// sampled at `w` × `h`.
+#[allow(clippy::too_many_arguments)]
+fn sample_region(rgb: &[u8], sw: u32, sh: u32, x0: f32, y0: f32, cw: f32, ch: f32, w: u32, h: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        let sy = (y0 + (y as f32 + 0.5) / h as f32 * ch) as u32;
+        let sy = sy.min(sh.saturating_sub(1));
+        for x in 0..w {
+            let sx = (x0 + (x as f32 + 0.5) / w as f32 * cw) as u32;
+            let sx = sx.min(sw.saturating_sub(1));
+            let at = (sy as usize * sw as usize + sx as usize) * 3;
+            out.extend_from_slice(&rgb[at..at + 3]);
+        }
+    }
+    out
 }
 
 /// The picture's size and its pixels as RGB.

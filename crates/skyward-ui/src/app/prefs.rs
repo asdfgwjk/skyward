@@ -10,6 +10,11 @@ use jiff::tz::TimeZone;
 pub enum Slider {
     /// The lock screen's backdrop's blur.
     LockBlur,
+    /// The chosen wallpaper's dimming, its zoom, and which part of it.
+    WallpaperDim,
+    WallpaperZoom,
+    WallpaperPanX,
+    WallpaperPanY,
     Brightness,
     /// How strongly the motor taps.
     Vibration,
@@ -390,19 +395,27 @@ impl App {
             Slider::Brightness => self.state.brightness,
             Slider::Vibration => self.state.vibration,
             Slider::LockBlur => self.state.lock_blur,
+            Slider::WallpaperDim => self.state.wallpaper_dim,
+            Slider::WallpaperZoom => (self.state.wallpaper_zoom - 1.0) / 3.0,
+            Slider::WallpaperPanX => self.state.wallpaper_pan_x,
+            Slider::WallpaperPanY => self.state.wallpaper_pan_y,
         }
     }
 
     /// Set a slider to `level` of its span, the brightness no lower than
     /// its floor, and draw the slider at `track` on the page again.
     pub(super) fn set_level(&mut self, t: &Theme, which: Slider, track: Rect, level: f32) {
-        let value = match which {
-            Slider::Brightness => &mut self.state.brightness,
-            Slider::Vibration => &mut self.state.vibration,
-            Slider::LockBlur => &mut self.state.lock_blur,
-        };
-        *value = level.clamp(if which == Slider::Brightness { MIN_BRIGHTNESS } else { 0.0 }, 1.0);
-        let value = *value;
+        let level = level.clamp(if which == Slider::Brightness { MIN_BRIGHTNESS } else { 0.0 }, 1.0);
+        match which {
+            Slider::Brightness => self.state.brightness = level,
+            Slider::Vibration => self.state.vibration = level,
+            Slider::LockBlur => self.state.lock_blur = level,
+            Slider::WallpaperDim => self.state.wallpaper_dim = level,
+            Slider::WallpaperPanX => self.state.wallpaper_pan_x = level,
+            Slider::WallpaperPanY => self.state.wallpaper_pan_y = level,
+            Slider::WallpaperZoom => self.state.wallpaper_zoom = 1.0 + level * 3.0,
+        }
+        let value = level;
         if let Some(fr) = self.frame.as_mut() {
             fr.canvas.fill_rect(track.x, track.y, track.w, track.h, t.pal.card);
             widgets::slider(&mut fr.canvas, t, track.x, track.y, track.w, value);

@@ -22,6 +22,12 @@ pub struct State {
     /// says where there are none.
     pub wallpaper_files: Vec<String>,
     pub wallpaper_note: Option<String>,
+    /// How the chosen wallpaper is shown: dimmed from 0 to 1, zoomed from
+    /// 1 to 4, and which part of it, 0.5 centred.
+    pub wallpaper_dim: f32,
+    pub wallpaper_zoom: f32,
+    pub wallpaper_pan_x: f32,
+    pub wallpaper_pan_y: f32,
     /// The accent colour chosen, as red, green and blue; none is the
     /// theme's own.
     pub accent: Option<(u8, u8, u8)>,
@@ -292,6 +298,10 @@ impl Default for State {
             wallpaper_file: None,
             wallpaper_files: Vec::new(),
             wallpaper_note: None,
+            wallpaper_dim: 0.35,
+            wallpaper_zoom: 1.0,
+            wallpaper_pan_x: 0.5,
+            wallpaper_pan_y: 0.5,
             accent: None,
             home_sections: default_sections(),
             home_pick: None,
