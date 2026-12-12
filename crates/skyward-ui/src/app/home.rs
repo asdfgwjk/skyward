@@ -292,7 +292,7 @@ pub fn flattened(sections: &[Section]) -> Vec<Entry> {
 mod tests {
     use super::*;
     use crate::app::testing::*;
-    use crate::app::{Action, App, Cap, Screen};
+    use crate::app::{Action, App, Cap, Field, Screen};
 
     #[test]
     fn the_home_page_lists_its_sections_and_arranges_them() {
@@ -319,6 +319,7 @@ mod tests {
         tap(&mut app, &f, &i, Action::Open(Screen::HomeOrder));
         tap(&mut app, &f, &i, Action::Open(Screen::HomeTitle));
         assert_eq!(app.screen(), Screen::HomeTitle);
+        tap(&mut app, &f, &i, Action::TypeInto(Field::HomeTitle));
         for ch in "recovery".chars() {
             tap(&mut app, &f, &i, Action::Type(Cap::Char(ch)));
         }

@@ -509,8 +509,10 @@ pub fn serve(cx: &Ctx) -> Frame {
         }
         Serving::Off => widgets::footnote(&mut c, t, f, below, l.among("WLAN 需先连接。", "Wi-Fi 需先連線。", "Wi-Fi has to be joined first.")),
     };
-    keyboard_hits(&mut c, t, f, s, l.among("应用", "套用", "Apply"), &mut out);
-    Frame { caret: Some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("无线传输", "無線傳輸", "Wireless transfer"), top) }
+    if s.typing {
+        keyboard_hits(&mut c, t, f, s, l.among("应用", "套用", "Apply"), &mut out);
+    }
+    Frame { caret: s.typing.then_some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("无线传输", "無線傳輸", "Wireless transfer"), top) }
 }
 
 /// Downloading one file from an address typed in: the address, the button
@@ -569,8 +571,10 @@ pub fn fetch(cx: &Ctx) -> Frame {
             );
         }
     }
-    keyboard_hits(&mut c, t, f, s, l.among("下载", "下載", "Download"), &mut out);
-    Frame { caret: Some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("网络下载", "網路下載", "Download"), top) }
+    if s.typing {
+        keyboard_hits(&mut c, t, f, s, l.among("下载", "下載", "Download"), &mut out);
+    }
+    Frame { caret: s.typing.then_some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("网络下载", "網路下載", "Download"), top) }
 }
 
 /// The applications the data partition holds.
@@ -591,7 +595,7 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
     let top = m.content_top;
     // The search narrows the list while it is typed: a name or a package.
     let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索", "搜尋", "Search"));
-    let (below, _caret) = widgets::text_field(&mut c, t, f, field_y, &s.apps_search);
+    let (below, caret) = widgets::text_field(&mut c, t, f, field_y, &s.apps_search);
     out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::AppsSearch) });
     let list_top = below + m.card_gap;
     let query = s.apps_search.trim().to_lowercase();
@@ -638,8 +642,10 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
     let switch = widgets::list(&mut c, t, f, y + m.card_gap, &[other]);
     out.extend(hits(&switch.rows, &[Action::Open(if system { Screen::DataApps } else { Screen::SystemApps })]));
     y = switch.bottom;
-    keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
-    Frame::new(t, fit(c, t, y), out, if system { l.among("系统应用", "系統應用", "System applications") } else { l.among("应用管理", "應用管理", "Applications") }, top)
+    if s.typing {
+        keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
+    }
+    Frame { caret: s.typing.then_some(caret), ..Frame::new(t, fit(c, t, y), out, if system { l.among("系统应用", "系統應用", "System applications") } else { l.among("应用管理", "應用管理", "Applications") }, top) }
 }
 
 /// One application's own page: what it is, and what can be done with it.
@@ -939,8 +945,10 @@ pub fn home_title(cx: &Ctx) -> Frame {
         below + m.card_gap,
         l.among("留空则显示 Skyward。", "留空則顯示 Skyward。", "Empty shows Skyward."),
     );
-    keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
-    Frame { caret: Some(caret), ..Frame::new(t, c.crop_height(fitted(t, note)), out, l.among("标题", "標題", "Title"), top) }
+    if s.typing {
+        keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
+    }
+    Frame { caret: s.typing.then_some(caret), ..Frame::new(t, c.crop_height(fitted(t, note)), out, l.among("标题", "標題", "Title"), top) }
 }
 
 /// What the home page says beside its entry to the systems: the one that
@@ -1305,7 +1313,7 @@ pub fn modules(cx: &Ctx) -> Frame {
     // The search narrows the modules while it is typed: a name, or what a
     // module says of itself.
     let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索", "搜尋", "Search"));
-    let (below, _caret) = widgets::text_field(&mut c, t, f, field_y, &s.modules_search);
+    let (below, caret) = widgets::text_field(&mut c, t, f, field_y, &s.modules_search);
     out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::ModulesSearch) });
     let list_top = below + m.card_gap;
     let query = s.modules_search.trim().to_lowercase();
@@ -1360,8 +1368,10 @@ pub fn modules(cx: &Ctx) -> Frame {
         }
     }
     let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::modules::NOTE));
-    keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::modules::TITLE), top)
+    if s.typing {
+        keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
+    }
+    Frame { caret: s.typing.then_some(caret), ..Frame::new(t, fit(c, t, y), out, l.pick(texts::modules::TITLE), top) }
 }
 
 /// One module: what it says of itself, its switch, and its removal mark.
@@ -1680,7 +1690,7 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
         l.pick(texts::wallpaper::NOTE)
     });
     y = widgets::footnote(&mut c, t, f, y, note);
-    let typing = s.wallpaper_typing;
+    let typing = s.typing;
     if typing {
         keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::APPLY), &mut out);
     } else {

@@ -364,15 +364,18 @@ impl App {
             Screen::Root | Screen::Advanced => vec![Effect::ReadKernelSu, Effect::ReadMagisk, Effect::ReadModules],
             Screen::KernelSu | Screen::KernelSuKmi => vec![Effect::ReadKernelSu],
             Screen::Magisk => vec![Effect::ReadMagisk],
-            Screen::Modules => vec![Effect::ReadModules],
+            Screen::Modules => {
+                self.state.typing = false;
+                vec![Effect::ReadModules]
+            }
             Screen::ChooseKo(place) if self.state.place_open(place) => {
                 vec![Effect::ReadKoPlace(place, self.state.folder(s).path.clone())]
             }
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Avb => vec![Effect::ReadAvb],
             Screen::Partitions => vec![Effect::ReadPartitions],
-            Screen::Wallpaper => {
-                self.state.wallpaper_typing = false;
+            Screen::Wallpaper | Screen::Serve | Screen::Fetch | Screen::HomeTitle => {
+                self.state.typing = false;
                 Vec::new()
             }
             Screen::ImageBackup => {
@@ -380,10 +383,12 @@ impl App {
                 vec![Effect::ReadImages]
             }
             Screen::DataApps => {
+                self.state.typing = false;
                 self.state.data_apps = None;
                 vec![Effect::ReadApps { system: false }]
             }
             Screen::SystemApps => {
+                self.state.typing = false;
                 self.state.system_apps = None;
                 vec![Effect::ReadApps { system: true }]
             }

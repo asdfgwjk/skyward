@@ -928,12 +928,21 @@ impl App {
                 }
             }
             Action::TypeInto(field) => {
-                if self.screen() == Screen::Wallpaper {
-                    self.state.wallpaper_typing = true;
-                } else if let Some(a) = self.state.adding.as_mut()
-                    && a.field != field
-                {
-                    a.field = field;
+                match self.screen() {
+                    Screen::Wallpaper
+                    | Screen::Serve
+                    | Screen::Fetch
+                    | Screen::DataApps
+                    | Screen::SystemApps
+                    | Screen::Modules
+                    | Screen::HomeTitle => self.state.typing = true,
+                    _ => {
+                        if let Some(a) = self.state.adding.as_mut()
+                            && a.field != field
+                        {
+                            a.field = field;
+                        }
+                    }
                 }
                 self.refresh();
             }
@@ -1241,23 +1250,35 @@ impl App {
                     }
                 }
                 // The transfer page's keyboard starts the service on the
-                // folder typed, or stops it where it runs.
+                // folder typed, or stops it where it runs, and puts itself
+                // away.
                 Screen::Serve => {
+                    self.state.typing = false;
+                    self.refresh();
                     return self.act(Action::ServeToggle, now);
                 }
-                // The download page's keyboard starts the download.
+                // The download page's keyboard starts the download, and puts
+                // itself away.
                 Screen::Fetch => {
+                    self.state.typing = false;
+                    self.refresh();
                     return self.act(Action::FetchStart, now);
+                }
+                // The lists' keyboards only narrow what they list.
+                Screen::DataApps | Screen::SystemApps | Screen::Modules => {
+                    self.state.typing = false;
+                    self.refresh();
                 }
                 // The title page's keyboard takes the title as it is trimmed.
                 Screen::HomeTitle => {
+                    self.state.typing = false;
                     self.state.home_title = self.state.home_title.trim().to_string();
                     return self.back(now);
                 }
                 // The wallpaper page's keyboard reads the folder again, and
                 // puts itself away.
                 Screen::Wallpaper => {
-                    self.state.wallpaper_typing = false;
+                    self.state.typing = false;
                     self.state.wallpaper_dir = self.state.wallpaper_dir.trim().to_string();
                     self.refresh();
                     return vec![Effect::ReadWallpaper];

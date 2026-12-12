@@ -578,3 +578,17 @@ UI 测试 444 通过，clippy 无警告。
 sha256 `5b469d2fc7ffc0d9e239d44847d8da8cf4e625bca8156d967abfd8596d44153a`，
 ramdisk 89,840,532 B，`system/bin/recovery` 20,917,168 B（sha256 `4c965252…`）。
 UI 测试 445 通过，clippy 无警告。
+
+## 所有输入框页统一为按需键盘
+
+- 壁纸、无线传输、网络下载、应用管理/系统应用、模块、首页标题这几页：进入时都没有屏上键盘，
+  点各自的输入框才出键盘（并显示光标），按「应用/下载/完成」（回车）执行该页的默认动作后收起。
+- 实现：`state.typing`（原 `wallpaper_typing` 泛化）；`Action::TypeInto` 对这些页置真；
+  `Cap::Enter` 对这些页先置假再执行（服务页起停、下载页开始、标题页 trim 后返回、列表页只收起）；
+  `arrive_at` 对这些页复位；页面按 `s.typing` 决定画不画 `keyboard_hits` 与 `caret`。
+- 仍然常驻键盘的页：搜索页（整页就是搜索）、WLAN 密码/添加/静态地址、重命名、终端、编辑器——这些页的键盘就是页面本身。
+
+统一键盘版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-keypads.img`，104,857,600 B，
+sha256 `3ff57e2859c54094471f55c29dfad33929ec22383b75a549ce0bd6b95115bf6e`，
+ramdisk 89,841,493 B，`system/bin/recovery` 20,917,168 B（sha256 `1d6334a3…`）。
+UI 测试 446 通过，clippy 无警告。

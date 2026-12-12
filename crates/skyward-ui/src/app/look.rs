@@ -134,6 +134,30 @@ mod tests {
     }
 
     #[test]
+    fn every_field_page_shows_its_keypad_only_when_the_field_is_tapped() {
+        let (f, i) = (fonts(), info());
+        for (screen, field) in [
+            (Screen::Serve, Field::ServeDir),
+            (Screen::Fetch, Field::FetchUrl),
+            (Screen::DataApps, Field::AppsSearch),
+            (Screen::SystemApps, Field::AppsSearch),
+            (Screen::Modules, Field::ModulesSearch),
+            (Screen::HomeTitle, Field::HomeTitle),
+        ] {
+            let mut app = App::new(screen, W, H, PPD);
+            let frame = app.frame(&f, &i);
+            assert!(!frame.hits.iter().any(|h| matches!(h.action, Action::Type(Cap::Char(_)))), "{screen:?} starts without a keypad");
+            assert!(frame.hits.iter().any(|h| h.action == Action::TypeInto(field)), "{screen:?} has its field");
+            tap(&mut app, &f, &i, Action::TypeInto(field));
+            assert!(app.state.typing, "{screen:?} types after the field is tapped");
+            let frame = app.frame(&f, &i);
+            assert!(frame.hits.iter().any(|h| matches!(h.action, Action::Type(Cap::Char('q')))), "{screen:?} shows its keypad");
+            tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+            assert!(!app.state.typing, "{screen:?} puts the keypad away");
+        }
+    }
+
+    #[test]
     fn the_wallpaper_keyboard_shows_only_while_the_folder_is_typed_in() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Wallpaper, W, H, PPD);
@@ -141,12 +165,12 @@ mod tests {
         assert!(!frame.hits.iter().any(|h| matches!(h.action, Action::Type(Cap::Char(_)))), "no keyboard until the folder is tapped");
         assert!(frame.hits.iter().any(|h| h.action == Action::TypeInto(Field::WallpaperDir)), "and the folder field is there");
         tap(&mut app, &f, &i, Action::TypeInto(Field::WallpaperDir));
-        assert!(app.state.wallpaper_typing);
+        assert!(app.state.typing);
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|h| matches!(h.action, Action::Type(Cap::Char('q')))), "the keyboard is up to type with");
         assert!(frame.caret.is_some(), "and the field shows its caret");
         tap(&mut app, &f, &i, Action::Type(Cap::Enter));
-        assert!(!app.state.wallpaper_typing, "Enter puts the keyboard away");
+        assert!(!app.state.typing, "Enter puts the keyboard away");
         let frame = app.frame(&f, &i);
         assert!(!frame.hits.iter().any(|h| matches!(h.action, Action::Type(Cap::Char(_)))), "and it stays away");
     }
