@@ -342,6 +342,33 @@ impl App {
                 }
                 return fx;
             }
+            Action::WallpaperPickFolder => {
+                self.state.wallpaper_picking = true;
+                let folder = match self.state.wallpaper_dir.trim() {
+                    "" => "/sdcard".to_string(),
+                    dir => dir.to_string(),
+                };
+                self.state.files = Folder::new(&folder);
+                self.open(Screen::Files);
+                return vec![Effect::ReadDir(folder)];
+            }
+            Action::WallpaperUseHere => {
+                let folder = self.state.files.path.clone();
+                self.state.wallpaper_dir = folder;
+                self.state.wallpaper_picking = false;
+                // The file manager was opened from the wallpaper page: leave
+                // it for the page under it rather than climbing its folders.
+                let mut fx = Vec::new();
+                if !self.try_leave(Screen::Files, false, now, &mut fx) {
+                    return fx;
+                }
+                self.leave(true);
+                self.stack.pop();
+                self.settle_page();
+                self.refresh();
+                fx.push(Effect::ReadWallpaper);
+                return fx;
+            }
             Action::ToDrive(op) | Action::ToPhone(op) => {
                 let to_drive = matches!(action, Action::ToDrive(_));
                 if to_drive && !matches!(self.state.usb_drive, Some(UsbDrive::Shown)) {

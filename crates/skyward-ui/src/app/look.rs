@@ -178,6 +178,42 @@ mod tests {
     }
 
     #[test]
+    fn the_back_gesture_puts_the_keyboard_away_before_leaving_the_page() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        tap(&mut app, &f, &i, Action::OpenWallpaper);
+        tap(&mut app, &f, &i, Action::TypeInto(Field::WallpaperDir));
+        assert!(app.state.typing);
+        // A swipe in from the left edge, over the keyboard.
+        app.touch(Touch::Down(10.0, 1000.0), &f, 0);
+        app.touch(Touch::Move(90.0, 1005.0), &f, 8);
+        app.touch(Touch::Move(340.0, 1010.0), &f, 16);
+        app.touch(Touch::Up, &f, 24);
+        assert_eq!(app.screen(), Screen::Wallpaper, "the first swipe only puts the keyboard away");
+        assert!(!app.state.typing);
+        app.touch(Touch::Down(10.0, 1000.0), &f, 40);
+        app.touch(Touch::Move(90.0, 1005.0), &f, 48);
+        app.touch(Touch::Move(340.0, 1010.0), &f, 56);
+        app.touch(Touch::Up, &f, 64);
+        assert_eq!(app.screen(), Screen::Settings, "the second leaves the page");
+    }
+
+    #[test]
+    fn the_wallpaper_folder_can_be_picked_in_the_file_manager() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        tap(&mut app, &f, &i, Action::OpenWallpaper);
+        assert_eq!(tap(&mut app, &f, &i, Action::WallpaperPickFolder), vec![Effect::ReadDir("/sdcard".into())]);
+        assert_eq!(app.screen(), Screen::Files);
+        assert!(app.state.wallpaper_picking);
+        app.set_files("/sdcard/壁纸".into(), Ok(vec![entry("a.jpg", FileKind::File)]), LISTED);
+        assert_eq!(app.act(Action::WallpaperUseHere, 0), vec![Effect::ReadWallpaper]);
+        assert_eq!(app.screen(), Screen::Wallpaper);
+        assert_eq!(app.state.wallpaper_dir, "/sdcard/壁纸");
+        assert!(!app.state.wallpaper_picking);
+    }
+
+    #[test]
     fn the_wallpaper_keyboard_shows_only_while_the_folder_is_typed_in() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Wallpaper, W, H, PPD);

@@ -390,6 +390,8 @@ pub enum Action {
     /// Choose the folder the transfer offers in the file manager, and take
     /// the folder shown there.
     ServePick,
+    WallpaperPickFolder,
+    WallpaperUseHere,
     ServeUseHere,
     /// Copy or move the entry shown to the USB drive, or back to the phone.
     ToDrive(FileOp),

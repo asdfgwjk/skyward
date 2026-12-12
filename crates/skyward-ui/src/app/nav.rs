@@ -127,6 +127,9 @@ impl App {
             self.leave(true);
         }
         self.stack.pop();
+        if left == Screen::Files {
+            self.state.wallpaper_picking = false;
+        }
         // The OTG page borrows the file manager's folder: going back gives
         // the file manager its own folder again.
         if left == Screen::FilesOtg
@@ -377,7 +380,12 @@ impl App {
             Screen::Filesystems => vec![Effect::ReadFilesystems],
             Screen::Avb => vec![Effect::ReadAvb],
             Screen::Partitions => vec![Effect::ReadPartitions],
-            Screen::Wallpaper | Screen::Serve | Screen::Fetch | Screen::HomeTitle => {
+            Screen::Wallpaper => {
+                self.state.typing = false;
+                self.state.wallpaper_picking = false;
+                Vec::new()
+            }
+            Screen::Serve | Screen::Fetch | Screen::HomeTitle => {
                 self.state.typing = false;
                 Vec::new()
             }

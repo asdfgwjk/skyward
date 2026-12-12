@@ -1660,7 +1660,11 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::wallpaper::FOLDER));
     let (below, caret) = widgets::text_field(&mut c, t, f, y, &s.wallpaper_dir);
     out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::WallpaperDir) });
-    let system = widgets::list(&mut c, t, f, below + m.card_gap, &[
+    let pick = widgets::list(&mut c, t, f, below + m.card_gap, &[
+        Row::new(l.among("选择文件夹", "選擇資料夾", "Choose a folder")).icon(BLUE, Icon::Folder),
+    ]);
+    out.extend(hits(&pick.rows, &[Action::WallpaperPickFolder]));
+    let system = widgets::list(&mut c, t, f, pick.bottom + m.card_gap, &[
         Row::new(l.pick(texts::wallpaper::SYSTEM)).trail(Trail::Check(s.wallpaper_file.is_none())),
     ]);
     out.extend(hits(&system.rows, &[Action::WallpaperSystem]));
@@ -4475,6 +4479,8 @@ fn file_page(cx: &Ctx, otg: bool) -> Frame {
     });
     let button = Some(if s.serve_picking {
         (widgets::Glyph::Done, Action::ServeUseHere)
+    } else if s.wallpaper_picking {
+        (widgets::Glyph::Done, Action::WallpaperUseHere)
     } else {
         (widgets::Glyph::Terminal, Action::TerminalHere)
     });
