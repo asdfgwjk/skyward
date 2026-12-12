@@ -1525,7 +1525,7 @@ pub fn control(cx: &Ctx) -> Frame {
     c.text_top(&f.body, &fmt::date(l, s.now, zone), m.margin, y, m.sub_px * 1.05, t.pal.subtitle, None);
     y += m.sub_px * 1.25;
     c.text_top(&f.body, "Skyward", m.margin, y, m.sub_px * 1.0, t.pal.subtitle, None);
-    y += m.sub_px * 1.0 + m.dp(18.0);
+    y += m.sub_px * 1.0 + m.dp(24.0);
     // The tiles, four to a row, round and with their names under them: on
     // ones in the accent, off ones in the shade's grey.
     let cell = (right - left) / 4.0;
@@ -1579,7 +1579,7 @@ pub fn control(cx: &Ctx) -> Frame {
         };
         place(&mut c, tile, on, &name, &mut out);
     }
-    y = grid_top + rows * pitch + m.dp(10.0);
+    y = grid_top + rows * pitch + m.dp(30.0);
     if s.control_edit {
         // The tiles left out, as round buttons of their own under the grid.
         let missing: Vec<usize> = (0..TILES.len()).filter(|k| !shown.iter().any(|tile| tile.id == TILES[*k].id)).collect();
@@ -1601,7 +1601,7 @@ pub fn control(cx: &Ctx) -> Frame {
             }
             row_top += small + m.dp(26.0);
         }
-        y = row_top + m.dp(2.0);
+        y = row_top + m.dp(16.0);
     }
     // The brightness and the vibration, as two capsules side by side.
     let inset = m.dp(14.0);
@@ -1635,7 +1635,7 @@ pub fn control(cx: &Ctx) -> Frame {
         }
         out.push(Hit { rect: Rect::new(x, y, capsule_w, capsule_h), action: Action::Slider(*which) });
     }
-    y += capsule_h + m.dp(14.0);
+    y += capsule_h + m.dp(22.0);
     // What the phone is doing, on a card of its own.
     let mut parts: Vec<String> = vec![fmt::data(l, &s.data).to_string()];
     if let Some(slot) = i.slot {
@@ -1712,7 +1712,7 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
             }
             row_top += cell_h + name_h + gap;
         }
-        y = row_top + m.dp(2.0);
+        y = row_top + m.dp(16.0);
     }
     // How the chosen picture is shown.
     let section = widgets::section(&mut c, t, f, y + m.card_gap, l.among("调整", "調整", "Adjust"));

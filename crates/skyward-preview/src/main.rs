@@ -146,7 +146,10 @@ fn main() -> Result<()> {
         eprintln!("axis {tag}: {min}..{max} (default {def})");
     }
 
-    let cfg = DeviceConfig::load(root.join("devices/nezha.toml"))?;
+    let cfg = match args.iter().position(|a| a == "--device") {
+        Some(k) => DeviceConfig::load(Path::new(args.get(k + 1).ok_or_else(|| anyhow!("--device needs a file"))?))?,
+        None => DeviceConfig::load(root.join("devices/nezha.toml"))?,
+    };
     let (w, h) = (cfg.display.width, cfg.display.height);
     let ppd = cfg.display.density as f32 / 160.0;
     let light = Theme::light(w, h, ppd);

@@ -758,3 +758,16 @@ glass 的面板是“深色浮层 + 上方时钟 + 下方独立状态卡”，�
 sha256 `433deb6747bec276878674e4ae7ac19d5963254a43a328323b4677eabe2bf786`，
 ramdisk 89,839,599 B，`system/bin/recovery` 20,917,168 B（sha256 `61d25966…`）。
 UI 测试 453 通过，clippy 无警告。
+
+## 控制中心松一点；预览按 480dpi 出
+
+- 尺寸仍按这台机器的 480dpi（`devices/PLQ110.toml`：1272×2800，density 480）。
+- 垂直排布放松：时钟下到磁贴卡之间 18→24 dp；磁贴卡底到胶囊 10→30 dp（原先胶囊还压在卡片上 2 dp）；
+  胶囊底到设备状态卡 14→22 dp；编辑态“添加磁贴”到胶囊 2→16 dp。
+- `skyward-preview` 新增 `--device <toml>`，可以直接按机身配置（宽高/密度）渲染预览。
+- 480dpi 预览图：`port/preview/control-480-spaced.png`（1272×2800）。
+
+松一点的镜像：`port/skyward-plq110-0.6.0-ossi-20261213-space.img`，104,857,600 B，
+sha256 `bc2dc32cb7279ed81c816bc22f42037d039a72fd3ca6b8bf19bf86f3e82885ee`，
+ramdisk 89,839,625 B，`system/bin/recovery` 20,917,168 B（sha256 `1287af97…`）。
+UI 测试 453 通过，clippy 无警告。
