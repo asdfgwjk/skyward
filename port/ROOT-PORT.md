@@ -771,3 +771,15 @@ UI 测试 453 通过，clippy 无警告。
 sha256 `bc2dc32cb7279ed81c816bc22f42037d039a72fd3ca6b8bf19bf86f3e82885ee`，
 ramdisk 89,839,625 B，`system/bin/recovery` 20,917,168 B（sha256 `1287af97…`）。
 UI 测试 453 通过，clippy 无警告。
+
+## 时钟松开、胶囊加整块背板
+
+- 时钟块：时钟字号 40 dp 的实际行高按 `title_px*1.25 + 6 dp` 走，日期和 Skyward 各留 5 dp；三行不再贴在一起。
+- 胶囊：两枚胶囊下面加了一块白色背板卡，左右边缘与上方磁贴卡、下方设备状态卡完全对齐（同一 `left..right`）；
+  胶囊改画在背板里，轨道用浅灰（switch_off），左右内缩 16 dp、中间缝 28 dp，背板上下留 14 dp。
+- 480dpi 预览：`port/preview/control-480-plate.png`。
+
+背板版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-plate.img`，104,857,600 B，
+sha256 `650adaa87dcfa3b968ee5f2f5a5c9a0b05e8c5704e48bbe6b7f680ea12988ba7`，
+ramdisk 89,839,614 B，`system/bin/recovery` 20,917,168 B（sha256 `3ee3653a…`）。
+UI 测试 453 通过，clippy 无警告。

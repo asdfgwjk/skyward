@@ -1521,11 +1521,11 @@ pub fn control(cx: &Ctx) -> Frame {
         rect: Rect::new(bcx - d / 2.0, bcy - d / 2.0, d, d),
         action: if s.control_edit { Action::ControlDone } else { Action::ControlEdit },
     });
-    y += m.title_px * 1.05;
+    y += m.title_px * 1.25 + m.dp(6.0);
     c.text_top(&f.body, &fmt::date(l, s.now, zone), m.margin, y, m.sub_px * 1.05, t.pal.subtitle, None);
-    y += m.sub_px * 1.25;
+    y += m.sub_px * 1.05 + m.dp(5.0);
     c.text_top(&f.body, "Skyward", m.margin, y, m.sub_px * 1.0, t.pal.subtitle, None);
-    y += m.sub_px * 1.0 + m.dp(24.0);
+    y += m.sub_px * 1.0 + m.dp(26.0);
     // The tiles, four to a row, round and with their names under them: on
     // ones in the accent, off ones in the shade's grey.
     let cell = (right - left) / 4.0;
@@ -1604,15 +1604,18 @@ pub fn control(cx: &Ctx) -> Frame {
         y = row_top + m.dp(16.0);
     }
     // The brightness and the vibration, as two capsules side by side.
-    let inset = m.dp(14.0);
-    let gap = m.dp(32.0);
+    let inset = m.dp(16.0);
+    let gap = m.dp(28.0);
+    let pad = m.dp(14.0);
     let capsule_w = (right - left - inset * 2.0 - gap) / 2.0;
     let capsule_h = m.dp(44.0);
+    // One backplate under the two, as wide as the cards above and below.
+    c.fill_round_rect(left, y - pad, right - left, capsule_h + pad * 2.0, m.card_radius, t.pal.card);
     let capsules = [(Slider::Brightness, s.brightness), (Slider::Vibration, s.vibration)];
     let white = Rgba::rgb(0xff, 0xff, 0xff);
     for (k, (which, level)) in capsules.iter().enumerate() {
         let x = left + inset + k as f32 * (capsule_w + gap);
-        c.fill_round_rect(x, y, capsule_w, capsule_h, capsule_h / 2.0, t.pal.card);
+        c.fill_round_rect(x, y, capsule_w, capsule_h, capsule_h / 2.0, t.pal.switch_off);
         let filled = (capsule_w * level.clamp(0.0, 1.0)).max(capsule_h);
         c.fill_round_rect(x, y, filled, capsule_h, capsule_h / 2.0, t.pal.accent);
         c.fill_circle(x + capsule_h / 2.0, y + capsule_h / 2.0, capsule_h / 2.0, t.pal.accent);
@@ -1635,7 +1638,7 @@ pub fn control(cx: &Ctx) -> Frame {
         }
         out.push(Hit { rect: Rect::new(x, y, capsule_w, capsule_h), action: Action::Slider(*which) });
     }
-    y += capsule_h + m.dp(22.0);
+    y += capsule_h + pad + m.dp(22.0);
     // What the phone is doing, on a card of its own.
     let mut parts: Vec<String> = vec![fmt::data(l, &s.data).to_string()];
     if let Some(slot) = i.slot {
