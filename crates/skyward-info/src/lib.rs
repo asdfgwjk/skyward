@@ -593,9 +593,52 @@ pub fn battery_now() -> Result<Option<Battery>> {
         return Ok(Some(b));
     }
     match from_the_converter()? {
-        Some(b) => Ok(Some(b)),
-        None => Ok(gauge),
+        Some(b) => Ok(Some(with_charging(b))),
+        None => Ok(gauge.map(with_charging)),
     }
+}
+
+/// Fill in whether a charger is in and what the battery is doing, from the
+/// supplies and the OPLUS driver, where the gauge itself cannot say: a gauge
+/// that never authenticated answers `Unknown` whatever the cable does.
+fn with_charging(mut b: Battery) -> Battery {
+    if !matches!(b.charge, Charge::Unknown) {
+        return b;
+    }
+    let Some(plugged) = charger_plugged() else { return b };
+    b.plugged = plugged;
+    b.charge = match (plugged, b.level) {
+        (true, 100) => Charge::Full,
+        (true, _) => Charge::Charging,
+        (false, _) => Charge::Discharging,
+    };
+    b
+}
+
+/// Whether a charger is attached, from the power supplies' `online` files,
+/// or OPLUS's `wired_online` where the class has no supply for it.
+fn charger_plugged() -> Option<bool> {
+    let mut any = false;
+    if let Ok(entries) = fs::read_dir(POWER_SUPPLY) {
+        for dir in entries.flatten() {
+            let dir = dir.path();
+            if read_opt(dir.join("type")).ok().flatten().as_deref() == Some("Battery") {
+                continue;
+            }
+            any = true;
+            if read_opt(dir.join("online")).ok().flatten().as_deref() == Some("1") {
+                return Some(true);
+            }
+        }
+    }
+    if any {
+        return Some(false);
+    }
+    let (head, log) = (fs::read_to_string(OPLUS_HEAD).ok()?, fs::read_to_string(OPLUS_LOG).ok()?);
+    let names: Vec<&str> = head.trim().split(',').collect();
+    let values: Vec<&str> = log.trim().split(',').collect();
+    let at = names.iter().position(|n| n.trim() == "wired_online")?;
+    Some(values.get(at).map(|v| v.trim()) == Some("1"))
 }
 
 /// Where OPLUS's charger driver keeps what it knows of the battery.

@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.6.0-ossi.img  104857600 B
-sha256 cca7d71a550969935241bbbc4656c23fad6364e561b3fffb75f1552b2fa07d63
+sha256 dc93eaaabfc7c3d689abbd32e89ae791243f85f49fa527fa963590fe959d6425
 ```
 
-ramdisk 81,041,902 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 81,045,323 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -281,3 +281,7 @@ ramdisk 81,041,902 B，`system/bin/recovery` 11,023,968 B（含 8 个 KMI + ksud
 - 电量 0%：本机 `/vendor/bin/gauge_authenticate` 根本不存在，电量计无法认证。`battery_now`
   不再相信 0%：依次尝试 OPLUS 的 `ui_soc`/`batt_soc`，再按 `vbat_mv`/PMIC `vbat_sns`
   电压估算（±10%），避免一直显示 0。
+
+- 电量计认证不了时，充电状态从 `/sys/class/power_supply/*/online` 判断；没有这类
+  电源时读 OPLUS 的 `wired_online`。插着电显示 Charging（电量 100 则 Full），没插显示
+  Discharging，不再一直是 Unknown。
