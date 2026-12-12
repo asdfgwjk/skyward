@@ -277,6 +277,19 @@ impl App {
             Action::RecordToggle => {
                 return if self.state.record.on { vec![Effect::RecordStop] } else { vec![Effect::RecordStart] };
             }
+            Action::RecordPause => {
+                if self.state.record.on {
+                    let paused = !self.state.record.paused;
+                    self.state.record.paused = paused;
+                    self.refresh();
+                    return vec![Effect::RecordPause(paused)];
+                }
+            }
+            Action::RecordStopTake => {
+                if self.state.record.on {
+                    return vec![Effect::RecordStop];
+                }
+            }
             Action::RecordSetting(which) => self.record_setting(which),
             Action::PickImage(at) => self.choose_image(at),
             Action::RestoreImage => {

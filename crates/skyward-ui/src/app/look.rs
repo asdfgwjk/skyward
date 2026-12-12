@@ -279,6 +279,34 @@ mod tests {
     }
 
     #[test]
+    fn the_recording_pill_pauses_drags_and_stops_the_take() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let mut out = Canvas::new(W, H);
+        app.record_started("a.avi".into(), "spec".into(), 0);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        let (body, dot, _) = app.record_hits.expect("the pill is drawn over the page");
+        let dot = dot.centre();
+        app.touch(Touch::Down(dot.0, dot.1), &f, 100);
+        let fx = app.touch(Touch::Up, &f, 120);
+        assert!(app.state.record.paused, "the dot pauses the take");
+        assert!(fx.iter().any(|e| matches!(e, Effect::RecordPause(true))), "and the recorder is told");
+        let before = app.record_pill.expect("a place");
+        let body = body.centre();
+        app.touch(Touch::Down(body.0, body.1), &f, 200);
+        app.touch(Touch::Move(body.0 + 60.0, body.1 + 80.0), &f, 220);
+        app.touch(Touch::Up, &f, 240);
+        let after = app.record_pill.expect("a place");
+        assert!(after.0 > before.0 && after.1 > before.1, "the pill follows the finger");
+        app.compose(&mut out, &f, &i, "12:00", 260);
+        let (_, _, stop) = app.record_hits.expect("the pill is drawn again");
+        let stop = stop.centre();
+        app.touch(Touch::Down(stop.0, stop.1), &f, 300);
+        let fx = app.touch(Touch::Up, &f, 320);
+        assert!(fx.iter().any(|e| matches!(e, Effect::RecordStop)), "the square ends the take");
+    }
+
+    #[test]
     fn the_record_page_starts_and_stops_a_take() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Record, W, H, PPD);

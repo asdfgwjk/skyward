@@ -189,7 +189,45 @@ impl App {
         if charge > 0.0 {
             self.compose_charging(out, f, info, charge, now);
         }
+        self.compose_record_pill(out, f);
         out.dim(self.curtain.level(now));
+    }
+
+    /// The recording pill over whatever is drawn: a red dot that pauses or
+    /// carries on, the take's length, and a square that stops it. A finger
+    /// drags it anywhere on the panel; the keys and the pages below never
+    /// see it.
+    fn compose_record_pill(&mut self, out: &mut Canvas, f: &Fonts) {
+        if !self.state.record.on || self.split_active() {
+            self.record_hits = None;
+            return;
+        }
+        let t = self.full_theme();
+        let m = &t.m;
+        let ph = m.dp(40.0);
+        let pw = m.dp(126.0);
+        let (mut x, mut y) = self.record_pill.unwrap_or((m.w as f32 - pw - m.dp(10.0), m.h as f32 - ph - m.dp(76.0)));
+        x = x.clamp(m.dp(4.0), (m.w as f32 - pw - m.dp(4.0)).max(m.dp(4.0)));
+        y = y.clamp(m.dp(4.0), (m.h as f32 - ph - m.dp(4.0)).max(m.dp(4.0)));
+        self.record_pill = Some((x, y));
+        out.fill_round_rect(x, y, pw, ph, ph / 2.0, Rgba::rgb(26, 26, 28));
+        let dot = (x + ph / 2.0, y + ph / 2.0);
+        let dot_r = m.dp(9.0);
+        let dot_color = if self.state.record.paused { Rgba::rgb(255, 255, 255) } else { Rgba::rgb(0xfa, 0x38, 0x2e) };
+        out.fill_circle(dot.0, dot.1, dot_r, dot_color);
+        if self.state.record.paused {
+            // Two bars cut out of the white dot: carry on.
+            out.fill_rect(dot.0 - dot_r * 0.45, dot.1 - dot_r * 0.6, dot_r * 0.3, dot_r * 1.2, Rgba::rgb(26, 26, 28));
+            out.fill_rect(dot.0 + dot_r * 0.15, dot.1 - dot_r * 0.6, dot_r * 0.3, dot_r * 1.2, Rgba::rgb(26, 26, 28));
+        }
+        let sq = m.dp(9.0);
+        let stop = (x + pw - ph / 2.0, y + ph / 2.0);
+        out.fill_round_rect(stop.0 - sq / 2.0, stop.1 - sq / 2.0, sq, sq, m.dp(2.0), Rgba::rgb(255, 255, 255));
+        out.text_center(&f.value, &self.state.record.elapsed, x + pw / 2.0, y + ph / 2.0, m.dp(14.0), Rgba::rgb(255, 255, 255));
+        let body = Rect::new(x, y, pw, ph);
+        let dot_hit = Rect::new(dot.0 - m.dp(16.0), y, m.dp(32.0), ph);
+        let stop_hit = Rect::new(stop.0 - m.dp(16.0), y, m.dp(32.0), ph);
+        self.record_hits = Some((body, dot_hit, stop_hit));
     }
 
     /// The charging screen, `level` of the way over the page drawn on `out`.

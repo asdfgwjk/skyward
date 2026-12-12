@@ -3326,6 +3326,15 @@ impl Pages<'_> {
                 }
                 Err(e) => self.app.record_failed(&format!("{e:#}"), now),
             },
+            Effect::RecordPause(paused) => {
+                if let Some(rec) = &self.recorder {
+                    rec.set_paused(paused);
+                }
+                skyward_sys::kmsg(match paused {
+                    true => "record: paused",
+                    false => "record: carried on",
+                })?;
+            }
             Effect::RecordStop => {
                 if let Some(rec) = self.recorder.take() {
                     match rec.finish() {

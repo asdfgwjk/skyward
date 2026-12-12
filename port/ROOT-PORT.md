@@ -447,8 +447,7 @@ UI 测试 428 通过，clippy 无警告。
 - **页面**：`Screen::Record`：状态/已录/文件/规格、四档设置（分辨率/画质/帧率/容器，录制中锁住）、开始/停止；
   文件写到内部存储的 `DCIM/Screenrecords`。
 - **接线**：`ui.rs` 每帧 compose 后 `push` 给录像器，停止时 `finish` 收尾；`App::tick` 按秒更新已录时长。
-- 与 pudding 的差别：**没有录制中的悬浮胶囊**（暂停/继续、结束、可拖动），也没有暂停；没有滑动确认，
-  直接按钮开始/停止。
+- 与 pudding 的差别：没有滑动确认，直接按钮开始/停止；悬浮胶囊已补（见下）。
 
 录屏版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-record.img`，104,857,600 B，
 sha256 `b287653d7d528a2a980bfe78149ba73eb4b4934310bece03d05a163de9e8716b`，
@@ -552,3 +551,17 @@ advanced2 镜像：`port/skyward-plq110-0.6.0-ossi-20261212-advanced2.img`，104
 sha256 `e2463d7e0288d5201c464fd9f0d283d4753ee81703b2570368c42870eb8b2d01`，
 ramdisk 89,834,368 B，`system/bin/recovery` 20,917,168 B（sha256 `704b3903…`）。
 UI 测试 443 通过，clippy 无警告。
+
+## 录屏悬浮胶囊
+
+- 录制中在任何页面上都画一枚黑色胶囊：左边红点暂停/继续（暂停时变白底两道杠），中间是已录时长，
+  右边白方块停止这一段；手指按住胶囊任意位置可拖到屏幕任意处（位置在本次启动内保留）。
+- 胶囊由 `compose` 在页面/充电画面之后、压暗之前画；命中在图层面单独记（`record_hits`），
+  `Touch::Down` 先于页面命中拦下，`Move` 拖动，`Up` 在没拖动时判断点是红点还是方块。
+- `Effect::RecordPause(bool)` 交给录像器 `set_paused`，暂停时写线程从停下的地方接着记时间轴；
+  录屏页的状态也会显示「已暂停」。
+
+胶囊版镜像：`port/skyward-plq110-0.6.0-ossi-20261212-pill.img`，104,857,600 B，
+sha256 `82a80353f8713563695b5acf918ffe85941d30d7781ef6814597639ea483e2f5`，
+ramdisk 89,839,909 B，`system/bin/recovery` 20,917,168 B（sha256 `983d53b5…`）。
+UI 测试 444 通过，clippy 无警告。

@@ -770,7 +770,11 @@ pub fn record(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.among("这一段", "這一段", "This take"));
-    let state = if s.record.on { l.among("正在录制", "正在錄影", "Recording") } else { l.among("没有在录", "沒有在錄", "Not recording") };
+    let state = match (s.record.on, s.record.paused) {
+        (true, true) => l.among("已暂停", "已暫停", "Paused"),
+        (true, false) => l.among("正在录制", "正在錄影", "Recording"),
+        _ => l.among("没有在录", "沒有在錄", "Not recording"),
+    };
     let length = if s.record.on { s.record.elapsed.as_str() } else { "—" };
     let file = if s.record.file.is_empty() { l.among("还没有录过", "還沒有錄過", "None yet") } else { s.record.file.as_str() };
     let spec = if s.record.spec.is_empty() { "—" } else { s.record.spec.as_str() };

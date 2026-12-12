@@ -7,6 +7,8 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub on: bool,
+    /// Whether the take under way is paused.
+    pub paused: bool,
     pub elapsed: String,
     pub file: String,
     pub spec: String,
@@ -21,7 +23,7 @@ pub struct Record {
 impl Default for Record {
     fn default() -> Self {
         // Half the panel, mid quality, 30 frames a second, AVI.
-        Record { on: false, elapsed: "00:00".into(), file: String::new(), spec: String::new(), scale: 2, quality: 1, fps: 1, format: 0, since: 0 }
+        Record { on: false, paused: false, elapsed: "00:00".into(), file: String::new(), spec: String::new(), scale: 2, quality: 1, fps: 1, format: 0, since: 0 }
     }
 }
 
@@ -38,6 +40,7 @@ impl App {
     pub fn record_started(&mut self, file: String, spec: String, now: u64) {
         let r = &mut self.state.record;
         r.on = true;
+        r.paused = false;
         r.elapsed = "00:00".into();
         r.file = file;
         r.spec = spec;

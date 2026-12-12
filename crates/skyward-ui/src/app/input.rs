@@ -104,6 +104,15 @@ impl App {
         let scroll = self.top().1;
         let mut fx = Vec::new();
         let pressing = self.pressing();
+        // The recording pill sits over the page: a finger on it drags it,
+        // and a tap on its dot or square does its work, page untouched.
+        if let Touch::Down(x, y) = ev
+            && let Some((body, _, _)) = self.record_hits
+            && body.contains(x, y)
+        {
+            self.drag = Drag::RecordPill { dx: x - body.x, dy: y - body.y, start: (x, y), moved: false };
+            return fx;
+        }
         match ev {
             Touch::Down(x, y) => {
                 self.tracker.clear();
@@ -320,6 +329,14 @@ impl App {
                     self.reorder_tile(tile, x, y, scroll);
                     self.drag = Drag::Tiles { tile };
                 }
+                Drag::RecordPill { dx, dy, start, moved } => {
+                    let moved = moved || (x - start.0).abs() > slop || (y - start.1).abs() > slop;
+                    if moved {
+                        self.record_pill = Some((x - dx, y - dy));
+                        self.dirty = true;
+                    }
+                    self.drag = Drag::RecordPill { dx, dy, start, moved };
+                }
                 Drag::Idle => {}
             },
             Touch::Up => {
@@ -388,6 +405,15 @@ impl App {
                     }
                 }
                 Drag::Pattern => fx.extend(self.drawn(now)),
+                Drag::RecordPill { moved: false, start, .. } => {
+                    if let Some((_, dot, stop)) = self.record_hits {
+                        if dot.contains(start.0, start.1) {
+                            fx.extend(self.act(Action::RecordPause, now));
+                        } else if stop.contains(start.0, start.1) {
+                            fx.extend(self.act(Action::RecordStopTake, now));
+                        }
+                    }
+                }
                 // Let go, the strength slider taps the motor as strongly as
                 // it was left at.
                 Drag::Slider(Slider::Vibration, _) if self.state.vibrate => fx.push(Effect::Haptic),

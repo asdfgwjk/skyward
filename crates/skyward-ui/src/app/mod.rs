@@ -408,6 +408,9 @@ pub enum Action {
     StopRestore,
     /// Start or stop recording the panel.
     RecordToggle,
+    /// Pause the take under way, or stop it from the pill.
+    RecordPause,
+    RecordStopTake,
     /// Step one of the recording's settings.
     RecordSetting(RecordSetting),
     /// Enter or leave the control center's tile editing.
@@ -666,6 +669,8 @@ pub enum Effect {
     /// Start recording the panel, or stop the take under way.
     RecordStart,
     RecordStop,
+    /// Pause the take, or carry it on.
+    RecordPause(bool),
     /// Write this layout to the file, telling how it went.
     SaveLayout(String),
     /// Read the layout file back, telling how it went.
@@ -904,6 +909,9 @@ enum Drag {
     /// A tile of the control center's chooser being dragged down or up its
     /// rows, by the place the pages list its tile in.
     Tiles { tile: usize },
+    /// The recording pill dragged by a finger: where on it the finger came
+    /// down, where it came down, and whether it has moved since.
+    RecordPill { dx: f32, dy: f32, start: (f32, f32), moved: bool },
     Scroll { last: f32 },
     /// Swiping in from a screen edge, the finger now `x` across; the cue
     /// keeps to height `cy`, set by where the swipe began. Past the
@@ -1513,6 +1521,10 @@ pub struct App {
     /// already turned the panel into its editing.
     tile_hold: Option<(u64, f32, f32)>,
     tile_held: bool,
+    /// Where the recording pill sits, in pixels, and what its parts answer
+    /// to: the whole pill, its dot and its square.
+    record_pill: Option<(f32, f32)>,
+    record_hits: Option<(Rect, Rect, Rect)>,
     row_art: Option<(Canvas, Canvas)>,
     /// How the page showed on the last frame, while it can be drawn so
     /// again: until it is rendered anew.
@@ -1616,6 +1628,8 @@ impl App {
             row_press: None,
             tile_hold: None,
             tile_held: false,
+            record_pill: None,
+            record_hits: None,
             row_art: None,
             shown: None,
             turn: None,
