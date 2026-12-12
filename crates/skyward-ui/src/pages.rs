@@ -42,6 +42,8 @@ pub(crate) enum TileAction {
     Toggle(Switch),
     Shot,
     Sleep,
+    /// The power menu, which is laid over the page rather than opened as one.
+    Power,
 }
 
 /// A tile of the control center: how the page that chooses the tiles names
@@ -59,14 +61,14 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "wlan", icon: Icon::Wlan, color: BLUE, action: TileAction::Toggle(Switch::Wlan) },
     Tile { id: "shot", icon: Icon::Layers, color: SLATE, action: TileAction::Shot },
     Tile { id: "sleep", icon: Icon::Phone, color: SLATE, action: TileAction::Sleep },
-    Tile { id: "reboot", icon: Icon::Power, color: ORANGE, action: TileAction::Screen(Screen::Reboot) },
+    Tile { id: "reboot", icon: Icon::Power, color: ORANGE, action: TileAction::Power },
     Tile { id: "transfer", icon: Icon::Globe, color: BLUE, action: TileAction::Toggle(Switch::FileTransfer) },
     Tile { id: "files", icon: Icon::Folder, color: BLUE, action: TileAction::Screen(Screen::Files) },
     Tile { id: "mount", icon: Icon::Mount, color: PURPLE, action: TileAction::Screen(Screen::Mount) },
     Tile { id: "settings", icon: Icon::Gear, color: SLATE, action: TileAction::Screen(Screen::Settings) },
     Tile { id: "apps", icon: Icon::Layers, color: SLATE, action: TileAction::Screen(Screen::Advanced) },
     Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
-    Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Filesystems) },
+    Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
     Tile { id: "about", icon: Icon::Phone, color: PURPLE, action: TileAction::Screen(Screen::About) },
 ];
 
@@ -962,6 +964,7 @@ pub fn control(cx: &Ctx) -> Frame {
             TileAction::Toggle(switch) => Action::Toggle(switch),
             TileAction::Shot => Action::Shot,
             TileAction::Sleep => Action::Sleep,
+            TileAction::Power => Action::PowerMenu,
         };
         out.push(Hit { rect: Rect::new(cx0 - cell / 2.0, cy - radius, cell, radius * 2.0 + label + m.dp(24.0)), action });
     };

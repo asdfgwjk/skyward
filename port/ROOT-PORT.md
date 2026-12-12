@@ -41,10 +41,10 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 
 ```
 port/skyward-plq110-0.6.0-ossi.img  104857600 B
-sha256 b7bf459e61a38402a2f499f7fe661dd3f561dde0dc309d4b060a8660c249a16e
+sha256 59a99587333057ec582e202f664e4ad71d6f6963af4609003144e57ed91a7867
 ```
 
-ramdisk 86,662,164 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 86,662,906 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -289,3 +289,7 @@ ramdisk 86,662,164 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud
 - 移植页面已放回（锁屏/电源菜单/AVB/分区/USB/根管理），UI 回到本移植版本，后端仍是 0.6.0。
 - 充电：vendor 没有 gauge_authenticate，gauge init 超时。新增开机服务尝试其他路径的
   gauge_authenticate，并在存在时写 charging_enabled/charger_enable=1；日志带 `skyward-chg:`。
+
+- 控制中心：分区管理磁贴指向 `Screen::Partitions`（之前误指 Filesystems）；重启磁贴改为
+  弹出电源菜单；从控制中心打开的页面返回时，控制中心面板一并收回。
+- WLAN 开关状态写入设置；下次启动若上次为开，自动 `Wlan(On)`，不再默认关闭。

@@ -55,6 +55,8 @@ pub struct Settings {
     pub double_tap: bool,
     /// Keep the lock screen's password for the starts that follow.
     pub remember_password: bool,
+    /// Whether the WLAN was on at the last start, and is turned on again.
+    pub wlan: bool,
     /// Whether the WLAN joins the saved networks it finds in reach.
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
@@ -157,6 +159,7 @@ impl Settings {
             vibrate: state.vibrate,
             double_tap: state.double_tap,
             remember_password: state.remember_password,
+            wlan: state.wlan_on,
             wlan_auto: state.wlan_auto,
             wlan_remember: state.wlan_remember,
             lock_blur: state.lock_blur,
@@ -224,6 +227,7 @@ impl Settings {
         state.vibrate = self.vibrate;
         state.double_tap = self.double_tap;
         state.remember_password = self.remember_password;
+        state.wlan_on = self.wlan;
         state.wlan_auto = self.wlan_auto;
         state.wlan_remember = self.wlan_remember;
         if (0.0..=1.0).contains(&self.lock_blur) {

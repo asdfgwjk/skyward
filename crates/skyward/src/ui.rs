@@ -1768,6 +1768,14 @@ impl<'a> Pages<'a> {
             {
                 worker.send(wlan::Command::Prepare);
             }
+            // The switch was on at the last start: turn the WLAN on again,
+            // rather than waiting for a tap on it.
+            if self.app.state.wlan_on
+                && let Some(worker) = &self.wlan
+            {
+                self.app.state.wlan = Some(Wlan { power: WlanPower::Starting, ..Wlan::default() });
+                worker.send(wlan::Command::On);
+            }
         }
         self.scanned_at = Instant::now();
         self.app.state.update_server = cfg.update.is_some();

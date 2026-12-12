@@ -7,6 +7,15 @@ impl App {
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
         match action {
+            Action::PowerMenu => {
+                if self.screen() == Screen::Control {
+                    self.stack.pop();
+                    self.clear_control();
+                    self.settle_page();
+                    self.refresh();
+                }
+                return self.show_power_menu(now);
+            }
             Action::Open(s) if s == Screen::Control && self.screen() != Screen::Control => {
                 self.arm_control();
                 self.stack.push((s, 0.0, Focus::Unset));
@@ -90,6 +99,7 @@ impl App {
             Action::Toggle(Switch::Wlan) => {
                 let w = self.state.wlan.as_mut().expect("the WLAN switch shows on a phone whose WLAN is brought up");
                 let on = matches!(w.power, Power::Off | Power::Failed(_));
+                self.state.wlan_on = on;
                 *w = Wlan { power: if on { Power::Starting } else { Power::Off }, ..Wlan::default() };
                 self.refresh();
                 return vec![Effect::Wlan(on)];

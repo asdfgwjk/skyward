@@ -124,6 +124,13 @@ impl App {
             self.leave(true);
         }
         self.stack.pop();
+        // A page opened from the control center comes back to it, and the
+        // panel is put away then: a page that waits behind a panel is not
+        // what going back should leave on the screen.
+        if self.screen() == Screen::Control && left != Screen::Control && self.stack.len() > 1 {
+            self.clear_control();
+            self.stack.pop();
+        }
         self.state.confirm = 0.0;
         self.settle_page();
         self.refresh();

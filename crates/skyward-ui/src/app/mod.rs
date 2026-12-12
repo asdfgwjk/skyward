@@ -490,6 +490,7 @@ pub enum Action {
     /// Install the file the file page shows as a root module.
     InstallAsModule,
     /// Take the power menu's row at this place.
+    PowerMenu,
     PowerChoose(usize),
     /// Take the power menu's confirmation row at this place.
     PowerAnswer(usize),
