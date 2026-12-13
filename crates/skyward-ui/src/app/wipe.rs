@@ -23,6 +23,33 @@ pub enum Wipe {
     Updates,
 }
 
+/// The bytes wiping a part frees, as far as the phone measures them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sizes {
+    pub data: Option<u64>,
+    pub media: Option<u64>,
+    pub cache: Option<u64>,
+}
+
+impl Sizes {
+    /// The bytes wiping `w` frees, where it is measured.
+    pub fn of(&self, w: Wipe) -> Option<u64> {
+        match w {
+            Wipe::All | Wipe::AppData | Wipe::AppCaches | Wipe::SystemCaches | Wipe::Art | Wipe::Logs | Wipe::Updates => self.data,
+            Wipe::Media => self.media,
+            Wipe::Cache => self.cache,
+        }
+    }
+}
+
+impl App {
+    /// What the phone measured of what wiping frees.
+    pub fn wipe_measured(&mut self, sizes: Sizes) {
+        self.state.sizes = sizes;
+        self.refresh();
+    }
+}
+
 /// What the wipe page offers, in the order it lists them.
 pub const WIPES: [Wipe; 9] =
     [Wipe::All, Wipe::AppData, Wipe::Media, Wipe::AppCaches, Wipe::SystemCaches, Wipe::Art, Wipe::Logs, Wipe::Updates, Wipe::Cache];
@@ -135,6 +162,15 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_wipe_page_shows_what_each_part_takes() {
+        let mut app = App::new(Screen::Wipe, W, H, PPD);
+        app.wipe_measured(Sizes { data: Some(1_000), media: Some(2_000), cache: Some(3_000) });
+        assert_eq!(app.state.sizes.of(Wipe::All), Some(1_000));
+        assert_eq!(app.state.sizes.of(Wipe::Media), Some(2_000));
+        assert_eq!(app.state.sizes.of(Wipe::Cache), Some(3_000));
+    }
+
     use super::*;
     use crate::app::testing::*;
 

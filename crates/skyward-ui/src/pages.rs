@@ -2969,7 +2969,8 @@ pub fn wipe(cx: &Ctx) -> Frame {
     let top = t.m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::wipe::RESET));
     let (name, sub) = wipe_row(Wipe::All, s);
-    let all = widgets::list(&mut c, t, f, y, &[Row::new(name).subtitle(&sub).trail(Trail::Check(chosen(Wipe::All)))]);
+    let all_size = s.sizes.of(Wipe::All).map(fmt::bytes).unwrap_or_default();
+    let all = widgets::list(&mut c, t, f, y, &[Row::new(name).subtitle(&sub).trail(Trail::CheckValue(&all_size, Some(chosen(Wipe::All))))]);
     out.extend(hits(&all.rows, &[Action::WipeItem(Wipe::All)]));
     let mut y = widgets::footnote(&mut c, t, f, all.bottom, l.pick(texts::wipe::STAYS));
     for (title, items) in WIPE_GROUPS {
@@ -2979,8 +2980,13 @@ pub fn wipe(cx: &Ctx) -> Frame {
         }
         let below = widgets::section(&mut c, t, f, y, l.pick(title));
         let lines: Vec<(&str, String)> = shown.iter().map(|&w| wipe_row(w, s)).collect();
-        let rows: Vec<Row> =
-            shown.iter().zip(&lines).map(|(&w, (name, sub))| Row::new(name).subtitle(sub).trail(Trail::Check(chosen(w)))).collect();
+        let sizes: Vec<String> = shown.iter().map(|&w| s.sizes.of(w).map(fmt::bytes).unwrap_or_default()).collect();
+        let rows: Vec<Row> = shown
+            .iter()
+            .zip(&lines)
+            .enumerate()
+            .map(|(k, (&w, (name, sub)))| Row::new(name).subtitle(sub).trail(Trail::CheckValue(&sizes[k], Some(chosen(w)))))
+            .collect();
         let list = widgets::list(&mut c, t, f, below, &rows);
         out.extend(hits(&list.rows, &shown.iter().map(|&w| Action::WipeItem(w)).collect::<Vec<_>>()));
         y = list.bottom;

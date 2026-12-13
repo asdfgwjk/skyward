@@ -43,7 +43,7 @@ use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FsAction, FsRow, Have, Held, LeftOut, LeftOutWhy, LogSources, ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
+    FileRow, FileTask, FsAction, FsRow, Have, Held, LeftOut, LeftOutWhy, LogSources, Sizes, ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
     Key, RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, Touch, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION,
     DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
 };
@@ -378,6 +378,17 @@ fn in_place(place: Place, path: &str) -> PathBuf {
     } else {
         top.join(path)
     }
+}
+
+/// The bytes in use on the file system `path` is on.
+fn used_bytes(path: &Path) -> Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok((s.f_blocks - s.f_bfree) * s.f_frsize as u64)
 }
 
 /// Save the logs chosen into a folder of their own in `into`, named by when
@@ -3317,6 +3328,10 @@ impl Pages<'_> {
             Effect::ReadSlots => self.app.set_boot_slots(read_slots()),
             Effect::SetSlot(slot) => self.app.slot_switched(set_slot(slot), now),
             Effect::ReadSystems => self.systems()?.send(systems::Task::Read),
+            Effect::MeasureWipe => {
+                let used = |path: &str| used_bytes(Path::new(path)).ok();
+                self.app.wipe_measured(Sizes { data: used("/data"), media: used("/data/media"), cache: used("/cache") });
+            }
             Effect::ReadLogSources => {
                 let system = std::path::Path::new("/dev/socket/logdw").exists();
                 let kept = std::fs::read_dir("/sys/fs/pstore")

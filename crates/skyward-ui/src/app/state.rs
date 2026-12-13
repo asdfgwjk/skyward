@@ -241,6 +241,8 @@ pub struct State {
     pub logs: [bool; 4],
     /// Which of the logs that are not always there the phone has now.
     pub log_sources: LogSources,
+    /// What the phone measured of what wiping frees.
+    pub sizes: Sizes,
     /// Where the logs go: 0 for the temporary folder, 1 for internal
     /// storage.
     pub logs_to: usize,
@@ -469,6 +471,7 @@ impl Default for State {
             backup_job: None,
             logs: [true; 4],
             log_sources: LogSources::default(),
+            sizes: Sizes::default(),
             logs_to: 0,
             boot_slots: None,
             next_slot: None,

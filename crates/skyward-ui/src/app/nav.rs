@@ -407,6 +407,7 @@ impl App {
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],
             Screen::Logs => vec![Effect::ReadLogSources],
+            Screen::Wipe => vec![Effect::MeasureWipe],
             Screen::Restore => vec![self.find_backups()],
             Screen::Files => vec![Effect::ReadDir(self.state.files.path.clone())],
             Screen::FilesOtg => vec![Effect::ReadDir("/mnt/usb".into())],

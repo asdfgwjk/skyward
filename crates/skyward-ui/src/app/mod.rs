@@ -891,6 +891,8 @@ pub enum Effect {
     /// Look for backups in the places that can be read, telling what is
     /// found with [`App::set_backups`].
     FindBackups { storage: bool, usb: bool },
+    /// What the phone measures of what wiping frees.
+    MeasureWipe,
     /// Which of the logs the phone has now.
     ReadLogSources,
     /// Name and note a backup, in its folder.

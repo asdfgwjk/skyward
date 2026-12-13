@@ -1025,3 +1025,15 @@ sha256 `7bf34693b8190daac936c5c204f5458dd2cdb77dea882c78dd3be37bb81cf600`，
 日志版镜像（v2）：`port/skyward-plq110-0.6.0-ossi-20261213-logs2.img`，104,857,600 B，
 sha256 `6c50e4dfb0b5c4339865424e3b49403bf1b923f173257119107deb74a232eb3c`，
 ramdisk 89,867,730 B，`system/bin/recovery` sha256 `2ed1e95b…`。
+
+## C 阶段（三）：清除页显示每块占用
+
+- `Sizes { data, media, cache }`（`Option<u64>`）与 `Sizes::of(w)`：All/AppData/AppCaches/SystemCaches/Art/Logs/Updates
+  算 data，Media 算 media，Cache 算 cache；`state.sizes` 默认全无。
+- `Effect::MeasureWipe`：打开清除页时后端用 `statvfs` 取 `/data`、`/data/media`、`/cache` 的已用字节，
+  `App::wipe_measured` 写回；`wipe_row` 的行尾改成 `Trail::CheckValue`，显示各自占用（没量到就留空）。
+- 测试 `the_wipe_page_shows_what_each_part_takes`；UI 465 项全过，clippy 全绿。
+
+清除版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-sizes.img`，104,857,600 B，
+sha256 `c78bdc2c3be5aff43a9b24ed610852504bbd8826e5023841a00d07899d468894`，
+ramdisk 89,868,787 B，`system/bin/recovery` sha256 `bba736c5…`。
