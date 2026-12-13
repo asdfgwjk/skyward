@@ -911,3 +911,15 @@ A 阶段到此完成：文本框点击/滑动定位 + 编辑器滑动定位。UI
 A 收尾镜像：`port/skyward-plq110-0.6.0-ossi-20261213-caret2.img`，104,857,600 B，
 sha256 `883b26a2903e57b281ddc902db2ee0b736353f338ba75d5a387789f6def383df`，
 ramdisk 89,856,278 B，`system/bin/recovery` 20,917,168 B（sha256 `dfc897d1…`）。
+
+## B 阶段（一）：0.6.1 核心 API 的第一批
+
+- `widgets::Trail::CheckValue(&str, Option<bool>)`：行尾灰色数值 + 勾选，供清除页显示每块占用的空间；
+  含 `trail_room` 与数值/勾选的绘制。
+- `state::Missing`：恢复启动时没能打开的部件（振动、背光、设置、设备信息）。
+- `prefs::Log` / `LOGS` / `LogSources`：日志选择页要用的日志种类和当前可读性。
+- `Confirm::DeleteEntries`：文件页多选的滑动确认；`confirmed` 里把选中的路径一次性删掉。
+- UI 455 项测试全过，clippy 全绿。
+
+B 下一批：`Frame.menu` + `Menu` 卡（圆角按钮菜单）、新版 `backup.rs`（`BackupField`/`LeftOut`/`Naming: Line`）
+接我们的备份页、`LogSources` 的读取与 `Effect::ReadLogSources`。

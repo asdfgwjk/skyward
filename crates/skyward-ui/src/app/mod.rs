@@ -313,6 +313,8 @@ pub enum Confirm {
     Record,
     /// Delete the entry the file page shows.
     DeleteEntry,
+    /// Delete the entries picked on the file page.
+    DeleteEntries,
     /// Delete the backup the restore page shows.
     DeleteBackup,
     /// Install the update that waits to be agreed to.

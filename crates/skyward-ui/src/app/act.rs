@@ -1497,6 +1497,12 @@ impl App {
         let (l, mut fx) = (self.state.lang, Vec::new());
         match which {
             Confirm::Record => return self.act(Action::RecordToggle, now),
+            Confirm::DeleteEntries => {
+                let paths = std::mem::take(&mut self.state.file_selected);
+                self.state.file_multi = false;
+                self.refresh();
+                return vec![Effect::Delete(paths)];
+            }
             Confirm::Reboot => fx.push(Effect::Reboot(TARGETS[self.state.reboot])),
             Confirm::Wipe => {
                 let chosen: Vec<Wipe> = WIPES.iter().zip(self.state.wipe).filter(|(_, on)| *on).map(|(&w, _)| w).collect();

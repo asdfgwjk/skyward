@@ -280,7 +280,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::Restore => (confirm::RESTORE, true),
         Confirm::Slot => (confirm::SWITCH, true),
         Confirm::FactoryReset => (confirm::FACTORY_RESET, true),
-        Confirm::DeleteEntry | Confirm::DeleteBackup => (confirm::DELETE, true),
+        Confirm::DeleteEntry | Confirm::DeleteEntries | Confirm::DeleteBackup => (confirm::DELETE, true),
         Confirm::Install => (confirm::INSTALL, false),
         Confirm::InstallWipe => (confirm::INSTALL_AND_WIPE, true),
         Confirm::RunScript => (confirm::INSTALL, true),

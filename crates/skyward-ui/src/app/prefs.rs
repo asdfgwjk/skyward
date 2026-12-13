@@ -52,6 +52,33 @@ pub enum Switch {
     KernelSuOnline,
 }
 
+/// A log the logs page exports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Log {
+    /// The recovery's own, with what update_engine wrote while it last
+    /// installed an update and what the last install script wrote.
+    Recovery,
+    /// The kernel's messages since this start.
+    Kernel,
+    /// What the phone's own programs logged since this start, as logcat
+    /// reads it.
+    System,
+    /// What the kernel kept in memory across the last restart.
+    LastStart,
+}
+
+/// The logs the page lists, in its order.
+pub const LOGS: [Log; 4] = [Log::Recovery, Log::Kernel, Log::System, Log::LastStart];
+
+/// Which of the logs that are not always there the phone has now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LogSources {
+    /// logd runs, so logcat has the programs' log to read.
+    pub system: bool,
+    /// How many records the kernel kept across the last restart.
+    pub kept: usize,
+}
+
 /// How long the screen stays on with nothing touched, in milliseconds, in
 /// the order the page lists them; `None` keeps it on.
 pub const SCREEN_OFF: [Option<u64>; 7] = [Some(15_000), Some(30_000), Some(60_000), Some(120_000), Some(300_000), Some(600_000), None];
