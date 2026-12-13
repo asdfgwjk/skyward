@@ -1256,3 +1256,15 @@ sha256 `8123c7ff39196674ed4df6dc3939cc0d312122e230c66bd862dc560b2814782f`，ramd
 任务入口版镜像：`port/skyward-plq110-0.6.2-ossi-tasks.img`，104,857,600 B，
 sha256 `586f4f918c6ed45c0730ad5e53d4fd132e6e32ae5b991d10fffa55be289fb32b`，ramdisk 89,886,643 B，
 `recovery` sha256 `9d85f3c3…`。
+
+## 熄灭前的调暗从 5% 提到 20%
+
+日志（kernel.log 的 DSI backlight 记录）显示熄灭流程：满亮 → 365 ms 渐暗到 **5%** → 保持 7 s → 熄屏。
+5% 时整屏几乎全黑，状态栏电量图标（半透明墨色）看着就是“变暗”，控制中心在这段时间下拉也是先暗后亮。
+
+- `DIM_CEILING` 0.05 → 0.2：熄灭前的调暗最多到 20%，仍然能读出内容；`DIM_MS` 7 s 不变。
+- 测试（含 `dim_level` 的断言）全过，clippy 全绿。
+
+20% 调暗版镜像：`port/skyward-plq110-0.6.2-ossi-dim20.img`，104,857,600 B，
+sha256 `5705d008643e5f7fb9602712f2cc14303e7e4ef540a0407f89b2a3ac8834452d`，ramdisk 89,886,644 B，
+`recovery` sha256 `e65e4b4d…`。
