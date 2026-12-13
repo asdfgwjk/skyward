@@ -1312,3 +1312,17 @@ sha256 `df6d28cfbbfd42f660f9eae9ad821ec136375260e303c629e39d5d3175384cc5`，ramd
 控制中心整页版镜像：`port/skyward-plq110-0.6.2-ossi-ctlunder.img`，104,857,600 B，
 sha256 `e0e565290805cc4ca773ee6435c2088898bd69366babfbab096a8dc3bfcd18b9`，ramdisk 89,886,720 B，
 `recovery` sha256 `80a949a3…`。
+
+## 控制中心下拉/上拉黑屏的真正原因：curtain 被 snap 反了
+
+前面为了修“下拉先暗后亮”，在 `control_pull` 里写了 `self.curtain.snap(false)`。
+但 curtain 的 level 是**保留亮度**（1 = 亮，0 = 全黑，`Canvas::dim` 用 level 当 keep 乘），
+`snap(false)` 等于每次下拉都把整屏乘成 0 —— 于是下拉变暗、上拉关闭后**完全黑**，背光却仍是 1055。
+
+- 修复：`control_pull` 改成 `self.curtain.snap(true)`（立刻回到亮），下拉的面板本来就该是亮的；
+- 新增测试：面板放走后再次 `compose`，断言画面上有亮像素（回归测试，能复现旧的 0 亮像素黑屏）；
+- 下面是锁屏的整页渲染、其它页面保留带渲染与滚动；UI 471 项测试全过，clippy 全绿。
+
+控制中心黑屏修复镜像：`port/skyward-plq110-0.6.2-ossi-curtain.img`，104,857,600 B，
+sha256 `43af83b427a13274d17ebe1ff7c6501e8aeed015cfe54d2752b6ab1d3b964654`，ramdisk 89,886,676 B，
+`recovery` sha256 `c920d9de…`。

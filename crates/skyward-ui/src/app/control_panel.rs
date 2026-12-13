@@ -45,7 +45,7 @@ impl App {
     pub(super) fn control_pull(&mut self, y0: f32, y: f32, now: u64) {
         // The pull is a touch, and a touch brings the screen back at once:
         // the panel does not show through the dark it was dimmed by.
-        self.curtain.snap(false);
+        self.curtain.snap(true);
         self.control_away = (y0 - y).clamp(0.0, self.h as f32);
         self.control_last = Some((now, self.control_away));
         self.dirty = true;
@@ -97,12 +97,15 @@ impl App {
         let t = self.theme();
         let m = t.m;
         if self.control_under_canvas.is_none()
-            && let Some((under, _scroll)) = self.control_under
+            && let Some((under, scroll)) = self.control_under
         {
-            // The page under is drawn whole, not as a band: the wallpaper it
-            // draws is a picture of the whole screen, and a banded render
-            // leaves it black under the sheet.
-            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
+            // The lock screen draws its wallpaper whole; a band would leave
+            // it black under the sheet. Other pages keep their scroll.
+            let band = (under != Screen::Lock).then(|| Band {
+                rows: (scroll.max(0.0) as u32, (scroll.max(0.0) as u32).saturating_add(self.h)),
+                cols: (0, m.w),
+            });
+            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band };
             let frame = pages::render(under, &cx);
             let mut canvas = Canvas::new(m.w, self.h);
             canvas.blit_band(&frame.canvas, 0);
@@ -158,6 +161,13 @@ mod tests {
         app.tick(400);
         assert_eq!(app.screen(), Screen::Home, "let go far enough, it goes");
         assert!(app.control_under.is_none());
+        // The page under is drawn again, lit, not left black.
+        let mut back = Canvas::new(W, H);
+        app.compose(&mut back, &f, &i, "12:00", 400);
+        assert!(
+            back.data.chunks(4).any(|p| p[0] > 24 || p[1] > 24 || p[2] > 24),
+            "the home page shows after the panel goes"
+        );
     }
 
     #[test]
