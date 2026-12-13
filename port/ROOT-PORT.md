@@ -1130,3 +1130,129 @@ ramdisk 89,889,462 B（cpio 159,431,528 B，1252 项，文件表与 glass 一致
 
 注意：这一版改了导航与任务的生命周期，要在真机上验一次「安装写到一半返回→从任务页回去」
 「备份中返回→备份继续」「刷分区中返回→任务页显示进度」。
+
+## D 阶段（二）：控制中心改成 glass 的深色浮层
+
+照实机照片（两张：普通态/编辑态）重画控制中心：
+
+- **时钟不在面板里**：时钟、日期（同一行，日期在时钟右侧）、Skyward 都写在**下面那一页**上，
+  铅笔（编辑中是蓝色对勾）在右上角；用下面那页的墨色，浅色主题是深字、深色主题是白字。
+- **面板是一块浮层**：左右各内缩 12 dp、四角 20 dp 圆角、带 26 dp 投影，只画到设备状态卡下沿；
+  磁贴、亮度/振动胶囊、设备状态卡都画在面板里，磁贴不再垫卡片。面板外照常露出下面那页。
+- **配色不跟主题走**：面板 `#121217`、卡 `#1F1F26`、轨道 `#2E2E38`；强调色仍用用户选的。
+- **合成方式**：面板从“不透明贴图”改成带 alpha 叠在下面那页上（`Canvas::lay`），页面顶部的
+  时钟区留透明；`compose_control_panel` 不再自己裁圆角。
+- 磁贴有状态时名称补后缀（「无线传输 · 已开」），过长按格宽自动缩字号。
+- 测试 471 项全过（新增一条“面板浮在下面那页上”的合成测试：面板下方像素等于下面那页，
+  面板内像素不等于它），clippy 全绿。
+- 预览：`port/preview/t4-control-light.png`、`t5-control-dark.png`、`t6-control-light-edit.png`。
+
+浮层版镜像：`port/skyward-plq110-0.6.1-ossi-20261213-glasspanel.img`，104,857,600 B，
+sha256 `a816d9b690468a32e6ea3d018ac382d4129acf7e546efaebe6738e9733d971e4`，
+ramdisk 89,890,218 B。
+
+注意（真机看）：① 浅色壁纸/浅色主页上时钟的可读性（现在用下面那页的墨色）；② 面板投影在
+恢复镜像的 RGBX 面板上是否发灰；③ 拖拽收放面板时的帧率（面板合成从拷贝变成了逐像素混合）。
+
+## D 阶段（三）：以 glass 镜像为基线
+
+- 先核了底：glass 的 ramdisk 与我们的镜像有 1138 个文件逐字节相同，只有 7 个不同
+  （`system/bin/recovery`、`skyward/system-init`、`skyward/device.toml`、`init.rc`、
+  `skyward-mtp.rc`、`prop.default`、`7za` 链接）。所以“以 glass 为基线”的差别都落在这 7 个上。
+- packer 现在能拿**任意一张 recovery 镜像**打底：`Ramdisk::put` 覆盖基底已有的文件（不再报
+  “already in the ramdisk”），新参数 `--keep <ramdisk 路径>`（可重复）让某个文件保持基底原样。
+- 构建脚本新增：`BASELINE=<img>`（换基底、跳过 stock 校验）、`CONFIG=<toml>`（设备配置）、
+  `KEEP=a,b`、`BINARY=`/`SYSTEM_INIT=`（带现成的二进制，不重编）。
+- 出了两张，都从 glass 的 ramdisk 打底：
+  - **① glass 打底 + 我们的二进制**：`port/skyward-plq110-0.6.1-ossi-glassbase.img`，
+    sha256 `a372f527e96cd56d67b8ca8c739407fad14ce367949965fd7f202fcd22cfdf27`，ramdisk 89,883,010 B。
+    与 glass 不同的只有 5 个文件：`recovery`（我们的，21,299,328 B）、`system-init`（我们的）、
+    `init.rc`（关 phoenix）、`mtp.rc`（我们的）、`prop.default`（我们改的）；
+    `skyward/device.toml` 是 glass 原样的 11,477 B（硬件配置以 glass 为准）。
+  - **② glass 原样 + 只改 init.rc**：`port/skyward-plq110-0.5.32-glass-fixed.img`，
+    sha256 `d70c3b233683918397773b02c53118e7b3e7885b682bc513b1c5da7eac5e76a9`，ramdisk 84,918,729 B。
+    二进制、system-init、device.toml、mtp.rc、prop.default 都是 glass 的，只把 OPLUS 的
+    `phoenix_recovery` 关掉（它会从启动起算五分钟然后重启手机）。
+- 刷机顺序建议：先 ②（几乎就是 glass，验证刷写与启动），能进再 ①（看我们的二进制在 glass 的
+  配置/启动脚本下能否起来）。① 若起不来，用 `adb logcat`/`dmesg` 或 `/cache/recovery/last_log`
+  抓日志，再决定是回退到 glass 的配置项还是改二进制。
+- 测试：`skyward-bootimg` 7 项、`skyward-pack` 11 项全过，clippy 全绿。
+
+## D 阶段（四）：上游已并到 0.6.2-ossi，镜像改在 glass 基线上
+
+- **上游核对**：GitHub 上 `kirklin/skyward` 的 main 停在 `99785c2`（`chore(github): add issue forms…`，
+  v0.6.1 之后没有新提交）；本地 `git merge-base --is-ancestor origin/main HEAD` 通过，即 0.6.1
+  已经全部并进来了，没有更新的源码可并。
+- **版本**：`Cargo.toml` 的 workspace 版本 `0.6.1-ossi` → `0.6.2-ossi`，镜像里 About 页读作
+  `Skyward 0.6.2-ossi`（`skyward_info::VERSION` 由 `CARGO_PKG_VERSION` 来）；构建脚本默认输出名
+  也改成 `skyward-plq110-0.6.2-ossi.img`。
+- **镜像**：`port/skyward-plq110-0.6.2-ossi.img`，104,857,600 B，sha256
+  `e307c6c93ea29b9b34f63ee85fac76304d3a81aa1c6fc6219ca84e61cc1c440e`，ramdisk 89,878,778 B。
+  基底是 glass 的 ramdisk（`BASELINE=skyward-plq110-v0.5.32-glass.img`），
+  `skyward/device.toml` 用 glass 原样的 11,477 B；`system/bin/recovery`（21,296,440 B）、
+  `skyward/system-init`、`init.rc`（关 phoenix）、`mtp.rc`、`prop.default` 是我们的。
+  与 glass 相比仍只有 5 个文件不同，文件表逐项一致。
+- 测试：UI 471 项全过，clippy 全绿（`skyward-ui`/`skyward-pack`/`skyward-bootimg`）。
+
+刷机：这张就是「glass 基线 + 0.6.2-ossi 源码」的正式镜像；此前那张 `0.5.32-glass-fixed`
+（只改 init.rc、二进制还是 glass 的）留着做对照。
+
+## 锁屏状态栏电量图标变暗
+
+- 原因：锁屏状态栏的时钟和图标用 `ink`（有壁纸时白色），但电池/充电闪电用的是**主题**的 `BatteryInk`；
+  锁屏用的是浅色主题，电池墨色是深色（黑，带透明度），压在壁纸上就显得暗。
+- 修复：锁屏有壁纸时，状态栏改用深色主题来画电池与闪电（`Theme::dark`，其 BatteryInk 是为壁纸采样的白色），
+  其余时钟/图标仍用传入的白色 `ink`；没有壁纸时仍用页面自己的墨色（深色）。
+- UI 测试全过，clippy 全绿。
+
+电量版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-battery.img`，104,857,600 B，
+sha256 `45d2106a2f9ba1f39b47ee6b65b8dd73b19803ee2e9cf9e0f797573a8835d9d7`，ramdisk 89,885,625 B。
+
+## 控制中心下拉时先去暗
+
+- 现象：屏幕被空闲调暗（curtain 的 DARKEN 淡入）后马上下拉控制中心，面板会跟着暗一下，
+  再按 BRIGHTEN（520 ms）慢慢亮起来，状态栏电量图标尤其明显。
+- 修复：`Fade::snap`（无动画置位）；`control_pull` 一收到下拉就把 curtain 直接置 0，
+  下拉的面板从第一帧就是亮的，不再透出之前的暗层。
+- UI 471 项测试全过，clippy 全绿。
+
+面板版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-panel.img`，104,857,600 B，
+sha256 `919001878a648dd51c679fd6a815d2a4bc29182b49f5dc3ee3c552df86266abd`，ramdisk 89,885,697 B，
+`system/bin/recovery` sha256 `d4a96533…`。
+
+## 控制中心按 480dpi 排版
+
+- 设备配置（PLQ110）是 560dpi；控制中心的圆圈/卡片/字号是按 480dpi 的设计做的，560 下偏大。
+- `compose_control_panel` 单独为控制页建一个 480dpi 的主题（`Theme::{light,dark}(w, h, 3.0)`，沿用当前明暗与强调色），
+  页面下方的底图仍用设备主题；触摸命中随 480 的 Frame 走。
+- 预览（`--device devices/PLQ110.toml`，560 设备）确认：`t4-control-light.png` 的圆圈、卡片、状态卡回到 480 的比例。
+- UI 471 项测试全过，clippy 全绿。
+
+控制中心 480 版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-ctl480.img`，104,857,600 B，
+sha256 `e0569fb68c29115b905c2b232918343262518980c2875b38462dcaf4d283bd6e`，ramdisk 89,886,537 B，
+`system/bin/recovery` sha256 `025c648e…`。
+
+## 玻璃基线的 480dpi 整机移植
+
+- 0.5.32-glass 镜像的 `skyward/device.toml` 是 `density = 480`（1272 px / 424 dp）；
+  现在的 PLQ110 配置是 560（363 dp），整套页面比玻璃设计大一号。
+- 按玻璃基线把 `devices/PLQ110.toml` 改回 480，注释说明这是玻璃设计所用的密度；
+  `skyward-config` 的断言同步改成 480。
+- 控制中心原本已单独按 480 排版，现在整机都是 480，两者一致；预览 `preview-g480/02-home-light.png` 确认首页比例正常。
+- skyward-config 33 项、UI 471 项测试全过，clippy 全绿。
+
+玻璃 480 版镜像：`port/skyward-plq110-0.6.2-ossi-glass480.img`，104,857,600 B，
+sha256 `8123c7ff39196674ed4df6dc3939cc0d312122e230c66bd862dc560b2814782f`，ramdisk 89,886,588 B，
+`recovery` sha256 `025c648e…`（与 ctl480 同二进制，只有 device.toml 的密度/注释不同）。
+
+## 任务页回到首页
+
+- 玻璃基线里的任务页（`Screen::Tasks`）在 0.6.x 首页的 @tools 分组里没有入口，只能从“高级”页进。
+- `home::Entry` 增加 `Tasks`（id `tasks`，名称 任务/任務/Tasks，时钟图标，打开 `Screen::Tasks`），
+  默认放在 @tools 的第一行；首页排序页也能看到并移动它。
+- 预览 `preview-tasks/02-home-light.png` 确认 @tools 第一行是“任务”。
+- UI 471 项测试全过，clippy 全绿。
+
+任务入口版镜像：`port/skyward-plq110-0.6.2-ossi-tasks.img`，104,857,600 B，
+sha256 `586f4f918c6ed45c0730ad5e53d4fd132e6e32ae5b991d10fffa55be289fb32b`，ramdisk 89,886,643 B，
+`recovery` sha256 `9d85f3c3…`。
