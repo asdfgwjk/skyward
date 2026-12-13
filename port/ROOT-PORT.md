@@ -1219,3 +1219,15 @@ sha256 `45d2106a2f9ba1f39b47ee6b65b8dd73b19803ee2e9cf9e0f797573a8835d9d7`，ramd
 面板版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-panel.img`，104,857,600 B，
 sha256 `919001878a648dd51c679fd6a815d2a4bc29182b49f5dc3ee3c552df86266abd`，ramdisk 89,885,697 B，
 `system/bin/recovery` sha256 `d4a96533…`。
+
+## 控制中心按 480dpi 排版
+
+- 设备配置（PLQ110）是 560dpi；控制中心的圆圈/卡片/字号是按 480dpi 的设计做的，560 下偏大。
+- `compose_control_panel` 单独为控制页建一个 480dpi 的主题（`Theme::{light,dark}(w, h, 3.0)`，沿用当前明暗与强调色），
+  页面下方的底图仍用设备主题；触摸命中随 480 的 Frame 走。
+- 预览（`--device devices/PLQ110.toml`，560 设备）确认：`t4-control-light.png` 的圆圈、卡片、状态卡回到 480 的比例。
+- UI 471 项测试全过，clippy 全绿。
+
+控制中心 480 版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-ctl480.img`，104,857,600 B，
+sha256 `e0569fb68c29115b905c2b232918343262518980c2875b38462dcaf4d283bd6e`，ramdisk 89,886,537 B，
+`system/bin/recovery` sha256 `025c648e…`。
