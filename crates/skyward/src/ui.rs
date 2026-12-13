@@ -489,6 +489,8 @@ fn backups_at(place: Place) -> Result<Vec<BackupEntry>> {
 fn held(m: &skyward_backup::Manifest) -> Held {
     Held {
         made: m.made,
+        name: m.name.clone(),
+        note: m.note.clone(),
         size: m.size(),
         parts: m.parts(),
         device: m.device.clone(),

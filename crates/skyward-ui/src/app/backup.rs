@@ -33,6 +33,9 @@ pub struct BackupEntry {
 pub struct Held {
     /// When it was made, in Unix seconds.
     pub made: i64,
+    /// What its user calls it, and what its user noted of it.
+    pub name: Option<String>,
+    pub note: Option<String>,
     /// The bytes its files take.
     pub size: u64,
     /// Which of [`BACKUP_PARTS`] it holds.
@@ -285,6 +288,8 @@ mod tests {
     fn found(place: Place, made: i64, parts: [bool; 5]) -> BackupEntry {
         let held = Held {
             made,
+            name: None,
+            note: None,
             size: 6_200_000_000,
             parts,
             device: "ishtar".into(),

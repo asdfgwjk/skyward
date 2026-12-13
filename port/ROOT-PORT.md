@@ -967,3 +967,11 @@ B 下一批：`Frame.menu` + `Menu` 卡（圆角按钮菜单）、新版 `backup
 
 下一步：命名页 UI（两个 `text_field_line` + 键盘 + 保存）、`Held` 的 name/note/left_out 字段，
 以及后端 manifest 的读写与 `TypeIntoBackup`/`SaveNaming` 动作。
+
+## B 阶段（五）：备份列表的名字与备注
+
+- `Held` 增加 `name`/`note`，后端 `held()` 从 manifest 的 `name`/`note` 填进来；备份列表/详情可以显示用户给备份起的名字和备注。
+- 测试里的 Held 构造同步补字段。
+- UI 463 项测试全过，clippy 全绿。
+
+下一步：命名页 UI（两个 `text_field_line` + 键盘 + 保存），以及后端把新名字/备注写回 manifest。
