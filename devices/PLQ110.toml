@@ -58,11 +58,11 @@ os_version_prop = "ro.build.version.oplusrom"
 # at the mode's own size, so nothing is left over at the edges.
 width = 1272
 height = 2800
-# The density the phone sets for this panel: ro.sf.lcd_density=560, which is
-# 1272 pixels over the 363 dp the stock framework is laid out in. The port's
-# first guess was 480, and the pages came out a size smaller than the stock
-# system's.
-density = 560
+# The glass baseline this port was drawn on lays everything out at 480: 1272
+# pixels over 424 dp. The stock system sets ro.sf.lcd_density=560 (363 dp),
+# and a 560 build came out a size larger than the glass design; the pages,
+# the control center and the lock screen are all drawn for 480.
+density = 480
 diagonal = 6.83
 # The stock system rounds the panel's corners to this, as its display
 # service reports them.
