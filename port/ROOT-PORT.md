@@ -1050,3 +1050,20 @@ ramdisk 89,868,787 B，`system/bin/recovery` sha256 `bba736c5…`。
 保留备份版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-keep.img`，104,857,600 B，
 sha256 `5c6ed4aecef5a278b975769cb7c0e5a51035348e604caf3cfbbc26834da0bb06`，
 ramdisk 89,870,638 B，`system/bin/recovery` sha256 `f751d115…`。
+
+## C 阶段（五）：恢复出厂设置页
+
+- `Keep { Storage, Backups, Nothing }` + `state.reset_keep`（未选前为空）。
+- 清除页顶部的“全部数据”行改为入口，打开 `Screen::FactoryReset`：三行选择（保留内部存储 / 只保留备份 / 全部清除），
+  行尾勾选；底部确认滑块；没选就滑会提示“先选择保留什么”。
+- `Effect::FactoryReset { keep }`：
+  - `Nothing` → 原来的 `reset_asked`（整机恢复出厂，含“系统起不来”页那条路径）；
+  - `Storage` → 只清应用数据/应用缓存/系统缓存/ART/日志，媒体留着；
+  - `Backups` → 同上再清媒体，但 `keep_backups` 强制为真，`Skyward/backups` 留下；
+  两者都走 `parts_wipe_with`（`wipe::parts` 的显式 `keep_backups` 版本）。
+- “系统起不来”页仍走 `Keep::Nothing`；分割屏/路由/测试同步更新。
+- UI 465 项测试全过，clippy 全绿。
+
+恢复出厂版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-reset.img`，104,857,600 B，
+sha256 `bcd3903aca94e14a348626402abdf4fea9908e28474045970bacfb553ce6729a`，
+ramdisk 89,872,984 B，`system/bin/recovery` sha256 `945c31a5…`。

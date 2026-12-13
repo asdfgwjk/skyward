@@ -68,6 +68,9 @@ pub struct State {
     pub typing: bool,
     /// The next letter's place in the field, in characters.
     pub caret: usize,
+    /// What the factory reset page has chosen to leave of internal
+    /// storage; nothing is chosen until the user chooses.
+    pub reset_keep: Option<Keep>,
     /// The backup whose name and note are being typed, where one is.
     pub naming: Option<Naming>,
     /// The folder of the backup it names.
@@ -392,6 +395,7 @@ impl Default for State {
             wallpaper_picking: false,
             typing: false,
             caret: 0,
+            reset_keep: None,
             naming: None,
             naming_folder: None,
             fetch: Fetch::Off,

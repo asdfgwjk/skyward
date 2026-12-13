@@ -54,6 +54,17 @@ pub enum Switch {
     KeepBackups,
 }
 
+/// What a factory reset keeps of internal storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    /// The files users keep, leaving the applications' data gone.
+    Storage,
+    /// Nothing of internal storage but the backups kept in it.
+    Backups,
+    /// Nothing at all.
+    Nothing,
+}
+
 /// A log the logs page exports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Log {

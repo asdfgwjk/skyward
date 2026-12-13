@@ -43,7 +43,7 @@ use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FsAction, FsRow, Have, Held, LeftOut, LeftOutWhy, LogSources, Sizes, ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
+    FileRow, FileTask, FsAction, FsRow, Have, Held, Keep, LeftOut, LeftOutWhy, LogSources, Sizes, ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
     Key, RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, Touch, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION,
     DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
 };
@@ -773,7 +773,19 @@ fn rescue_wipe(app: &mut App) -> Result<Eraser> {
 /// where the system asked for that filesystem; `logs` are the phone's own
 /// log folders. `asked` when the system asked for it.
 fn parts_wipe(app: &mut App, steps: Vec<Step>, logs: &[String], asked: bool, reformat: Option<String>) -> Result<Eraser> {
-    match wipe::parts(steps, logs, reformat, app.state.keep_backups) {
+    parts_wipe_with(app, steps, logs, asked, reformat, app.state.keep_backups)
+}
+
+/// As [`parts_wipe`], keeping the backups or not as `keep_backups` says.
+fn parts_wipe_with(
+    app: &mut App,
+    steps: Vec<Step>,
+    logs: &[String],
+    asked: bool,
+    reformat: Option<String>,
+    keep_backups: bool,
+) -> Result<Eraser> {
+    match wipe::parts(steps, logs, reformat, keep_backups) {
         Ok(parts) => {
             app.erase_started(false, asked, parts.steps().into_iter().map(part).collect());
             Eraser::start(move |tell| parts.carry_out(tell))
@@ -3273,7 +3285,18 @@ impl Pages<'_> {
                 power(target)?
             }
             Effect::Dismiss => self.done_with_request()?,
-            Effect::FactoryReset => self.reset_asked(now)?,
+            Effect::FactoryReset { keep } => match keep {
+                Keep::Nothing => self.reset_asked(now)?,
+                Keep::Storage | Keep::Backups => {
+                    let mut steps = vec![Step::AppData, Step::AppCaches, Step::SystemCaches, Step::Art, Step::Logs];
+                    let keep_backups = keep == Keep::Backups;
+                    if keep_backups {
+                        steps.push(Step::Media);
+                    }
+                    self.eraser = Some(parts_wipe_with(&mut self.app, steps, &self.cfg.wipe.logs, false, None, keep_backups)?);
+                    self.erase_leaves = false;
+                }
+            },
             Effect::Wipe(chosen) => self.wipe(chosen, now)?,
             Effect::Install => self.installer.as_ref().context("no installer holds an update")?.install(),
             Effect::StartShell(folder) => self.start_shell(&folder, now)?,

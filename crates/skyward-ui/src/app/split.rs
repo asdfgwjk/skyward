@@ -20,7 +20,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         Screen::Restore | Screen::RestoreBackup => Some(Screen::Restore),
         Screen::Mount => Some(Screen::Mount),
         Screen::Decrypt => Some(Screen::Decrypt),
-        Screen::Wipe | Screen::Erase => Some(Screen::Wipe),
+        Screen::Wipe | Screen::Erase | Screen::FactoryReset => Some(Screen::Wipe),
         Screen::Advanced
         | Screen::Files
         | Screen::FilesOtg

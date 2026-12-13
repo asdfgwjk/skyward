@@ -173,6 +173,8 @@ pub enum Screen {
     ChooseKo(Place),
     Reboot,
     Wipe,
+    /// The page that resets the phone, choosing what stays.
+    FactoryReset,
     /// Mounting and unmounting the slot's partitions.
     Mount,
     Install,
@@ -589,6 +591,8 @@ pub enum Action {
     TypeIntoBackup(BackupField),
     /// Keep the name and note typed for the backup.
     SaveNaming,
+    /// Choose what a factory reset keeps.
+    Keep(Keep),
     /// Open the protections a network added by hand can have.
     ChooseSecurity,
     /// Take this protection, and close the list.
@@ -810,9 +814,9 @@ pub enum Effect {
     /// recovery runs from the slot's partitions, then show its pages with
     /// [`App::enter_recovery`].
     EnterRecovery,
-    /// Erase all user data, as a factory reset does, telling how it goes
-    /// with [`App::erase_at`] and [`App::erase_ended`].
-    FactoryReset,
+    /// Erase what a factory reset does, keeping what `keep` says, telling
+    /// how it goes with [`App::erase_at`] and [`App::erase_ended`].
+    FactoryReset { keep: Keep },
     /// Erase what the wipe page has chosen, [`Wipe::All`] as a factory
     /// reset does, telling how it goes with [`App::erase_at`],
     /// [`App::erase_progress`] and [`App::erase_ended`].

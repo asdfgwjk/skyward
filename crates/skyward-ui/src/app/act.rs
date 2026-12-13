@@ -1216,6 +1216,10 @@ impl App {
                     return vec![Effect::StopSkywardUpdate];
                 }
             }
+            Action::Keep(keep) => {
+                self.state.reset_keep = Some(keep);
+                self.refresh();
+            }
             Action::TypeIntoBackup(field) => {
                 if let Some(n) = self.state.naming.as_mut() {
                     n.field = field;
@@ -1630,7 +1634,20 @@ impl App {
                 (Some(Ok(slots)), _) => self.say(&texts::toast::slot_already_next(l, slots.active.letter()), now),
                 _ => self.say(l.pick(texts::slot::UNREADABLE), now),
             },
-            Confirm::FactoryReset => fx.push(Effect::FactoryReset),
+            Confirm::FactoryReset => {
+                let keep = if self.screen() == Screen::FactoryReset {
+                    match self.state.reset_keep {
+                        Some(keep) => keep,
+                        None => {
+                            self.say(l.among("先选择保留什么", "先選擇保留什麼", "Choose what stays first"), now);
+                            return fx;
+                        }
+                    }
+                } else {
+                    Keep::Nothing
+                };
+                fx.push(Effect::FactoryReset { keep });
+            }
             Confirm::Merge => {
                 if self.state.update == Standing::Waiting {
                     self.state.update = Standing::Merging(0.0);

@@ -1,6 +1,6 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keys, Log, Pick, Place, Region, Rows,
+    FileOp, FileTask, Fold, Folder, Frame, FsAction, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keep, Keys, Log, Pick, Place, Region, Rows,
     Fetch, Screen, Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink,
     Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
@@ -204,6 +204,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::ChooseKo(place) => choose_ko(cx, place),
         Screen::Reboot => reboot(cx),
         Screen::Wipe => wipe(cx),
+        Screen::FactoryReset => factory_reset_page(cx),
         Screen::Mount => mount(cx),
         Screen::Install => install(cx),
         Screen::Choose(place) => choose(cx, place),
@@ -2961,6 +2962,33 @@ fn wipe_row(w: Wipe, s: &State) -> (&'static str, String) {
 /// What to erase: everything, as a factory reset does, or parts of it on
 /// their own, the cache partition among them where the phone has one; then
 /// a swipe erases what is chosen.
+/// Resets the phone, choosing what of internal storage stays.
+pub fn factory_reset_page(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let y = widgets::section_first(&mut c, t, f, top, l.among("保留什么", "保留什麼", "What stays"));
+    let rows = [
+        Row::new(l.among("保留内部存储", "保留內部儲存", "Keep internal storage"))
+            .subtitle(l.among("清除应用、账户和设置，文件都还在。", "清除應用、帳戶和設定，檔案都還在。", "Apps, accounts and settings go; files stay."))
+            .trail(Trail::Check(s.reset_keep == Some(Keep::Storage))),
+        Row::new(l.among("只保留备份", "只保留備份", "Keep only the backups"))
+            .subtitle(l.among("清除应用、文件，只留 Skyward/backups。", "清除應用、檔案，只留 Skyward/backups。", "Apps and files go; only Skyward/backups stays."))
+            .trail(Trail::Check(s.reset_keep == Some(Keep::Backups))),
+        Row::new(l.among("全部清除", "全部清除", "Clear everything"))
+            .subtitle(l.among("应用数据、文件和备份都不留。", "應用資料、檔案和備份都不留。", "App data, files and backups all go."))
+            .trail(Trail::Check(s.reset_keep == Some(Keep::Nothing))),
+    ];
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(&list.rows, &[Action::Keep(Keep::Storage), Action::Keep(Keep::Backups), Action::Keep(Keep::Nothing)]));
+    let y = widgets::footnote(&mut c, t, f, list.bottom, l.among("此操作无法撤销。", "此操作無法復原。", "This cannot be undone."));
+    let (label, danger) = confirm_label(Confirm::FactoryReset, s);
+    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
+    out.push(Hit { rect: track, action: Action::Confirm(Confirm::FactoryReset) });
+    Frame::new(t, fit(c, t, track.y + track.h), out, l.among("恢复出厂设置", "恢復原廠設定", "Factory reset"), top)
+}
+
 pub fn wipe(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let chosen = |w: Wipe| s.wipe[WIPES.iter().position(|&x| x == w).expect("every choice is one of WIPES")];
@@ -2969,9 +2997,8 @@ pub fn wipe(cx: &Ctx) -> Frame {
     let top = t.m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::wipe::RESET));
     let (name, sub) = wipe_row(Wipe::All, s);
-    let all_size = s.sizes.of(Wipe::All).map(fmt::bytes).unwrap_or_default();
-    let all = widgets::list(&mut c, t, f, y, &[Row::new(name).subtitle(&sub).trail(Trail::CheckValue(&all_size, Some(chosen(Wipe::All))))]);
-    out.extend(hits(&all.rows, &[Action::WipeItem(Wipe::All)]));
+    let all = widgets::list(&mut c, t, f, y, &[Row::new(name).subtitle(&sub)]);
+    out.extend(hits(&all.rows, &[Action::Open(Screen::FactoryReset)]));
     let mut y = widgets::footnote(&mut c, t, f, all.bottom, l.pick(texts::wipe::STAYS));
     for (title, items) in WIPE_GROUPS {
         let shown: Vec<Wipe> = items.iter().copied().filter(|&w| w != Wipe::Cache || s.cache_partition).collect();
