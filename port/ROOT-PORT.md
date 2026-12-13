@@ -1094,3 +1094,14 @@ sha256 `76ccba552ce9a89055776f8c132a61e8a9bbb4a48f4e974890d72e321e62571a`，
 ramdisk 89,873,772 B，`system/bin/recovery` sha256 `abcabef5…`。
 
 注意：这一版改到了启动路径（BCB 读写 + begin 分派），需要在真机上验一次“重置中重启→接着清”和正常启动。
+
+## B 收尾：恢复页显示留空清单
+
+- 备份详情/恢复页在内容列表下面多一段“未进备份的文件”：最多列 6 个，副标题写原因
+  （无密钥 / 备份时变了 / 读取失败的原文），超过 6 个补一行“还有 N 个”。
+- 数据来自 `Held.left_out`（上一批从 manifest 的 `unread` 映射），无需后端改动。
+- UI 466 项测试全过，clippy 全绿。
+
+留空版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-leftout.img`，104,857,600 B，
+sha256 `177971fb0fdcda08f90cc17fb0f7100b283642570acf8ff4592c1a21a8a36d6c`，
+ramdisk 89,874,051 B，`system/bin/recovery` sha256 `09076f1f…`。

@@ -1,6 +1,6 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keep, Keys, Log, Pick, Place, Region, Rows,
+    FileOp, FileTask, Fold, Folder, Frame, FsAction, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keep, Keys, LeftOutWhy, Log, Pick, Place, Region, Rows,
     Fetch, Screen, Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink,
     Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
@@ -3220,7 +3220,33 @@ pub fn restore_backup(cx: &Ctx) -> Frame {
                 let rows: Vec<Row> = kept.iter().map(|&k| Row::new(l.pick(BACKUP_PARTS[k])).trail(Trail::Check(chosen[k]))).collect();
                 let list = widgets::list(&mut c, t, f, y, &rows);
                 out.extend(list.rows.iter().zip(&kept).map(|(&rect, &k)| Hit { rect, action: Action::RestorePart(k) }));
-                let mut y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::restore::OVERWRITES));
+                let mut y = list.bottom;
+                if !held.left_out.is_empty() {
+                    y = widgets::section(&mut c, t, f, y, l.among("未进备份的文件", "未進備份的檔案", "Files left out"));
+                    let reasons: Vec<String> = held
+                        .left_out
+                        .iter()
+                        .take(6)
+                        .map(|left| match &left.why {
+                            LeftOutWhy::NoKey => l.among("无密钥", "無密鑰", "No key").to_string(),
+                            LeftOutWhy::Changed => l.among("备份时变了", "備份時變了", "Changed meanwhile").to_string(),
+                            LeftOutWhy::Failed(said) => said.clone(),
+                        })
+                        .collect();
+                    let rows: Vec<Row> = held
+                        .left_out
+                        .iter()
+                        .take(6)
+                        .zip(&reasons)
+                        .map(|(left, why)| Row::new(&left.path).subtitle(why).trail(Trail::None))
+                        .collect();
+                    let list = widgets::list(&mut c, t, f, y, &rows);
+                    y = list.bottom;
+                    if held.left_out.len() > 6 {
+                        y = widgets::footnote(&mut c, t, f, y, &format!("…还有 {} 个", held.left_out.len() - 6));
+                    }
+                }
+                let mut y = widgets::footnote(&mut c, t, f, y, l.pick(texts::restore::OVERWRITES));
                 if chosen[DATA_PART] {
                     y = widgets::footnote(&mut c, t, f, y, l.pick(texts::restore::DATA_NOTE));
                 }
