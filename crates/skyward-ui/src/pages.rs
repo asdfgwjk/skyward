@@ -1,9 +1,9 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keys, Pick, Place, Region, Rows,
+    FileOp, FileTask, Fold, Folder, Frame, FsAction, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keys, Log, Pick, Place, Region, Rows,
     Fetch, Screen, Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink,
     Wipe,
-    ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
+    ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
 };
 use crate::canvas::Canvas;
 use crate::color::Rgba;
@@ -5007,11 +5007,21 @@ pub fn logs(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = t.m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::logs::CONTENTS));
-    let parts = widgets::list(&mut c, t, f, y, &[
-        Row::new(l.pick(texts::logs::RECOVERY_LOG)).subtitle(l.pick(texts::logs::RECOVERY_LOG_NOTE)).trail(Trail::Check(s.logs[0])),
-        Row::new(l.pick(texts::logs::KERNEL_LOG)).subtitle(l.pick(texts::logs::KERNEL_LOG_NOTE)).trail(Trail::Check(s.logs[1])),
-    ]);
-    out.extend(hits(&parts.rows, &[Action::LogPart(0), Action::LogPart(1)]));
+    let offered = s.logs_offered();
+    let mut rows = Vec::new();
+    let mut ticks = Vec::new();
+    for (k, log) in LOGS.iter().enumerate().filter(|(_, log)| offered.contains(log)) {
+        let (name, note) = match log {
+            Log::Recovery => (l.among("恢复日志", "復原日誌", "Recovery log"), l.among("恢复自己的日志，含上次安装 update_engine 和脚本写的。", "復原自己的日誌，含上次安裝 update_engine 和腳本寫的。", "The recovery's own, with what update_engine and the install script wrote.")),
+            Log::Kernel => (l.among("内核日志", "核心日誌", "Kernel log"), l.among("这次启动以来的内核消息。", "這次啟動以來的核心訊息。", "The kernel's messages since this start.")),
+            Log::System => (l.among("系统日志", "系統日誌", "System log"), l.among("手机自己的程序这次启动以来写的日志。", "手機自己的程式這次啟動以來寫的日誌。", "What the phone's own programs logged since this start.")),
+            Log::LastStart => (l.among("上次启动", "上次啟動", "Last start"), l.among("内核上次重启前留在内存里的消息。", "核心上次重啟前留在記憶體裡的訊息。", "What the kernel kept in memory across the last restart.")),
+        };
+        rows.push(Row::new(name).subtitle(note).trail(Trail::Check(s.logs[k])));
+        ticks.push(Action::LogPart(k));
+    }
+    let parts = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(&parts.rows, &ticks));
     let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::logs::SAVE_TO));
     let storage = l.pick(match cx.state.data.storage_open() {
         true => texts::logs::FOLDER,

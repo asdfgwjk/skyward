@@ -381,7 +381,8 @@ impl Settings {
         }
         state.compress = self.backup.compress;
         state.verify = self.backup.verify;
-        state.logs = picked(&self.logs.kinds, &LOGS);
+        let kept = picked(&self.logs.kinds, &LOGS);
+        state.logs = [kept[0], kept[1], true, true];
         if let Some(at) = LOG_PLACES.iter().position(|place| *place == self.logs.to) {
             state.logs_to = at;
         }
@@ -509,7 +510,7 @@ mod tests {
             backup_to: Place::UsbDrive,
             compress: true,
             verify: false,
-            logs: [false, true],
+            logs: [false, true, true, true],
             logs_to: 1,
             ..State::default()
         };
@@ -572,7 +573,7 @@ mod tests {
         assert!(!state.language_chosen);
         assert_eq!(state.system_zone, None, "a zone the recovery carries no rules for");
         assert_eq!(state.backup, [true, false, false, false, false], "a part this version has not is left out");
-        assert_eq!(state.logs, [false, true]);
+        assert_eq!(state.logs, [false, true, true, true]);
     }
 
     #[test]

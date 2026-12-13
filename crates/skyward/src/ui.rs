@@ -43,7 +43,7 @@ use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FsAction, FsRow, Have, Held, LeftOut, LeftOutWhy, ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
+    FileRow, FileTask, FsAction, FsRow, Have, Held, LeftOut, LeftOutWhy, LogSources, ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
     Key, RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, Touch, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION,
     DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
 };
@@ -3290,6 +3290,17 @@ impl Pages<'_> {
             Effect::ReadSlots => self.app.set_boot_slots(read_slots()),
             Effect::SetSlot(slot) => self.app.slot_switched(set_slot(slot), now),
             Effect::ReadSystems => self.systems()?.send(systems::Task::Read),
+            Effect::ReadLogSources => {
+                let system = std::path::Path::new("/dev/socket/logdw").exists();
+                let kept = std::fs::read_dir("/sys/fs/pstore")
+                    .map(|d| {
+                        d.filter_map(|e| e.ok())
+                            .filter(|e| e.file_name().to_string_lossy().starts_with("dmesg"))
+                            .count()
+                    })
+                    .unwrap_or(0);
+                self.app.log_sources_read(LogSources { system, kept });
+            }
             // An install still under way may yet write the boot
             // partitions; a switch waits for it.
             Effect::SwitchSystem(to) => {

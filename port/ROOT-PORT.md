@@ -1000,3 +1000,16 @@ ramdisk 89,864,052 B，`system/bin/recovery` 20,917,168 B（sha256 `9729004c…`
 
 下一步进 C：先换掉我们旧的日志页（上游的选择页 + `log_sources` + `Effect::ReadLogSources`），
 再接清除/恢复出厂的新布局；我们的控制中心、文件管理、录屏、锁屏页面保持不动。
+
+## C 阶段（一）：日志页四种日志
+
+- `state.logs` 从 2 项扩到 4 项，新增 `log_sources`（logd 在跑、pstore 里保留的内核记录数）；
+- `Effect::ReadLogSources`：打开日志页时读 `/dev/socket/logdw` 与 `/sys/fs/pstore/dmesg*`，`App::log_sources_read` 写回状态；
+- 日志页按 `logs_offered()` 列出恢复/内核/系统/上次启动四种，勾选沿用 `logs[k]`；设置里的两项旧记录读回时，后两项默认勾上。
+- UI 464 项测试全过，clippy 全绿。
+
+日志导出后端目前仍只处理恢复/内核两种；系统日志（logcat）与上次启动（pstore）的导出是下一步。
+
+日志版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-logs.img`，104,857,600 B，
+sha256 `7bf34693b8190daac936c5c204f5458dd2cdb77dea882c78dd3be37bb81cf600`，
+`system/bin/recovery` sha256 `01c756e9…`。

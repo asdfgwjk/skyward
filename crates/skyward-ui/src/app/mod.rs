@@ -891,6 +891,8 @@ pub enum Effect {
     /// Look for backups in the places that can be read, telling what is
     /// found with [`App::set_backups`].
     FindBackups { storage: bool, usb: bool },
+    /// Which of the logs the phone has now.
+    ReadLogSources,
     /// Name and note a backup, in its folder.
     NameBackup { folder: String, name: Option<String>, note: Option<String> },
     /// Delete the backup in the folder `name` of `place`, telling how it

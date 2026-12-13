@@ -868,7 +868,7 @@ impl App {
                 self.refresh();
             }
             Action::ExportLogs => {
-                let ([recovery, kernel], storage) = (self.state.logs, self.state.logs_to == 1);
+                let ([recovery, kernel, _system, _last_start], storage) = (self.state.logs, self.state.logs_to == 1);
                 if !recovery && !kernel {
                     self.say(l.pick(texts::toast::CHOOSE_LOGS), now);
                 } else if storage && !self.state.data.storage_open() {

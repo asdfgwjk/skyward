@@ -406,6 +406,7 @@ impl App {
             Screen::Usb => vec![Effect::ScanUsb],
             Screen::Slot | Screen::Reboot => vec![Effect::ReadSlots],
             Screen::Systems => vec![Effect::ReadSystems],
+            Screen::Logs => vec![Effect::ReadLogSources],
             Screen::Restore => vec![self.find_backups()],
             Screen::Files => vec![Effect::ReadDir(self.state.files.path.clone())],
             Screen::FilesOtg => vec![Effect::ReadDir("/mnt/usb".into())],
@@ -444,6 +445,15 @@ impl App {
             Screen::Wlan if self.state.wlan.as_ref().is_some_and(|w| w.power == Power::On) => vec![Effect::ScanWlan],
             _ => Vec::new(),
         }
+    }
+}
+
+
+impl App {
+    /// The logs the phone has now, which the logs page offers.
+    pub fn log_sources_read(&mut self, sources: LogSources) {
+        self.state.log_sources = sources;
+        self.refresh();
     }
 }
 
