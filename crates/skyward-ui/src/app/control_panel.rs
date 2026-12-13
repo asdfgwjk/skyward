@@ -99,13 +99,11 @@ impl App {
         if self.control_under_canvas.is_none()
             && let Some((under, scroll)) = self.control_under
         {
-            // The lock screen draws its wallpaper whole; a band would leave
-            // it black under the sheet. Other pages keep their scroll.
-            let band = (under != Screen::Lock).then(|| Band {
-                rows: (scroll.max(0.0) as u32, (scroll.max(0.0) as u32).saturating_add(self.h)),
-                cols: (0, m.w),
-            });
-            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band };
+            // Drawn whole: a band leaves the wallpaper, a picture of the
+            // whole screen, black under the sheet while the panel is
+            // dragged open.
+            let _ = scroll;
+            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
             let frame = pages::render(under, &cx);
             let mut canvas = Canvas::new(m.w, self.h);
             canvas.blit_band(&frame.canvas, 0);
@@ -168,6 +166,25 @@ mod tests {
             back.data.chunks(4).any(|p| p[0] > 24 || p[1] > 24 || p[2] > 24),
             "the home page shows after the panel goes"
         );
+    }
+
+    #[test]
+    fn the_page_under_shows_while_the_panel_is_still_dragged_open() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut under = Canvas::new(W, H);
+        app.compose(&mut under, &f, &i, "12:00", 0);
+        app.touch(Touch::Down(W as f32 / 2.0, 10.0), &f, 10);
+        app.touch(Touch::Move(W as f32 / 2.0, 300.0), &f, 50);
+        assert_eq!(app.screen(), Screen::Control, "the drag opens the panel");
+        let mut during = Canvas::new(W, H);
+        app.compose(&mut during, &f, &i, "12:00", 60);
+        let row = W as usize * 4;
+        let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
+        let below = app.height as usize + 200;
+        assert!(below < H as usize, "a row of the page shows below the sheet");
+        assert_eq!(line(&during, below), line(&under, below), "the page shows while the finger is down");
     }
 
     #[test]

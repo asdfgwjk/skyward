@@ -1326,3 +1326,16 @@ sha256 `e0e565290805cc4ca773ee6435c2088898bd69366babfbab096a8dc3bfcd18b9`，ramd
 控制中心黑屏修复镜像：`port/skyward-plq110-0.6.2-ossi-curtain.img`，104,857,600 B，
 sha256 `43af83b427a13274d17ebe1ff7c6501e8aeed015cfe54d2752b6ab1d3b964654`，ramdisk 89,886,676 B，
 `recovery` sha256 `c920d9de…`。
+
+## 控制中心拖开时背景黑：下面的页面又改回整页渲染
+
+“下拉过程中背景黑、放手后才透明”是下面的页面在**拖动期间**按带渲染，壁纸（整张图）没画出来，
+露出黑底；放手后重画一次才正常。控制中心本来就是从顶部拉起、页面通常在顶部，所以直接整页渲染：
+
+- `compose_control_panel` 把 under 页面一律 `band: None` 整页渲染，再 `blit_band` 取整屏；
+- 新增测试 `the_page_under_shows_while_the_panel_is_still_dragged_open`：顶边拖开面板（手指未松）时，
+  面板下方那一行必须与首页原来的那一行一致；UI 现在 472 项全过，clippy 全绿。
+
+拖动整页版镜像：`port/skyward-plq110-0.6.2-ossi-under2.img`，104,857,600 B，
+sha256 `256445a2dc13e7c8872183672bee1497d621cbf1db13067eca91a5635f2983ff`，ramdisk 89,886,700 B，
+`recovery` sha256 `9dcc75b6…`。
