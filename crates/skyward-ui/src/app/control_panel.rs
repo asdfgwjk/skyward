@@ -99,8 +99,14 @@ impl App {
         if self.control_under_canvas.is_none()
             && let Some((under, scroll)) = self.control_under
         {
-            let band = Band { rows: (scroll.max(0.0) as u32, (scroll.max(0.0) as u32).saturating_add(self.h)), cols: (0, m.w) };
-            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
+            // The lock screen draws its wallpaper whole; a band would leave
+            // it black under the sheet, which is the page the control center
+            // is most often pulled over.
+            let band = (under != Screen::Lock).then(|| Band {
+                rows: (scroll.max(0.0) as u32, (scroll.max(0.0) as u32).saturating_add(self.h)),
+                cols: (0, m.w),
+            });
+            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band };
             let frame = pages::render(under, &cx);
             let mut canvas = Canvas::new(m.w, self.h);
             canvas.blit_band(&frame.canvas, 0);
