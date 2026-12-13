@@ -1013,3 +1013,15 @@ ramdisk 89,864,052 B，`system/bin/recovery` 20,917,168 B（sha256 `9729004c…`
 日志版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-logs.img`，104,857,600 B，
 sha256 `7bf34693b8190daac936c5c204f5458dd2cdb77dea882c78dd3be37bb81cf600`，
 `system/bin/recovery` sha256 `01c756e9…`。
+
+## C 阶段（二）：系统日志与上次启动的导出
+
+- `Effect::ExportLogs` 增加 `system`/`last_start`；导出动作按 `logs_chosen()`（实际可读且勾选的）算四项，
+  不再只看前两项。
+- 后端 `export_logs`：系统日志跑 `logcat -d` 存 `system.log`（logd 不在时如实报错）；
+  上次启动按名字排序拼 `/sys/fs/pstore/dmesg*` 存 `last-start.log`（没有记录则报“上次启动没有留下记录”）。
+- 日志导出测试按新字段更新；UI 464 项全过，clippy 全绿。
+
+日志版镜像（v2）：`port/skyward-plq110-0.6.0-ossi-20261213-logs2.img`，104,857,600 B，
+sha256 `6c50e4dfb0b5c4339865424e3b49403bf1b923f173257119107deb74a232eb3c`，
+ramdisk 89,867,730 B，`system/bin/recovery` sha256 `2ed1e95b…`。

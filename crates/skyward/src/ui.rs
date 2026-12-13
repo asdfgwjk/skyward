@@ -385,7 +385,7 @@ fn in_place(place: Place, path: &str) -> PathBuf {
 /// what update_engine wrote while it last installed an update and what the
 /// last install script wrote, and the kernel's. Each file is owned as a
 /// copy into the folder would be. Gives the folder.
-fn export_logs(recovery: bool, kernel: bool, into: &Path, zone: &TimeZone) -> Result<PathBuf> {
+fn export_logs(recovery: bool, kernel: bool, system: bool, last_start: bool, into: &Path, zone: &TimeZone) -> Result<PathBuf> {
     let there = into.ancestors().find(|p| p.exists()).context("the root is always there")?;
     let ownership = ownership(there)?;
     let folder = into.join(skyward_ui::fmt::stamp(unix_now()?, zone));
@@ -408,6 +408,33 @@ fn export_logs(recovery: bool, kernel: bool, into: &Path, zone: &TimeZone) -> Re
     }
     if kernel {
         save("kernel.log", skyward_sys::kernel_log()?.as_bytes())?;
+    }
+    if system {
+        let out = std::process::Command::new("logcat").arg("-d").output().context("run logcat")?;
+        if !out.status.success() {
+            return Err(anyhow::anyhow!("logcat said {}", String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        save("system.log", &out.stdout)?;
+    }
+    if last_start {
+        let mut kept = Vec::new();
+        let mut names: Vec<PathBuf> = fs::read_dir("/sys/fs/pstore")
+            .context("read /sys/fs/pstore")?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("dmesg")))
+            .collect();
+        names.sort();
+        for path in names {
+            kept.extend_from_slice(&fs::read(&path).with_context(|| format!("read {}", path.display()))?);
+            if !kept.ends_with(b"\n") {
+                kept.push(b'\n');
+            }
+        }
+        if kept.is_empty() {
+            return Err(anyhow::anyhow!("no records were kept across the last start"));
+        }
+        save("last-start.log", &kept)?;
     }
     Ok(folder)
 }
@@ -3658,12 +3685,12 @@ impl Pages<'_> {
             Effect::StopSkywardUpdate => self.skyward_updater.as_ref().context("Skyward is not being updated")?.stop(),
             // Logs that cannot be saved are the page's to report;
             // the recovery carries on.
-            Effect::ExportLogs { recovery, kernel, storage } => {
+            Effect::ExportLogs { recovery, kernel, system, last_start, storage } => {
                 let into = match storage {
                     true => Path::new(skyward_crypto::data::SDCARD).join(STORAGE_LOGS),
                     false => PathBuf::from(TMP_LOGS),
                 };
-                match export_logs(recovery, kernel, &into, self.app.state.zone()) {
+                match export_logs(recovery, kernel, system, last_start, &into, self.app.state.zone()) {
                     Ok(folder) => self.app.report(&skyward_ui::fmt::exported(self.app.state.lang, &folder.display().to_string()), now),
                     Err(e) => self.app.report(&skyward_ui::fmt::export_failed(self.app.state.lang, &format!("{e:#}")), now),
                 }

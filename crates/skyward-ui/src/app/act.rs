@@ -868,13 +868,20 @@ impl App {
                 self.refresh();
             }
             Action::ExportLogs => {
-                let ([recovery, kernel, _system, _last_start], storage) = (self.state.logs, self.state.logs_to == 1);
+                let chosen = self.state.logs_chosen();
+                let (recovery, kernel, system, last_start) = (
+                    chosen.contains(&Log::Recovery),
+                    chosen.contains(&Log::Kernel),
+                    chosen.contains(&Log::System),
+                    chosen.contains(&Log::LastStart),
+                );
+                let storage = self.state.logs_to == 1;
                 if !recovery && !kernel {
                     self.say(l.pick(texts::toast::CHOOSE_LOGS), now);
                 } else if storage && !self.state.data.storage_open() {
                     self.say(l.pick(DECRYPT_FIRST), now);
                 } else {
-                    return vec![Effect::ExportLogs { recovery, kernel, storage }];
+                    return vec![Effect::ExportLogs { recovery, kernel, system, last_start, storage }];
                 }
             }
             Action::PickSlot(slot) => {
