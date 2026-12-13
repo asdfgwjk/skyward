@@ -264,6 +264,14 @@ impl App {
                     self.tracker.add(now, y);
                     let (dx, dy) = (x - x0, y - y0);
                     self.drag = match at_edge {
+                        // Sliding across the editor's text along it puts the
+                        // cursor under the finger, while a drag up and down
+                        // still scrolls.
+                        None if self.screen() == Screen::Editor && action.is_none() && dx.abs() > slop && dx.abs() > dy.abs() => {
+                            self.place_caret(f, x, y + scroll);
+                            self.dirty = true;
+                            Drag::Press { x: x0, y: y0, action, edge: at_edge, at }
+                        }
                         Some(from_left) if dx.abs() > slop && dx.abs() > dy.abs() => {
                             self.dirty = true;
                             Drag::Edge { start: x0 + sidebar_w, from_left, armed: false, x: x + sidebar_w, cy: y0 - m.dp(CUE_LIFT_DP) }

@@ -900,3 +900,14 @@ A 阶段还剩：编辑器的点击/滑动光标、以及上游的行排版细�
 光标版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-caret.img`，104,857,600 B，
 sha256 `9f2e4c1d3daed9ca23a937db444ec851a7eb5e109dd5c835709f8fe76721aa51`，
 ramdisk 89,856,210 B，`system/bin/recovery` 20,917,168 B（sha256 `6f133302…`）。
+
+## A 阶段收尾：编辑器的滑动光标
+
+编辑器原来点一下能放光标（`place_caret`），这次补上**沿文本滑动**：在编辑器卡片上横向拖动时，光标跟着手指走；
+上下拖动仍然滚页。条件限定为 `action` 为空、无边缘手势、横向位移大于纵向和阈值，不影响返回手势和滚动。
+
+A 阶段到此完成：文本框点击/滑动定位 + 编辑器滑动定位。UI 455 项测试全过，clippy 无警告。
+
+A 收尾镜像：`port/skyward-plq110-0.6.0-ossi-20261213-caret2.img`，104,857,600 B，
+sha256 `883b26a2903e57b281ddc902db2ee0b736353f338ba75d5a387789f6def383df`，
+ramdisk 89,856,278 B，`system/bin/recovery` 20,917,168 B（sha256 `dfc897d1…`）。
