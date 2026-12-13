@@ -1,6 +1,7 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keep, Keys, LeftOutWhy, Log, Pick, Place, Region, Rows,
+    FileOp, FileTask, Fold, Folder, Frame, FsAction, ItemState, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keep, Keys,
+    LeftOutWhy, Log, Pick, Place, Region, Rows, Task,
     Fetch, Screen, Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink,
     Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
@@ -219,6 +220,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::BackupJob => backup_job(cx),
         Screen::BackupName => backup_name(cx),
         Screen::Advanced => advanced(cx),
+        Screen::Tasks => tasks(cx),
         Screen::Files => files(cx),
         Screen::FileInfo => file_info(cx),
         Screen::Permissions => permissions(cx),
@@ -389,6 +391,12 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         (Some(now), Some(Ok(slots))) if slots.active != now => Some(fmt::next_boot(l, slots.active, now)),
         _ => None,
     };
+    // Work still going on in a page that was left: the card leads to it.
+    let running = crate::app::running_tasks(cx.state);
+    let task_note: Option<String> = (!running.is_empty()).then(|| {
+        let names: Vec<&str> = running.iter().map(|task| task.title(l)).collect();
+        format!("{} · {}", running.len(), names.join(l.among("、", "、", ", ")))
+    });
     let mut rows = Vec::new();
     let mut opens = Vec::new();
     if let Some((title, note)) = &low {
@@ -402,6 +410,10 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     if let Some((title, note)) = &next {
         rows.push(Row::new(title).icon(ORANGE, Icon::Power).subtitle(note).trail(Trail::Arrow));
         opens.push(Some(Action::Open(Screen::Slot)));
+    }
+    if let Some(note) = &task_note {
+        rows.push(Row::new(l.among("任务", "任務", "Tasks")).icon(GREEN, Icon::Clock).subtitle(note).trail(Trail::Arrow));
+        opens.push(Some(Action::Open(Screen::Tasks)));
     }
     if cx.state.system_notice.is_some() {
         let why = l.pick(texts::home::TAP_TO_SEE_WHY);
@@ -3529,7 +3541,7 @@ pub fn backup_job(cx: &Ctx) -> Frame {
         (Some(_), false) => said::BACKUP_INCOMPLETE,
         (Some(_), true) => said::RESTORE_INCOMPLETE,
     });
-    Frame { back: job.outcome.is_some(), ..Frame::new(t, fit(c, t, y), out, title, top) }
+    Frame::new(t, fit(c, t, y), out, title, top)
 }
 
 /// Tools for the experienced.
@@ -3538,6 +3550,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
     let mut c = page(cx);
     let top = t.m.content_top;
     let tools = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.among("任务", "任務", "Tasks")).icon(SLATE, Icon::Clock),
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::WIRELESS_TRANSFER)).icon(BLUE, Icon::Globe),
         Row::new(l.among("网络下载", "網路下載", "Download")).icon(GREEN, Icon::Globe),
@@ -3545,6 +3558,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
     ]);
     let out = hits(&tools.rows, &[
+        Action::Open(Screen::Tasks),
         Action::Open(Screen::Terminal),
         Action::Open(Screen::Serve),
         Action::Open(Screen::Fetch),
@@ -3552,6 +3566,184 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Action::Open(Screen::Relabel),
     ]);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
+}
+
+/// The tasks under way, each opening its own page: work begun on a page
+/// that was left while it ran is found again here.
+pub fn tasks(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let note = l.among(
+        "每个任务在自己的页里继续；这一页只是入口。",
+        "每個任務在自己的頁裡繼續；這一頁只是入口。",
+        "Each task carries on in its own page; this page only leads to them.",
+    );
+    let mut y = widgets::footnote(&mut c, t, f, top, note);
+    let running = crate::app::running_tasks(s);
+    let details: Vec<String> = running.iter().map(|task| task_detail(*task, s, l)).collect();
+    if running.is_empty() {
+        let row = Row::new(l.among("现在没有正在进行的任务", "現在沒有正在進行的任務", "Nothing is under way now")).trail(Trail::None);
+        y = widgets::list(&mut c, t, f, y + t.m.card_gap, &[row]).bottom;
+    } else {
+        let rows: Vec<Row> = running
+            .iter()
+            .zip(&details)
+            .map(|(task, detail)| Row::new(task.title(l)).icon(task_color(*task), task_icon(*task)).subtitle(detail.as_str()).trail(Trail::Arrow))
+            .collect();
+        let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
+        let opens: Vec<Action> = running.iter().map(|task| Action::Open(task.screen())).collect();
+        out.extend(hits(&list.rows, &opens));
+        y = list.bottom;
+    }
+    // How the last install, or the last erasing rescue asked for, ended:
+    // kept once its page is left, so it can be read here.
+    if let Some((title, detail, color)) = last_install(s, l) {
+        let below = widgets::section(&mut c, t, f, y + t.m.card_gap, l.among("上一次", "上一次", "Last time"));
+        let row = Row::new(&title).icon(color, Icon::Install).subtitle(&detail).trail(Trail::Arrow);
+        let list = widgets::list(&mut c, t, f, below, &[row]);
+        out.extend(hits(&list.rows, &[Action::Open(Screen::Installing)]));
+        y = list.bottom;
+    }
+    let title = l.among("任务", "任務", "Tasks");
+    let _ = y;
+    Frame::new(t, c, out, title, top)
+}
+
+/// What a task is doing now, as its row says.
+fn task_detail(task: Task, s: &State, l: Lang) -> String {
+    match task {
+        Task::Install => match &s.install {
+            Install::Starting => l.pick(texts::installing::GETTING_READY).into(),
+            Install::Opening => l.pick(texts::installing::OPENING_DATA).into(),
+            Install::Locked(_) => l.pick(texts::installing::CANT_READ_YET).into(),
+            Install::Waiting => l.pick(texts::installing::WAITING).into(),
+            Install::Checking { stage: Some(Stage::Signature { done, total }), .. } => texts::installing::read(l, percent(share(*done, *total))),
+            Install::Checking { .. } => l.pick(texts::installing::VERIFYING_SIGNATURE).into(),
+            Install::Updating { stage, .. } => update_stage(l, stage.as_ref()).0,
+            Install::Systeming { stage, .. } => system_stage(l, stage.as_ref()).0,
+            Install::Scripting { stage, .. } => script_stage(l, stage.as_ref(), &s.script_output).0.to_string(),
+            Install::Flashing { partition, stage } => match stage {
+                Some(Stage::Flashing { done, total }) => {
+                    format!("{partition} · {}", texts::common::share_done(l, percent(share(*done, *total))))
+                }
+                Some(Stage::Resizing) => l.among("调整分区大小", "調整分割區大小", "Resizing the partition").to_string(),
+                _ => l.among("准备写入分区", "準備寫入分割區", "Getting the partition ready").to_string(),
+            },
+            Install::Wiping => l.among("清除数据", "清除資料", "Erasing user data").to_string(),
+            _ => String::new(),
+        },
+        Task::Backup | Task::Restore => match s.backup_job.as_ref() {
+            Some(job) => match job.at {
+                Some(at) => {
+                    let (over, _) = job_progress(job, &at);
+                    let part = job.plan.get(at.item).map(|(name, _)| name.as_str()).unwrap_or_default();
+                    format!("{part} · {}", texts::common::share_done(l, percent(over)))
+                }
+                None => l.among("准备中", "準備中", "Getting ready").to_string(),
+            },
+            None => String::new(),
+        },
+        Task::Partition => match s.part_work.as_ref() {
+            Some(work) => {
+                let total = work.items.len();
+                let done = work
+                    .items
+                    .iter()
+                    .filter(|(_, state)| !matches!(state, ItemState::Waiting | ItemState::Working))
+                    .count();
+                format!("{} · {done}/{total}", l.among("分区", "分割區", "Partitions"))
+            }
+            None => String::new(),
+        },
+        Task::Files => match s.job.as_ref() {
+            Some(job) => {
+                let what = match &job.task {
+                    FileTask::Copy { .. } => l.among("复制", "複製", "Copying"),
+                    FileTask::Move { .. } => l.among("移动", "移動", "Moving"),
+                    FileTask::Delete { .. } => l.among("删除", "刪除", "Deleting"),
+                };
+                match job.progress {
+                    Some(((done, of), _)) => format!("{what} · {}", texts::common::share_done(l, percent(share(done, of)))),
+                    None => what.to_string(),
+                }
+            }
+            None => String::new(),
+        },
+        Task::Relabel => match s.relabel.as_ref() {
+            Some(job) => format!("{} · {}/{}", l.among("文件", "檔案", "Files"), job.checked, job.total),
+            None => String::new(),
+        },
+        Task::Skyward => match s.skyward_job.as_ref().and_then(|job| Some((job.stage?, job.rate))) {
+            Some((SkywardStage::Download(progress), rate)) => downloaded(l, progress, rate).1,
+            Some((SkywardStage::Write { done, total }, _)) => texts::common::share_done(l, percent(share(done, total))),
+            None => l.among("准备中", "準備中", "Getting ready").to_string(),
+        },
+    }
+}
+
+/// How the last install or erasing ended, where one stands.
+fn last_install(s: &State, l: Lang) -> Option<(String, String, Rgba)> {
+    match &s.install {
+        Install::Finished { outcome, damage } => {
+            let done = matches!(outcome, Outcome::Installed { .. } | Outcome::Flashed { .. } | Outcome::Ran { .. } | Outcome::SystemInstalled { .. });
+            let title = match done {
+                true => l.among("上次安装完成", "上次安裝完成", "The last install finished"),
+                false => l.among("上次安装没有完成", "上次安裝沒有完成", "The last install did not finish"),
+            };
+            let detail = match damage {
+                Some(Damage::System) => l.among("系统可能已经写坏", "系統可能已經寫壞", "The system may have been left half-written").to_string(),
+                Some(Damage::Partition(partition)) => {
+                    l.among("分区可能写了一半", "分割區可能寫了一半", "The partition may have been left half-written").to_string() + &format!(" · {partition}")
+                }
+                Some(Damage::Script) => l.among("脚本可能已经写过分区", "腳本可能已經寫過分割區", "The install script may have written a partition").to_string(),
+                None => String::new(),
+            };
+            let detail = match done {
+                true if detail.is_empty() => l.among("可以重启到系统", "可以重啟到系統", "The phone can start the system").to_string(),
+                _ => detail,
+            };
+            Some((title.to_string(), detail, if done { GREEN } else { RED }))
+        }
+        Install::Wiped(Ok(())) => Some((
+            l.among("上次清除完成", "上次清除完成", "The last erase finished").to_string(),
+            l.among("数据分区已清空", "資料分割區已清空", "The data partition was erased").to_string(),
+            GREEN,
+        )),
+        Install::Wiped(Err(_)) => Some((
+            l.among("上次清除没有完成", "上次清除沒有完成", "The last erase did not finish").to_string(),
+            String::new(),
+            RED,
+        )),
+        _ => None,
+    }
+}
+
+/// The colour a task's row carries.
+fn task_color(task: Task) -> Rgba {
+    match task {
+        Task::Install => GREEN,
+        Task::Backup => BLUE,
+        Task::Restore => ORANGE,
+        Task::Partition => PURPLE,
+        Task::Files => SLATE,
+        Task::Relabel => RED,
+        Task::Skyward => GREEN,
+    }
+}
+
+/// The icon a task's row carries.
+fn task_icon(task: Task) -> Icon {
+    match task {
+        Task::Install => Icon::Install,
+        Task::Backup => Icon::Backup,
+        Task::Restore => Icon::Restore,
+        Task::Partition => Icon::Mount,
+        Task::Files => Icon::Folder,
+        Task::Relabel => Icon::Shield,
+        Task::Skyward => Icon::Globe,
+    }
 }
 
 /// Partition management: ways into flashing a partition image, reading one
@@ -3801,7 +3993,7 @@ pub fn relabel(cx: &Ctx) -> Frame {
             out.extend(hits(&finish.rows, &[Action::Back]));
         }
     }
-    Frame { back: job.outcome.is_some(), ..Frame::new(t, c, out, title, top) }
+    Frame::new(t, c, out, title, top)
 }
 
 /// The partitions whose filesystems can be repaired or made afresh as
@@ -4021,7 +4213,9 @@ pub fn part_work(cx: &Ctx) -> Frame {
         rows = Some(Rows { edges: widgets::output_edges(&c, t, f, below, &work.output), action: None });
         y = below;
     }
-    let back = work.outcome.is_some() && !work.asked;
+    // Work carries on when its page is left; what the system asked for
+    // leaves on its own, and has no way back.
+    let back = !work.asked;
     Frame { rows, back, ..Frame::new(t, fit(c, t, y), out, l.pick(title), top) }
 }
 
@@ -4965,7 +5159,7 @@ pub fn file_job(cx: &Ctx) -> Frame {
         (FileTask::Delete { .. }, true) => said::DELETING,
         (FileTask::Delete { .. }, false) => said::DELETE_INCOMPLETE,
     });
-    Frame { back: job.outcome.is_some(), ..Frame::new(t, c, out, title, top) }
+    Frame::new(t, c, out, title, top)
 }
 
 /// A shell on a terminal: the screen it writes, the keys a phone keyboard

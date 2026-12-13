@@ -69,7 +69,7 @@ impl App {
         let job = self.state.skyward_job.as_mut().expect("only an update under way moves on");
         job.stage = Some(stage);
         job.rate = rate;
-        if self.screen() == Screen::SkywardUpdate {
+        if self.watching(Screen::SkywardUpdate) {
             self.refresh();
         }
     }
@@ -126,7 +126,9 @@ mod tests {
         assert_eq!(tap(&mut app, &f, &i, Action::UpdateSkyward), vec![Effect::UpdateSkyward(build.clone())]);
         app.skyward_progress(SkywardStage::Download(Progress::Downloading { done: 10_000_000, total: 42_739_608 }), 2_000_000);
         app.key(Key::Back, 0);
-        assert_eq!(app.screen(), Screen::SkywardUpdate, "the page stays while the build downloads");
+        assert_eq!(app.screen(), Screen::Settings, "the build downloads on when its page is left");
+        assert!(app.state.skyward_job.is_some());
+        app.push(Screen::SkywardUpdate);
         assert_eq!(tap(&mut app, &f, &i, Action::StopSkywardUpdate), vec![Effect::StopSkywardUpdate]);
         assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::StopSkywardUpdate), "stopping, it is not asked again");
         // An end lights the panel, and a touch just after only keeps it lit.
@@ -135,7 +137,8 @@ mod tests {
         app.skyward_progress(SkywardStage::Write { done: 1 << 20, total: 4 << 20 }, 0);
         assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::StopSkywardUpdate), "writing goes on to its end");
         app.key(Key::Back, 2100);
-        assert_eq!(app.screen(), Screen::SkywardUpdate, "nor is the page left while the build is written");
+        assert_eq!(app.screen(), Screen::Settings, "the build is written on when its page is left");
+        app.push(Screen::SkywardUpdate);
         app.skyward_ended(SkywardEnd::Updated(vec![Slot::A, Slot::B]), 3000);
         assert_eq!(tap_at(&mut app, &f, &i, Action::RebootTo(Target::Recovery), 5000), vec![Effect::Reboot(Target::Recovery)]);
         app.key(Key::Back, 5100);

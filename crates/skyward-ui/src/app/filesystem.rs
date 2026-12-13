@@ -214,14 +214,22 @@ mod tests {
         assert_eq!(app.screen(), Screen::PartWork);
         app.part_listed(vec!["cache".into()]);
         app.part_at(0);
-        assert!(!app.frame(&f, &i).back, "no going back while it works");
-        app.key(Key::Back, 0);
-        assert_eq!((app.screen(), toast(&app)), (Screen::PartWork, Some("请等待完成后再返回")));
+        // The page can be left while the work goes on, and the tasks page
+        // leads back to it.
+        assert!(app.frame(&f, &i).back);
+        assert_eq!(app.key(Key::Back, 0), vec![Effect::ReadFilesystems], "the filesystem page reads them again");
+        assert_eq!(app.screen(), Screen::Filesystem, "leaving does not stop the work");
+        assert!(app.state.part_work.is_some());
+        app.push(Screen::Tasks);
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::PartWork)), Vec::new());
+        assert_eq!(app.screen(), Screen::PartWork);
         app.part_ended(0, ItemEnd::Made, "");
         app.part_work_ended(Ok(()), 0);
         assert!(app.frame(&f, &i).back);
-        assert_eq!(tap_at(&mut app, &f, &i, Action::Back, 2000), vec![Effect::ReadFilesystems], "the partition may hold another now");
-        assert_eq!(app.screen(), Screen::Filesystem);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Back, 2000), Vec::new(), "back to the page it was opened from");
+        assert_eq!(app.screen(), Screen::Tasks);
+        assert_eq!(app.key(Key::Back, 2000), Vec::new());
+        assert_eq!(app.screen(), Screen::Filesystem, "the partition may hold another now");
         assert_eq!(app.state.part_work, None);
         assert_eq!(app.state.fs_action, FsAction::Repair, "what to do to it is chosen afresh");
     }

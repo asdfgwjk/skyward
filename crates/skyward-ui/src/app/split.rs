@@ -22,6 +22,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         Screen::Decrypt => Some(Screen::Decrypt),
         Screen::Wipe | Screen::Erase | Screen::FactoryReset => Some(Screen::Wipe),
         Screen::Advanced
+        | Screen::Tasks
         | Screen::Files
         | Screen::FilesOtg
         | Screen::FileInfo
@@ -709,13 +710,13 @@ mod tests {
     }
 
     #[test]
-    fn active_install_blocks_sidebar_switch() {
+    fn a_writing_install_goes_on_across_a_sidebar_switch() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, TW, TH, TPPD);
         let mut out = Canvas::new(TW, TH);
         app.compose(&mut out, &f, &i, "12:00", 0);
         app.start_sideload();
-        app.install(skyward_install::Event::Checking { size: 1000 }, 50);
+        app.install(skyward_install::Event::Installing { version: None }, 50);
         assert_eq!(app.screen(), Screen::Installing);
         app.compose(&mut out, &f, &i, "12:00", 60);
 
@@ -734,7 +735,8 @@ mod tests {
             .centre();
         app.touch(Touch::Down(reboot.0, reboot.1), &f, 100);
         app.touch(Touch::Up, &f, 120);
-        assert_eq!(app.screen(), Screen::Installing, "active install stays put when sidebar tapped");
+        assert_eq!(app.screen(), Screen::Reboot, "the write goes on in its own page when the sidebar switches");
+        assert!(matches!(app.state.install, Install::Updating { .. }));
     }
 
     #[test]
