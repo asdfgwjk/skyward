@@ -1299,3 +1299,16 @@ sha256 `fd18fc8e691cbd247b27ce7a2a21f4d6cf484ba85593858fb716dba4f90e638d`，ramd
 控制中心黑屏版镜像：`port/skyward-plq110-0.6.2-ossi-ctlblack.img`，104,857,600 B，
 sha256 `df6d28cfbbfd42f660f9eae9ad821ec136375260e303c629e39d5d3175384cc5`，ramdisk 89,886,682 B，
 `recovery` sha256 `553a2f9b…`。
+
+## 控制中心下面的页面改成整页渲染（所有页面）
+
+上一版只把锁屏改成整页；截图显示控制中心在**首页**上下拉后上拉（关闭）会黑屏，
+而 kernel.log 里 backlight 一直是 1055（面板没熄），是软件画面黑，不是熄屏。
+
+- `compose_control_panel` 的“下面的页面”不再按 Band 渲染（首页/锁屏都一样整页渲染再取整屏），
+  避免带渲染下壁纸不画、露出黑底；关闭时下面显示的就是完整的首页/锁屏。
+- UI 471 项测试全过，clippy 全绿。
+
+控制中心整页版镜像：`port/skyward-plq110-0.6.2-ossi-ctlunder.img`，104,857,600 B，
+sha256 `e0e565290805cc4ca773ee6435c2088898bd69366babfbab096a8dc3bfcd18b9`，ramdisk 89,886,720 B，
+`recovery` sha256 `80a949a3…`。
