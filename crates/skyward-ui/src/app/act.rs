@@ -1635,6 +1635,10 @@ impl App {
                 _ => self.say(l.pick(texts::slot::UNREADABLE), now),
             },
             Confirm::FactoryReset => {
+                if !matches!(self.state.install, Install::Idle | Install::Finished { .. }) {
+                    self.say(l.among("安装还没完成，先让它完成再重置", "安裝還沒完成，先讓它完成再重置", "An install is under way; let it finish before a reset"), now);
+                    return fx;
+                }
                 let keep = if self.screen() == Screen::FactoryReset {
                     match self.state.reset_keep {
                         Some(keep) => keep,

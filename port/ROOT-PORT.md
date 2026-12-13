@@ -1067,3 +1067,15 @@ ramdisk 89,870,638 B，`system/bin/recovery` sha256 `f751d115…`。
 恢复出厂版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-reset.img`，104,857,600 B，
 sha256 `bcd3903aca94e14a348626402abdf4fea9908e28474045970bacfb553ce6729a`，
 ramdisk 89,872,984 B，`system/bin/recovery` sha256 `945c31a5…`。
+
+## C 阶段（六）：安装未完成时挡住重置
+
+- 恢复出厂页在安装没完成时把脚注换成“有安装还没完成，完成后才能重置”；
+- 确认滑块在 `install` 不是 Idle/Finished 时拒绝并发 toast，不再开始清除；
+- 测试 `a_reset_waits_for_an_install_to_finish`；UI 466 项全过，clippy 全绿。
+
+安装挡住版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-hold.img`，104,857,600 B，
+sha256 `4b1330033acc0b1164fd1cf5030b58ac36e29fd39fdd833b0c870b452ddb6e79`，
+ramdisk 89,873,269 B，`system/bin/recovery` sha256 `31fcf9c6…`。
+
+上游的 `reset_unfinished`（清到一半重启后接着清）仍未做：需要在 misc/bcb 记重置进度并在启动时恢复。

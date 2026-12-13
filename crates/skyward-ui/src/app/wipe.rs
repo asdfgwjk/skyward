@@ -249,6 +249,15 @@ mod tests {
     }
 
     #[test]
+    fn a_reset_waits_for_an_install_to_finish() {
+        let mut app = App::new(Screen::FactoryReset, W, H, PPD);
+        app.state.install = Install::Starting;
+        app.state.reset_keep = Some(Keep::Storage);
+        assert!(app.act(Action::Confirm(Confirm::FactoryReset), 0).is_empty(), "the install finishes first");
+        assert!(app.toast.is_some(), "and the page says so");
+    }
+
+    #[test]
     fn the_cache_partition_is_offered_only_on_a_phone_that_has_one() {
         let (f, i) = (fonts(), info());
         let mut app = opened(Screen::Wipe, &f, &i);

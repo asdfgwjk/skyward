@@ -2982,7 +2982,11 @@ pub fn factory_reset_page(cx: &Ctx) -> Frame {
     ];
     let list = widgets::list(&mut c, t, f, y, &rows);
     out.extend(hits(&list.rows, &[Action::Keep(Keep::Storage), Action::Keep(Keep::Backups), Action::Keep(Keep::Nothing)]));
-    let y = widgets::footnote(&mut c, t, f, list.bottom, l.among("此操作无法撤销。", "此操作無法復原。", "This cannot be undone."));
+    let note = match matches!(s.install, Install::Idle | Install::Finished { .. }) {
+        true => l.among("此操作无法撤销。", "此操作無法復原。", "This cannot be undone."),
+        false => l.among("有安装还没完成，完成后才能重置。", "有安裝還沒完成，完成後才能重置。", "An install is under way; a reset waits for it."),
+    };
+    let y = widgets::footnote(&mut c, t, f, list.bottom, note);
     let (label, danger) = confirm_label(Confirm::FactoryReset, s);
     let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
     out.push(Hit { rect: track, action: Action::Confirm(Confirm::FactoryReset) });
