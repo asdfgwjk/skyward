@@ -1079,3 +1079,18 @@ sha256 `4b1330033acc0b1164fd1cf5030b58ac36e29fd39fdd833b0c870b452ddb6e79`，
 ramdisk 89,873,269 B，`system/bin/recovery` sha256 `31fcf9c6…`。
 
 上游的 `reset_unfinished`（清到一半重启后接着清）仍未做：需要在 misc/bcb 记重置进度并在启动时恢复。
+
+## C 阶段（七）：重置中断后接着做（reset_unfinished）
+
+- 重置开始时（`Effect::FactoryReset { keep }`）往 misc 的 BCB 参数里写 `--skyward-reset=storage|backups|nothing`，
+  不改 `boot-recovery` 命令本身；`reset_marked()` 下次启动读回。
+- `Pages::begin` 在启动动画之后、按 BCB 请求分派**之前**检查标记：有就按记录的 keep 直接起
+  `parts_wipe_with`/`factory_reset`（`start_reset`），首帧落在 Erase 页，跳过首页/锁屏。
+- 清除成功时原来的 `bcb::clear` 条件扩成 `reset || 标记在`，即清掉标记；中途断掉则标记留着，下次接着清。
+- “系统起不来”页的 `Keep::Nothing` 仍走 `reset_asked`（保持原行为）；分割屏/页面/测试不受影响，clippy 全绿。
+
+续做版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-resume.img`，104,857,600 B，
+sha256 `76ccba552ce9a89055776f8c132a61e8a9bbb4a48f4e974890d72e321e62571a`，
+ramdisk 89,873,772 B，`system/bin/recovery` sha256 `abcabef5…`。
+
+注意：这一版改到了启动路径（BCB 读写 + begin 分派），需要在真机上验一次“重置中重启→接着清”和正常启动。

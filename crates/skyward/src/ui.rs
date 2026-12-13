@@ -757,6 +757,34 @@ fn factory_reset(app: &mut App, keep_memtag_mode: bool, asked: bool, reformat: O
     }
 }
 
+/// The argument that says a reset started and did not end.
+const RESET_ARG: &str = "--skyward-reset=";
+
+/// The reset that started and did not end, as it was set to keep.
+fn reset_marked() -> Option<Keep> {
+    let bcb = bcb::read(&bcb::misc()).ok()?;
+    bcb.args.iter().find_map(|arg| arg.strip_prefix(RESET_ARG)).and_then(|kept| match kept {
+        "storage" => Some(Keep::Storage),
+        "backups" => Some(Keep::Backups),
+        "nothing" => Some(Keep::Nothing),
+        _ => None,
+    })
+}
+
+/// Note that a reset started, so that a start cut short goes on with it.
+fn reset_mark(keep: Keep) -> Result<()> {
+    let misc = bcb::misc();
+    let mut bcb = bcb::read(&misc)?;
+    bcb.args.retain(|arg| !arg.starts_with(RESET_ARG));
+    let kept = match keep {
+        Keep::Storage => "storage",
+        Keep::Backups => "backups",
+        Keep::Nothing => "nothing",
+    };
+    bcb.args.push(format!("{RESET_ARG}{kept}"));
+    bcb::write(&misc, &bcb)
+}
+
 /// Start erasing all user data for rescue, the installing page saying so
 /// meanwhile: as a factory reset erases it, the memory tagging asked of the
 /// bootloader forgotten too.
@@ -1819,9 +1847,32 @@ impl<'a> Pages<'a> {
     /// Start the work the request in misc asks for, take up what an earlier
     /// start left under way, and bring the port and the WLAN to where the
     /// pages start from.
+    /// Start the reset `keep` says what it keeps, its page following it.
+    fn start_reset(&mut self, keep: Keep) -> Result<()> {
+        match keep {
+            Keep::Nothing => self.eraser = Some(factory_reset(&mut self.app, false, false, None)?),
+            Keep::Storage | Keep::Backups => {
+                let mut steps = vec![Step::AppData, Step::AppCaches, Step::SystemCaches, Step::Art, Step::Logs];
+                let keep_backups = keep == Keep::Backups;
+                if keep_backups {
+                    steps.push(Step::Media);
+                }
+                self.eraser = Some(parts_wipe_with(&mut self.app, steps, &self.cfg.wipe.logs, false, None, keep_backups)?);
+            }
+        }
+        self.erase_leaves = false;
+        Ok(())
+    }
+
     fn begin(&mut self) -> Result<()> {
         self.boot_animation()?;
         let cfg = self.cfg;
+        // A reset cut short by a start goes on before anything else shows.
+        let resuming = reset_marked();
+        if let Some(keep) = resuming {
+            self.start_reset(keep)?;
+        }
+        if resuming.is_none() {
         match &self.request.work {
             Work::WipeData { reformat } => {
                 self.eraser = Some(factory_reset(&mut self.app, self.request.keep_memtag_mode, true, reformat.clone())?);
@@ -1904,6 +1955,7 @@ impl<'a> Pages<'a> {
                 }
             }
             Work::Menu | Work::Exit | Work::Fastboot | Work::PromptWipeData | Work::Unsupported(_) => {}
+        }
         }
         // A switch asked for finishes one cut off before itself; fastboot leaves
         // /metadata to fastbootd until the recovery's pages come up.
@@ -2665,7 +2717,7 @@ impl Pages<'_> {
                     // reset done is what an update that asked for one
                     // asked, too.
                     self.done_with_request()?;
-                    if outcome.is_ok() && self.app.state.erase.reset {
+                    if outcome.is_ok() && (self.app.state.erase.reset || reset_marked().is_some()) {
                         bcb::clear(&self.misc)?;
                     }
                     if outcome.is_ok() && self.erase_leaves {
@@ -3285,18 +3337,13 @@ impl Pages<'_> {
                 power(target)?
             }
             Effect::Dismiss => self.done_with_request()?,
-            Effect::FactoryReset { keep } => match keep {
-                Keep::Nothing => self.reset_asked(now)?,
-                Keep::Storage | Keep::Backups => {
-                    let mut steps = vec![Step::AppData, Step::AppCaches, Step::SystemCaches, Step::Art, Step::Logs];
-                    let keep_backups = keep == Keep::Backups;
-                    if keep_backups {
-                        steps.push(Step::Media);
-                    }
-                    self.eraser = Some(parts_wipe_with(&mut self.app, steps, &self.cfg.wipe.logs, false, None, keep_backups)?);
-                    self.erase_leaves = false;
+            Effect::FactoryReset { keep } => {
+                reset_mark(keep)?;
+                match (keep, self.app.screen()) {
+                    (Keep::Nothing, Screen::CantStart) => self.reset_asked(now)?,
+                    _ => self.start_reset(keep)?,
                 }
-            },
+            }
             Effect::Wipe(chosen) => self.wipe(chosen, now)?,
             Effect::Install => self.installer.as_ref().context("no installer holds an update")?.install(),
             Effect::StartShell(folder) => self.start_shell(&folder, now)?,
