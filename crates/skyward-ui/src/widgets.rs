@@ -1395,6 +1395,21 @@ pub fn text_field(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &str) ->
     text_field_at(c, t, f, top, text, text.chars().count())
 }
 
+/// A text field drawn from a [`Line`]: where its card ends, its caret, and
+/// the stretch its text takes.
+pub struct TextField {
+    pub bottom: f32,
+    pub caret: Caret,
+    pub text: Rect,
+}
+
+/// The field for a line of text being typed, with its own caret.
+pub fn text_field_line(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &crate::line::Line) -> TextField {
+    let (bottom, caret) = text_field_at(c, t, f, top, text.as_str(), text.caret());
+    let width = t.m.w as f32 - t.m.margin * 2.0 - t.m.inner * 2.0;
+    TextField { bottom, caret, text: Rect::new(t.m.margin + t.m.inner, top, width, t.m.dp(56.0)) }
+}
+
 /// The field with its caret `caret_at` characters into `text`.
 pub fn text_field_at(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &str, caret_at: usize) -> (f32, Caret) {
     let at = draw_text_field(c, t, f, t.m.margin, top, text, caret_at, false);

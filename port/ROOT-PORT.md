@@ -947,3 +947,13 @@ B 下一批：`Frame.menu` + `Menu` 卡（圆角按钮菜单）、新版 `backup
 4. C 的清除/恢复出厂/日志页。
 
 当前树干净、可编译（菜单卡已提交 `20963ce`）；下一步从 1 开始。
+
+## B 阶段（三）：Line 与 TextField 结构
+
+- `crate::line::Line` 其实早就在树里（编辑器用的行排版），但 `line.rs` 没在 `lib.rs` 里声明，一直是孤儿文件；
+  现在 `pub mod line;`，它自带的 8 项测试也跑起来了。
+- `widgets::TextField { bottom, caret, text }` + `text_field_line(c, t, f, top, &Line)`：按 `Line` 的光标位置画字段、
+  返回结构体（供备份命名页这类新版页面用）。底层仍走我们的字符串字段实现，行为与 A 阶段的光标一致。
+- UI 测试从 455 增至 **463 项**全过，clippy 全绿。
+
+下一步：备份命名页（`BackupField`/`Naming`/`LeftOut`）改用 `text_field_line`，再接 `LogSources`。
