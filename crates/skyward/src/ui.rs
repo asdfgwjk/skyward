@@ -1655,6 +1655,7 @@ impl<'a> Pages<'a> {
             | Work::WipeCache { .. }
             | Work::WipeAb { .. }
             | Work::Sideload { .. }
+            | Work::Reset { .. }
             | Work::Rescue
             | Work::UnshareBlocks
             | Work::SwitchSystem { .. }
@@ -1874,6 +1875,8 @@ impl<'a> Pages<'a> {
         }
         if resuming.is_none() {
         match &self.request.work {
+            // A reset the newer backend describes is left to the wipe page.
+            Work::Reset { .. } => {}
             Work::WipeData { reformat } => {
                 self.eraser = Some(factory_reset(&mut self.app, self.request.keep_memtag_mode, true, reformat.clone())?);
                 self.erase_leaves = true;

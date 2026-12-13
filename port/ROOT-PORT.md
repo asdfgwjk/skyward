@@ -40,11 +40,11 @@ ANDROID_NDK_HOME=/root/ndk/android-ndk-r29 \
 ## 产物
 
 ```
-port/skyward-plq110-0.6.0-ossi.img  104857600 B
-sha256 59a99587333057ec582e202f664e4ad71d6f6963af4609003144e57ed91a7867
+port/skyward-plq110-0.6.1-ossi.img  104857600 B
+sha256 21113309553e7860c62325b0068d9ca7491ebe828f59c9cab5b1c7d7e5a3d9df
 ```
 
-ramdisk 86,662,906 B，`system/bin/recovery` 20,859,688 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
+ramdisk 89,883,066 B，`system/bin/recovery` 21,295,872 B（含 8 个 KMI + ksud），另带 7-Zip（`system/bin/7zz`、`7z` 链接与许可）。
 `skyward/device.toml` 与 `devices/PLQ110.toml` 逐字节相同。
 
 ## 上机要确认的
@@ -1105,3 +1105,6 @@ ramdisk 89,873,772 B，`system/bin/recovery` sha256 `abcabef5…`。
 留空版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-leftout.img`，104,857,600 B，
 sha256 `177971fb0fdcda08f90cc17fb0f7100b283642570acf8ff4592c1a21a8a36d6c`，
 ramdisk 89,874,051 B，`system/bin/recovery` sha256 `09076f1f…`。
+
+- 合并上游 0.6.1（`fdabdfe`/`99785c2`）；版本 `0.6.1-ossi`。上游 0.6.1 的 wipe 重置
+  流程用新 `Work::Reset`，本移植旧 UI 仍走原 wipe 页面；图像改名为 `0.6.1-ossi`。

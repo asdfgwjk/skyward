@@ -28,7 +28,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.0-ossi"
+version = "0.6.1-ossi"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 
