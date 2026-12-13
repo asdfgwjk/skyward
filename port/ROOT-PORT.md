@@ -923,3 +923,12 @@ ramdisk 89,856,278 B，`system/bin/recovery` 20,917,168 B（sha256 `dfc897d1…`
 
 B 下一批：`Frame.menu` + `Menu` 卡（圆角按钮菜单）、新版 `backup.rs`（`BackupField`/`LeftOut`/`Naming: Line`）
 接我们的备份页、`LogSources` 的读取与 `Effect::ReadLogSources`。
+
+## B 阶段（二）：菜单卡
+
+- `frame::Menu`（画布、屏幕左上角位置、屏幕坐标的选项）与 `Frame.menu`；
+- `compose_page` 在页面、状态栏、toast、电源菜单之后把菜单卡贴上去；
+- `App::touch` 里菜单优先：点到某个选项就按它，点到别处把菜单收起来（清掉缓存帧里的 menu 并标脏）。
+- UI 455 项测试全过，clippy 全绿。
+
+下一步：新版 `backup.rs`（`BackupField`/`LeftOut`/`Naming: Line`）接备份页，以及 `LogSources` 的读取与 `Effect::ReadLogSources`。

@@ -339,6 +339,9 @@ impl App {
             widgets::toast(out, &t, f, text);
         }
         self.compose_power_menu(out, &t, f, now);
+        if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
+            out.blit_at(&menu.canvas, menu.at.0.max(0) as u32, menu.at.1.max(0) as u32);
+        }
     }
 
     /// Compose the active content pane onto `out` (width `pane_w()`), including

@@ -98,6 +98,25 @@ impl App {
         } else {
             0.0
         };
+        // A list open over the page answers first: a choice is pressed, and
+        // a touch anywhere else puts it away.
+        if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
+            let at = match ev {
+                Touch::Down(x, y) => Some((x, y)),
+                _ => None,
+            };
+            if let Some((x, y)) = at {
+                let hit = menu.hits.iter().find(|h| h.rect.contains(x, y)).map(|h| h.action);
+                if let Some(action) = hit {
+                    self.drag = Drag::Press { x, y, action: Some(action), edge: None, at: now };
+                } else if let Some(fr) = &mut self.frame {
+                    fr.menu = None;
+                    self.dirty = true;
+                }
+                return Vec::new();
+            }
+            return Vec::new();
+        }
         // A finger on the field puts the caret where it is, and slides it
         // along as the finger moves, so letters land where they are aimed.
         if self.state.typing

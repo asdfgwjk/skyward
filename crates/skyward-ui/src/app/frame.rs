@@ -46,11 +46,24 @@ pub struct Frame {
     pub dock: Option<Dock>,
     /// A text field's blinking cursor, in page coordinates.
     pub caret: Option<widgets::Caret>,
+    /// A list open over the page from its bar.
+    pub menu: Option<Menu>,
     /// A text field's card, where a finger puts the caret.
     pub text_field: Option<Rect>,
     /// The round button at the right end of the bar: what it shows, and
     /// what touching it does.
     pub button: Option<(widgets::Glyph, Action)>,
+}
+
+/// A list open over the page from a round button of the bar: a card and
+/// its shadow, held where it opened as the page scrolls.
+pub struct Menu {
+    /// The card and its shadow, see-through round them.
+    pub canvas: Canvas,
+    /// Where the canvas's top-left corner goes on screen.
+    pub at: (i32, i32),
+    /// Its choices, in screen coordinates.
+    pub hits: Vec<Hit>,
 }
 
 /// A strip held at the bottom of the screen over the page, such as the
@@ -211,6 +224,7 @@ impl Frame {
             scrollback: None,
             dock: None,
             caret: None,
+            menu: None,
             text_field: None,
             button: None,
         }
