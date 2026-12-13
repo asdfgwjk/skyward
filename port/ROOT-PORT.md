@@ -1268,3 +1268,19 @@ sha256 `586f4f918c6ed45c0730ad5e53d4fd132e6e32ae5b991d10fffa55be289fb32b`，ramd
 20% 调暗版镜像：`port/skyward-plq110-0.6.2-ossi-dim20.img`，104,857,600 B，
 sha256 `5705d008643e5f7fb9602712f2cc14303e7e4ef540a0407f89b2a3ac8834452d`，ramdisk 89,886,644 B，
 `recovery` sha256 `e65e4b4d…`。
+
+## 启动时等 misc 设备就绪
+
+新日志显示一次启动里 recovery 起了两次：3.2 s 第一次读 `/dev/block/by-name/misc` 失败退出
+（`recovery failed: read ... misc: No such file or directory`），init 8.1 s 才重启成功——中间约 5 s 黑屏。
+
+- 原因：by-name 链接随块设备就绪才建立，可能晚于 init 启动 recovery 服务。
+- 修复：`recovery()` 读 BCB 前最多等 10 s（每 50 ms 重试），设备就绪就继续，不再让 init 重启整个进程。
+- clippy 全绿。
+
+启动等待版镜像：`port/skyward-plq110-0.6.2-ossi-bootwait.img`，104,857,600 B，
+sha256 `fd18fc8e691cbd247b27ce7a2a21f4d6cf484ba85593858fb716dba4f90e638d`，ramdisk 89,886,736 B，
+`recovery` sha256 `7601013d…`。
+
+另外 AVI 是录屏功能的产物（1180 帧、65 MB、636×1400 MJPG），中间的黑段是录屏期间屏幕熄灭/锁屏，
+录制的就是黑面板，属正常；`record: started/stopped` 与截图保存的日志都正常。

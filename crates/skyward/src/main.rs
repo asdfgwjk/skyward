@@ -895,7 +895,22 @@ fn recovery() -> Result<()> {
         // stopped.
         let _ = skyward_sys::kmsg(&format!("usb: {}", skyward_sys::usb::status()));
         let misc = bcb::misc();
-        let message = bcb::read(&misc)?;
+        // The by-name links are made as the block devices come up, which can
+        // be after init starts this service: the first start on some boots
+        // finds misc missing and would have to be started again, five
+        // seconds of a black screen later. Wait for it here instead.
+        let message = {
+            let start = std::time::Instant::now();
+            loop {
+                match bcb::read(&misc) {
+                    Ok(message) => break message,
+                    Err(_) if start.elapsed() < std::time::Duration::from_secs(10) => {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        };
         let request = message.request();
         if !request.work.lasts() {
             bcb::clear(&misc)?;
