@@ -1207,3 +1207,15 @@ ramdisk 89,890,218 B。
 
 电量版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-battery.img`，104,857,600 B，
 sha256 `45d2106a2f9ba1f39b47ee6b65b8dd73b19803ee2e9cf9e0f797573a8835d9d7`，ramdisk 89,885,625 B。
+
+## 控制中心下拉时先去暗
+
+- 现象：屏幕被空闲调暗（curtain 的 DARKEN 淡入）后马上下拉控制中心，面板会跟着暗一下，
+  再按 BRIGHTEN（520 ms）慢慢亮起来，状态栏电量图标尤其明显。
+- 修复：`Fade::snap`（无动画置位）；`control_pull` 一收到下拉就把 curtain 直接置 0，
+  下拉的面板从第一帧就是亮的，不再透出之前的暗层。
+- UI 471 项测试全过，clippy 全绿。
+
+面板版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-panel.img`，104,857,600 B，
+sha256 `919001878a648dd51c679fd6a815d2a4bc29182b49f5dc3ee3c552df86266abd`，ramdisk 89,885,697 B，
+`system/bin/recovery` sha256 `d4a96533…`。

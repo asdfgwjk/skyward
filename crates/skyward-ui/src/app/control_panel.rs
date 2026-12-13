@@ -43,6 +43,9 @@ impl App {
 
     /// A finger drags the panel up one for one; `y0` is where it came down.
     pub(super) fn control_pull(&mut self, y0: f32, y: f32, now: u64) {
+        // The pull is a touch, and a touch brings the screen back at once:
+        // the panel does not show through the dark it was dimmed by.
+        self.curtain.snap(false);
         self.control_away = (y0 - y).clamp(0.0, self.h as f32);
         self.control_last = Some((now, self.control_away));
         self.dirty = true;

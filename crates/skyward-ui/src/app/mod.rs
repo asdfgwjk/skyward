@@ -1211,6 +1211,13 @@ impl Fade {
         self.from + (target - self.from) * ease.progress(now.saturating_sub(self.since))
     }
 
+    /// Show or hide it at once, with no fade.
+    fn snap(&mut self, on: bool) {
+        self.on = on;
+        self.from = if on { 1.0 } else { 0.0 };
+        self.since = 0;
+    }
+
     fn set(&mut self, on: bool, now: u64) {
         if on != self.on {
             self.from = self.level(now);
