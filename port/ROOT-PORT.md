@@ -882,3 +882,21 @@ lockbar 版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-lockbar.img`，104,
 sha256 `872060753581880b5e1ff8978b0970c68e3e02a4409b7d1b51bcced7a1189fc0`，
 ramdisk 89,852,263 B，`system/bin/recovery` 20,917,168 B（sha256 `d3786947…`）。
 UI 454 项测试全过，clippy 无警告。
+
+## A 阶段（一）：文本框光标放到手指处
+
+上游 v0.6.1 `5ff1679` 的光标行为，先在我们的文本框上落地（编辑器那部分下一小步）：
+
+- 点一下/在文本框上滑动，光标落在手指处：`App::touch` 用 `Frame.text_field` 记录的字段卡片矩形，
+  按字符宽度把 x 换算成字符下标（会算上文本过长时左边被裁掉的部分）。
+- 字母、空格、退格、拼音选词都从光标处插入/删除（`insert_typed`/`erase_typed`，state 新增 `caret`）。
+- 光标画在它的位置上（`text_field_at`），文本超出宽度时从左边裁，光标跟着走。
+- 六个输入页（壁纸、无线传输、下载、应用/系统应用、模块、首页标题）都把字段矩形放进 Frame；
+  进字段时光标到末尾；重命名、解密、搜索进入时也把光标放到末尾。
+- 测试：`a_letter_lands_where_the_caret_is_put`（左侧点一下→插到 a 前，退格删光标前一个）；
+  UI 455 项全过，clippy 无警告。
+
+A 阶段还剩：编辑器的点击/滑动光标、以及上游的行排版细节（line.rs）。
+光标版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-caret.img`，104,857,600 B，
+sha256 `9f2e4c1d3daed9ca23a937db444ec851a7eb5e109dd5c835709f8fe76721aa51`，
+ramdisk 89,856,210 B，`system/bin/recovery` 20,917,168 B（sha256 `6f133302…`）。

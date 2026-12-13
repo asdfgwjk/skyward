@@ -412,6 +412,7 @@ impl App {
             Screen::Choose(place) if self.state.place_open(place) => vec![Effect::ReadPlace(place, self.state.folder(s).path.clone())],
             Screen::Search => {
                 self.state.search.clear();
+                self.state.caret = 0;
                 self.state.layer = Layer::Letters;
                 Vec::new()
             }

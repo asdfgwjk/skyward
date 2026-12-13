@@ -205,6 +205,30 @@ mod tests {
     }
 
     #[test]
+    fn a_letter_lands_where_the_caret_is_put() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Wallpaper, W, H, PPD);
+        tap(&mut app, &f, &i, Action::TypeInto(Field::WallpaperDir));
+        for ch in ['a', 'b', 'c'] {
+            app.act(Action::Type(Cap::Char(ch)), 0);
+        }
+        assert_eq!(app.state.wallpaper_dir, "abc");
+        // A finger at the field's left edge puts the caret before the a.
+        let r = app.frame(&f, &i).text_field.expect("the field tells where it is");
+        let m = app.theme().m;
+        let (x, y) = (r.x + m.inner + 1.0, r.y + r.h / 2.0);
+        app.touch(Touch::Down(x, y), &f, 10);
+        app.touch(Touch::Up, &f, 11);
+        assert_eq!(app.state.caret, 0, "the caret went to the start");
+        app.act(Action::Type(Cap::Char('X')), 0);
+        assert_eq!(app.state.wallpaper_dir, "Xabc");
+        assert_eq!(app.state.caret, 1);
+        // Erasing takes the letter before the caret.
+        app.act(Action::Type(Cap::Backspace), 0);
+        assert_eq!(app.state.wallpaper_dir, "abc");
+    }
+
+    #[test]
     fn the_pinyin_works_in_every_field_the_keyboard_serves() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Wallpaper, W, H, PPD);

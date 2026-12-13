@@ -46,6 +46,8 @@ pub struct Frame {
     pub dock: Option<Dock>,
     /// A text field's blinking cursor, in page coordinates.
     pub caret: Option<widgets::Caret>,
+    /// A text field's card, where a finger puts the caret.
+    pub text_field: Option<Rect>,
     /// The round button at the right end of the bar: what it shows, and
     /// what touching it does.
     pub button: Option<(widgets::Glyph, Action)>,
@@ -209,6 +211,7 @@ impl Frame {
             scrollback: None,
             dock: None,
             caret: None,
+            text_field: None,
             button: None,
         }
     }

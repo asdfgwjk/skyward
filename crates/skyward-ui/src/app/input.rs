@@ -98,6 +98,50 @@ impl App {
         } else {
             0.0
         };
+        // A finger on the field puts the caret where it is, and slides it
+        // along as the finger moves, so letters land where they are aimed.
+        if self.state.typing
+            && let Some(r) = self.frame.as_ref().and_then(|fr| fr.text_field)
+        {
+            let at = match ev {
+                Touch::Down(x, y) | Touch::Move(x, y) => Some((x, y)),
+                Touch::Up => None,
+            };
+            if let Some((x, y)) = at
+                && r.contains(x, y + self.top().1)
+            {
+                let t = self.theme();
+                let m = t.m;
+                let room = (r.w - m.inner * 2.0 - m.dp(4.0)).max(1.0);
+                let px = m.row_title_px;
+                let text = self.typing().clone();
+                let chars: Vec<char> = text.chars().collect();
+                let c = crate::canvas::Canvas::new(1, 1);
+                let mut start = 0;
+                while start < chars.len() {
+                    let shown: String = chars[start..].iter().collect();
+                    if c.text_width(&f.heading, &shown, px) <= room {
+                        break;
+                    }
+                    start += 1;
+                }
+                let rel = (x - (r.x + m.inner)).max(0.0);
+                let mut width = 0.0;
+                let mut idx = start;
+                for (k, ch) in chars[start..].iter().enumerate() {
+                    let w = c.text_width(&f.heading, &ch.to_string(), px);
+                    if rel < width + w / 2.0 {
+                        idx = start + k;
+                        break;
+                    }
+                    width += w;
+                    idx = start + k + 1;
+                }
+                self.state.caret = idx.min(chars.len());
+                self.refresh();
+                return Vec::new();
+            }
+        }
         let t = self.theme();
         let m = t.m;
         let (slop, edge) = (m.dp(8.0), m.dp(20.0));

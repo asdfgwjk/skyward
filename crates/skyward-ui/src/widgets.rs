@@ -1392,46 +1392,58 @@ pub fn dock_bar(t: &Theme, f: &Fonts, bg: Rgba, labels: &[&str]) -> (Canvas, Vec
 /// for the card shows its end, where the cursor is. Returns where the card
 /// ends, and the cursor.
 pub fn text_field(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &str) -> (f32, Caret) {
-    let at = draw_text_field(c, t, f, t.m.margin, top, text, false);
+    text_field_at(c, t, f, top, text, text.chars().count())
+}
+
+/// The field with its caret `caret_at` characters into `text`.
+pub fn text_field_at(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, text: &str, caret_at: usize) -> (f32, Caret) {
+    let at = draw_text_field(c, t, f, t.m.margin, top, text, caret_at, false);
     let caret = caret_over(at, |art, dx, dy| {
-        draw_text_field(art, t, f, t.m.margin - dx, top - dy, text, true);
+        draw_text_field(art, t, f, t.m.margin - dx, top - dy, text, caret_at, true);
     });
     (top + t.m.dp(56.0), caret)
 }
 
 /// Draw the text field's card from `x0`, `top`, with its cursor if
 /// `caret`; returns where the cursor is.
-fn draw_text_field(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, text: &str, caret: bool) -> Rect {
-    draw_text_field_in(c, t, f, x0, top, t.m.w as f32 - t.m.margin * 2.0, text, caret)
+#[allow(clippy::too_many_arguments)]
+fn draw_text_field(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, text: &str, caret_at: usize, caret: bool) -> Rect {
+    draw_text_field_in(c, t, f, x0, top, t.m.w as f32 - t.m.margin * 2.0, text, caret_at, caret)
 }
 
 /// A text field that takes `w` of a page's width, for two side by side.
 pub fn text_field_in(c: &mut Canvas, t: &Theme, f: &Fonts, x: f32, top: f32, w: f32, text: &str) -> (f32, Caret) {
-    let at = draw_text_field_in(c, t, f, x, top, w, text, false);
+    let at = draw_text_field_in(c, t, f, x, top, w, text, text.chars().count(), false);
     let caret = caret_over(at, |art, dx, dy| {
-        draw_text_field_in(art, t, f, x - dx, top - dy, w, text, true);
+        draw_text_field_in(art, t, f, x - dx, top - dy, w, text, text.chars().count(), true);
     });
     (top + t.m.dp(56.0), caret)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_text_field_in(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, w: f32, text: &str, caret: bool) -> Rect {
+fn draw_text_field_in(c: &mut Canvas, t: &Theme, f: &Fonts, x0: f32, top: f32, w: f32, text: &str, caret_at: usize, caret: bool) -> Rect {
     let m = &t.m;
     let h = m.dp(56.0);
     c.fill_round_rect(x0, top, w, h, m.card_radius, t.pal.card);
     let (x, room) = (x0 + m.inner, w - m.inner * 2.0 - m.dp(4.0));
     let px = m.row_title_px;
-    let mut shown = text;
-    while c.text_width(&f.heading, shown, px) > room {
-        let mut rest = shown.chars();
-        rest.next();
-        shown = rest.as_str();
+    let chars: Vec<char> = text.chars().collect();
+    let mut start = 0;
+    while start < chars.len() {
+        let shown: String = chars[start..].iter().collect();
+        if c.text_width(&f.heading, &shown, px) <= room {
+            break;
+        }
+        start += 1;
     }
-    let at = cursor(t, f, x + c.text_width(&f.heading, shown, px), top + h / 2.0, px);
+    let shown: String = chars[start..].iter().collect();
+    let at_char = caret_at.clamp(start, chars.len());
+    let before: String = chars[start..at_char].iter().collect();
+    let at = cursor(t, f, x + c.text_width(&f.heading, &before, px), top + h / 2.0, px);
     if caret {
         c.fill_round_rect(at.x, at.y, at.w, at.h, m.dp(CARET_RADIUS_DP), t.pal.accent);
     }
-    c.text_vc(&f.heading, shown, x, top + h / 2.0, px, t.pal.text, None);
+    c.text_vc(&f.heading, &shown, x, top + h / 2.0, px, t.pal.text, None);
     at
 }
 

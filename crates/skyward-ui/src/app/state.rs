@@ -52,6 +52,8 @@ pub struct State {
     /// keyboard shows: the wallpaper folder, the transfer folder, the
     /// download address, an application or module search, a home title.
     pub typing: bool,
+    /// The next letter's place in the field, in characters.
+    pub caret: usize,
     /// The download page's address and how the download stands.
     pub fetch: Fetch,
     pub fetch_url: String,
@@ -365,6 +367,7 @@ impl Default for State {
             serve_picking: false,
             wallpaper_picking: false,
             typing: false,
+            caret: 0,
             fetch: Fetch::Off,
             fetch_url: String::new(),
             data_apps: None,

@@ -500,7 +500,8 @@ pub fn serve(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.among("文件夹", "資料夾", "Folder"));
-    let (below, caret) = widgets::text_field(&mut c, t, f, y, &s.serve_dir);
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &s.serve_dir, if s.typing { s.caret } else { s.serve_dir.chars().count() });
+    let field_top = y;
     out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::ServeDir) });
     let pick = widgets::list(&mut c, t, f, below + m.card_gap, &[
         Row::new(l.among("从文件管理器选择", "從檔案管理員選擇", "Choose in File manager")).icon(BLUE, Icon::Folder),
@@ -538,7 +539,7 @@ pub fn serve(cx: &Ctx) -> Frame {
     if s.typing {
         keyboard_hits(&mut c, t, f, s, l.among("应用", "套用", "Apply"), &mut out);
     }
-    Frame { caret: s.typing.then_some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("无线传输", "無線傳輸", "Wireless transfer"), top) }
+    Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("无线传输", "無線傳輸", "Wireless transfer"), top) }
 }
 
 /// Downloading one file from an address typed in: the address, the button
@@ -550,7 +551,8 @@ pub fn fetch(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.among("网址", "網址", "Address"));
-    let (below, caret) = widgets::text_field(&mut c, t, f, y, &s.fetch_url);
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &s.fetch_url, if s.typing { s.caret } else { s.fetch_url.chars().count() });
+    let field_top = y;
     out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::FetchUrl) });
     let running = matches!(s.fetch, Fetch::Running { .. });
     let (label, action) = if running {
@@ -600,7 +602,7 @@ pub fn fetch(cx: &Ctx) -> Frame {
     if s.typing {
         keyboard_hits(&mut c, t, f, s, l.among("下载", "下載", "Download"), &mut out);
     }
-    Frame { caret: s.typing.then_some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("网络下载", "網路下載", "Download"), top) }
+    Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("网络下载", "網路下載", "Download"), top) }
 }
 
 /// The applications the data partition holds.
@@ -621,7 +623,8 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
     let top = m.content_top;
     // The search narrows the list while it is typed: a name or a package.
     let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索", "搜尋", "Search"));
-    let (below, caret) = widgets::text_field(&mut c, t, f, field_y, &s.apps_search);
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, field_y, &s.apps_search, if s.typing { s.caret } else { s.apps_search.chars().count() });
+    let field_top = field_y;
     out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::AppsSearch) });
     let list_top = below + m.card_gap;
     let query = s.apps_search.trim().to_lowercase();
@@ -671,7 +674,7 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
     if s.typing {
         keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
     }
-    Frame { caret: s.typing.then_some(caret), ..Frame::new(t, fit(c, t, y), out, if system { l.among("系统应用", "系統應用", "System applications") } else { l.among("应用管理", "應用管理", "Applications") }, top) }
+    Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, fit(c, t, y), out, if system { l.among("系统应用", "系統應用", "System applications") } else { l.among("应用管理", "應用管理", "Applications") }, top) }
 }
 
 /// One application's own page: what it is, and what can be done with it.
@@ -963,7 +966,8 @@ pub fn home_title(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.among("标题", "標題", "Title"));
-    let (below, caret) = widgets::text_field(&mut c, t, f, y, &s.home_title);
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &s.home_title, if s.typing { s.caret } else { s.home_title.chars().count() });
+    let field_top = y;
     out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::HomeTitle) });
     let note = widgets::footnote(
         &mut c,
@@ -975,7 +979,7 @@ pub fn home_title(cx: &Ctx) -> Frame {
     if s.typing {
         keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
     }
-    Frame { caret: s.typing.then_some(caret), ..Frame::new(t, c.crop_height(fitted(t, note)), out, l.among("标题", "標題", "Title"), top) }
+    Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, c.crop_height(fitted(t, note)), out, l.among("标题", "標題", "Title"), top) }
 }
 
 /// What the home page says beside its entry to the systems: the one that
@@ -1325,7 +1329,8 @@ pub fn modules(cx: &Ctx) -> Frame {
     // The search narrows the modules while it is typed: a name, or what a
     // module says of itself.
     let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索", "搜尋", "Search"));
-    let (below, caret) = widgets::text_field(&mut c, t, f, field_y, &s.modules_search);
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, field_y, &s.modules_search, if s.typing { s.caret } else { s.modules_search.chars().count() });
+    let field_top = field_y;
     out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::ModulesSearch) });
     let list_top = below + m.card_gap;
     let query = s.modules_search.trim().to_lowercase();
@@ -1383,7 +1388,7 @@ pub fn modules(cx: &Ctx) -> Frame {
     if s.typing {
         keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
     }
-    Frame { caret: s.typing.then_some(caret), ..Frame::new(t, fit(c, t, y), out, l.pick(texts::modules::TITLE), top) }
+    Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, fit(c, t, y), out, l.pick(texts::modules::TITLE), top) }
 }
 
 /// One module: what it says of itself, its switch, and its removal mark.
@@ -1676,7 +1681,8 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::wallpaper::FOLDER));
-    let (below, caret) = widgets::text_field(&mut c, t, f, y, &s.wallpaper_dir);
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &s.wallpaper_dir, if s.typing { s.caret } else { s.wallpaper_dir.chars().count() });
+    let field_top = y;
     out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::WallpaperDir) });
     let pick = widgets::list(&mut c, t, f, below + m.card_gap, &[
         Row::new(l.among("选择文件夹", "選擇資料夾", "Choose a folder")).icon(BLUE, Icon::Folder),
@@ -1759,7 +1765,7 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
             l.among("点上面的文件夹框可以输入路径。", "點上面的資料夾框可以輸入路徑。", "Tap the folder field above to type a path."),
         );
     }
-    Frame { caret: typing.then_some(caret), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.pick(texts::wallpaper::TITLE), top) }
+    Frame { caret: typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.pick(texts::wallpaper::TITLE), top) }
 }
 
 /// The home layout: writing it to its file, and reading it back.

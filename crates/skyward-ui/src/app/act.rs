@@ -750,6 +750,7 @@ impl App {
             }
             Action::RenameEntry => {
                 self.state.new_name = self.state.file.as_ref().expect("the file page shows an entry").name.clone();
+                self.state.caret = self.state.new_name.chars().count();
                 self.state.layer = Layer::Letters;
                 self.open(Screen::Rename);
             }
@@ -888,9 +889,9 @@ impl App {
             }
             Action::ImePick(k) => {
                 if (self.screen() == Screen::Search || self.state.typing)
-                    && let Some(word) = crate::ime::candidates(&self.state.composing, 8).get(k)
+                    && let Some(word) = crate::ime::candidates(&self.state.composing, 8).get(k).copied()
                 {
-                    self.typing().push_str(word);
+                    self.insert_typed(word);
                     self.state.composing.clear();
                     self.edits += 1;
                 }
@@ -1086,6 +1087,7 @@ impl App {
                     | Screen::Modules
                     | Screen::HomeTitle => {
                         self.state.typing = true;
+                        self.state.caret = self.typing().chars().count();
                         // The keypad is drawn at the foot of the screen
                         // whatever the page holds, so the page starts from
                         // its top while it is typed into.
@@ -1240,7 +1242,33 @@ impl App {
     }
 
     /// The text the keyboard types into on this page.
-    fn typing(&mut self) -> &mut String {
+    /// Put `text` at the caret and step past it.
+    fn insert_typed(&mut self, text: &str) {
+        let added = text.chars().count();
+        let at = self.state.caret;
+        let mut chars: Vec<char> = self.typing().chars().collect();
+        let at = at.min(chars.len());
+        chars.splice(at..at, text.chars());
+        *self.typing() = chars.into_iter().collect();
+        self.state.caret = at + added;
+    }
+
+    /// Take the character before the caret out, and step back over it.
+    fn erase_typed(&mut self) {
+        let at = self.state.caret;
+        if at == 0 {
+            return;
+        }
+        let mut chars: Vec<char> = self.typing().chars().collect();
+        if at > chars.len() {
+            return;
+        }
+        chars.remove(at - 1);
+        *self.typing() = chars.into_iter().collect();
+        self.state.caret = at - 1;
+    }
+
+    pub(super) fn typing(&mut self) -> &mut String {
         match self.screen() {
             Screen::Search => &mut self.state.search,
             Screen::Decrypt => &mut self.state.code,
@@ -1303,7 +1331,7 @@ impl App {
                 }
                 Cap::Space | Cap::Enter if !self.state.composing.is_empty() => {
                     if let Some(word) = crate::ime::candidates(&self.state.composing, 1).first().copied() {
-                        self.typing().push_str(word);
+                        self.insert_typed(word);
                     }
                     self.state.composing.clear();
                     self.edits += 1;
@@ -1316,18 +1344,19 @@ impl App {
         match cap {
             Cap::Char(ch) => {
                 let shifted = self.state.layer == Layer::Shifted;
-                self.typing().push(if shifted { ch.to_ascii_uppercase() } else { ch });
+                let ch = if shifted { ch.to_ascii_uppercase() } else { ch };
+                self.insert_typed(&ch.to_string());
                 self.edits += 1;
                 if shifted {
                     self.state.layer = Layer::Letters;
                 }
             }
             Cap::Space => {
-                self.typing().push(' ');
+                self.insert_typed(" ");
                 self.edits += 1;
             }
             Cap::Backspace => {
-                self.typing().pop();
+                self.erase_typed();
                 self.edits += 1;
             }
             Cap::Shift => {
