@@ -457,7 +457,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 188] = [
+    let pages: [PageShot; 191] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -636,6 +636,11 @@ fn main() -> Result<()> {
             let path = "/vendor/etc/init/hw/init.target.performance.rc";
             app.text_opened(&fonts, path.into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
             app.state.layer = Layer::Symbols;
+        }),
+        ("t4-control-light", Screen::Control, false, &|_| {}),
+        ("t5-control-dark", Screen::Control, true, &|_| {}),
+        ("t6-control-light-edit", Screen::Control, false, &|app| {
+            app.state.control_edit = true;
         }),
         ("t1-tasks-light-nothing", Screen::Tasks, false, &|_| {}),
         ("t2-tasks-light-running", Screen::Tasks, false, &|app| {

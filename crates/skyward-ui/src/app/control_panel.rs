@@ -108,30 +108,15 @@ impl App {
         }
         let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
         let frame = pages::render(Screen::Control, &cx);
-        let panel = &frame.canvas;
-        let h = panel.h.min(self.h);
-        let w = panel.w.min(m.w);
-        // The bottom corners are the card's own rounding: the rows above the
-        // curve go across, the rows through it are inset by what the circle
-        // leaves out, and the page under shows at the corners.
-        let r = m.card_radius.min(h as f32 / 2.0) as u32;
+        // The sheet is drawn over the page it is raised on: the clock and
+        // the pencil lie on that page, the sheet itself a rounded layer a
+        // little narrower than the screen.
         let shift = self.control_away.round() as i32;
-        for y in 0..h {
-            let dy = y as i32 - shift;
-            if dy < 0 || dy >= out.h as i32 {
-                continue;
-            }
-            let inset = if y + r >= h {
-                let d = (y + r - h) as f32;
-                (r as f32 - (r as f32 * r as f32 - d * d).max(0.0).sqrt()).round() as u32
-            } else {
-                0
-            };
-            let start = (y as usize * panel.w as usize + inset as usize) * 4;
-            let to = (dy as usize * out.w as usize + inset as usize) * 4;
-            let len = (w - inset * 2) as usize * 4;
-            out.data[to..to + len].copy_from_slice(&panel.data[start..start + len]);
+        let panel = &frame.canvas;
+        if panel.h <= self.h && panel.whole() {
+            out.lay(panel, 0, shift, 1.0);
         }
+        let h = panel.h.min(self.h);
         self.height = h as f32;
         self.frame = Some(frame);
     }
@@ -160,6 +145,27 @@ mod tests {
         app.tick(400);
         assert_eq!(app.screen(), Screen::Home, "let go far enough, it goes");
         assert!(app.control_under.is_none());
+    }
+
+    #[test]
+    fn the_sheet_lies_on_the_page_it_was_raised_over() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut under = Canvas::new(W, H);
+        app.compose(&mut under, &f, &i, "12:00", 0);
+        app.act(Action::Open(Screen::Control), 0);
+        let mut over = Canvas::new(W, H);
+        app.compose(&mut over, &f, &i, "12:00", 0);
+        let row = W as usize * 4;
+        let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
+        // Under the sheet the page it was raised over shows as it stands;
+        // where the sheet is, it does not.
+        let below = app.height as usize + 200;
+        assert!(below < H as usize, "the sheet ends above the foot of the screen");
+        assert_eq!(line(&over, below), line(&under, below), "the page shows below the sheet");
+        let inside = app.height as usize - 200;
+        assert_ne!(line(&over, inside), line(&under, inside), "the sheet covers the page there");
     }
 
     #[test]

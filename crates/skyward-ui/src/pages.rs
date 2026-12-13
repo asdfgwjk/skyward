@@ -1507,24 +1507,86 @@ pub fn lock(cx: &Ctx) -> Frame {
 /// that are on or off and the pages they open, four to a row, the brightness
 /// under them and the phone's state below. It opens by dragging down from the
 /// top of the pages, and closes by dragging up.
+/// The control centre's own sheet: a dark layer laid over the page under
+/// it, whatever theme the page below keeps, with the clock at its top and
+/// the phone's state on a card of its own.
+const CONTROL_SHEET: Rgba = Rgba::rgb(0x12, 0x12, 0x17);
+/// A card on that sheet, a step lighter than it.
+const CONTROL_CARD: Rgba = Rgba::rgb(0x1f, 0x1f, 0x26);
+/// The track a tile or a capsule stands on while it is off.
+const CONTROL_TRACK: Rgba = Rgba::rgb(0x2e, 0x2e, 0x38);
+
 pub fn control(cx: &Ctx) -> Frame {
-    // The control centre's backplate is the pages' own: white cards on the
-    // page, the tiles in one, the sliders in another, the phone's state in
-    // a third.
-    let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
+    // The control centre: the clock, the date beside it and the recovery's
+    // name under it lie on the page the sheet is raised over, and the sheet
+    // — one dark, rounded layer a little narrower than the screen — holds
+    // the tiles, the sliders and the phone's state. It is dark whatever
+    // theme the page below keeps.
+    let mut theme = Theme::dark(cx.t.m.w, cx.t.m.h, cx.t.m.px_per_dp);
+    theme.pal.bg = CONTROL_SHEET;
+    theme.pal.card = CONTROL_CARD;
+    theme.pal.track = CONTROL_TRACK;
+    theme.pal.switch_off = CONTROL_TRACK;
+    theme.pal.accent = cx.t.pal.accent;
+    let t = &theme;
+    let (f, s, i, l) = (cx.f, cx.state, cx.info, cx.state.lang);
     let m = &t.m;
-    let mut c = sheet(cx, m.h * 3, t.pal.bg);
+    // The page is drawn over the one under it, so what it leaves bare stays
+    // clear: the clock and the pencil lie on that page, not on the sheet.
+    let tall = m.h * 3;
+    let Band { rows, cols } = cx.band.unwrap_or(Band { rows: (0, tall), cols: (0, m.w) });
+    let mut c = Canvas::band(m.w, tall, rows.0..rows.1, cols.0..cols.1, Rgba::rgb(0, 0, 0).with_alpha(0));
     let mut out = Vec::new();
     let zone = s.zone();
     let (left, right) = (m.margin, m.w as f32 - m.margin);
-    // The clock, the date and the recovery's name, at the top left.
+    let inner = m.dp(16.0);
+    let content_x = left + inner;
+    let content_right = right - inner;
+    // The clock, the date beside it and the recovery's name under it.
     let top = m.status_cy + m.dp(10.0);
-    let mut y = top;
-    c.text_top(&f.title, &fmt::clock(s.now, zone), m.margin, y, m.title_px * 1.25, t.pal.text, None);
+    let clock_px = m.title_px * 1.25;
+    let clock = fmt::clock(s.now, zone);
+    let clock_w = c.text_width(&f.title, &clock, clock_px);
+    let date_px = m.sub_px * 1.05;
+    let date_y = top + clock_px - date_px * 1.25;
     // The way into the tile editing, at the top right: a pencil, and once
     // editing, the tick that puts it away.
     let d = m.dp(44.0);
-    let (bcx, bcy) = (right - d / 2.0, top + d / 2.0 - m.dp(2.0));
+    let (bcx, bcy) = (right - inner - d / 2.0, top + clock_px * 0.45);
+    // The sheet's own shape, and what stands on it: the tiles, the tiles
+    // left out while editing, the two sliders and the phone's state.
+    let panel_top = top + clock_px + m.dp(4.0) + m.sub_px + m.dp(20.0);
+    let cell = (content_right - content_x) / 4.0;
+    let side = m.dp(56.0);
+    let label = m.sub_px * 0.95;
+    let pitch = side + label + m.dp(28.0);
+    let shown = shown_tiles(s);
+    let rows = shown.len().div_ceil(4) as f32;
+    let grid_top = panel_top + inner;
+    let missing: Vec<usize> = (0..TILES.len()).filter(|k| !shown.iter().any(|tile| tile.id == TILES[*k].id)).collect();
+    let small = m.dp(46.0);
+    let add_rows = missing.len().div_ceil(6) as f32;
+    let add_top = grid_top + rows * pitch + m.dp(6.0);
+    let add_h = match s.control_edit {
+        true => m.dp(44.0) + add_rows * (small + m.dp(26.0)) + m.dp(8.0),
+        false => 0.0,
+    };
+    let capsule_h = m.dp(44.0);
+    let gap = m.dp(28.0);
+    let capsule_w = (content_right - content_x - gap) / 2.0;
+    let capsules_y = add_top + add_h + m.dp(10.0);
+    let card_h = m.dp(90.0);
+    let card_y = capsules_y + capsule_h + m.dp(22.0);
+    let panel_h = card_y + card_h + inner - panel_top;
+    // What lies over the page: the clock, the date, the name and the pencil,
+    // in the ink the page below writes in.
+    let under = cx.t.pal;
+    c.text_top(&f.title, &clock, content_x, top, clock_px, under.text, None);
+    c.text_top(&f.body, &fmt::date(l, s.now, zone), content_x + clock_w + m.dp(12.0), date_y, date_px, under.subtitle, None);
+    c.text_top(&f.body, "Skyward", content_x, top + clock_px + m.dp(4.0), m.sub_px, under.subtitle, None);
+    // The sheet's shadow, then the sheet itself.
+    c.shadow_round_rect(left, panel_top, right - left, panel_h, m.card_radius, m.dp(26.0), Rgba::rgb(0, 0, 0).with_alpha(46));
+    c.fill_round_rect(left, panel_top, right - left, panel_h, m.card_radius, CONTROL_SHEET);
     c.fill_circle(bcx, bcy, d / 2.0, t.pal.accent);
     let ink = Rgba::rgb(0xff, 0xff, 0xff);
     if s.control_edit {
@@ -1540,41 +1602,28 @@ pub fn control(cx: &Ctx) -> Frame {
         rect: Rect::new(bcx - d / 2.0, bcy - d / 2.0, d, d),
         action: if s.control_edit { Action::ControlDone } else { Action::ControlEdit },
     });
-    y += m.title_px * 1.25 + m.dp(6.0);
-    c.text_top(&f.body, &fmt::date(l, s.now, zone), m.margin, y, m.sub_px * 1.05, t.pal.subtitle, None);
-    y += m.sub_px * 1.05 + m.dp(5.0);
-    c.text_top(&f.body, "Skyward", m.margin, y, m.sub_px * 1.0, t.pal.subtitle, None);
-    y += m.sub_px * 1.0 + m.dp(26.0);
     // The tiles, four to a row, round and with their names under them: on
-    // ones in the accent, off ones in the shade's grey.
-    let cell = (right - left) / 4.0;
-    let side = m.dp(56.0);
-    let label = m.sub_px * 0.95;
-    let pitch = side + label + m.dp(28.0);
-    let grid_top = y;
-    let shown = shown_tiles(s);
-    let rows = shown.len().div_ceil(4) as f32;
-    c.fill_round_rect(left, grid_top - m.dp(12.0), right - left, rows * pitch + m.dp(24.0), m.card_radius, t.pal.card);
+    // ones in the accent, off ones in the sheet's grey.
     let mut at = 0usize;
     let mut place = |c: &mut Canvas, tile: &Tile, on: bool, name: &str, out: &mut Vec<Hit>| {
         let at_now = at;
         at += 1;
-        let cx0 = left + cell * ((at_now % 4) as f32 + 0.5);
+        let cx0 = content_x + cell * ((at_now % 4) as f32 + 0.5);
         let top0 = grid_top + (at_now / 4) as f32 * pitch;
         let cy0 = top0 + side / 2.0;
         let fill = if on { tile_color(s, tile.id).unwrap_or(t.pal.accent) } else { t.pal.track };
         let icon_ink = if on { Rgba::rgb(0xff, 0xff, 0xff) } else { t.pal.text };
         c.fill_circle(cx0, cy0, side / 2.0, fill);
         icons::glyph(c, tile.icon, cx0, cy0, side * 0.5, icon_ink);
-        c.text_center(&f.body, name, cx0, cy0 + side / 2.0 + label * 0.9 + m.dp(2.0), label, t.pal.subtitle);
+        c.text_center_in(&f.body, name, cx0, cy0 + side / 2.0 + label * 0.9 + m.dp(2.0), label, t.pal.subtitle, cell - m.dp(4.0));
         let hit = Rect::new(cx0 - side / 2.0, top0, side, side + label + m.dp(8.0));
         if s.control_edit {
             let xr = m.dp(11.0);
             let xx = cx0 + side * 0.36;
             let xy = cy0 - side * 0.36;
-            c.fill_circle(xx, xy, xr, t.pal.bg);
-            c.line(xx - xr * 0.4, xy - xr * 0.4, xx + xr * 0.4, xy + xr * 0.4, m.dp(2.0), t.pal.subtitle);
-            c.line(xx - xr * 0.4, xy + xr * 0.4, xx + xr * 0.4, xy - xr * 0.4, m.dp(2.0), t.pal.subtitle);
+            c.fill_circle(xx, xy, xr, Rgba::rgb(0x3a, 0x3a, 0x46));
+            c.line(xx - xr * 0.4, xy - xr * 0.4, xx + xr * 0.4, xy + xr * 0.4, m.dp(2.0), t.pal.text);
+            c.line(xx - xr * 0.4, xy + xr * 0.4, xx + xr * 0.4, xy - xr * 0.4, m.dp(2.0), t.pal.text);
             out.push(Hit { rect: Rect::new(xx - xr, xy - xr, xr * 2.0, xr * 2.0), action: Action::ControlRemove(at_now) });
             let action = if s.control_pick.is_some() { Action::ControlPlace(at_now) } else { Action::ControlPick(at_now) };
             out.push(Hit { rect: hit, action });
@@ -1590,50 +1639,41 @@ pub fn control(cx: &Ctx) -> Frame {
         }
     };
     for tile in &shown {
-        let (on, name) = match tile.id {
+        let (on, mut name) = match tile.id {
             "wlan" => (s.wlan.as_ref().is_some_and(|w| w.power == Power::On), tile_name(l, tile.id).to_string()),
             "transfer" => (s.file_transfer, tile_name(l, tile.id).to_string()),
             "record" => (s.record.on, tile_name(l, tile.id).to_string()),
             _ => (false, tile_name(l, tile.id).to_string()),
         };
+        if on {
+            name.push_str(l.among(" · 已开", " · 已開", " · On"));
+        }
         place(&mut c, tile, on, &name, &mut out);
     }
-    y = grid_top + rows * pitch + m.dp(30.0);
     if s.control_edit {
         // The tiles left out, as round buttons of their own under the grid.
-        let missing: Vec<usize> = (0..TILES.len()).filter(|k| !shown.iter().any(|tile| tile.id == TILES[*k].id)).collect();
-        let add_y = widgets::section(&mut c, t, f, y, l.among("添加磁贴", "新增磁貼", "Add tiles"));
-        let cell6 = (right - left) / 6.0;
-        let small = m.dp(46.0);
-        let mut row_top = add_y;
+        c.text_top(&f.body, l.among("添加磁贴", "新增磁貼", "Add tiles"), content_x, add_top + m.dp(16.0), m.sub_px, t.pal.section, None);
+        let cell6 = (content_right - content_x) / 6.0;
         for (k, chunk) in missing.chunks(6).enumerate() {
-            let _ = k;
+            let row_top = add_top + m.dp(44.0) + k as f32 * (small + m.dp(26.0));
             for (col, idx) in chunk.iter().enumerate() {
                 let tile = &TILES[*idx];
-                let cx0 = left + cell6 * (col as f32 + 0.5);
+                let cx0 = content_x + cell6 * (col as f32 + 0.5);
                 let cy0 = row_top + small / 2.0;
                 c.fill_circle(cx0, cy0, small / 2.0, t.pal.track);
                 icons::glyph(&mut c, tile.icon, cx0, cy0, small * 0.45, t.pal.text);
                 let name = tile_name(l, tile.id);
-                c.text_center(&f.body, name, cx0, cy0 + small / 2.0 + m.dp(16.0), label * 0.82, t.pal.subtitle);
+                c.text_center_in(&f.body, name, cx0, cy0 + small / 2.0 + m.dp(16.0), label * 0.82, t.pal.subtitle, cell6 - m.dp(4.0));
                 out.push(Hit { rect: Rect::new(cx0 - small / 2.0, row_top, small, small + m.dp(24.0)), action: Action::ControlAdd(*idx) });
             }
-            row_top += small + m.dp(26.0);
         }
-        y = row_top + m.dp(16.0);
     }
     // The brightness and the vibration, as two capsules side by side.
-    let inset = m.dp(16.0);
-    let gap = m.dp(28.0);
-    let pad = m.dp(14.0);
-    let capsule_w = (right - left - inset * 2.0 - gap) / 2.0;
-    let capsule_h = m.dp(44.0);
-    // One backplate under the two, as wide as the cards above and below.
-    c.fill_round_rect(left, y - pad, right - left, capsule_h + pad * 2.0, m.card_radius, t.pal.card);
     let capsules = [(Slider::Brightness, s.brightness), (Slider::Vibration, s.vibration)];
     let white = Rgba::rgb(0xff, 0xff, 0xff);
     for (k, (which, level)) in capsules.iter().enumerate() {
-        let x = left + inset + k as f32 * (capsule_w + gap);
+        let x = content_x + k as f32 * (capsule_w + gap);
+        let y = capsules_y;
         c.fill_round_rect(x, y, capsule_w, capsule_h, capsule_h / 2.0, t.pal.switch_off);
         let filled = (capsule_w * level.clamp(0.0, 1.0)).max(capsule_h);
         c.fill_round_rect(x, y, filled, capsule_h, capsule_h / 2.0, t.pal.accent);
@@ -1657,8 +1697,7 @@ pub fn control(cx: &Ctx) -> Frame {
         }
         out.push(Hit { rect: Rect::new(x, y, capsule_w, capsule_h), action: Action::Slider(*which) });
     }
-    y += capsule_h + pad + m.dp(22.0);
-    // What the phone is doing, on a card of its own.
+    // What the phone is doing, on a card of its own inside the sheet.
     let mut parts: Vec<String> = vec![fmt::data(l, &s.data).to_string()];
     if let Some(slot) = i.slot {
         parts.push(format!("{} {}", l.among("槽位", "槽位", "Slot"), slot.letter()));
@@ -1669,20 +1708,17 @@ pub fn control(cx: &Ctx) -> Frame {
             parts.push(format!("{:.1}°C", temp as f32 / 10.0));
         }
     }
-    let card_h = m.dp(90.0);
-    c.fill_round_rect(left, y, right - left, card_h, m.card_radius, t.pal.card);
+    c.fill_round_rect(content_x, card_y, content_right - content_x, card_h, m.card_radius, t.pal.card);
     let icon_side = m.dp(40.0);
-    c.fill_round_rect(left + m.dp(18.0), y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
-    icons::glyph(&mut c, Icon::Phone, left + m.dp(18.0) + icon_side / 2.0, y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
-    let text_x = left + m.dp(18.0) + icon_side + m.dp(16.0);
-    c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, y + m.dp(18.0), m.row_title_px, t.pal.text, None);
-    c.text_top(&f.body, &parts.join(" · "), text_x, y + m.dp(52.0), m.sub_px, t.pal.subtitle, None);
-    y += card_h;
-    // The panel ends under the phone's state, not at the foot of the screen:
-    // the page under it shows below, and the two bottom corners are rounded
-    // by the panel that draws it.
-    let panel = ((y + m.bottom_margin).ceil() as u32).min(c.h);
-    Frame { back: false, header: false, ..Frame::new(t, c.crop_height(panel), out, l.pick(texts::page::CONTROL_CENTER), top) }
+    c.fill_round_rect(content_x + m.dp(18.0), card_y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
+    icons::glyph(&mut c, Icon::Phone, content_x + m.dp(18.0) + icon_side / 2.0, card_y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
+    let text_x = content_x + m.dp(18.0) + icon_side + m.dp(16.0);
+    c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(18.0), m.row_title_px, t.pal.text, None);
+    c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(52.0), m.sub_px, t.pal.subtitle, None);
+    // The sheet ends under the phone's state, its corners rounded: the page
+    // under it shows below.
+    let end = ((panel_top + panel_h + m.bottom_margin).ceil() as u32).min(c.h);
+    Frame { back: false, header: false, ..Frame::new(t, c.crop_height(end), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 
 /// The lock screen's wallpaper: the folder its pictures are read from, the
