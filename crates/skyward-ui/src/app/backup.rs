@@ -215,11 +215,38 @@ impl App {
     /// Backing up or restoring has ended: its page says how, lit for the
     /// user to read.
     pub fn backup_ended(&mut self, end: BackupEnd, now: u64) {
+        let saved = match &end {
+            BackupEnd::Saved(folder) => Some(folder.clone()),
+            _ => None,
+        };
         let job = self.state.backup_job.as_mut().expect("only work under way ends");
         job.stopping = false;
         job.outcome = Some(end);
+        if let Some(folder) = saved {
+            self.state.naming_folder = Some(folder);
+            self.state.naming = Some(Naming { of: None, name: crate::line::Line::default(), note: crate::line::Line::default(), field: BackupField::Name });
+            self.state.typing = true;
+            self.open(Screen::BackupName);
+        }
         self.wake(now);
         self.refresh();
+    }
+
+    /// How naming a backup went: named, the backups are looked for again;
+    /// not, why.
+    pub fn backup_named(&mut self, outcome: Result<(), String>, now: u64) -> Vec<Effect> {
+        match outcome {
+            Ok(()) => {
+                self.state.naming = None;
+                self.state.naming_folder = None;
+                self.refresh();
+                vec![self.find_backups()]
+            }
+            Err(why) => {
+                self.say(&why, now);
+                Vec::new()
+            }
+        }
     }
 
     /// How deleting the backup the restore page shows went: deleted, the
@@ -297,6 +324,32 @@ mod tests {
             slot: Some(Slot::B),
         };
         BackupEntry { place, name: fmt::stamp(made, State::default().zone()), held: Ok(held) }
+    }
+
+    #[test]
+    fn a_saved_backup_asks_for_its_name_and_note() {
+        let mut app = App::new(Screen::BackupJob, W, H, PPD);
+        app.state.backup_job = Some(BackupJob {
+            restore: false,
+            place: Place::Storage,
+            checks: true,
+            plan: Vec::new(),
+            at: None,
+            outcome: None,
+            stopping: false,
+        });
+        let folder = "/sdcard/Skyward/backups/20260101-000000";
+        app.backup_ended(BackupEnd::Saved(folder.into()), 0);
+        assert_eq!(app.screen(), Screen::BackupName);
+        for ch in "My backup".chars() {
+            app.act(Action::Type(Cap::Char(ch)), 0);
+        }
+        let fx = app.act(Action::Type(Cap::Enter), 0);
+        assert!(
+            matches!(fx.as_slice(), [Effect::NameBackup { name: Some(name), .. }] if name == "My backup"),
+            "{fx:?}"
+        );
+        assert_eq!(app.screen(), Screen::BackupJob, "named, the page goes back");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use crate::app::{
-    Action, BackupAt, BackupEnd, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
+    Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keys, Pick, Place, Region, Rows,
     Fetch, Screen, Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink,
     Wipe,
@@ -216,6 +216,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Restore => restore(cx),
         Screen::RestoreBackup => restore_backup(cx),
         Screen::BackupJob => backup_job(cx),
+        Screen::BackupName => backup_name(cx),
         Screen::Advanced => advanced(cx),
         Screen::Files => files(cx),
         Screen::FileInfo => file_info(cx),
@@ -3333,6 +3334,28 @@ fn part_state(l: Lang, job: &BackupJob, k: usize) -> String {
 /// Backing up or restoring: how far it has come over all, each part and
 /// where it stands, and a way to stop while stopping breaks nothing. Once
 /// it has ended, how, and where to go.
+/// Names and notes a backup: its user's words are kept in its manifest.
+pub fn backup_name(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let Some(naming) = s.naming.as_ref() else {
+        return Frame::new(t, c, out, l.among("命名备份", "命名備份", "Name the backup"), top);
+    };
+    let y = widgets::section_first(&mut c, t, f, top, l.among("名称", "名稱", "Name"));
+    let name = widgets::text_field_line(&mut c, t, f, y, &naming.name);
+    out.push(Hit { rect: name.text, action: Action::TypeIntoBackup(BackupField::Name) });
+    let y = widgets::section(&mut c, t, f, name.bottom, l.among("备注", "備註", "Note"));
+    let note = widgets::text_field_line(&mut c, t, f, y, &naming.note);
+    out.push(Hit { rect: note.text, action: Action::TypeIntoBackup(BackupField::Note) });
+    let caret = if naming.field == BackupField::Name { name.caret } else { note.caret };
+    widgets::footnote(&mut c, t, f, note.bottom, l.among("名字和备注只保存在备份里，文件夹名不变。", "名字和備註只儲存在備份裡，資料夾名不變。", "The name and note are kept in the backup; its folder keeps its name."));
+    keyboard_hits(&mut c, t, f, s, l.among("保存", "儲存", "Save"), &mut out);
+    Frame { caret: s.typing.then_some(caret), text_field: Some(name.text), ..Frame::new(t, c, out, l.among("命名备份", "命名備份", "Name the backup"), top) }
+}
+
 pub fn backup_job(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let job = s.backup_job.as_ref().expect("the backup page shows work");

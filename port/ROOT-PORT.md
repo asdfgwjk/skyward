@@ -975,3 +975,19 @@ B 下一批：`Frame.menu` + `Menu` 卡（圆角按钮菜单）、新版 `backup
 - UI 463 项测试全过，clippy 全绿。
 
 下一步：命名页 UI（两个 `text_field_line` + 键盘 + 保存），以及后端把新名字/备注写回 manifest。
+
+## B 阶段（六）：备份命名页
+
+备份存好后自动进“命名备份”页，可以把名字和备注写进这份备份：
+
+- `Screen::BackupName` + `pages::backup_name`：名称/备注两个 `text_field_line`，键盘“保存”；
+- 进入：`backup_ended(BackupEnd::Saved(folder))` 记住文件夹、把 `naming` 置好并打开该页；
+- 输入：`TypeIntoBackup(Name|Note)` 切换字段，按键直接写进 `Line`（含 Shift/退格/空格），Enter/保存 = `SaveNaming`；
+- `SaveNaming` → `Effect::NameBackup { folder, name, note }` → 后端 `skyward_backup::Manifest::call(folder, name, note)`
+  （读 manifest、写回、原子替换），成功后重新查找备份，列表显示名字；失败 toast 原样报错。
+- 测试 `a_saved_backup_asks_for_its_name_and_note`（存好→命名页→输入 My backup→Enter 产生效果并返回）；
+  UI 464 项全过，clippy 全绿。
+
+命名版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-naming.img`，104,857,600 B，
+sha256 `7e8ccd9e9a28b20a2a59259d501e2382394cc5deb7830107be879993a211542f`，
+ramdisk 89,864,052 B，`system/bin/recovery` 20,917,168 B（sha256 `9729004c…`）。

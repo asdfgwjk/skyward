@@ -196,6 +196,8 @@ pub enum Screen {
     RestoreBackup,
     /// Backing up or restoring under way, and how it ended.
     BackupJob,
+    /// The page that names and notes a backup.
+    BackupName,
     /// Tools for the experienced: files, a terminal, the logs.
     Advanced,
     Files,
@@ -583,6 +585,10 @@ pub enum Action {
     UseDhcp,
     /// Type into this field of the page that adds a network.
     TypeInto(Field),
+    /// Type the name or note of a backup on its page.
+    TypeIntoBackup(BackupField),
+    /// Keep the name and note typed for the backup.
+    SaveNaming,
     /// Open the protections a network added by hand can have.
     ChooseSecurity,
     /// Take this protection, and close the list.
@@ -885,6 +891,8 @@ pub enum Effect {
     /// Look for backups in the places that can be read, telling what is
     /// found with [`App::set_backups`].
     FindBackups { storage: bool, usb: bool },
+    /// Name and note a backup, in its folder.
+    NameBackup { folder: String, name: Option<String>, note: Option<String> },
     /// Delete the backup in the folder `name` of `place`, telling how it
     /// went with [`App::backup_deleted`].
     DeleteBackup { place: Place, name: String },

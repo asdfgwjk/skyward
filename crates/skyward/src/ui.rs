@@ -3568,6 +3568,12 @@ impl Pages<'_> {
             Effect::Backup { parts, place, compress, verify } => self.back_up(parts, place, compress, verify, now)?,
             Effect::Restore { place, name, parts } => self.restore(place, &name, parts, now)?,
             Effect::FindBackups { storage, usb } => find_backups(&mut self.app, storage, usb, now),
+            Effect::NameBackup { folder, name, note } => {
+                let done = skyward_backup::Manifest::call(std::path::Path::new(&folder), name.as_deref(), note.as_deref())
+                    .map(|_| ())
+                    .map_err(|e| format!("{e:#}"));
+                return Ok(self.app.backup_named(done, now));
+            }
             Effect::DeleteBackup { place, name } => {
                 let deleted = delete_backup(place, &backups_in(place).join(&name)).map_err(|e| format!("{e:#}"));
                 return Ok(self.app.backup_deleted(deleted, now));

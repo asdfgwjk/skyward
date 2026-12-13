@@ -1208,6 +1208,26 @@ impl App {
                     return vec![Effect::StopSkywardUpdate];
                 }
             }
+            Action::TypeIntoBackup(field) => {
+                if let Some(n) = self.state.naming.as_mut() {
+                    n.field = field;
+                }
+                self.state.typing = true;
+                self.refresh();
+            }
+            Action::SaveNaming => {
+                let Some(n) = self.state.naming.take() else { return Vec::new() };
+                let name = label(n.name.as_str());
+                let note = label(n.note.as_str());
+                let folder = self.state.naming_folder.take().unwrap_or_default();
+                self.state.typing = false;
+                if self.screen() == Screen::BackupName {
+                    self.leave(true);
+                    self.stack.pop();
+                    self.settle_page();
+                }
+                return vec![Effect::NameBackup { folder, name, note }];
+            }
             Action::Unavailable(text) => self.say(text, now),
         }
         Vec::new()
@@ -1315,6 +1335,35 @@ impl App {
     /// A key of the on-screen keyboard. A capital lasts one letter; return
     /// opens the first result of a search, and runs a terminal's command.
     fn type_key(&mut self, cap: Cap, now: u64) -> Vec<Effect> {
+        if self.screen() == Screen::BackupName {
+            if cap == Cap::Enter {
+                return self.act(Action::SaveNaming, now);
+            }
+            if let Some(n) = self.state.naming.as_mut() {
+                let line = if n.field == BackupField::Name { &mut n.name } else { &mut n.note };
+                match cap {
+                    Cap::Char(ch) => {
+                        let ch = if self.state.layer == Layer::Shifted { ch.to_ascii_uppercase() } else { ch };
+                        line.insert(ch);
+                        self.edits += 1;
+                    }
+                    Cap::Space => {
+                        line.insert(' ');
+                        self.edits += 1;
+                    }
+                    Cap::Backspace => {
+                        line.backspace();
+                        self.edits += 1;
+                    }
+                    Cap::Shift => {
+                        self.state.layer = if self.state.layer == Layer::Shifted { Layer::Letters } else { Layer::Shifted };
+                    }
+                    _ => {}
+                }
+            }
+            self.refresh();
+            return Vec::new();
+        }
         // Typing in Chinese: the letters make pinyin, offered as words above
         // the keyboard, and the one chosen is what the field takes.
         if self.state.chinese && (self.screen() == Screen::Search || self.state.typing) {

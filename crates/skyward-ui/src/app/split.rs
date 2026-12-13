@@ -16,6 +16,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         Screen::Install | Screen::Choose(_) | Screen::Installing => Some(Screen::Install),
         Screen::Backup => Some(Screen::Backup),
         Screen::BackupJob => Some(if restore_job { Screen::Restore } else { Screen::Backup }),
+        Screen::BackupName => Some(Screen::Backup),
         Screen::Restore | Screen::RestoreBackup => Some(Screen::Restore),
         Screen::Mount => Some(Screen::Mount),
         Screen::Decrypt => Some(Screen::Decrypt),

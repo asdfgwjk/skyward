@@ -120,6 +120,7 @@ impl App {
         // A finger on the field puts the caret where it is, and slides it
         // along as the finger moves, so letters land where they are aimed.
         if self.state.typing
+            && self.screen() != Screen::BackupName
             && let Some(r) = self.frame.as_ref().and_then(|fr| fr.text_field)
         {
             let at = match ev {
