@@ -29,7 +29,7 @@ impl App {
     pub fn relabel_progress(&mut self, checked: u64, total: u64, changed: u64) {
         let job = self.state.relabel.as_mut().expect("only work under way moves on");
         (job.checked, job.total, job.changed) = (checked, total, changed);
-        if self.screen() == Screen::Relabel {
+        if self.watching(Screen::Relabel) {
             self.refresh();
         }
     }
@@ -65,10 +65,11 @@ mod tests {
         app.refresh();
         assert_eq!(swipe(&mut app, &f, &i, Confirm::Relabel), vec![Effect::Relabel]);
         app.relabel_started();
-        assert!(!app.frame(&f, &i).back, "no going back while it works");
+        assert!(app.frame(&f, &i).back, "the page can be left while it works");
         app.key(Key::Back, 0);
-        assert_eq!(app.screen(), Screen::Relabel);
-        assert_eq!(toast(&app), Some("请等待完成或停止后再返回"));
+        assert_eq!(app.screen(), Screen::Advanced, "leaving does not stop the relabel");
+        assert!(app.state.relabel.is_some());
+        app.push(Screen::Relabel);
         app.relabel_progress(0, 0, 0);
         app.relabel_progress(10, 400, 2);
         assert_eq!(tap(&mut app, &f, &i, Action::StopRelabel), vec![Effect::StopRelabel]);

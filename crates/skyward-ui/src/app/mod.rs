@@ -61,6 +61,7 @@ mod power_menu;
 mod prefs;
 mod reboot;
 mod relabel;
+mod tasks;
 mod scroll;
 mod skyward;
 mod state;
@@ -102,6 +103,7 @@ use power_menu::POWER_MENU_MS;
 pub use prefs::*;
 pub use reboot::*;
 pub use relabel::*;
+pub use tasks::*;
 pub use skyward::*;
 pub use state::*;
 pub use systems::*;
@@ -202,6 +204,10 @@ pub enum Screen {
     BackupName,
     /// Tools for the experienced: files, a terminal, the logs.
     Advanced,
+    /// The tasks under way, each on its own page: an install, a backup, work
+    /// on a partition. A task carries on when its page is left, and this
+    /// page is how it is found again.
+    Tasks,
     Files,
     /// One file, and what can be done with it.
     FileInfo,

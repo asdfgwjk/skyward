@@ -183,7 +183,7 @@ impl App {
         }
         self.state.install = Install::Wiped(outcome);
         self.wake(now);
-        if self.screen() == Screen::Installing {
+        if self.watching(Screen::Installing) {
             self.refresh();
         }
     }
@@ -282,7 +282,7 @@ impl App {
                 *install = Install::Finished { outcome, damage };
             }
         }
-        if self.screen() == Screen::Installing {
+        if self.watching(Screen::Installing) {
             self.refresh();
         }
     }
@@ -363,17 +363,20 @@ mod tests {
         app.install(Event::Progress(Stage::Flashing { done: 10, total: 40 }), 1000);
         assert_eq!(app.state.install, Install::Flashing { partition: "boot".into(), stage: Some(Stage::Flashing { done: 10, total: 40 }) });
         app.key(Key::Back, 1000);
-        assert_eq!(app.screen(), Screen::Installing, "a partition being written keeps the page");
+        assert_eq!(app.screen(), Screen::Install, "a partition is written on when its page is left");
+        assert!(matches!(app.state.install, Install::Flashing { .. }), "the write goes on");
         app.install(Event::Finished(Outcome::Flashed { partition: "boot".into(), slots: vec![Slot::A, Slot::B] }), 1000);
         assert!(matches!(app.state.install, Install::Finished { damage: None, .. }), "a flash that worked broke nothing");
+        // The page leads on what the end asks, and the end is kept.
+        app.push(Screen::Installing);
         assert_eq!(tap_at(&mut app, &f, &i, Action::RebootTo(Target::System), 2000), vec![Effect::Reboot(Target::System)]);
         app.key(Key::Back, 2000);
         assert_eq!(app.screen(), Screen::Install);
-        assert_eq!(app.state.install, Install::Idle);
+        assert!(matches!(app.state.install, Install::Finished { damage: None, .. }), "how it ended stays");
     }
 
     #[test]
-    fn an_update_shows_its_steps_and_cannot_be_left() {
+    fn an_update_shows_its_steps_and_is_written_on_when_its_page_is_left() {
         let (f, i) = (fonts(), info());
         let mut app = sideloading(&f, &i);
         app.install(Event::Checking { size: 7_103_043_868 }, 0);
@@ -384,8 +387,8 @@ mod tests {
         let shown = app.frame(&f, &i).hits.len();
         assert_eq!(shown, 0, "nothing on the page to tap while installing");
         app.key(Key::Back, 0);
-        assert_eq!(app.screen(), Screen::Installing);
-        assert_eq!(app.deadline(0), Some(TOAST_MS), "it says why");
+        assert_eq!(app.screen(), Screen::Install, "the write goes on when its page is left");
+        assert!(matches!(app.state.install, Install::Updating { .. }));
         app.install(Event::Finished(Outcome::Failed(Failure::Engine(9))), 0);
         assert!(matches!(app.state.install, Install::Finished { damage: Some(Damage::System), .. }));
         // Sending again starts over on the same page, past the wake guard.
@@ -487,7 +490,8 @@ mod tests {
         assert_eq!(app.touch(Touch::Up, &f, 1000), vec![Effect::Install]);
         assert_eq!(app.state.install, Install::Updating { version: Some("OS3.0.306.0.WMACNXM".into()), stage: None, overwriting: false });
         app.key(Key::Back, 1000);
-        assert_eq!(app.screen(), Screen::Installing, "an update being written keeps the page");
+        assert_eq!(app.screen(), Screen::Install, "an update is written on when its page is left");
+        assert!(matches!(app.state.install, Install::Updating { .. }));
 
         let mut app = sideloading(&f, &i);
         app.install(Event::Ready { version: None, wipe: true }, 0);
@@ -524,9 +528,10 @@ mod tests {
         assert!(fr.hits.is_empty(), "nothing on the page to tap while the script runs");
         assert_eq!(fr.rows.as_ref().map(Rows::count), Some(3), "a row to each line it showed");
         app.key(Key::Back, 1000);
-        assert_eq!(app.screen(), Screen::Installing, "a script running keeps the page");
-        assert_eq!(app.deadline(1000), Some(1000 + TOAST_MS), "it says why");
+        assert_eq!(app.screen(), Screen::Choose(Place::Storage), "a script runs on when its page is left");
+        assert!(matches!(app.state.install, Install::Scripting { .. }));
         app.install(Event::Finished(Outcome::Ran { wipe_cache: false }), 1000);
+        app.push(Screen::Installing);
         assert_eq!(app.state.install, Install::Finished { outcome: Outcome::Ran { wipe_cache: false }, damage: None });
         let fr = app.frame(&f, &i);
         let rows = fr.rows.as_ref().expect("what it showed stays on the page");
@@ -606,13 +611,10 @@ mod tests {
         let mut app = sideloading(&f, &i);
         app.install(Event::Checking { size: 4096 }, 0);
         app.key(Key::Back, 1000);
-        assert_eq!(app.screen(), Screen::Installing, "a package being looked at keeps the page");
+        assert_eq!((app.screen(), &app.state.install), (Screen::Install, &Install::Ending), "a package read nothing yet, so leaving stops it");
         let checking = Stage::Signature { done: 1024, total: 4000 };
         app.install(Event::Progress(checking.clone()), 1000);
-        assert_eq!(app.state.install, Install::Checking { size: 4096, stage: Some(checking) });
-        assert!(app.frame(&f, &i).hits.is_empty(), "nothing on the page to tap while it is checked");
-        assert_eq!(app.key(Key::Back, 2000), vec![Effect::Cancel], "checking only reads, so leaving stops it");
-        assert_eq!((app.screen(), &app.state.install), (Screen::Install, &Install::Ending));
+        assert_eq!(app.state.install, Install::Ending, "only its end counts");
         app.install(Event::Finished(Outcome::Cancelled), 2000);
         assert_eq!(app.state.install, Install::Idle);
     }
@@ -659,8 +661,10 @@ mod tests {
         app.start_asked(false, "/sdcard/update.zip".into());
         assert_eq!((app.screen(), app.state.source), (Screen::Installing, Source::Asked { security: false }));
         app.asked_opening();
-        app.key(Key::Back, 0);
-        assert_eq!((app.screen(), toast(&app)), (Screen::Installing, Some("正在打开 data 分区，请稍后再试")));
+        assert_eq!(app.key(Key::Back, 0), vec![Effect::Cancel], "opening reads nothing yet, so leaving gives the update up");
+        app.install(Event::Finished(Outcome::Cancelled), 0);
+        assert_eq!(app.state.install, Install::Idle);
+        app.start_asked(false, "/sdcard/update.zip".into());
         app.asked_locked(0, 0);
         assert_eq!(app.state.install, Install::Locked(0));
         assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Open(Screen::Decrypt)));
@@ -680,10 +684,12 @@ mod tests {
         app.install(Event::Done(Outcome::Installed { slot: Slot::B, wipe: false }), 0);
         assert!(matches!(app.state.install, Install::Finished { .. }));
         app.rescue_wiping();
-        app.key(Key::Back, 5000);
-        assert_eq!((app.screen(), toast(&app)), (Screen::Installing, Some("正在清除，请等待清除完成")));
+        assert_eq!(app.key(Key::Back, 5000), Vec::new(), "the erase runs to its end");
+        assert_eq!((app.screen(), &app.state.install), (Screen::Home, &Install::Wiping), "it goes on in its own page");
         app.rescue_wiped(Ok(()), 6000);
         assert_eq!((app.state.install.clone(), app.state.data.clone()), (Install::Wiped(Ok(())), Data::Erased));
+        // The page is opened again to leave it: that ends rescue.
+        app.push(Screen::Installing);
         app.frame(&f, &i);
         assert_eq!(app.key(Key::Back, 12000), vec![Effect::Cancel], "leaving ends rescue");
         assert_eq!(app.state.install, Install::Ending);

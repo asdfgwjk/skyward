@@ -3,9 +3,6 @@
 
 use super::*;
 
-/// What going back is told while work that can be stopped goes on.
-const WAIT_OR_STOP: Text = texts::toast::back::WAIT_OR_STOP;
-
 impl App {
     /// Open `screen` over the page shown, sliding in over it.
     pub(super) fn open(&mut self, screen: Screen) {
@@ -246,30 +243,26 @@ impl App {
                 self.state.adding = None;
                 self.state.password.clear();
             }
+            // The work carries on in its own page, which the tasks page
+            // leads back to: leaving it does not stop it.
             Screen::FileJob => {
-                if self.state.job.as_ref().is_some_and(|j| j.outcome.is_none()) {
-                    self.say(l.pick(WAIT_OR_STOP), now);
-                    return false;
+                if self.state.job.as_ref().is_some_and(|j| j.outcome.is_some()) {
+                    self.state.job = None;
                 }
-                self.state.job = None;
             }
             Screen::Relabel => {
-                if self.state.relabel.as_ref().is_some_and(|j| j.outcome.is_none()) {
-                    self.say(l.pick(WAIT_OR_STOP), now);
-                    return false;
+                if self.state.relabel.as_ref().is_some_and(|j| j.outcome.is_some()) {
+                    self.state.relabel = None;
                 }
-                self.state.relabel = None;
             }
             // Work on a partition cannot be stopped halfway. Done, the
             // partition may hold another filesystem, and what is to be done
             // to it is chosen afresh.
             Screen::PartWork => {
-                if self.state.part_work.as_ref().is_some_and(|w| w.outcome.is_none()) {
-                    self.say(l.pick(texts::toast::back::WAIT), now);
-                    return false;
+                if self.state.part_work.as_ref().is_some_and(|w| w.outcome.is_some()) {
+                    self.state.part_work = None;
+                    self.state.fs_action = FsAction::Repair;
                 }
-                self.state.part_work = None;
-                self.state.fs_action = FsAction::Repair;
             }
             Screen::RestoreBackup => {
                 self.state.restore = None;
@@ -277,83 +270,52 @@ impl App {
             }
             // The page stays while Skyward is updated: once downloaded, the
             // build is written at once, which nothing may cut short.
-            Screen::SkywardUpdate => match self.state.skyward_job.as_ref().filter(|j| j.outcome.is_none()).map(|j| j.stage) {
-                Some(Some(SkywardStage::Write { .. })) => {
-                    self.say(l.pick(texts::toast::back::WRITING), now);
-                    return false;
-                }
-                Some(_) => {
-                    self.say(l.pick(WAIT_OR_STOP), now);
-                    return false;
-                }
-                None => {}
-            },
+            // The download carries on in its own page; only the write is
+            // the page's own, and it is not cut short by leaving it.
+            Screen::SkywardUpdate => {}
             // A restore that has begun writing cannot be stopped.
             Screen::BackupJob => {
                 let job = self.state.backup_job.as_ref().expect("the backup page shows work");
-                if job.outcome.is_none() {
-                    let writing = job.restore && job.at.is_some_and(|a| !a.checking);
-                    let said = if writing { texts::toast::back::RESTORING } else { WAIT_OR_STOP };
-                    self.say(l.pick(said), now);
-                    return false;
+                if job.outcome.is_some() {
+                    self.state.backup_job = None;
                 }
-                self.state.backup_job = None;
             }
             _ => {}
         }
+        // Nothing has been written while a package is waited for, read or
+        // agreed to: leaving the page stops it there, and hands USB back.
+        // Work that writes carries on when its page is left, and the tasks
+        // page leads back to it; rescue, the computer's session, ends with
+        // its page, but for an erase, which runs to its end.
         if screen == Screen::Installing {
             match self.state.install {
-                // Checking a signature only reads the package, and stops
-                // when the page is left.
-                Install::Checking { stage: Some(Stage::Signature { .. }), .. } => {
-                    self.state.install = Install::Ending;
-                    fx.push(Effect::Cancel);
-                }
-                Install::Checking { .. } => {
-                    self.say(l.pick(texts::toast::back::READING), now);
-                    return false;
-                }
-                Install::Updating { .. } | Install::Scripting { .. } => {
-                    self.say(l.pick(texts::toast::back::INSTALLING), now);
-                    return false;
-                }
-                Install::Flashing { .. } => {
-                    self.say(l.pick(texts::toast::back::FLASHING), now);
-                    return false;
-                }
-                Install::Systeming { .. } => {
-                    self.say(l.pick(texts::toast::back::INSTALLING), now);
-                    return false;
-                }
-                Install::Opening => {
-                    self.say(l.pick(DATA_OPENING), now);
-                    return false;
-                }
-                Install::Wiping => {
-                    self.say(l.pick(texts::toast::back::WIPING), now);
-                    return false;
-                }
                 Install::Starting
+                | Install::Opening
                 | Install::Locked(_)
                 | Install::Waiting
+                | Install::Checking { .. }
                 | Install::Choosing(_)
-                | Install::SystemChoosing(_)
                 | Install::Confirming { .. }
+                | Install::SystemChoosing(_)
                 | Install::ConfirmingScript => {
                     self.state.install = Install::Ending;
                     fx.push(Effect::Cancel);
                 }
-                // Rescue waits on for the computer's next command until
-                // its page is left.
-                Install::Finished { .. } | Install::Wiped(_) if self.state.source == Source::Rescue => {
+                Install::Wiping if self.state.source == Source::Rescue => {}
+                _ if self.state.source == Source::Rescue && !matches!(self.state.install, Install::Idle | Install::Ending) => {
                     self.state.install = Install::Ending;
                     fx.push(Effect::Cancel);
                 }
-                Install::Finished { .. } | Install::Wiped(_) => self.state.install = Install::Idle,
-                Install::Idle | Install::Ending => {}
+                _ => {}
             }
         }
         true
+    }
+
+    /// Whether the page shown follows the work of `page`: that page itself,
+    /// or the tasks page that leads to every task.
+    pub(super) fn watching(&self, page: Screen) -> bool {
+        matches!(self.screen(), shown if shown == page || shown == Screen::Tasks)
     }
 
     /// What the page shown first asks of the runtime as it shows.

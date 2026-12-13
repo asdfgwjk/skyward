@@ -91,13 +91,16 @@ MergeInitiated` 在 0.6.1 里都有；0.6.1 还多出应用管理、镜像备份
 cut off…`、`Open the address above in a browser…`、`Sliding to the end keeps the running slot's
 vbmeta…`），逐条找 0.6.1 的对应句，都是我们写得更长/更细，不是缺功能。
 
-### 结论：只剩两处，都不是能离线补的“文案/控件”
+### 结论：Tasks 页与后台任务已补（D 阶段），只剩厂商更新服务器
 
-1. **Tasks 页与后台任务模型**。glass 的任务离开页面后继续（`Each task carries on in its own page;
-   this page only leads to them.`、`Under way`、`The last install did not finish` / `The erase
-   finished`），Tasks 页是它们的入口（行：`Install script`、`System download`）。0.6.1 在安装、备份、
-   写分区进行时**挡住返回**（`texts::toast::back::WAIT*`），所以补这个页要先改导航与安装/备份的状态机，
-   且必须真机验。
+1. **Tasks 页与后台任务模型**（已补：见 ROOT-PORT 的「D 阶段（一）」）。
+   glass 的任务离开页面后继续（`Each task carries on in its own page; this page only leads to
+   them.`、`Under way`、`The last install did not finish` / `The erase finished`），Tasks 页是它们的
+   入口。现在 0.6.1 也有这一页（安装 / 备份 / 恢复 / 分区操作 / 文件操作 / 重新标记 / Skyward
+   更新，各带进度，点一行回到它自己的页，「上一次」写上次安装或清除的结局），写数据的任务离开
+   页面后继续跑；还没写东西的阶段仍然离开即停。
+   与 glass 的两处差别：glass 的行是 `Install script` / `System download` 两个固定入口，我们按
+   正在跑的任务动态列；glass 没有实现的“厂商系统更新下载”我们也没有。
 2. **glass 的 `System download`**：厂商更新服务器，`skyward/device.toml` 里已写明协议未知、抓不到，
    离线补不了。
 

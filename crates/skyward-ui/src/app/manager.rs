@@ -265,7 +265,7 @@ impl App {
     pub fn file_progress(&mut self, bytes: (u64, u64), entries: (u64, u64)) {
         let job = self.state.job.as_mut().expect("only work under way moves on");
         job.progress = Some((bytes, entries));
-        if self.screen() == Screen::FileJob {
+        if self.watching(Screen::FileJob) {
             self.refresh();
         }
     }
@@ -285,7 +285,7 @@ impl App {
         match done {
             Some(said) => {
                 self.state.job = None;
-                if self.screen() == Screen::FileJob {
+                if self.watching(Screen::FileJob) {
                     self.leave(true);
                     self.stack.pop();
                     self.settle_page();
@@ -472,10 +472,9 @@ mod tests {
         assert_eq!((app.screen(), app.state.source), (Screen::Installing, Source::File(Place::Storage)));
         assert_eq!(app.state.install, Install::Checking { size: 4096, stage: None }, "the file is read at once");
         app.key(Key::Back, 0);
-        assert_eq!(app.screen(), Screen::Installing, "a file being read keeps the page");
+        assert_eq!((app.screen(), &app.state.install), (storage, &Install::Ending), "a file read nothing yet, so leaving stops it");
         app.install(Event::Finished(Outcome::Refused(Refusal::Unknown)), 0);
-        tap_at(&mut app, &f, &i, Action::Back, 1000);
-        assert_eq!((app.screen(), &app.state.install), (storage, &Install::Idle), "back to choose another");
+        assert_eq!(app.state.install, Install::Idle, "an install that was stopped and read nothing leaves nothing behind");
         assert_eq!(app.key(Key::Back, 1000), vec![Effect::ReadPlace(Place::Storage, String::new())], "back climbs to the top");
         app.set_place(Place::Storage, String::new(), Ok(Vec::new()), LISTED);
         assert!(app.key(Key::Back, 1000).is_empty());
@@ -555,9 +554,12 @@ mod tests {
         assert_eq!(app.screen(), Screen::FileJob);
         app.file_progress((50, 100), (0, 1));
         assert_eq!(app.key(Key::Back, 0), Vec::new());
-        assert_eq!(app.screen(), Screen::FileJob, "the page stays while the copy runs");
+        assert_eq!(app.screen(), Screen::Files, "the copy runs on when its page is left");
+        assert!(app.state.job.is_some(), "and its end waits on its page");
+        app.push(Screen::Tasks);
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::FileJob)), Vec::new());
         app.file_job_ended(JobEnd::Done, 0);
-        assert_eq!(app.screen(), Screen::Files);
+        assert_eq!(app.screen(), Screen::Tasks, "a copy that worked goes back by itself");
         assert_eq!(app.state.job, None);
     }
 
@@ -609,7 +611,8 @@ mod tests {
         assert_eq!(app.state.package_name.as_deref(), Some("a.zip"), "the page names the file");
         app.install(Event::Finished(Outcome::Refused(Refusal::Unknown)), 0);
         tap_at(&mut app, &f, &i, Action::Back, 1000);
-        assert_eq!((app.screen(), &app.state.install), (Screen::Files, &Install::Idle), "another file is chosen where this one was");
+        assert!(matches!(app.state.install, Install::Finished { .. }), "how it ended waits on its page");
+        assert_eq!(app.screen(), Screen::Files, "another file is chosen where this one was");
         let drive = format!("{USB_DRIVE}/ROMs");
         app.set_files(drive.clone(), Ok(vec![entry("boot.img", FileKind::File)]), LISTED);
         assert_eq!(tap_at(&mut app, &f, &i, Action::OpenEntry(0), 2000), vec![Effect::InstallPath(format!("{drive}/boot.img"))]);
@@ -683,11 +686,15 @@ mod tests {
         assert_eq!(app.screen(), Screen::FileJob);
         assert_eq!(tap(&mut app, &f, &i, Action::StopJob), vec![Effect::StopJob]);
         app.key(Key::Back, 0);
-        assert_eq!(app.screen(), Screen::FileJob, "it stays until stopped");
+        assert_eq!(app.screen(), Screen::Files, "the delete runs on when its page is left");
+        assert!(app.state.job.is_some());
+        app.push(Screen::Tasks);
+        println!("hits {:?}", app.frame(&f, &i).hits.iter().map(|h| h.action).collect::<Vec<_>>());
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::FileJob)), Vec::new());
         app.file_job_ended(JobEnd::Stopped, 0);
         assert_eq!(app.screen(), Screen::FileJob, "how it ended stays to be read");
         app.key(Key::Back, 1000);
-        assert_eq!(app.screen(), Screen::Files, "back past the entry's page, which was for an entry being deleted");
+        assert_eq!(app.screen(), Screen::Tasks, "back to the page it was opened from");
     }
 
     #[test]

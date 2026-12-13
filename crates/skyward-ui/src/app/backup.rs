@@ -202,7 +202,7 @@ impl App {
     /// The parts the work goes through, once they are measured.
     pub fn backup_plan(&mut self, plan: Vec<(String, u64)>) {
         self.state.backup_job.as_mut().expect("only work under way is measured").plan = plan;
-        if self.screen() == Screen::BackupJob {
+        if self.watching(Screen::BackupJob) {
             self.refresh();
         }
     }
@@ -210,7 +210,7 @@ impl App {
     /// How far the work has come.
     pub fn backup_at(&mut self, at: BackupAt) {
         self.state.backup_job.as_mut().expect("only work under way moves on").at = Some(at);
-        if self.screen() == Screen::BackupJob {
+        if self.watching(Screen::BackupJob) {
             self.refresh();
         }
     }
@@ -484,7 +484,12 @@ mod tests {
         app.backup_started(false, Place::Storage, true);
         assert_eq!(app.screen(), Screen::BackupJob);
         app.key(Key::Back, 0);
-        assert_eq!(app.screen(), Screen::BackupJob, "the page stays while the backup goes on");
+        assert_eq!(app.screen(), Screen::Backup, "leaving the page does not stop the backup");
+        assert!(app.state.backup_job.is_some(), "the backup goes on in its own page");
+        // The tasks page leads back to it, and says how far it is.
+        app.push(Screen::Tasks);
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::BackupJob)), Vec::new());
+        assert_eq!(app.screen(), Screen::BackupJob);
         app.backup_plan(vec![("boot".into(), 200), ("system".into(), 800)]);
         app.backup_at(BackupAt { item: 1, done: 400, of: 800, checking: false });
         assert_eq!(tap(&mut app, &f, &i, Action::StopBackup), vec![Effect::StopBackup]);
@@ -492,7 +497,7 @@ mod tests {
         assert!(app.frame(&f, &i).hits.iter().all(|h| h.action != Action::StopBackup), "only one stop is asked for");
         app.backup_ended(BackupEnd::Stopped, 0);
         tap_at(&mut app, &f, &i, Action::Back, 1000);
-        assert_eq!((app.screen(), app.state.backup_job.clone()), (Screen::Backup, None));
+        assert_eq!((app.screen(), app.state.backup_job.clone()), (Screen::Tasks, None));
     }
 
     #[test]
@@ -509,6 +514,10 @@ mod tests {
         app.backup_at(BackupAt { item: 0, done: 0, of: 400, checking: false });
         assert!(!stops(&mut app), "what has begun to be written is not stopped");
         app.key(Key::Back, 0);
+        assert_eq!(app.screen(), Screen::RestoreBackup, "a restore goes on when its page is left");
+        assert!(app.state.backup_job.is_some(), "the restore goes on in its own page");
+        app.push(Screen::Tasks);
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::BackupJob)), Vec::new());
         assert_eq!(app.screen(), Screen::BackupJob);
         app.backup_ended(BackupEnd::Restored { unmade: vec!["/data/user/10".into()] }, 0);
         assert_eq!(tap_at(&mut app, &f, &i, Action::RebootTo(Target::System), 1000), vec![Effect::Reboot(Target::System)]);

@@ -315,7 +315,9 @@ mod tests {
         app.install(Event::Progress(Stage::Root { done: 1 << 30, total: 6 << 30 }), 1000);
         assert_eq!(app.state.install, Install::Systeming { name: "Ubuntu Touch".into(), stage: Some(Stage::Root { done: 1 << 30, total: 6 << 30 }) });
         app.key(Key::Back, 1000);
-        assert_eq!(app.screen(), Screen::Installing, "the root being written keeps the page");
+        assert_eq!(app.screen(), Screen::Install, "the root is written on when its page is left");
+        assert!(matches!(app.state.install, Install::Systeming { .. }));
+        app.push(Screen::Installing);
         app.install(Event::Finished(Outcome::SystemInstalled { name: "Ubuntu Touch".into() }), 1000);
         assert_eq!(tap_at(&mut app, &f, &i, Action::Open(Screen::Systems), 2000), vec![Effect::ReadSystems]);
         assert_eq!(app.screen(), Screen::Systems);

@@ -364,7 +364,17 @@ fn main() -> Result<()> {
 
     // The pages the remaining features open, each with what it would show.
     let made = |place, made, size, parts, system: &str| {
-        let held = Held { made, size, parts, device: cfg.device.codename.clone(), system: Some(system.into()), slot: Some(Slot::B) };
+        let held = Held {
+            made,
+            name: None,
+            note: None,
+            size,
+            parts,
+            device: cfg.device.codename.clone(),
+            system: Some(system.into()),
+            slot: Some(Slot::B),
+            left_out: Vec::new(),
+        };
         BackupEntry { place, name: fmt::stamp(made, State::default().zone()), held: Ok(held) }
     };
     let backups = vec![
@@ -447,7 +457,7 @@ fn main() -> Result<()> {
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
         app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
     };
-    let pages: [PageShot; 185] = [
+    let pages: [PageShot; 188] = [
         ("11-install-light-locked", Screen::Install, false, &|app| {
             app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
         }),
@@ -626,6 +636,22 @@ fn main() -> Result<()> {
             let path = "/vendor/etc/init/hw/init.target.performance.rc";
             app.text_opened(&fonts, path.into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
             app.state.layer = Layer::Symbols;
+        }),
+        ("t1-tasks-light-nothing", Screen::Tasks, false, &|_| {}),
+        ("t2-tasks-light-running", Screen::Tasks, false, &|app| {
+            app.state.install = Install::Updating { version: None, stage: Some(Stage::Writing { done: 1 << 30, total: 7 << 30 }), overwriting: false };
+            app.state.backup_job = Some(BackupJob {
+                restore: false,
+                place: Place::Storage,
+                checks: true,
+                plan: vec![("boot".into(), 100_663_296), ("system".into(), 3_000_000_000)],
+                at: Some(BackupAt { item: 1, done: 1_500_000_000, of: 3_000_000_000, checking: false }),
+                outcome: None,
+                stopping: false,
+            });
+        }),
+        ("t3-tasks-dark-finished", Screen::Tasks, true, &|app| {
+            app.state.install = Install::Finished { outcome: Outcome::Failed(Failure::Engine(9)), damage: Some(Damage::System) };
         }),
         ("127-relabel-light", Screen::Relabel, false, &|_| {}),
         ("128-relabel-dark-closed", Screen::Relabel, true, &|app| app.state.data = Data::Closed),
