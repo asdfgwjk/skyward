@@ -1177,3 +1177,22 @@ ramdisk 89,890,218 B。
   配置/启动脚本下能否起来）。① 若起不来，用 `adb logcat`/`dmesg` 或 `/cache/recovery/last_log`
   抓日志，再决定是回退到 glass 的配置项还是改二进制。
 - 测试：`skyward-bootimg` 7 项、`skyward-pack` 11 项全过，clippy 全绿。
+
+## D 阶段（四）：上游已并到 0.6.2-ossi，镜像改在 glass 基线上
+
+- **上游核对**：GitHub 上 `kirklin/skyward` 的 main 停在 `99785c2`（`chore(github): add issue forms…`，
+  v0.6.1 之后没有新提交）；本地 `git merge-base --is-ancestor origin/main HEAD` 通过，即 0.6.1
+  已经全部并进来了，没有更新的源码可并。
+- **版本**：`Cargo.toml` 的 workspace 版本 `0.6.1-ossi` → `0.6.2-ossi`，镜像里 About 页读作
+  `Skyward 0.6.2-ossi`（`skyward_info::VERSION` 由 `CARGO_PKG_VERSION` 来）；构建脚本默认输出名
+  也改成 `skyward-plq110-0.6.2-ossi.img`。
+- **镜像**：`port/skyward-plq110-0.6.2-ossi.img`，104,857,600 B，sha256
+  `e307c6c93ea29b9b34f63ee85fac76304d3a81aa1c6fc6219ca84e61cc1c440e`，ramdisk 89,878,778 B。
+  基底是 glass 的 ramdisk（`BASELINE=skyward-plq110-v0.5.32-glass.img`），
+  `skyward/device.toml` 用 glass 原样的 11,477 B；`system/bin/recovery`（21,296,440 B）、
+  `skyward/system-init`、`init.rc`（关 phoenix）、`mtp.rc`、`prop.default` 是我们的。
+  与 glass 相比仍只有 5 个文件不同，文件表逐项一致。
+- 测试：UI 471 项全过，clippy 全绿（`skyward-ui`/`skyward-pack`/`skyward-bootimg`）。
+
+刷机：这张就是「glass 基线 + 0.6.2-ossi 源码」的正式镜像；此前那张 `0.5.32-glass-fixed`
+（只改 init.rc、二进制还是 glass 的）留着做对照。

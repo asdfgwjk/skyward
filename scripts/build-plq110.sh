@@ -42,7 +42,7 @@ CONFIG=${CONFIG:-$REPO/devices/PLQ110.toml}
 KEEP=${KEEP:-}
 BINARY=${BINARY:-}
 SYSTEM_INIT=${SYSTEM_INIT:-}
-OUT=${OUT:-$REPO/skyward-plq110-0.5.2.img}
+OUT=${OUT:-$REPO/skyward-plq110-0.6.2-ossi.img}
 
 say() { printf '%s\n' "$*" >&2; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
