@@ -11,6 +11,12 @@
 #   CHECK_ONLY=1 ... ./scripts/build-plq110.sh                # inputs only
 #   SEVEN_ZIP=/path/to/7zz ./scripts/build-plq110.sh          # carry real 7-Zip
 #   SEVEN_ZIP_LICENSES=/path/with/the/3/texts ./scripts/build-plq110.sh
+#   BASELINE=/path/to/another-recovery.img ./scripts/build-plq110.sh
+#       build on another recovery image instead of the stock one, its
+#       ramdisk the base: CONFIG= names the device configuration to write
+#       (default devices/PLQ110.toml), KEEP=a,b leaves those ramdisk
+#       files as the base has them, and BINARY=/SYSTEM_INIT= carry given
+#       programs instead of the ones built here.
 #
 # Needs Rust 1.100.0 and the Android NDK r29 (its own clang is the linker),
 # and runs from anywhere inside the checkout.
@@ -31,6 +37,11 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 cd "$REPO"
 BUILD=${BUILD:-$REPO/.build}
 STOCK=${STOCK:-$BUILD/stock-recovery-plq110.img}
+BASELINE=${BASELINE:-}
+CONFIG=${CONFIG:-$REPO/devices/PLQ110.toml}
+KEEP=${KEEP:-}
+BINARY=${BINARY:-}
+SYSTEM_INIT=${SYSTEM_INIT:-}
 OUT=${OUT:-$REPO/skyward-plq110-0.5.2.img}
 
 say() { printf '%s\n' "$*" >&2; }
@@ -61,6 +72,11 @@ check_fonts() {
 }
 
 resolve_stock() {
+    if [ -n "$BASELINE" ]; then
+        [ -f "$BASELINE" ] || die "BASELINE=$BASELINE is not a file"
+        say "baseline recovery: $BASELINE"
+        return
+    fi
     if [ -f "$STOCK" ]; then
         actual=$(hash_of "$STOCK")
         [ "$actual" = "$STOCK_SHA" ] || die "$STOCK is $actual, not the $STOCK_SHA this port is built on"
@@ -115,23 +131,33 @@ fi
 
 check_tools
 
-say "building the recovery service"
-cargo build --release -p skyward --target aarch64-linux-android
-
-say "building the second system's first program"
-RUSTFLAGS="-C target-feature=+crt-static" \
-    cargo build --release -p skyward-system-init \
-    --target aarch64-linux-android --target-dir target/system-init
+if [ -n "$BINARY" ]; then
+    say "carrying the recovery service at $BINARY"
+else
+    say "building the recovery service"
+    cargo build --release -p skyward --target aarch64-linux-android
+    BINARY=target/aarch64-linux-android/release/skyward
+fi
+if [ -n "$SYSTEM_INIT" ]; then
+    say "carrying the second system's first program at $SYSTEM_INIT"
+else
+    say "building the second system's first program"
+    RUSTFLAGS="-C target-feature=+crt-static" \
+        cargo build --release -p skyward-system-init \
+        --target aarch64-linux-android --target-dir target/system-init
+    SYSTEM_INIT=target/system-init/aarch64-linux-android/release/system-init
+fi
 
 say "building the packer"
 cargo build --release -p skyward-pack
 
 say "packing"
+BASE=${BASELINE:-$STOCK}
 set -- recovery \
-    --stock "$STOCK" \
-    --binary target/aarch64-linux-android/release/skyward \
-    --system-init target/system-init/aarch64-linux-android/release/system-init \
-    --config devices/PLQ110.toml \
+    --stock "$BASE" \
+    --binary "$BINARY" \
+    --system-init "$SYSTEM_INIT" \
+    --config "$CONFIG" \
     --font resources/fonts/MiSansVF.ttf \
     --mono resources/fonts/KirkMono-Regular.ttf \
     --mono-license resources/fonts/KirkMono-OFL.txt \
@@ -150,6 +176,12 @@ if [ -n "${SEVEN_ZIP:-}" ]; then
             set -- "$@" --also "$SEVEN_ZIP_LICENSES/$name:skyward/licenses/7zip/$name:0644"
         done
     fi
+fi
+# Files the base image keeps as they are, set after everything else.
+if [ -n "$KEEP" ]; then
+    for path in $(printf '%s' "$KEEP" | tr ',' ' '); do
+        set -- "$@" --keep "$path"
+    done
 fi
 target/release/skyward-pack "$@"
 

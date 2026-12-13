@@ -1153,3 +1153,27 @@ ramdisk 89,890,218 B。
 
 注意（真机看）：① 浅色壁纸/浅色主页上时钟的可读性（现在用下面那页的墨色）；② 面板投影在
 恢复镜像的 RGBX 面板上是否发灰；③ 拖拽收放面板时的帧率（面板合成从拷贝变成了逐像素混合）。
+
+## D 阶段（三）：以 glass 镜像为基线
+
+- 先核了底：glass 的 ramdisk 与我们的镜像有 1138 个文件逐字节相同，只有 7 个不同
+  （`system/bin/recovery`、`skyward/system-init`、`skyward/device.toml`、`init.rc`、
+  `skyward-mtp.rc`、`prop.default`、`7za` 链接）。所以“以 glass 为基线”的差别都落在这 7 个上。
+- packer 现在能拿**任意一张 recovery 镜像**打底：`Ramdisk::put` 覆盖基底已有的文件（不再报
+  “already in the ramdisk”），新参数 `--keep <ramdisk 路径>`（可重复）让某个文件保持基底原样。
+- 构建脚本新增：`BASELINE=<img>`（换基底、跳过 stock 校验）、`CONFIG=<toml>`（设备配置）、
+  `KEEP=a,b`、`BINARY=`/`SYSTEM_INIT=`（带现成的二进制，不重编）。
+- 出了两张，都从 glass 的 ramdisk 打底：
+  - **① glass 打底 + 我们的二进制**：`port/skyward-plq110-0.6.1-ossi-glassbase.img`，
+    sha256 `a372f527e96cd56d67b8ca8c739407fad14ce367949965fd7f202fcd22cfdf27`，ramdisk 89,883,010 B。
+    与 glass 不同的只有 5 个文件：`recovery`（我们的，21,299,328 B）、`system-init`（我们的）、
+    `init.rc`（关 phoenix）、`mtp.rc`（我们的）、`prop.default`（我们改的）；
+    `skyward/device.toml` 是 glass 原样的 11,477 B（硬件配置以 glass 为准）。
+  - **② glass 原样 + 只改 init.rc**：`port/skyward-plq110-0.5.32-glass-fixed.img`，
+    sha256 `d70c3b233683918397773b02c53118e7b3e7885b682bc513b1c5da7eac5e76a9`，ramdisk 84,918,729 B。
+    二进制、system-init、device.toml、mtp.rc、prop.default 都是 glass 的，只把 OPLUS 的
+    `phoenix_recovery` 关掉（它会从启动起算五分钟然后重启手机）。
+- 刷机顺序建议：先 ②（几乎就是 glass，验证刷写与启动），能进再 ①（看我们的二进制在 glass 的
+  配置/启动脚本下能否起来）。① 若起不来，用 `adb logcat`/`dmesg` 或 `/cache/recovery/last_log`
+  抓日志，再决定是回退到 glass 的配置项还是改二进制。
+- 测试：`skyward-bootimg` 7 项、`skyward-pack` 11 项全过，clippy 全绿。
