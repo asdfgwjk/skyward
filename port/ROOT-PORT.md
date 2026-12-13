@@ -1244,3 +1244,15 @@ sha256 `e0569fb68c29115b905c2b232918343262518980c2875b38462dcaf4d283bd6e`，ramd
 玻璃 480 版镜像：`port/skyward-plq110-0.6.2-ossi-glass480.img`，104,857,600 B，
 sha256 `8123c7ff39196674ed4df6dc3939cc0d312122e230c66bd862dc560b2814782f`，ramdisk 89,886,588 B，
 `recovery` sha256 `025c648e…`（与 ctl480 同二进制，只有 device.toml 的密度/注释不同）。
+
+## 任务页回到首页
+
+- 玻璃基线里的任务页（`Screen::Tasks`）在 0.6.x 首页的 @tools 分组里没有入口，只能从“高级”页进。
+- `home::Entry` 增加 `Tasks`（id `tasks`，名称 任务/任務/Tasks，时钟图标，打开 `Screen::Tasks`），
+  默认放在 @tools 的第一行；首页排序页也能看到并移动它。
+- 预览 `preview-tasks/02-home-light.png` 确认 @tools 第一行是“任务”。
+- UI 471 项测试全过，clippy 全绿。
+
+任务入口版镜像：`port/skyward-plq110-0.6.2-ossi-tasks.img`，104,857,600 B，
+sha256 `586f4f918c6ed45c0730ad5e53d4fd132e6e32ae5b991d10fffa55be289fb32b`，ramdisk 89,886,643 B，
+`recovery` sha256 `9d85f3c3…`。
