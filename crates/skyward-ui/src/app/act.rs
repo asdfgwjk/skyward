@@ -137,6 +137,7 @@ impl App {
                     Switch::WlanAuto => &mut self.state.wlan_auto,
                     Switch::WlanRemember => &mut self.state.wlan_remember,
                     Switch::KernelSuOnline => &mut self.state.kernel_su_online,
+                    Switch::KeepBackups => &mut self.state.keep_backups,
                     Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
                 };
                 *on = !*on;

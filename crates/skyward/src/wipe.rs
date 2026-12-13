@@ -258,13 +258,15 @@ pub struct Parts {
     /// The filesystem the cache partition is made afresh as, where the
     /// system asked for one.
     reformat: Option<String>,
+    /// The backups kept in internal storage stay as it is wiped.
+    keep_backups: bool,
 }
 
 /// Find the parts to erase on their own, in the order given: the cache
 /// partition only where the phone has one, made afresh as `reformat` where
 /// the system asked for that filesystem. `logs` are the phone's own log
 /// folders in the data partition.
-pub fn parts(steps: Vec<Step>, logs: &[String], reformat: Option<String>) -> Result<Parts, Stop> {
+pub fn parts(steps: Vec<Step>, logs: &[String], reformat: Option<String>, keep_backups: bool) -> Result<Parts, Stop> {
     assert!(
         steps.iter().all(|s| !matches!(s, Step::Data | Step::Metadata)),
         "the data partition and /metadata are erased whole only by a factory reset, not {steps:?}"
@@ -273,7 +275,7 @@ pub fn parts(steps: Vec<Step>, logs: &[String], reformat: Option<String>) -> Res
         false => None,
         true => Some(cache().map_err(failed(Step::Cache))?.ok_or(Stop::Refused(Refusal::NoCache))?),
     };
-    Ok(Parts { steps, cache, logs: logs.iter().map(PathBuf::from).collect(), reformat })
+    Ok(Parts { steps, cache, logs: logs.iter().map(PathBuf::from).collect(), reformat, keep_backups })
 }
 
 impl Parts {
@@ -308,7 +310,10 @@ impl Parts {
                     clear(&paths, tell)?;
                     forget_cache_inodes(&folders)
                 }),
-                Step::Media => shared_storage(&users.storage).and_then(|paths| clear(&paths, tell)),
+                Step::Media => shared_storage(&users.storage).and_then(|paths| match self.keep_backups {
+                    true => clear_keeping_backups(&paths, tell),
+                    false => clear(&paths, tell),
+                }),
                 Step::AppCaches => users.app_caches().and_then(|paths| clear(&paths, tell)),
                 Step::SystemCaches => clear_files(&SYSTEM_CACHES.map(PathBuf::from), tell),
                 Step::Art => clear_files(&ART_CACHES.map(PathBuf::from), tell),
@@ -619,6 +624,34 @@ fn shared_storage(root: &Path) -> Result<Vec<PathBuf>> {
 /// entries are gone of how many.
 fn clear(paths: &[PathBuf], tell: &mut dyn FnMut(Event)) -> Result<()> {
     told(tell, |cancel, progress| skyward_files::delete(paths, cancel, progress))
+}
+
+/// Clear the users' shared files, but leave `Skyward/backups` in each of
+/// them: what the wipe page keeps when its switch does.
+fn clear_keeping_backups(paths: &[PathBuf], tell: &mut dyn FnMut(Event)) -> Result<()> {
+    let mut gone = Vec::new();
+    for base in paths {
+        let entries = match std::fs::read_dir(base) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
+            let path = entry?.path();
+            if path.file_name().is_some_and(|name| name == "Skyward") {
+                for sub in std::fs::read_dir(&path)? {
+                    let kept = sub?.path();
+                    if kept.file_name().is_some_and(|name| name == "backups") {
+                        continue;
+                    }
+                    gone.push(kept);
+                }
+            } else {
+                gone.push(path);
+            }
+        }
+    }
+    clear(&gone, tell)
 }
 
 /// Delete every file under `folders`, leaving each folder in them as the

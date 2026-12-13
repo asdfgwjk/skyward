@@ -773,7 +773,7 @@ fn rescue_wipe(app: &mut App) -> Result<Eraser> {
 /// where the system asked for that filesystem; `logs` are the phone's own
 /// log folders. `asked` when the system asked for it.
 fn parts_wipe(app: &mut App, steps: Vec<Step>, logs: &[String], asked: bool, reformat: Option<String>) -> Result<Eraser> {
-    match wipe::parts(steps, logs, reformat) {
+    match wipe::parts(steps, logs, reformat, app.state.keep_backups) {
         Ok(parts) => {
             app.erase_started(false, asked, parts.steps().into_iter().map(part).collect());
             Eraser::start(move |tell| parts.carry_out(tell))

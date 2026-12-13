@@ -243,6 +243,8 @@ pub struct State {
     pub log_sources: LogSources,
     /// What the phone measured of what wiping frees.
     pub sizes: Sizes,
+    /// Wiping internal storage leaves the backups kept in it.
+    pub keep_backups: bool,
     /// Where the logs go: 0 for the temporary folder, 1 for internal
     /// storage.
     pub logs_to: usize,
@@ -472,6 +474,7 @@ impl Default for State {
             logs: [true; 4],
             log_sources: LogSources::default(),
             sizes: Sizes::default(),
+            keep_backups: true,
             logs_to: 0,
             boot_slots: None,
             next_slot: None,

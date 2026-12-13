@@ -50,6 +50,8 @@ pub enum Switch {
     SystemTimeZone,
     /// Fetch the latest KernelSU release for the next install.
     KernelSuOnline,
+    /// Leave the backups in internal storage when it is wiped.
+    KeepBackups,
 }
 
 /// A log the logs page exports.

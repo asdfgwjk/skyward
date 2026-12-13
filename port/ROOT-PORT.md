@@ -1037,3 +1037,16 @@ ramdisk 89,867,730 B，`system/bin/recovery` sha256 `2ed1e95b…`。
 清除版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-sizes.img`，104,857,600 B，
 sha256 `c78bdc2c3be5aff43a9b24ed610852504bbd8826e5023841a00d07899d468894`，
 ramdisk 89,868,787 B，`system/bin/recovery` sha256 `bba736c5…`。
+
+## C 阶段（四）：清除媒体时保留备份
+
+- `state.keep_backups`（默认开）+ `Switch::KeepBackups`；清除页在“媒体”行下面，若内部存储里有备份，
+  多一行“保留备份”开关（副标题显示 Skyward/backups 里的份数）。
+- `wipe::parts(...)` 多带 `keep_backups`；`Parts` 里记住它，`Step::Media` 走
+  `clear_keeping_backups`：列出每个用户存储的条目，删除除 `Skyward/backups` 以外的所有东西
+  （`Skyward` 里除 `backups` 外也删），再走原来的 `skyward_files::delete`。
+- 关掉开关就仍是整目录清；UI 465 项测试全过，clippy 全绿。
+
+保留备份版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-keep.img`，104,857,600 B，
+sha256 `5c6ed4aecef5a278b975769cb7c0e5a51035348e604caf3cfbbc26834da0bb06`，
+ramdisk 89,870,638 B，`system/bin/recovery` sha256 `f751d115…`。

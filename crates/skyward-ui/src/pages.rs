@@ -2981,14 +2981,21 @@ pub fn wipe(cx: &Ctx) -> Frame {
         let below = widgets::section(&mut c, t, f, y, l.pick(title));
         let lines: Vec<(&str, String)> = shown.iter().map(|&w| wipe_row(w, s)).collect();
         let sizes: Vec<String> = shown.iter().map(|&w| s.sizes.of(w).map(fmt::bytes).unwrap_or_default()).collect();
-        let rows: Vec<Row> = shown
-            .iter()
-            .zip(&lines)
-            .enumerate()
-            .map(|(k, (&w, (name, sub)))| Row::new(name).subtitle(sub).trail(Trail::CheckValue(&sizes[k], Some(chosen(w)))))
-            .collect();
+        let backups = s.backups.iter().filter(|b| b.place == Place::Storage).count();
+        let kept = (backups > 0).then(|| format!("Skyward/backups：{backups}"));
+        let mut rows = Vec::new();
+        let mut acts = Vec::new();
+        for (k, &w) in shown.iter().enumerate() {
+            let (name, sub) = &lines[k];
+            rows.push(Row::new(name).subtitle(sub).trail(Trail::CheckValue(&sizes[k], Some(chosen(w)))));
+            acts.push(Action::WipeItem(w));
+            if w == Wipe::Media && let Some(kept) = &kept {
+                rows.push(Row::new(l.among("保留备份", "保留備份", "Keep backups")).subtitle(kept).trail(Trail::Switch(s.keep_backups)));
+                acts.push(Action::Toggle(Switch::KeepBackups));
+            }
+        }
         let list = widgets::list(&mut c, t, f, below, &rows);
-        out.extend(hits(&list.rows, &shown.iter().map(|&w| Action::WipeItem(w)).collect::<Vec<_>>()));
+        out.extend(hits(&list.rows, &acts));
         y = list.bottom;
     }
     let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::wipe::NOTE));
