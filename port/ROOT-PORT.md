@@ -957,3 +957,13 @@ B 下一批：`Frame.menu` + `Menu` 卡（圆角按钮菜单）、新版 `backup
 - UI 测试从 455 增至 **463 项**全过，clippy 全绿。
 
 下一步：备份命名页（`BackupField`/`Naming`/`LeftOut`）改用 `text_field_line`，再接 `LogSources`。
+
+## B 阶段（四）：备份命名的类型
+
+- `backup.rs` 新增 `BackupField`（名字/备注）、`Naming`（用 `line::Line` 承载两行、记着字段与被命名的备份）、
+  `LeftOut`/`LeftOutWhy`/`LEFT_OUT_KINDS`（备份时没读到的文件及原因）和 `label()`（去掉首尾/重复空白，空则无）。
+- `state.naming` 挂上，默认无。
+- UI 463 项测试全过，clippy 全绿。
+
+下一步：命名页 UI（两个 `text_field_line` + 键盘 + 保存）、`Held` 的 name/note/left_out 字段，
+以及后端 manifest 的读写与 `TypeIntoBackup`/`SaveNaming` 动作。

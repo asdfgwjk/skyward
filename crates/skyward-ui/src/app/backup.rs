@@ -44,6 +44,66 @@ pub struct Held {
     pub slot: Option<Slot>,
 }
 
+/// The texts a backup's user gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackupField {
+    Name,
+    Note,
+}
+
+/// A backup's name and note as they are typed on their page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Naming {
+    /// The backup found that they are typed for, by its place and its
+    /// folder's name; none for the backup about to be made.
+    pub of: Option<(Place, String)>,
+    pub name: crate::line::Line,
+    pub note: crate::line::Line,
+    /// What the keyboard types into.
+    pub field: BackupField,
+}
+
+/// A backup's name or note as it is kept: what was typed, on one line with
+/// its words a space apart and none around it; none if that leaves nothing.
+pub fn label(typed: &str) -> Option<String> {
+    let kept = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!kept.is_empty()).then_some(kept)
+}
+
+/// Something of the phone's files that did not read as a backup was made,
+/// and so is not in it: where it is on the phone, and why it did not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    pub path: String,
+    pub why: LeftOutWhy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LeftOutWhy {
+    /// The key it is encrypted with is not in the kernel: the system
+    /// encrypts it anew each time it starts.
+    NoKey,
+    /// It changed while the backup was made.
+    Changed,
+    /// The system could not read it: what it said.
+    Failed(String),
+}
+
+/// The reasons files are left out of a backup, in the order the pages
+/// tell of them.
+pub const LEFT_OUT_KINDS: usize = 3;
+
+impl LeftOutWhy {
+    /// Its place among the reasons, in the order the pages tell of them.
+    pub fn kind(&self) -> usize {
+        match self {
+            LeftOutWhy::NoKey => 0,
+            LeftOutWhy::Changed => 1,
+            LeftOutWhy::Failed(_) => 2,
+        }
+    }
+}
+
 /// Backing up or restoring, as its page shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupJob {
