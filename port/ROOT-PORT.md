@@ -932,3 +932,18 @@ B 下一批：`Frame.menu` + `Menu` 卡（圆角按钮菜单）、新版 `backup
 - UI 455 项测试全过，clippy 全绿。
 
 下一步：新版 `backup.rs`（`BackupField`/`LeftOut`/`Naming: Line`）接备份页，以及 `LogSources` 的读取与 `Effect::ReadLogSources`。
+
+## B 阶段：备份页升级的前置依赖
+
+查看上游 0.6.1 的 `backup_name` 页后发现，备份命名/留空清单（`BackupField`/`LeftOut`/`Naming: Line`）依赖
+上游更晚的 `widgets::TextField` 结构（字段返回 `text`/`caret`/`rect`，文字用 `Line` 排），而不是我们现在的
+`(below, caret)` 元组 + String 模型。`Frame.fields` 也是随那套一起来的。
+
+所以 B 的顺序调整为：
+
+1. `line.rs` + `widgets::TextField`（字段结构体、行内排版、光标定位）——把 A 里暂缓的“行排版细节”补齐；
+2. 备份命名页 + `BackupField`/`LeftOut`/`Naming`（接新字段结构）；
+3. `LogSources` 的读取与 `Effect::ReadLogSources`；
+4. C 的清除/恢复出厂/日志页。
+
+当前树干净、可编译（菜单卡已提交 `20963ce`）；下一步从 1 开始。
