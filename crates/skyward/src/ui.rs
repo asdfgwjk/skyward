@@ -43,7 +43,7 @@ use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FsAction, FsRow, Have, Held, ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
+    FileRow, FileTask, FsAction, FsRow, Have, Held, LeftOut, LeftOutWhy, ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
     Key, RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, Touch, UsbDrive, UsbLink, Wipe, DATA_OPENING, DATA_PARTITION,
     DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
 };
@@ -496,6 +496,20 @@ fn held(m: &skyward_backup::Manifest) -> Held {
         device: m.device.clone(),
         system: m.system.clone(),
         slot: skyward_vab::Slot::from_suffix(&m.slot),
+        left_out: m
+            .items
+            .iter()
+            .flat_map(|it| {
+                it.unread.iter().map(|u| LeftOut {
+                    path: u.path.clone(),
+                    why: match u.why {
+                        skyward_backup::archive::Why::NoKey => LeftOutWhy::NoKey,
+                        skyward_backup::archive::Why::Changed => LeftOutWhy::Changed,
+                        skyward_backup::archive::Why::Failed => LeftOutWhy::Failed(u.said.clone().unwrap_or_default()),
+                    },
+                })
+            })
+            .collect(),
     }
 }
 

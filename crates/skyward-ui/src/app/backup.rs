@@ -45,6 +45,9 @@ pub struct Held {
     pub device: String,
     pub system: Option<String>,
     pub slot: Option<Slot>,
+    /// What of the phone's files did not read as it was made, and so is
+    /// not in it.
+    pub left_out: Vec<LeftOut>,
 }
 
 /// The texts a backup's user gives it.
@@ -322,6 +325,7 @@ mod tests {
             device: "ishtar".into(),
             system: Some("OS3.0.305.0.WMACNXM".into()),
             slot: Some(Slot::B),
+            left_out: Vec::new(),
         };
         BackupEntry { place, name: fmt::stamp(made, State::default().zone()), held: Ok(held) }
     }

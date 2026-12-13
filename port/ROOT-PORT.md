@@ -991,3 +991,12 @@ B 下一批：`Frame.menu` + `Menu` 卡（圆角按钮菜单）、新版 `backup
 命名版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-naming.img`，104,857,600 B，
 sha256 `7e8ccd9e9a28b20a2a59259d501e2382394cc5deb7830107be879993a211542f`，
 ramdisk 89,864,052 B，`system/bin/recovery` 20,917,168 B（sha256 `9729004c…`）。
+
+## B 阶段（七）：备份留空清单
+
+- `Held` 增加 `left_out: Vec<LeftOut>`；后端 `held()` 把 manifest 每个 part 的 `unread` 映射成
+  `LeftOut { path, why: NoKey/Changed/Failed(said) }`，备份列表/详情可以告诉用户哪些文件没进备份、为什么。
+- UI 464 项测试全过，clippy 全绿。
+
+下一步进 C：先换掉我们旧的日志页（上游的选择页 + `log_sources` + `Effect::ReadLogSources`），
+再接清除/恢复出厂的新布局；我们的控制中心、文件管理、录屏、锁屏页面保持不动。
