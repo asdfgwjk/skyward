@@ -312,6 +312,31 @@ mod tests {
     }
 
     #[test]
+    fn the_page_shows_above_the_panel_while_it_is_dragged_up() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Record, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut under = Canvas::new(W, H);
+        app.compose(&mut under, &f, &i, "12:00", 0);
+        app.act(Action::Open(Screen::Control), 0);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let panel = app.height;
+        app.touch(Touch::Down(W as f32 / 2.0, panel * 0.8), &f, 10);
+        app.touch(Touch::Move(W as f32 / 2.0, panel * 0.3), &f, 20);
+        assert!(app.control_away > 0.0);
+        let mut during = Canvas::new(W, H);
+        app.compose(&mut during, &f, &i, "12:00", 30);
+        let row = W as usize * 4;
+        let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
+        // Above the panel the page under shows, not black.
+        assert_eq!(line(&during, 8), line(&under, 8), "the page shows above the panel");
+        // And in the bare part of the panel's own top, where the clock is
+        // not: the panel lets the page through there too.
+        let inside = (app.control_away.round() as usize + 40).min(H as usize - 1);
+        assert_eq!(line(&during, inside), line(&under, inside), "the panel's bare top shows the page");
+    }
+
+    #[test]
     fn the_sheet_lies_on_the_page_it_was_raised_over() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);

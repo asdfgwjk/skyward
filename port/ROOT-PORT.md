@@ -1395,3 +1395,10 @@ sha256 `8da6186ef384802c04cd35d43707a503763b2cf83c647b6416e78079fac7cbd7`，ramd
 顺畅磨砂版镜像：`port/skyward-plq110-0.6.2-ossi-frost4.img`，104,857,600 B，
 sha256 `7f4b8025fffe3cbdeb6d599f848d318864f3daaf1043ec31b1135073253f3113`，ramdisk 89,890,671 B，
 `recovery` sha256 `59eba9cd…`。
+
+## 控制中心拖动时的回归测试
+
+- 新增 `the_page_shows_above_the_panel_while_it_is_dragged_up`：面板被向上拖走（`control_away > 0`）时，
+  面板**上面**那一行、以及面板自己顶部留白处，必须和录屏页原样一致（不是黑）；
+- 测试分别用首页和录屏页做下面页面，均通过：在当前合成逻辑里，拖动中面板外面/顶部留白都画的是下页。
+- UI 474 项测试全过，clippy 全绿。
