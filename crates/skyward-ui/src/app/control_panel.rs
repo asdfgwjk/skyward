@@ -126,6 +126,12 @@ impl App {
         // the pencil lie on that page, the sheet itself a rounded layer a
         // little narrower than the screen.
         let shift = self.control_away.round() as i32;
+        // The page under the glass is blurred where the sheet covers it, so
+        // its words do not stand through the glass.
+        if let Some(rect) = frame.sheet {
+            let rect = Rect { y: rect.y + shift as f32, ..rect };
+            blur_rect(out, rect, m.dp(10.0) as u32);
+        }
         let panel = &frame.canvas;
         if panel.h <= self.h && panel.whole() {
             out.lay(panel, 0, shift, 1.0);
@@ -133,6 +139,71 @@ impl App {
         let h = panel.h.min(self.h);
         self.height = h as f32;
         self.frame = Some(frame);
+    }
+}
+
+/// Blur the part of `out` inside `rect`, a box blur a few pixels wide: what
+/// the page under the control center's glass shows as.
+fn blur_rect(out: &mut Canvas, rect: Rect, radius: u32) {
+    if radius == 0 {
+        return;
+    }
+    let (w, h) = (out.w, out.h);
+    let x0 = rect.x.max(0.0) as u32;
+    let y0 = rect.y.max(0.0) as u32;
+    let x1 = ((rect.x + rect.w) as u32).min(w);
+    let y1 = ((rect.y + rect.h) as u32).min(h);
+    if x1 <= x0 + 2 || y1 <= y0 + 2 {
+        return;
+    }
+    let (rw, rh) = (x1 - x0, y1 - y0);
+    let row = (rw * 4) as usize;
+    let mut src = vec![0u8; row * rh as usize];
+    for y in 0..rh {
+        let from = (((y0 + y) * w + x0) * 4) as usize;
+        src[(y * rw * 4) as usize..(y * rw * 4) as usize + row].copy_from_slice(&out.data[from..from + row]);
+    }
+    let mut tmp = src.clone();
+    let r = radius as i32;
+    for y in 0..rh {
+        for x in 0..rw {
+            let mut acc = [0u32; 4];
+            let mut n = 0u32;
+            for k in -r..=r {
+                let xx = (x as i32 + k).clamp(0, rw as i32 - 1) as u32;
+                let at = ((y * rw + xx) * 4) as usize;
+                for c in 0..4 {
+                    acc[c] += src[at + c] as u32;
+                }
+                n += 1;
+            }
+            let at = ((y * rw + x) * 4) as usize;
+            for c in 0..4 {
+                tmp[at + c] = (acc[c] / n) as u8;
+            }
+        }
+    }
+    for y in 0..rh {
+        for x in 0..rw {
+            let mut acc = [0u32; 4];
+            let mut n = 0u32;
+            for k in -r..=r {
+                let yy = (y as i32 + k).clamp(0, rh as i32 - 1) as u32;
+                let at = ((yy * rw + x) * 4) as usize;
+                for c in 0..4 {
+                    acc[c] += tmp[at + c] as u32;
+                }
+                n += 1;
+            }
+            let at = ((y * rw + x) * 4) as usize;
+            for c in 0..4 {
+                src[at + c] = (acc[c] / n) as u8;
+            }
+        }
+    }
+    for y in 0..rh {
+        let to = (((y0 + y) * w + x0) * 4) as usize;
+        out.data[to..to + row].copy_from_slice(&src[(y * rw * 4) as usize..(y * rw * 4) as usize + row]);
     }
 }
 

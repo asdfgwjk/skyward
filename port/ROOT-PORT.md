@@ -1350,3 +1350,16 @@ sha256 `256445a2dc13e7c8872183672bee1497d621cbf1db13067eca91a5635f2983ff`，ramd
 玻璃面板版镜像：`port/skyward-plq110-0.6.2-ossi-glass.img`，104,857,600 B，
 sha256 `940322ffb4cb637704c525d90d526751e094c38188cf9be227a698110cf1c3c8`，ramdisk 89,886,722 B，
 `recovery` sha256 `50a33071…`。
+
+## 控制中心玻璃：背后的页面加模糊
+
+录屏里 87% 的半透明面板让下面页面的文字清晰地透上来，看着乱。现在：
+
+- `Frame.sheet` 记下面板的圆角矩形（`pages::control` 填）；
+- `compose_control_panel` 在画半透明面板之前，把该矩形内的下面页面做一次盒式模糊（半径 10 dp），
+  再叠 87% 的面板：下面的页面变成磨砂玻璃的底色，字不再可读；
+- 拖动/关闭时矩形跟着面板的 `shift` 走；UI 473 项测试全过，clippy 全绿。
+
+磨砂玻璃版镜像：`port/skyward-plq110-0.6.2-ossi-frost.img`，104,857,600 B，
+sha256 `b981585c22a253bcd4aab571800dea89f4fa8a3be6ddc3e394cb4fec6307e42e`，ramdisk 89,889,060 B，
+`recovery` sha256 `9b90b1bc…`。
