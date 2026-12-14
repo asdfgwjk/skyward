@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn holding_a_tile_turns_the_control_center_into_its_editing() {
+    fn holding_a_tile_opens_the_page_that_chooses_the_tiles() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
         let mut out = Canvas::new(W, H);
@@ -432,36 +432,23 @@ mod tests {
         let tile = frame
             .hits
             .iter()
-            .find(|h| !matches!(h.action, Action::Slider(_) | Action::ControlEdit | Action::ControlDone))
+            .find(|h| !matches!(h.action, Action::Slider(_) | Action::Open(Screen::Tiles)) && matches!(h.action, Action::Open(_) | Action::Toggle(_)))
             .expect("a tile")
             .rect
             .centre();
         app.touch(Touch::Down(tile.0, tile.1), &f, 0);
         app.tick(600);
-        assert!(app.state.control_edit, "a hold turns editing on");
+        assert_eq!(app.screen(), Screen::Tiles, "a hold opens the page that chooses the tiles");
         app.touch(Touch::Up, &f, 700);
-        assert_eq!(app.screen(), Screen::Control, "letting go does not take the tile as well");
+        assert_eq!(app.screen(), Screen::Tiles, "letting go does not take the tile as well");
     }
 
     #[test]
-    fn the_control_center_edits_its_tiles_in_place() {
+    fn the_pencil_opens_the_page_that_chooses_the_tiles() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
-        app.state.tiles = vec!["wlan".into(), "shot".into(), "reboot".into(), "settings".into()];
-        tap(&mut app, &f, &i, Action::ControlEdit);
-        assert!(app.state.control_edit, "the chip turns editing on");
-        app.act(Action::ControlRemove(1), 0);
-        assert_eq!(app.state.tiles, ["wlan", "reboot", "settings"], "a tile is taken out");
-        let missing = crate::pages::TILES.iter().position(|tile| !app.state.tiles.iter().any(|id| id == tile.id)).expect("a tile is left out");
-        app.act(Action::ControlAdd(missing), 0);
-        assert_eq!(app.state.tiles.len(), 4, "a left-out tile is added");
-        let last = app.state.tiles.len() - 1;
-        let moved = app.state.tiles[last].clone();
-        app.act(Action::ControlPick(last), 0);
-        app.act(Action::ControlPlace(0), 0);
-        assert_eq!(app.state.tiles[0], moved, "a picked tile moves before the one tapped");
-        tap(&mut app, &f, &i, Action::ControlDone);
-        assert!(!app.state.control_edit, "done leaves the editing");
+        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
+        assert_eq!(app.screen(), Screen::Tiles, "the pencil opens the tile chooser");
     }
 
     #[test]

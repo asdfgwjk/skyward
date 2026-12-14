@@ -250,9 +250,8 @@ impl App {
                 self.tile_hold = None;
                 self.tile_held = false;
                 if self.screen() == Screen::Control
-                    && !self.state.control_edit
                     && let Some((action, _)) = hit
-                    && !matches!(action, Action::Slider(_) | Action::ControlEdit | Action::ControlDone | Action::Back | Action::Confirm(_) | Action::Pattern)
+                    && !matches!(action, Action::Slider(_) | Action::Back | Action::Confirm(_) | Action::Pattern)
                 {
                     self.tile_hold = Some((now, x, y));
                 }

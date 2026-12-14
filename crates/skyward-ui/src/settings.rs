@@ -114,6 +114,10 @@ pub struct Settings {
     /// The home page's sections, and the entries in them.
     #[serde(default)]
     pub home_sections: Vec<HomeSection>,
+    /// Whether the home layout has been brought up to the entries this
+    /// version knows: an older file's layout gets the app pages put in.
+    #[serde(default)]
+    pub home_apps: bool,
     /// The title the home page shows, where one was written.
     #[serde(default)]
     pub home_title: String,
@@ -280,6 +284,7 @@ impl Settings {
             wallpaper_pan_x: state.wallpaper_pan_x,
             wallpaper_pan_y: state.wallpaper_pan_y,
             accent: state.accent.map(|(r, g, b)| [r, g, b]),
+            home_apps: true,
             home_sections: state
                 .home_sections
                 .iter()
@@ -400,7 +405,21 @@ impl Settings {
             .filter(|section| !section.entries.is_empty())
             .collect();
         crate::app::normalize(&mut sections);
-        state.home_sections = if sections.is_empty() { crate::app::default_sections() } else { sections };
+        if sections.is_empty() {
+            sections = crate::app::default_sections();
+        } else if !self.home_apps {
+            // The layout was saved before the app pages were on the home
+            // page: both are put in the tools section now.
+            let has = |e: crate::app::Entry| sections.iter().any(|s| s.entries.contains(&e));
+            let missing: Vec<crate::app::Entry> = [crate::app::Entry::DataApps, crate::app::Entry::SystemApps].into_iter().filter(|e| !has(*e)).collect();
+            if !missing.is_empty() {
+                let at = sections.iter().position(|s| s.name == "@tools").or(if sections.is_empty() { None } else { Some(sections.len() - 1) });
+                if let Some(at) = at {
+                    sections[at].entries.extend(missing);
+                }
+            }
+        }
+        state.home_sections = sections;
         state.home_title = self.home_title.trim().to_string();
         if tiles.is_empty() {
             // A list this version does not know, such as one kept before the
@@ -587,6 +606,21 @@ mod tests {
         assert_eq!(Settings::of(&state), Settings { dark: true, backup: Backup { compress: true, ..Backup::default() }, ..Settings::default() });
         assert!(!state.language_chosen);
         assert!(Settings::read("dark = true").is_err(), "not JSON");
+    }
+
+    #[test]
+    fn an_older_home_layout_gets_the_app_pages() {
+        let kept = Settings::read(r#"{ "home_sections": [ { "name": "@tools", "entries": ["install", "files"] } ] }"#).unwrap();
+        let mut state = State::default();
+        kept.apply(&mut state);
+        let has = |e: crate::app::Entry| state.home_sections.iter().any(|s| s.entries.contains(&e));
+        assert!(has(crate::app::Entry::DataApps) && has(crate::app::Entry::SystemApps), "the app pages are put in the tools section");
+        // A layout saved by this version is left as the user arranged it.
+        let mut arranged = state.clone();
+        arranged.home_sections = vec![crate::app::Section { name: "@tools".into(), entries: vec![crate::app::Entry::Files] }];
+        let mut back = State::default();
+        Settings::of(&arranged).apply(&mut back);
+        assert!(!back.home_sections.iter().any(|s| s.entries.contains(&crate::app::Entry::DataApps)), "what a later layout leaves out stays out");
     }
 
     #[test]

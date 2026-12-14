@@ -73,7 +73,6 @@ mod testing;
 mod update;
 mod wipe;
 mod apps;
-mod control;
 mod fetch;
 mod images;
 mod record;
@@ -448,14 +447,6 @@ pub enum Action {
     RecordStopTake,
     /// Step one of the recording's settings.
     RecordSetting(RecordSetting),
-    /// Enter or leave the control center's tile editing.
-    ControlEdit,
-    ControlDone,
-    /// Pick a tile to move, put it before another, take one out, or add one.
-    ControlPick(usize),
-    ControlPlace(usize),
-    ControlRemove(usize),
-    ControlAdd(usize),
     /// Write the home layout to its file.
     ExportLayout,
     /// Read the home layout back from its file.
@@ -1978,13 +1969,14 @@ impl App {
         if let Some((at, _, _)) = self.tile_hold
             && now >= at + 550
             && self.screen() == Screen::Control
-            && !self.state.control_edit
         {
             self.tile_hold = None;
             self.tile_held = true;
             self.dirty = true;
             fx.push(Effect::Haptic);
-            fx.extend(self.act(Action::ControlEdit, now));
+            // Held, a tile opens the page that chooses the tiles: the
+            // control center itself no longer edits in place.
+            fx.extend(self.act(Action::Open(Screen::Tiles), now));
         }
         if self.record_tick(now) {
             self.dirty = true;

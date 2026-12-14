@@ -1558,7 +1558,9 @@ pub fn control(cx: &Ctx) -> Frame {
     // — one dark, rounded layer a little narrower than the screen — holds
     // the tiles, the sliders and the phone's state. It is dark whatever
     // theme the page below keeps.
-    let mut theme = Theme::dark(cx.t.m.w, cx.t.m.h, cx.t.m.px_per_dp);
+    // The panel is laid out at 480 dpi whatever the pages use: its sheet,
+    // tiles and clock were drawn for it.
+    let mut theme = Theme::dark(cx.t.m.w, cx.t.m.h, 480.0 / 160.0);
     theme.pal.bg = CONTROL_SHEET;
     theme.pal.card = CONTROL_CARD;
     theme.pal.track = CONTROL_TRACK;
@@ -1589,8 +1591,8 @@ pub fn control(cx: &Ctx) -> Frame {
     // editing, the tick that puts it away.
     let d = m.dp(44.0);
     let (bcx, bcy) = (right - inner - d / 2.0, top + clock_px * 0.45);
-    // The sheet's own shape, and what stands on it: the tiles, the tiles
-    // left out while editing, the two sliders and the phone's state.
+    // The sheet's own shape, and what stands on it: the tiles, the two
+    // sliders and the phone's state.
     let panel_top = top + clock_px + m.dp(4.0) + m.sub_px + m.dp(20.0);
     let cell = (content_right - content_x) / 4.0;
     let side = m.dp(56.0);
@@ -1599,18 +1601,10 @@ pub fn control(cx: &Ctx) -> Frame {
     let shown = shown_tiles(s);
     let rows = shown.len().div_ceil(4) as f32;
     let grid_top = panel_top + inner;
-    let missing: Vec<usize> = (0..TILES.len()).filter(|k| !shown.iter().any(|tile| tile.id == TILES[*k].id)).collect();
-    let small = m.dp(46.0);
-    let add_rows = missing.len().div_ceil(6) as f32;
-    let add_top = grid_top + rows * pitch + m.dp(6.0);
-    let add_h = match s.control_edit {
-        true => m.dp(44.0) + add_rows * (small + m.dp(26.0)) + m.dp(8.0),
-        false => 0.0,
-    };
     let capsule_h = m.dp(44.0);
     let gap = m.dp(28.0);
     let capsule_w = (content_right - content_x - gap) / 2.0;
-    let capsules_y = add_top + add_h + m.dp(10.0);
+    let capsules_y = grid_top + rows * pitch + m.dp(16.0);
     let card_h = m.dp(90.0);
     let card_y = capsules_y + capsule_h + m.dp(22.0);
     let panel_h = card_y + card_h + inner - panel_top;
@@ -1625,18 +1619,14 @@ pub fn control(cx: &Ctx) -> Frame {
     c.fill_round_rect(left, panel_top, right - left, panel_h, m.card_radius, CONTROL_SHEET);
     c.fill_circle(bcx, bcy, d / 2.0, t.pal.accent);
     let ink = Rgba::rgb(0xff, 0xff, 0xff);
-    if s.control_edit {
-        c.line(bcx - d * 0.20, bcy + d * 0.02, bcx - d * 0.03, bcy + d * 0.18, m.dp(2.4), ink);
-        c.line(bcx - d * 0.03, bcy + d * 0.18, bcx + d * 0.22, bcy - d * 0.18, m.dp(2.4), ink);
-    } else {
-        // A pencil: its shaft, its tip and the band that holds it.
-        c.line(bcx - d * 0.20, bcy + d * 0.22, bcx + d * 0.14, bcy - d * 0.18, m.dp(2.4), ink);
-        c.line(bcx - d * 0.24, bcy + d * 0.26, bcx - d * 0.13, bcy + d * 0.15, m.dp(2.4), ink);
-        c.line(bcx + d * 0.10, bcy - d * 0.24, bcx + d * 0.20, bcy - d * 0.14, m.dp(2.4), ink);
-    }
+    // A pencil: its shaft, its tip and the band that holds it. It opens the
+    // page that chooses the tiles, as a hold on the panel does.
+    c.line(bcx - d * 0.20, bcy + d * 0.22, bcx + d * 0.14, bcy - d * 0.18, m.dp(2.4), ink);
+    c.line(bcx - d * 0.24, bcy + d * 0.26, bcx - d * 0.13, bcy + d * 0.15, m.dp(2.4), ink);
+    c.line(bcx + d * 0.10, bcy - d * 0.24, bcx + d * 0.20, bcy - d * 0.14, m.dp(2.4), ink);
     out.push(Hit {
         rect: Rect::new(bcx - d / 2.0, bcy - d / 2.0, d, d),
-        action: if s.control_edit { Action::ControlDone } else { Action::ControlEdit },
+        action: Action::Open(Screen::Tiles),
     });
     // The tiles, four to a row, round and with their names under them: on
     // ones in the accent, off ones in the sheet's grey.
@@ -1653,26 +1643,14 @@ pub fn control(cx: &Ctx) -> Frame {
         icons::glyph(c, tile.icon, cx0, cy0, side * 0.5, icon_ink);
         c.text_center_in(&f.body, name, cx0, cy0 + side / 2.0 + label * 0.9 + m.dp(2.0), label, t.pal.subtitle, cell - m.dp(4.0));
         let hit = Rect::new(cx0 - side / 2.0, top0, side, side + label + m.dp(8.0));
-        if s.control_edit {
-            let xr = m.dp(11.0);
-            let xx = cx0 + side * 0.36;
-            let xy = cy0 - side * 0.36;
-            c.fill_circle(xx, xy, xr, Rgba::rgb(0x3a, 0x3a, 0x46));
-            c.line(xx - xr * 0.4, xy - xr * 0.4, xx + xr * 0.4, xy + xr * 0.4, m.dp(2.0), t.pal.text);
-            c.line(xx - xr * 0.4, xy + xr * 0.4, xx + xr * 0.4, xy - xr * 0.4, m.dp(2.0), t.pal.text);
-            out.push(Hit { rect: Rect::new(xx - xr, xy - xr, xr * 2.0, xr * 2.0), action: Action::ControlRemove(at_now) });
-            let action = if s.control_pick.is_some() { Action::ControlPlace(at_now) } else { Action::ControlPick(at_now) };
-            out.push(Hit { rect: hit, action });
-        } else {
-            let action = match tile.action {
-                TileAction::Screen(screen) => Action::Open(screen),
-                TileAction::Toggle(switch) => Action::Toggle(switch),
-                TileAction::Shot => Action::Shot,
-                TileAction::Sleep => Action::Sleep,
-                TileAction::Power => Action::PowerMenu,
-            };
-            out.push(Hit { rect: hit, action });
-        }
+        let action = match tile.action {
+            TileAction::Screen(screen) => Action::Open(screen),
+            TileAction::Toggle(switch) => Action::Toggle(switch),
+            TileAction::Shot => Action::Shot,
+            TileAction::Sleep => Action::Sleep,
+            TileAction::Power => Action::PowerMenu,
+        };
+        out.push(Hit { rect: hit, action });
     };
     for tile in &shown {
         let (on, mut name) = match tile.id {
@@ -1685,24 +1663,6 @@ pub fn control(cx: &Ctx) -> Frame {
             name.push_str(l.among(" · 已开", " · 已開", " · On"));
         }
         place(&mut c, tile, on, &name, &mut out);
-    }
-    if s.control_edit {
-        // The tiles left out, as round buttons of their own under the grid.
-        c.text_top(&f.body, l.among("添加磁贴", "新增磁貼", "Add tiles"), content_x, add_top + m.dp(16.0), m.sub_px, t.pal.section, None);
-        let cell6 = (content_right - content_x) / 6.0;
-        for (k, chunk) in missing.chunks(6).enumerate() {
-            let row_top = add_top + m.dp(44.0) + k as f32 * (small + m.dp(26.0));
-            for (col, idx) in chunk.iter().enumerate() {
-                let tile = &TILES[*idx];
-                let cx0 = content_x + cell6 * (col as f32 + 0.5);
-                let cy0 = row_top + small / 2.0;
-                c.fill_circle(cx0, cy0, small / 2.0, t.pal.track);
-                icons::glyph(&mut c, tile.icon, cx0, cy0, small * 0.45, t.pal.text);
-                let name = tile_name(l, tile.id);
-                c.text_center_in(&f.body, name, cx0, cy0 + small / 2.0 + m.dp(16.0), label * 0.82, t.pal.subtitle, cell6 - m.dp(4.0));
-                out.push(Hit { rect: Rect::new(cx0 - small / 2.0, row_top, small, small + m.dp(24.0)), action: Action::ControlAdd(*idx) });
-            }
-        }
     }
     // The brightness and the vibration, as two capsules side by side.
     let capsules = [(Slider::Brightness, s.brightness), (Slider::Vibration, s.vibration)];
@@ -3824,13 +3784,12 @@ fn task_icon(task: Task) -> Icon {
 /// Partition management: ways into flashing a partition image, reading one
 /// out, filesystems and mounts, then the partitions themselves.
 pub fn partitions(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
     let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let rows = [
         Row::new(l.pick(texts::partition::FLASH)).icon(GREEN, Icon::Install).subtitle(l.pick(texts::partition::FLASH_NOTE)),
-        Row::new(l.pick(texts::partition::EXPORT)).icon(BLUE, Icon::Backup).subtitle(l.pick(texts::partition::EXPORT_NOTE)),
         Row::new(l.pick(texts::partition::FILESYSTEM)).icon(RED, Icon::Mount).subtitle(l.pick(texts::partition::FILESYSTEM_NOTE)),
         Row::new(l.pick(texts::partition::MOUNT)).icon(PURPLE, Icon::Mount).subtitle(l.pick(texts::partition::MOUNT_NOTE)),
         Row::new(l.among("镜像备份", "映像備份", "Image backup")).icon(BLUE, Icon::Backup),
@@ -3838,52 +3797,11 @@ pub fn partitions(cx: &Ctx) -> Frame {
     let list = widgets::list(&mut c, t, f, top, &rows);
     out.extend(hits(&list.rows, &[
         Action::Open(Screen::Install),
-        Action::ChooseExport,
         Action::Open(Screen::Filesystems),
         Action::Open(Screen::Mount),
         Action::Open(Screen::ImageBackup),
     ]));
-    let mut y = widgets::section(&mut c, t, f, list.bottom, l.pick(texts::mount::PARTITIONS));
-    let choosing = s.export_choosing;
-    if choosing {
-        y = widgets::footnote(&mut c, t, f, y, l.pick(texts::partition::CHOOSE));
-    }
-    let bottom = match &s.partitions {
-        None => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::filesystems::READING)).trail(Trail::None)]).bottom,
-        Some(Err(why)) => {
-            let y = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::mount::UNREADABLE)).trail(Trail::None)]).bottom;
-            widgets::footnote(&mut c, t, f, y, why)
-        }
-        Some(Ok(rows)) if rows.is_empty() => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::filesystems::NONE)).trail(Trail::None)]).bottom,
-        Some(Ok(rows)) => {
-            let subs: Vec<Option<String>> = rows
-                .iter()
-                .map(|r| match (&r.filesystem, r.size) {
-                    (Some(filesystem), _) => Some(format!("{filesystem} · {}", fmt::bytes(r.size))),
-                    (None, size) if size > 0 => Some(fmt::bytes(size)),
-                    _ => None,
-                })
-                .collect();
-            let shown: Vec<Row> = rows
-                .iter()
-                .zip(&subs)
-                .map(|(r, sub)| {
-                    let row = Row::new(&r.name);
-                    if let Some(sub) = sub {
-                        row.subtitle(sub)
-                    } else {
-                        row
-                    }
-                })
-                .collect();
-            let list = widgets::list(&mut c, t, f, y, &shown);
-            if choosing {
-                let actions: Vec<Action> = (0..rows.len()).map(Action::ExportPartition).collect();
-                out.extend(hits(&list.rows, &actions));
-            }
-            list.bottom
-        }
-    };
+    let bottom = list.bottom;
     Frame::new(t, fit(c, t, bottom), out, l.pick(texts::page::PARTITION_MANAGEMENT), top)
 }
 

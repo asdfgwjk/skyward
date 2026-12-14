@@ -266,23 +266,6 @@ impl App {
                 }
                 None => {}
             },
-            Action::ControlEdit => {
-                self.state.control_edit = true;
-                self.state.control_pick = None;
-                self.refresh();
-            }
-            Action::ControlDone => {
-                self.state.control_edit = false;
-                self.state.control_pick = None;
-                self.refresh();
-            }
-            Action::ControlPick(at) => {
-                self.state.control_pick = Some(at);
-                self.refresh();
-            }
-            Action::ControlPlace(at) => self.tile_place(at),
-            Action::ControlRemove(at) => self.tile_remove(at),
-            Action::ControlAdd(at) => self.tile_add(at),
             Action::RecordToggle => {
                 return if self.state.record.on { vec![Effect::RecordStop] } else { vec![Effect::RecordStart] };
             }
