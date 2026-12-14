@@ -207,9 +207,12 @@ impl App {
         let m = &t.m;
         let ph = m.dp(40.0);
         let pw = m.dp(126.0);
-        let (mut x, mut y) = self.record_pill.unwrap_or(((m.w as f32 - pw) / 2.0, m.dp(12.0)));
+        // The pill never sits in the camera's hole at the top of the panel:
+        // the touch panel does not reach it, so a pill there cannot be used.
+        let bar = crate::widgets::bar_bottom(&t);
+        let (mut x, mut y) = self.record_pill.unwrap_or(((m.w as f32 - pw) / 2.0, bar + m.dp(8.0)));
         x = x.clamp(m.dp(4.0), (m.w as f32 - pw - m.dp(4.0)).max(m.dp(4.0)));
-        y = y.clamp(m.dp(4.0), (m.h as f32 - ph - m.dp(4.0)).max(m.dp(4.0)));
+        y = y.clamp(bar + m.dp(4.0), (m.h as f32 - ph - m.dp(4.0)).max(bar + m.dp(4.0)));
         self.record_pill = Some((x, y));
         out.fill_round_rect(x, y, pw, ph, ph / 2.0, Rgba::rgb(26, 26, 28));
         let dot = (x + ph / 2.0, y + ph / 2.0);
