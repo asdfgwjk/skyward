@@ -1465,6 +1465,9 @@ pub struct App {
     /// How far up the panel has been dragged, the finger that last moved it,
     /// and the slide carrying it once the finger lets go.
     control_away: f32,
+    /// How many rows of the panel the pull from the status bar has brought
+    /// down: the screen's height once it is fully down.
+    control_reveal: f32,
     control_last: Option<(u64, f32)>,
     control_slide: Option<control_panel::PanelSlide>,
     lock_away: f32,
@@ -1635,6 +1638,7 @@ impl App {
             control_under_canvas: None,
             control_under_blurred: None,
             control_away: 0.0,
+            control_reveal: 0.0,
             control_last: None,
             control_slide: None,
             lock_away: 0.0,
@@ -1759,6 +1763,7 @@ impl App {
     pub fn close_over(&mut self) {
         if self.screen() == Screen::Control && self.stack.len() > 1 {
             self.stack.pop();
+            self.clear_control();
             self.settle_page();
             self.refresh();
         }

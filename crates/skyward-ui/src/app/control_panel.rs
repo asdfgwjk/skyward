@@ -29,6 +29,7 @@ impl App {
         self.control_under_canvas = None;
         self.control_under_blurred = None;
         self.control_away = 0.0;
+        self.control_reveal = self.h as f32;
         self.control_last = None;
         self.control_slide = None;
     }
@@ -39,8 +40,17 @@ impl App {
         self.control_under_canvas = None;
         self.control_under_blurred = None;
         self.control_away = 0.0;
+        self.control_reveal = self.h as f32;
         self.control_last = None;
         self.control_slide = None;
+    }
+
+    /// The pull from the status bar has brought the panel down `rows` rows:
+    /// the page under shows below them until the finger has carried the
+    /// panel all the way.
+    pub fn reveal_control(&mut self, rows: f32) {
+        self.control_reveal = rows.clamp(0.0, self.h as f32);
+        self.refresh();
     }
 
     /// A finger drags the panel up one for one; `y0` is where it came down.
@@ -141,6 +151,18 @@ impl App {
         let panel = &frame.canvas;
         if panel.h <= self.h && panel.whole() {
             out.lay(panel, 0, shift, 1.0);
+        }
+        // A pull from the status bar shows the panel only as far down as the
+        // finger has brought it: below that the page under it is as it was.
+        let reveal = self.control_reveal.round() as usize;
+        if reveal < out.h as usize
+            && let Some(under) = &self.control_under_canvas
+        {
+            let row = out.w as usize * 4;
+            for y in reveal..out.h as usize {
+                let at = y * row;
+                out.data[at..at + row].copy_from_slice(&under.data[at..at + row]);
+            }
         }
         let h = panel.h.min(self.h);
         self.height = h as f32;
@@ -342,6 +364,39 @@ mod tests {
         // not: the panel lets the page through there too.
         let inside = (app.control_away.round() as usize + 40).min(H as usize - 1);
         assert_eq!(line(&during, inside), line(&under, inside), "the panel's bare top shows the page");
+    }
+
+    #[test]
+    fn the_pull_shows_the_panel_as_far_down_as_the_finger_brings_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut under = Canvas::new(W, H);
+        app.compose(&mut under, &f, &i, "12:00", 0);
+        app.act(Action::Open(Screen::Control), 0);
+        let mut open = Canvas::new(W, H);
+        app.compose(&mut open, &f, &i, "12:00", 0);
+        let mut pulled = Canvas::new(W, H);
+        app.reveal_control(900.0);
+        app.compose(&mut pulled, &f, &i, "12:00", 0);
+        let row = W as usize * 4;
+        let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
+        assert_eq!(line(&pulled, 400), line(&open, 400), "the panel shows above the finger's line");
+        assert_eq!(line(&pulled, 1200), line(&under, 1200), "the page under shows below it");
+        assert_ne!(line(&pulled, 1200), line(&open, 1200), "where the panel would have been");
+    }
+
+    #[test]
+    fn closing_the_panel_puts_away_the_page_it_was_raised_over() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.act(Action::Open(Screen::Control), 0);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        assert!(app.control_under.is_some());
+        app.close_over();
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.control_under.is_none(), "the page under is the page again");
     }
 
     #[test]

@@ -1511,9 +1511,6 @@ struct Pages<'a> {
     /// The control center pulled down from the status bar, while the finger
     /// holds it.
     sheet: Option<Sheet>,
-    /// The page the control center opened from, drawn under it while the
-    /// panel is pushed back up.
-    under: Option<Canvas>,
     /// The frames the screen is being written out as, while it records.
     /// The password typed on the unlock page, to be kept once it opens what
     /// it was typed for, where the user asked it to be.
@@ -1798,7 +1795,6 @@ impl<'a> Pages<'a> {
             blanked: false,
             last_tap: None,
             sheet: None,
-            under: None,
             pending_code: None,
             remember_tried: false,
             fastboot,
@@ -2203,31 +2199,6 @@ impl<'a> Pages<'a> {
             if self.app.take_dirty() || !self.surface.is_on() {
                 let t0 = Instant::now();
                 self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
-                if let Some(sheet) = &self.sheet {
-                    let theme = self.app.theme();
-                    let shown = if sheet.closing {
-                        let rows = (theme.m.h as f32 - sheet.offset).max(0.0) as u32;
-                        if let Some(under) = &self.under {
-                            self.screen.blit_at(under, 0, 0);
-                        }
-                        rows
-                    } else {
-                        (sheet.offset.round() as u32).min(theme.m.h)
-                    };
-                    if shown > 0 {
-                        let band = skyward_ui::pages::Band { rows: (0, shown), cols: (0, theme.m.w) };
-                        let cx = skyward_ui::pages::Ctx {
-                            t: &theme,
-                            f: &self.fonts,
-                            info: &self.info,
-                            state: &self.app.state,
-                            term: None,
-                            band: Some(band),
-                        };
-                        let frame = skyward_ui::pages::render(Screen::Control, &cx);
-                        self.screen.blit_band(&frame.canvas, 0);
-                    }
-                }
                 if let Some(rec) = &self.recorder {
                     rec.push(&self.screen);
                 }
@@ -3245,15 +3216,25 @@ impl Pages<'_> {
         let m = self.app.theme().m;
         match ev {
             Event::Touch(Touch::Down(_, y), _) if self.sheet.is_none() && *y < m.dp(48.0) => {
-                self.sheet = Some(Sheet { start_y: *y, offset: 0.0, closing: self.app.screen() == Screen::Control });
+                let closing = self.app.screen() == Screen::Control;
+                self.sheet = Some(Sheet { start_y: *y, offset: 0.0, closing });
+                if !closing {
+                    // The panel comes down with the finger, the app's own
+                    // compose drawing it; the app is on the control center
+                    // from the first frame, over the page it hides.
+                    self.app.open_over(Screen::Control);
+                    self.app.reveal_control(0.0);
+                }
                 self.app.refresh();
                 true
             }
             Event::Touch(Touch::Move(_, y), _) => match &mut self.sheet {
                 Some(sheet) => {
-                    let travel = if sheet.closing { sheet.start_y - y } else { y - sheet.start_y };
+                    let closing = sheet.closing;
+                    let travel = if closing { sheet.start_y - y } else { y - sheet.start_y };
                     sheet.offset = travel.clamp(0.0, m.h as f32);
-                    self.app.refresh();
+                    let offset = sheet.offset;
+                    self.app.reveal_control(if closing { m.h as f32 - offset } else { offset });
                     true
                 }
                 None => false,
@@ -3264,11 +3245,13 @@ impl Pages<'_> {
                     if sheet.closing {
                         if offset > m.h as f32 * 0.2 {
                             self.app.close_over();
+                        } else {
+                            self.app.reveal_control(m.h as f32);
                         }
                     } else if offset > m.h as f32 * 0.15 {
-                        // The page under the panel is what it goes back to.
-                        self.under = Some(self.screen.clone());
-                        self.app.open_over(Screen::Control);
+                        self.app.reveal_control(m.h as f32);
+                    } else {
+                        self.app.close_over();
                     }
                     self.app.refresh();
                     true
