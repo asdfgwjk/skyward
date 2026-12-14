@@ -107,7 +107,11 @@ impl App {
             let _ = scroll;
             let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
             let frame = pages::render(under, &cx);
+            // The page's own colour under its drawing: a page whose field the
+            // compose draws (the hero glow) leaves its canvas clear, and
+            // without this the glass would show black where the page is.
             let mut canvas = Canvas::new(m.w, self.h);
+            canvas.fill_rect(0.0, 0.0, m.w as f32, self.h as f32, frame.bg);
             canvas.blit_band(&frame.canvas, 0);
             self.control_under_blurred = Some(blur_canvas(&canvas, m.dp(18.0) as u32));
             self.control_under_canvas = Some(canvas);
