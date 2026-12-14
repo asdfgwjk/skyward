@@ -1727,7 +1727,10 @@ pub fn control(cx: &Ctx) -> Frame {
     // The sheet ends under the phone's state, its corners rounded: the page
     // under it shows below.
     let end = ((panel_top + panel_h + m.bottom_margin).ceil() as u32).min(c.h);
-    Frame { back: false, header: false, ..Frame::new(t, c.crop_height(end), out, l.pick(texts::page::CONTROL_CENTER), top) }
+    // The shape of the sheet, for the compose to frost what lies under it:
+    // the glass shows the page below blurred, not its words.
+    let sheet = Some(Rect::new(left, panel_top, right - left, panel_h));
+    Frame { back: false, header: false, sheet, ..Frame::new(t, c.crop_height(end), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 
 /// The lock screen's wallpaper: the folder its pictures are read from, the

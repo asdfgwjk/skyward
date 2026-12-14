@@ -136,7 +136,7 @@ impl App {
         // The page under the glass is blurred where the sheet covers it, so
         // its words do not stand through the glass.
         if let (Some(rect), Some(blurred)) = (frame.sheet, &self.control_under_blurred) {
-            frost_rect(out, blurred, rect, shift, m.card_radius);
+            frost_rect(out, blurred, rect, shift, panel_theme.m.card_radius);
         }
         let panel = &frame.canvas;
         if panel.h <= self.h && panel.whole() {
@@ -221,18 +221,22 @@ fn frost_rect(out: &mut Canvas, blurred: &Canvas, rect: Rect, shift: i32, corner
     }
     let corner = corner.max(0.0).round() as u32;
     let (rw, rh) = (x1 - x0, y1 - y0);
+    let c = corner as f32;
     for y in 0..rh {
         for x in 0..rw {
+            // Only the four rounded corners leave pixels out; the rest of
+            // the sheet is frosted whole.
             if corner > 0 {
-                let c = corner as f32;
-                let (cx, cy) = match (x < corner, y < corner, x + corner >= rw, y + corner >= rh) {
-                    (true, true, _, _) => (c, c),
-                    (_, true, true, _) => (rw as f32 - c, c),
-                    (true, _, _, true) => (c, rh as f32 - c),
-                    (_, _, true, true) => (rw as f32 - c, rh as f32 - c),
-                    _ => continue,
+                let centre = match (x < corner, y < corner, x + corner >= rw, y + corner >= rh) {
+                    (true, true, _, _) => Some((c, c)),
+                    (_, true, true, _) => Some((rw as f32 - c, c)),
+                    (true, _, _, true) => Some((c, rh as f32 - c)),
+                    (_, _, true, true) => Some((rw as f32 - c, rh as f32 - c)),
+                    _ => None,
                 };
-                if (x as f32 - cx).powi(2) + (y as f32 - cy).powi(2) > c * c {
+                if let Some((cx, cy)) = centre
+                    && (x as f32 - cx).powi(2) + (y as f32 - cy).powi(2) > c * c
+                {
                     continue;
                 }
             }
@@ -338,6 +342,22 @@ mod tests {
         // not: the panel lets the page through there too.
         let inside = (app.control_away.round() as usize + 40).min(H as usize - 1);
         assert_eq!(line(&during, inside), line(&under, inside), "the panel's bare top shows the page");
+    }
+
+    #[test]
+    fn the_frost_covers_the_sheet_beside_its_rounded_corners() {
+        let (w, h) = (400u32, 300u32);
+        let mut out = Canvas::new(w, h);
+        out.fill_rect(0.0, 0.0, w as f32, h as f32, Rgba::rgb(200, 0, 0));
+        let mut blurred = Canvas::new(w, h);
+        blurred.fill_rect(0.0, 0.0, w as f32, h as f32, Rgba::rgb(0, 0, 200));
+        frost_rect(&mut out, &blurred, Rect::new(50.0, 50.0, 300.0, 200.0), 0, 40.0);
+        let px = |x: usize, y: usize| out.data[(y * w as usize + x) * 4..][..4].to_vec();
+        assert_eq!(px(200, 150), vec![0, 0, 200, 255], "the middle of the sheet is frosted");
+        assert_eq!(px(200, 60), vec![0, 0, 200, 255], "so is a row near the top, between the corners");
+        assert_eq!(px(300, 240), vec![0, 0, 200, 255], "and a row near the foot");
+        assert_eq!(px(52, 52), vec![200, 0, 0, 255], "a corner outside the rounding is left as it was");
+        assert_eq!(px(10, 10), vec![200, 0, 0, 255], "and so is the page beyond the sheet");
     }
 
     #[test]
