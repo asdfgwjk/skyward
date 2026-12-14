@@ -1267,3 +1267,18 @@ net 64 项、info 9 项、UI 471 项测试全过，clippy 全绿。
 DNS/电池版镜像：`port/skyward-plq110-0.6.1-ossi-dns.img`，104,857,600 B，
 sha256 `7cc66dbde3b34775fee8eb1d40f49cc2879c37935dd53ef7496321a282688889`，ramdisk 89,892,788 B，
 `recovery` sha256 `c24c6380…`。
+
+## 17series 再落两处（v0.5.20/22、v0.5.6）
+
+- **/vendor 卸不掉（v0.5.20/22）**：`services::pin` 原来只锁配置里那几个服务；现在把**所有**可执行文件落在待写分区上的进程
+  都锁进内存（Skyward 自己起的 wpa_supplicant、logd 也在内）；`running()` 在精确 exe 路径找不到时按**文件名**再找一次；
+  `release_partitions` 对 busy 的挂载点本来就用 `umount_detach_over`（惰性卸载），这一半已在。
+- **应用包名（v0.5.6）**：系统应用原来拿文件夹名当包名（MIUI 的 `Backup.apk` 真名是 `com.miui.backup`，`pm` 报 Unknown package）。
+  现在从 APK 内的二进制 `AndroidManifest.xml` 解出 `<manifest package>`（字符串池 + 起始元素 + `package` 属性，UTF-8/UTF-16 都支持），
+  解析失败才退回文件夹名。
+
+UI 471 项测试全过，aarch64 clippy 全绿。
+
+包名/挂载版镜像：`port/skyward-plq110-0.6.1-ossi-apps.img`，104,857,600 B，
+sha256 `369a30f5615c775f7dc1d44a2041050db7713894fe4ce69b08cdc6b11578cc20`，ramdisk 89,894,596 B，
+`recovery` sha256 `5ea8831d…`。
