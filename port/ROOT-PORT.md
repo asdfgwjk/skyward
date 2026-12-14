@@ -1339,3 +1339,14 @@ sha256 `43af83b427a13274d17ebe1ff7c6501e8aeed015cfe54d2752b6ab1d3b964654`，ramd
 拖动整页版镜像：`port/skyward-plq110-0.6.2-ossi-under2.img`，104,857,600 B，
 sha256 `256445a2dc13e7c8872183672bee1497d621cbf1db13067eca91a5635f2983ff`，ramdisk 89,886,700 B，
 `recovery` sha256 `9dcc75b6…`。
+
+## 控制中心面板改成玻璃（半透明）
+
+- `CONTROL_SHEET` 从 `rgb(0x12,0x12,0x17)` 改成带 alpha `0xdd`（87% 不透明）：面板不再是不透明黑卡，
+  下面的页面/壁纸会透上来一点，拖动和放手后都是玻璃感；圆钮/卡片/状态卡仍保持原来的深色以便读字。
+- 预览 `preview-glass/t4-control-light.png` 可见面板透出首页的浅色；边缘测试放宽为“边缘不是黑”；
+  UI 473 项测试全过，clippy 全绿。
+
+玻璃面板版镜像：`port/skyward-plq110-0.6.2-ossi-glass.img`，104,857,600 B，
+sha256 `940322ffb4cb637704c525d90d526751e094c38188cf9be227a698110cf1c3c8`，ramdisk 89,886,722 B，
+`recovery` sha256 `50a33071…`。

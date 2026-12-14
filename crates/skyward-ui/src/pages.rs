@@ -1510,7 +1510,9 @@ pub fn lock(cx: &Ctx) -> Frame {
 /// The control centre's own sheet: a dark layer laid over the page under
 /// it, whatever theme the page below keeps, with the clock at its top and
 /// the phone's state on a card of its own.
-const CONTROL_SHEET: Rgba = Rgba::rgb(0x12, 0x12, 0x17);
+// The sheet is glass, not a card: it lets the page under it through, dark
+// enough that the tiles and words stay legible.
+const CONTROL_SHEET: Rgba = Rgba::rgb(0x12, 0x12, 0x17).with_alpha(0xdd);
 /// A card on that sheet, a step lighter than it.
 const CONTROL_CARD: Rgba = Rgba::rgb(0x1f, 0x1f, 0x26);
 /// The track a tile or a capsule stands on while it is off.

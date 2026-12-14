@@ -188,6 +188,27 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_lies_on_the_page_under_while_the_panel_is_dragged_open() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Record, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut under = Canvas::new(W, H);
+        app.compose(&mut under, &f, &i, "12:00", 0);
+        app.touch(Touch::Down(W as f32 / 2.0, 10.0), &f, 10);
+        app.touch(Touch::Move(W as f32 / 2.0, 300.0), &f, 50);
+        assert_eq!(app.screen(), Screen::Control);
+        let mut during = Canvas::new(W, H);
+        app.compose(&mut during, &f, &i, "12:00", 60);
+        let row = W as usize * 4;
+        let pixel = |c: &Canvas, x: usize, y: usize| c.data[y * row + x * 4..y * row + x * 4 + 4].to_vec();
+        // The bare edges of the sheet let the page under through, not black.
+        for x in [8, W as usize - 8] {
+            let p = pixel(&during, x, 400);
+            assert!(p[0] > 40 || p[1] > 40 || p[2] > 40, "the page shows at the edge, not black: {p:?}");
+        }
+    }
+
+    #[test]
     fn the_sheet_lies_on_the_page_it_was_raised_over() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
