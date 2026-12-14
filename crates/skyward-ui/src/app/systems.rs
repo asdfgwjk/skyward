@@ -105,6 +105,16 @@ mod tests {
     use crate::app::testing::*;
 
     #[test]
+    fn an_update_merging_holds_the_reboot_the_reset_and_the_wipe() {
+        let mut app = App::new(Screen::Advanced, W, H, PPD);
+        app.set_update(Standing::Merging(0.4));
+        assert!(app.act(Action::RebootTo(Target::System), 0).is_empty(), "no reboot while the update merges");
+        assert!(app.confirmed(Confirm::FactoryReset, 0).is_empty(), "no reset while the update merges");
+        assert!(app.confirmed(Confirm::Wipe, 0).is_empty(), "no wipe while the update merges");
+        assert_eq!(app.state.update, Standing::Merging(0.4), "it is still merging");
+    }
+
+    #[test]
     fn an_update_waiting_in_the_slot_merges_with_a_swipe_and_shows_how_far_it_has_come() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Advanced, W, H, PPD);

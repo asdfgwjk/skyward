@@ -712,7 +712,12 @@ impl App {
                     self.refresh();
                 }
             }
-            Action::RebootTo(target) => return vec![Effect::Reboot(target)],
+            Action::RebootTo(target) => {
+                if self.refuses_to_leave(now) {
+                    return Vec::new();
+                }
+                return vec![Effect::Reboot(target)];
+            }
             Action::EnterRecovery => return vec![Effect::EnterRecovery],
             Action::Dismiss => {
                 self.go_home();
@@ -1553,6 +1558,25 @@ impl App {
         Vec::new()
     }
 
+    /// Whether the phone must stay put: an update whose snapshots are still
+    /// merging, or a root patch being written. Refusing says why. A phone
+    /// that leaves mid-merge does not start again.
+    fn refuses_to_leave(&mut self, now: u64) -> bool {
+        if matches!(self.state.update, Standing::Merging(_)) {
+            self.report_merging(now);
+            return true;
+        }
+        if self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
+            self.report_kernel_su_busy(now);
+            return true;
+        }
+        if self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
+            self.report_magisk_busy(now);
+            return true;
+        }
+        false
+    }
+
     /// What a swipe-to-confirm control slid to its end does.
     pub(super) fn confirmed(&mut self, which: Confirm, now: u64) -> Vec<Effect> {
         let (l, mut fx) = (self.state.lang, Vec::new());
@@ -1564,8 +1588,16 @@ impl App {
                 self.refresh();
                 return vec![Effect::Delete(paths)];
             }
-            Confirm::Reboot => fx.push(Effect::Reboot(TARGETS[self.state.reboot])),
+            Confirm::Reboot => {
+                if self.refuses_to_leave(now) {
+                    return fx;
+                }
+                fx.push(Effect::Reboot(TARGETS[self.state.reboot]));
+            }
             Confirm::Wipe => {
+                if self.refuses_to_leave(now) {
+                    return fx;
+                }
                 let chosen: Vec<Wipe> = WIPES.iter().zip(self.state.wipe).filter(|(_, on)| *on).map(|(&w, _)| w).collect();
                 match chosen.is_empty() {
                     true => self.say(l.pick(texts::toast::CHOOSE_WIPE), now),
@@ -1635,6 +1667,9 @@ impl App {
                 _ => self.say(l.pick(texts::slot::UNREADABLE), now),
             },
             Confirm::FactoryReset => {
+                if self.refuses_to_leave(now) {
+                    return fx;
+                }
                 if !matches!(self.state.install, Install::Idle | Install::Finished { .. }) {
                     self.say(l.among("安装还没完成，先让它完成再重置", "安裝還沒完成，先讓它完成再重置", "An install is under way; let it finish before a reset"), now);
                     return fx;
