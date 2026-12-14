@@ -71,6 +71,13 @@ pub fn backdrop(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// How wide the backdrop's blur is, in sample pixels: none at the slider's
+/// foot, the widest at its head.
+fn blur_radius(blur: f32) -> u32 {
+    (blur.clamp(0.0, 1.0) * 10.0).round() as u32
+}
+
+#[allow(clippy::too_many_arguments)]
 fn backdrop_made(picture: Option<&str>, w: u32, h: u32, blur: f32, dim: f32, zoom: f32, pan_x: f32, pan_y: f32) -> Option<Canvas> {
     let bytes = picture
         .and_then(|at| std::fs::read(at).ok())
@@ -79,7 +86,7 @@ fn backdrop_made(picture: Option<&str>, w: u32, h: u32, blur: f32, dim: f32, zoo
     let sample_h = (SAMPLE_W as f32 * h as f32 / w as f32).round().max(8.0) as u32;
     let (x0, y0, cw, ch) = crop(sw, sh, w, h, zoom, pan_x, pan_y);
     let small = sample_region(&rgb, sw, sh, x0, y0, cw, ch, SAMPLE_W, sample_h);
-    let radius = (1.0 + blur.clamp(0.0, 1.0) * 10.0).round() as u32;
+    let radius = blur_radius(blur);
     let blurred = box_blur(&small, SAMPLE_W, sample_h, radius);
     let mut out = upscale(&blurred, SAMPLE_W, sample_h, w, h);
     if dim > 0.0 {
@@ -270,4 +277,16 @@ fn upscale(rgb: &[u8], w: u32, h: u32, into_w: u32, into_h: u32) -> Canvas {
         }
     }
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_blur_at_the_sliders_foot() {
+        assert_eq!(blur_radius(0.0), 0, "the least blur is no blur");
+        assert_eq!(blur_radius(1.0), 10);
+        assert!(blur_radius(0.05) > 0, "past the foot it blurs");
+    }
 }

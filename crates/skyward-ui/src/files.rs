@@ -528,18 +528,28 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, out: &mut Vec<Hit>
     let picking = s.serve_picking || s.wallpaper_picking;
     let rows: Vec<&[(String, bool, Action)]> = if picking { vec![&storage[..]] } else { vec![&storage[..], &other[..]] };
     for row in rows {
+        // A row that fits on one line fills it: the room left over by the
+        // chips is shared out between them as wider gaps.
+        let widths: Vec<f32> = row.iter().map(|(name, _, _)| c.text_width(&f.value, name, px) + m.dp(24.0)).collect();
+        let room = m.w as f32 - side(t) * 2.0;
+        let total: f32 = widths.iter().sum();
+        let fits = total + gap * row.len().saturating_sub(1) as f32 <= room;
+        let step = if fits && row.len() > 1 {
+            ((room - total) / (row.len() as f32 - 1.0)).max(gap)
+        } else {
+            gap
+        };
         let mut x = side(t);
-        for (name, on, action) in row {
-            let w = c.text_width(&f.value, name, px) + m.dp(24.0);
-            if x + w > m.w as f32 - side(t) && x > side(t) {
+        for ((name, on, action), w) in row.iter().zip(&widths) {
+            if !fits && x + w > m.w as f32 - side(t) && x > side(t) {
                 x = side(t);
                 y += h + gap;
             }
             let (fill, ink) = here(*on);
-            c.fill_round_rect(x, y, w, h, h / 2.0, fill);
+            c.fill_round_rect(x, y, *w, h, h / 2.0, fill);
             c.text_center(&f.value, name, x + w / 2.0, y + h / 2.0, px, ink);
-            out.push(Hit { rect: Rect::new(x, y, w, h), action: *action });
-            x += w + gap;
+            out.push(Hit { rect: Rect::new(x, y, *w, h), action: *action });
+            x += w + step;
         }
         y += h + gap;
     }
@@ -595,6 +605,27 @@ pub fn note(c: &mut Canvas, t: &Theme, f: &Fonts, title: &str, why: Option<&str>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_of_chips_spreads_across_the_page() {
+        let (f, s) = (crate::font::bundled(), State::default());
+        let t = Theme::light(1272, 2800, 3.5);
+        let m = &t.m;
+        let mut c = Canvas::new(m.w, m.h);
+        let mut hits = Vec::new();
+        chips(&mut c, &t, &f, &s, &mut hits);
+        let top = hits.iter().map(|h| h.rect.y).fold(f32::INFINITY, f32::min);
+        let mut row: Vec<&Hit> = hits.iter().filter(|h| (h.rect.y - top).abs() < 1.0).collect();
+        assert!(row.len() > 1, "a row of chips");
+        row.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+        let last = row.last().expect("a last chip");
+        let right = last.rect.x + last.rect.w;
+        assert!((right - (m.w as f32 - side(&t))).abs() < 1.0, "the row reaches the page's edge: {right}");
+        let gaps: Vec<f32> = row.windows(2).map(|w| w[1].rect.x - (w[0].rect.x + w[0].rect.w)).collect();
+        for g in &gaps {
+            assert!((g - gaps[0]).abs() < 0.5, "the gaps are even: {gaps:?}");
+        }
+    }
 
     #[test]
     fn a_long_name_keeps_its_start_and_its_extension() {
