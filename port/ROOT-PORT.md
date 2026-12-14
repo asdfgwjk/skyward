@@ -1373,3 +1373,13 @@ sha256 `b981585c22a253bcd4aab571800dea89f4fa8a3be6ddc3e394cb4fec6307e42e`，ramd
 圆角磨砂版镜像：`port/skyward-plq110-0.6.2-ossi-frost2.img`，104,857,600 B，
 sha256 `83e7f2966afcde5fa5908399d00ca8dd9a5e374db03f8edc061c7e83ed1becf1`，ramdisk 89,889,524 B，
 `recovery` sha256 `c8174ece…`。
+
+## 更磨砂 + 面板外阴影收窄
+
+- 玻璃磨砂：模糊半径 10dp → **18dp**，面板 alpha 0xdd → **0xe8**，透上来的字基本不可读；
+- 面板外那圈黑：是面板的投影（26dp 扩散、alpha 46），缩小为 **14dp、alpha 22**，不再像一块黑把面板外面盖住。
+- UI 473 项测试全过，clippy 全绿。
+
+强磨砂版镜像：`port/skyward-plq110-0.6.2-ossi-frost3.img`，104,857,600 B，
+sha256 `8da6186ef384802c04cd35d43707a503763b2cf83c647b6416e78079fac7cbd7`，ramdisk 89,889,524 B，
+`recovery` sha256 `755c6181…`。

@@ -1512,7 +1512,7 @@ pub fn lock(cx: &Ctx) -> Frame {
 /// the phone's state on a card of its own.
 // The sheet is glass, not a card: it lets the page under it through, dark
 // enough that the tiles and words stay legible.
-const CONTROL_SHEET: Rgba = Rgba::rgb(0x12, 0x12, 0x17).with_alpha(0xdd);
+const CONTROL_SHEET: Rgba = Rgba::rgb(0x12, 0x12, 0x17).with_alpha(0xe8);
 /// A card on that sheet, a step lighter than it.
 const CONTROL_CARD: Rgba = Rgba::rgb(0x1f, 0x1f, 0x26);
 /// The track a tile or a capsule stands on while it is off.
@@ -1587,7 +1587,7 @@ pub fn control(cx: &Ctx) -> Frame {
     c.text_top(&f.body, &fmt::date(l, s.now, zone), content_x + clock_w + m.dp(12.0), date_y, date_px, under.subtitle, None);
     c.text_top(&f.body, "Skyward", content_x, top + clock_px + m.dp(4.0), m.sub_px, under.subtitle, None);
     // The sheet's shadow, then the sheet itself.
-    c.shadow_round_rect(left, panel_top, right - left, panel_h, m.card_radius, m.dp(26.0), Rgba::rgb(0, 0, 0).with_alpha(46));
+    c.shadow_round_rect(left, panel_top, right - left, panel_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
     c.fill_round_rect(left, panel_top, right - left, panel_h, m.card_radius, CONTROL_SHEET);
     c.fill_circle(bcx, bcy, d / 2.0, t.pal.accent);
     let ink = Rgba::rgb(0xff, 0xff, 0xff);

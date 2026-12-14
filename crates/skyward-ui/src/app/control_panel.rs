@@ -130,7 +130,7 @@ impl App {
         // its words do not stand through the glass.
         if let Some(rect) = frame.sheet {
             let rect = Rect { y: rect.y + shift as f32, ..rect };
-            blur_rect(out, rect, m.dp(10.0) as u32, m.card_radius);
+            blur_rect(out, rect, m.dp(18.0) as u32, m.card_radius);
         }
         let panel = &frame.canvas;
         if panel.h <= self.h && panel.whole() {
