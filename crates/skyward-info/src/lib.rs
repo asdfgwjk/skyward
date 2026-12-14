@@ -502,6 +502,13 @@ where
     read_opt(path)?.map(|s| parse(&s, what)).transpose()
 }
 
+/// A reading only shown, not relied on: one that does not read (a negative
+/// charge_full, a driver's placeholder) is no reading, not a battery that
+/// cannot be read.
+fn number_opt<T: FromStr>(path: impl AsRef<Path>) -> Result<Option<T>> {
+    Ok(read_opt(path)?.and_then(|s| s.trim().parse().ok()))
+}
+
 fn cpu(root: &Path) -> Result<Cpu> {
     let ids = cpulist(&read(root.join("possible"))?)?;
     let mut max_khz: Option<u32> = None;
@@ -885,17 +892,20 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
         other => bail!("{}: status {other:?}", dir.display()),
     };
     Ok(Some(Battery {
+        // Only the level and what the battery is doing must read: one odd
+        // reading among those for showing (a kernel that reports a negative
+        // charge_full, say) leaves that reading out rather than the battery.
         level: parse(&read(dir.join("capacity"))?, "capacity")?,
         charge,
-        temp: parse_opt(dir.join("temp"), "temp")?,
+        temp: number_opt(dir.join("temp"))?,
         health: read_opt(dir.join("health"))?,
-        cycles: parse_opt(dir.join("cycle_count"), "cycle_count")?,
-        design: parse_opt(dir.join("charge_full_design"), "charge_full_design")?,
-        full: parse_opt(dir.join("charge_full"), "charge_full")?,
-        voltage: parse_opt(dir.join("voltage_now"), "voltage_now")?,
+        cycles: number_opt(dir.join("cycle_count"))?,
+        design: number_opt(dir.join("charge_full_design"))?,
+        full: number_opt(dir.join("charge_full"))?,
+        voltage: number_opt(dir.join("voltage_now"))?,
         // How quickly the charger charges: 0 normally, then fast, flash,
         // turbo and super, which the stock SystemUI all counts quick.
-        quick: parse_opt::<u8>(root.with_file_name("qcom-battery").join("quick_charge_type"), "quick_charge_type")?.is_some_and(|k| (1..=4).contains(&k)),
+        quick: number_opt::<u8>(root.with_file_name("qcom-battery").join("quick_charge_type"))?.is_some_and(|k| (1..=4).contains(&k)),
         plugged,
     }))
 }

@@ -77,9 +77,23 @@ pub fn lookup(host: &str, servers: &[Ipv4Addr]) -> Result<Vec<Ipv4Addr>> {
     if let Ok(address) = host.parse::<Ipv4Addr>() {
         return Ok(vec![address]);
     }
-    let servers: Vec<SocketAddrV4> = servers.iter().map(|server| SocketAddrV4::new(*server, PORT)).collect();
-    ask_in_turn(host, &servers)
+    if servers.is_empty() {
+        bail!("the network gave no DNS server");
+    }
+    let primary: Vec<SocketAddrV4> = servers.iter().map(|server| SocketAddrV4::new(*server, PORT)).collect();
+    if let Ok(found) = ask_in_turn(host, &primary) {
+        return Ok(found);
+    }
+    // The network's own servers gave nothing: the public ones are asked in
+    // turn, so that a router which forwards nothing for DNS does not leave
+    // the recovery without a network at all.
+    let fallback: Vec<SocketAddrV4> = FALLBACK.iter().map(|server| SocketAddrV4::new(*server, PORT)).collect();
+    ask_in_turn(host, &fallback)
 }
+
+/// The servers asked where the network's own give no answer: AliDNS, DNSPod
+/// and Cloudflare's.
+const FALLBACK: [Ipv4Addr; 3] = [Ipv4Addr::new(223, 5, 5, 5), Ipv4Addr::new(119, 29, 29, 29), Ipv4Addr::new(1, 1, 1, 1)];
 
 /// The IPv4 addresses of `host`, asked of the servers at `servers` one
 /// after another until one gives them; where none does, why the last did
