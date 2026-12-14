@@ -1235,3 +1235,19 @@ sha256 `9136baaa06a63405ca3be9b95f47b285f929840cb5249e9e1a8ea6d1c177739d`，ramd
 录屏两修版镜像：`port/skyward-plq110-0.6.1-ossi-record.img`，104,857,600 B，
 sha256 `50cd4e98a8bf9f1bf31468f391cfb9cfbb2e12b96c1898397dcb22f4e5188096`，ramdisk 89,892,257 B，
 `recovery` sha256 `57ed9706…`。
+
+## 17series 修复落位（v0.5.50 / v0.5.46）
+
+- **v0.5.50 第二空间 999**：基线里已有——`data::leaves_second_space_closed`/`should_skip_second_space`、
+  单测真值表、`wipe.rs` 的 `locked()/app_data()/app_caches()` 跳过，均在此前的 B/C 移植里。
+- **v0.5.46 明文 data 恢复出厂**：`wipe.rs` 的 formattable 判据已在。
+- **v0.5.46 合并中不许走**：`report_merging`/`report_kernel_su_busy`/`report_magisk_busy` 三个提示方法一直在，
+  但没有调用点；现在 `act.rs` 的 `refuses_to_leave` 把它们接到
+  `Confirm::Reboot`/`Confirm::Wipe`/`Confirm::FactoryReset`/`Action::RebootTo` 四条路径：
+  更新合并中、KernelSU/Magisk 正在写时，重启/给恢复出厂/擦除都会被拒绝并说明原因。
+- 新增测试 `an_update_merging_holds_the_reboot_the_reset_and_the_wipe`。
+- UI 471 项测试全过，clippy 全绿。
+
+合并拦阻版镜像：`port/skyward-plq110-0.6.1-ossi-guards.img`，104,857,600 B，
+sha256 `e6d658ccc96570f8581ce43f674c82529037c4dca3564543f9cad3d53d0a2fad`，ramdisk 89,892,736 B，
+`recovery` sha256 `c9107747…`。
