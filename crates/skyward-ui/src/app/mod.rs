@@ -353,6 +353,8 @@ pub enum Confirm {
     KernelSu,
     /// Write Magisk into the current slot.
     Magisk,
+    /// Take the application the app page shows away.
+    AppRemove,
 }
 
 /// What a control does when touched.

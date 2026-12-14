@@ -1558,6 +1558,14 @@ impl App {
         let (l, mut fx) = (self.state.lang, Vec::new());
         match which {
             Confirm::Record => return self.act(Action::RecordToggle, now),
+            Confirm::AppRemove => match &self.state.app_open {
+                Some(app) if app.system => self.say(l.among("系统应用，不能这样卸载", "系統應用程式，不能這樣卸載", "A system app: not removed here"), now),
+                Some(app) => {
+                    let (dir, package) = (app.dir.clone(), app.package.clone());
+                    return vec![Effect::RemoveApp { dir, package }];
+                }
+                None => {}
+            },
             Confirm::DeleteEntries => {
                 let paths = std::mem::take(&mut self.state.file_selected);
                 self.state.file_multi = false;

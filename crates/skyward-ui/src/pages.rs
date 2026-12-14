@@ -98,7 +98,7 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "files", icon: Icon::Folder, color: BLUE, action: TileAction::Screen(Screen::Files) },
     Tile { id: "mount", icon: Icon::Mount, color: PURPLE, action: TileAction::Screen(Screen::Mount) },
     Tile { id: "settings", icon: Icon::Gear, color: SLATE, action: TileAction::Screen(Screen::Settings) },
-    Tile { id: "apps", icon: Icon::Layers, color: SLATE, action: TileAction::Screen(Screen::Advanced) },
+    Tile { id: "apps", icon: Icon::Layers, color: SLATE, action: TileAction::Screen(Screen::DataApps) },
     Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
     Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Screen(Screen::Record) },
@@ -275,6 +275,9 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         };
         return (label, danger);
     }
+    if which == Confirm::AppRemove {
+        return (s.lang.among("滑动以卸载应用", "滑動以卸載應用程式", "Slide to uninstall"), true);
+    }
     let (label, danger) = match which {
         Confirm::Avb => (confirm::AVB, false),
         Confirm::Filesystem => match s.fs_action {
@@ -300,6 +303,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::KernelSu => (texts::kernel_su::INSTALL, true),
         Confirm::Magisk => (texts::magisk::INSTALL, true),
         Confirm::Record => unreachable!("the recording slide is labelled above"),
+        Confirm::AppRemove => unreachable!("the uninstall slide is labelled above"),
     };
     (s.lang.pick(label), danger)
 }
@@ -643,17 +647,33 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
     let mut out = Vec::new();
     let top = m.content_top;
     // The search narrows the list while it is typed: a name or a package.
-    let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索", "搜尋", "Search"));
+    let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索应用", "搜尋應用程式", "Search apps"));
     let (below, caret) = widgets::text_field_at(&mut c, t, f, field_y, &s.apps_search, if s.typing { s.caret } else { s.apps_search.chars().count() });
     let field_top = field_y;
     out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::AppsSearch) });
-    let list_top = below + m.card_gap;
+    let mut list_top = below + m.card_gap;
     let query = s.apps_search.trim().to_lowercase();
     let listed = if system { &s.system_apps } else { &s.data_apps };
+    // How many there are, and how to narrow them.
+    if let Some(Ok(rows)) = listed {
+        let n = rows.len();
+        let hint = l.among(
+            format!("共 {n} 个应用，输入名称或包名筛选"),
+            format!("共 {n} 個應用程式，輸入名稱或包名篩選"),
+            format!("{n} apps in all; type a name or a package to filter"),
+        );
+        list_top = widgets::footnote(&mut c, t, f, list_top, &hint) + m.card_gap;
+    }
     let mut y = match listed {
         None => widgets::footnote(&mut c, t, f, list_top, l.among("正在读取应用", "正在讀取應用", "Reading applications")),
         Some(Err(error)) => widgets::footnote(&mut c, t, f, list_top, error),
-        Some(Ok(rows)) if rows.is_empty() => widgets::footnote(&mut c, t, f, list_top, l.among("这里没有应用", "這裡沒有應用", "No applications here")),
+        Some(Ok(rows)) if rows.is_empty() => widgets::footnote(
+            &mut c,
+            t,
+            f,
+            list_top,
+            if system { l.among("这里没有应用", "這裡沒有應用", "No applications here") } else { l.among("数据分区里没有应用", "資料分區裡沒有應用程式", "No apps in the data partition") },
+        ),
         Some(Ok(rows)) => {
             let shown: Vec<usize> = rows
                 .iter()
@@ -708,21 +728,28 @@ pub fn app_info(cx: &Ctx) -> Frame {
     let Some(app) = &s.app_open else {
         return Frame::new(t, fit(c, t, top), Vec::new(), l.among("应用", "應用", "Application"), top);
     };
-    let info = format!("{} · {}\n{}\n{}", fmt::bytes(app.size), app.dir, if app.system { l.among("系统应用", "系統應用", "System application") } else { l.among("用户应用", "使用者應用", "Installed by you") }, if app.disabled { l.among("已停用", "已停用", "Disabled") } else { l.among("已启用", "已啟用", "Enabled") });
-    let mut y = widgets::paragraph(&mut c, t, f, top, &info);
-    let mut rows = vec![Row::new(l.among("导出 APK", "匯出 APK", "Export the APK")).icon(GREEN, Icon::Backup)];
-    let mut actions = vec![Action::AppExport];
-    rows.push(Row::new(if app.disabled { l.among("启用", "啟用", "Enable") } else { l.among("停用", "停用", "Disable") }).icon(ORANGE, Icon::Shield));
-    actions.push(Action::AppToggle);
-    if !app.system {
-        rows.push(Row::new(if s.app_armed { l.among("再点一次删除", "再點一次刪除", "Tap again to remove") } else { l.among("删除应用", "刪除應用", "Remove") }).icon(RED, Icon::Wipe));
-        actions.push(Action::AppRemove);
-    }
-    let list = widgets::list(&mut c, t, f, y + m.card_gap, &rows);
-    out.extend(hits(&list.rows, &actions));
-    y = list.bottom;
+    let zone = s.zone();
+    let when = if app.updated > 0 {
+        fmt::date(l, app.updated, zone)
+    } else {
+        l.among("未知", "未知", "Unknown").to_string()
+    };
+    let used = fmt::bytes(app.size);
+    let rows = vec![
+        Row::new(l.among("包名", "包名", "Package")).icon(SLATE, Icon::Layers).subtitle(app.package.as_str()),
+        Row::new(l.among("占用", "佔用", "Space used")).icon(SLATE, Icon::Folder).trail(Trail::Value(&used)),
+        Row::new(l.among("更新", "更新", "Updated")).icon(SLATE, Icon::Clock).trail(Trail::Value(&when)),
+    ];
+    let list = widgets::list(&mut c, t, f, top, &rows);
+    let mut y = list.bottom;
     if app.system {
-        y = widgets::footnote(&mut c, t, f, y, l.among("系统应用只能停用，不能删除。", "系統應用只能停用，不能刪除。", "A system application can be disabled, not removed."));
+        y = widgets::footnote(&mut c, t, f, y + m.card_gap, l.among("系统应用，不能这样卸载", "系統應用程式，不能這樣卸載", "A system app: not removed here"));
+    } else {
+        // A slide, as the page that takes a recording starts with one: the
+        // application is not taken away by a single touch.
+        let track = widgets::confirm(&mut c, t, f, y + m.card_gap + m.dp(18.0), l.among("滑动以卸载应用", "滑動以卸載應用程式", "Slide to uninstall"), true, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::AppRemove) });
+        y = widgets::footnote(&mut c, t, f, track.y + track.h, l.among("卸载后无法恢复", "卸載後無法復原", "Once removed, it can't be brought back"));
     }
     Frame::new(t, fit(c, t, y), out, app.label().to_string(), top)
 }

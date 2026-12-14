@@ -576,26 +576,30 @@ mod tests {
         tap(&mut app, &f, &i, Action::OpenDataApp(1));
         assert_eq!(app.screen(), Screen::AppInfo);
         assert_eq!(app.state.app_open.as_ref().expect("one app is open").package, "com.example.two");
+        // The page names its package, its room and when it last changed,
+        // and a slide takes it away.
+        let page = app.frame(&f, &i);
+        assert!(page.hits.iter().any(|h| h.action == Action::Confirm(Confirm::AppRemove)), "a slide takes it away");
+        // A slide to uninstall, not a touch: the application is not taken by a tap.
+        assert!(tap(&mut app, &f, &i, Action::Confirm(Confirm::AppRemove)).is_empty(), "the slide is not done by a tap");
         assert_eq!(
-            tap(&mut app, &f, &i, Action::AppExport),
-            vec![Effect::ExportApk { dir: "/data/app/com.example.two-2".into(), package: "com.example.two".into() }]
-        );
-        assert_eq!(
-            tap(&mut app, &f, &i, Action::AppToggle),
-            vec![Effect::ToggleApp { package: "com.example.two".into(), disable: false }],
-            "a disabled app is queued to be enabled"
-        );
-        assert!(tap(&mut app, &f, &i, Action::AppRemove).is_empty(), "removal is armed first");
-        assert!(app.state.app_armed);
-        assert_eq!(
-            tap(&mut app, &f, &i, Action::AppRemove),
+            app.confirmed(Confirm::AppRemove, 0),
             vec![Effect::RemoveApp { dir: "/data/app/com.example.two-2".into(), package: "com.example.two".into() }],
-            "the second tap removes it"
+            "sliding takes the application away"
         );
         app.app_removed(Ok(()), 0);
         assert_eq!(app.screen(), Screen::AppInfo);
+        // A system application has no slide, and says why.
         app.act(Action::Back, 0);
-        assert_eq!(app.screen(), Screen::DataApps, "back goes to the list");
+        app.act(Action::Open(Screen::SystemApps), 0);
+        // Entering the page asks the runtime to read the system's apps.
+        app.set_apps(true, Ok(vec![AppRow { package: "com.android.settings".into(), dir: "/system/app/Settings".into(), size: 3000, installed: 0, updated: 0, system: true, disabled: false }]));
+        tap(&mut app, &f, &i, Action::OpenSystemApp(0));
+        assert_eq!(app.screen(), Screen::AppInfo);
+        let page = app.frame(&f, &i);
+        assert!(!page.hits.iter().any(|h| h.action == Action::Confirm(Confirm::AppRemove)), "a system app is not slid away");
+        assert!(app.confirmed(Confirm::AppRemove, 0).is_empty(), "nothing is removed");
+        assert!(app.toast.as_ref().is_some_and(|(text, _)| text.contains("系统应用")), "the page says a system app cannot go this way");
     }
 
     #[test]

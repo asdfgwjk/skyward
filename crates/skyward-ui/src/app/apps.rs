@@ -53,13 +53,14 @@ impl App {
     }
 
     pub fn app_removed(&mut self, result: Result<(), String>, now: u64) {
+        let l = self.state.lang;
         match result {
             Ok(()) => {
                 self.state.app_open = None;
                 self.state.data_apps = None;
-                self.say("应用已删除", now);
+                self.say(l.among("已卸载", "已卸載", "Uninstalled"), now);
             }
-            Err(why) => self.say(&why, now),
+            Err(why) => self.say(&format!("{}：{why}", l.among("卸载失败", "卸載失敗", "Couldn't uninstall")), now),
         }
         self.refresh();
     }
