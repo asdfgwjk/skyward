@@ -70,7 +70,6 @@ pub fn backdrop(
     Some(made)
 }
 
-#[allow(clippy::too_many_arguments)]
 /// How wide the backdrop's blur is, in sample pixels: none at the slider's
 /// foot, the widest at its head.
 fn blur_radius(blur: f32) -> u32 {
@@ -83,12 +82,26 @@ fn backdrop_made(picture: Option<&str>, w: u32, h: u32, blur: f32, dim: f32, zoo
         .and_then(|at| std::fs::read(at).ok())
         .or_else(|| CANDIDATES.iter().find_map(|at| std::fs::read(at).ok()))?;
     let (sw, sh, rgb) = decode(&bytes)?;
-    let sample_h = (SAMPLE_W as f32 * h as f32 / w as f32).round().max(8.0) as u32;
     let (x0, y0, cw, ch) = crop(sw, sh, w, h, zoom, pan_x, pan_y);
-    let small = sample_region(&rgb, sw, sh, x0, y0, cw, ch, SAMPLE_W, sample_h);
     let radius = blur_radius(blur);
-    let blurred = box_blur(&small, SAMPLE_W, sample_h, radius);
-    let mut out = upscale(&blurred, SAMPLE_W, sample_h, w, h);
+    // With the blur at its foot the picture is taken at the screen's own
+    // size: a small sample, upscaled, still looks soft.
+    let (sample_w, sample_h) = if radius == 0 {
+        (w.max(1), h.max(1))
+    } else {
+        (SAMPLE_W, (SAMPLE_W as f32 * h as f32 / w as f32).round().max(8.0) as u32)
+    };
+    let small = sample_region(&rgb, sw, sh, x0, y0, cw, ch, sample_w, sample_h);
+    let mut out = if radius == 0 {
+        let mut c = Canvas::new(sample_w, sample_h);
+        for (pixel, rgb) in c.data.as_chunks_mut::<4>().0.iter_mut().zip(small.as_chunks::<3>().0) {
+            pixel.copy_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+        }
+        c
+    } else {
+        let blurred = box_blur(&small, sample_w, sample_h, radius);
+        upscale(&blurred, sample_w, sample_h, w, h)
+    };
     if dim > 0.0 {
         let keep = 1.0 - dim.clamp(0.0, 1.0);
         for px in out.data.as_chunks_mut::<4>().0 {
@@ -288,5 +301,41 @@ mod tests {
         assert_eq!(blur_radius(0.0), 0, "the least blur is no blur");
         assert_eq!(blur_radius(1.0), 10);
         assert!(blur_radius(0.05) > 0, "past the foot it blurs");
+    }
+
+    #[test]
+    fn the_backdrop_at_no_blur_keeps_the_picture_fine() {
+        // A fine checker keeps its edges only if the picture is not sampled
+        // down into a small canvas that is blown up again.
+        let (w, h) = (64u32, 64u32);
+        let mut pixels = Vec::with_capacity((w * h * 3) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let v = if (x + y) % 2 == 0 { 255u8 } else { 0u8 };
+                pixels.extend_from_slice(&[v, v, v]);
+            }
+        }
+        let mut bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut bytes, w, h);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().expect("a png header");
+            writer.write_image_data(&pixels).expect("the png's pixels");
+        }
+        let path = std::env::temp_dir().join("skyward-backdrop-test.png");
+        std::fs::write(&path, &bytes).expect("write the test picture");
+        let path = path.to_string_lossy().to_string();
+        let changes = |blur: f32| -> usize {
+            let canvas = backdrop_made(Some(&path), 200, 200, blur, 0.0, 1.0, 0.0, 0.0).expect("a backdrop");
+            let row = 100usize;
+            let at = |x: usize| canvas.data[(row * 200 + x) * 4] > 127;
+            (0..199).filter(|&x| at(x) != at(x + 1)).count()
+        };
+        let sharp = changes(0.0);
+        let soft = changes(1.0);
+        assert!(sharp > 60, "at no blur the fine picture keeps its edges: {sharp}");
+        assert!(soft < sharp / 2, "at full blur the edges are gone: {soft} of {sharp}");
+        let _ = std::fs::remove_file(&path);
     }
 }

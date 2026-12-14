@@ -3912,7 +3912,8 @@ pub fn avb(cx: &Ctx) -> Frame {
                 .collect();
             // The row's title is the partition, its subtitle the two checks.
             let names: Vec<String> = slots.iter().map(|s| if s.suffix.is_empty() { "vbmeta".into() } else { format!("vbmeta{}", s.suffix) }).collect();
-            let shown: Vec<Row> = names.iter().zip(&subs).map(|(name, sub)| Row::new(name).subtitle(sub)).collect();
+            // The rows only tell the state: they are not touched, so no arrow.
+            let shown: Vec<Row> = names.iter().zip(&subs).map(|(name, sub)| Row::new(name).subtitle(sub).trail(Trail::None)).collect();
             widgets::list(&mut c, t, f, y, &shown).bottom
         }
     };
