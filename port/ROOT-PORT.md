@@ -1363,3 +1363,13 @@ sha256 `940322ffb4cb637704c525d90d526751e094c38188cf9be227a698110cf1c3c8`，ramd
 磨砂玻璃版镜像：`port/skyward-plq110-0.6.2-ossi-frost.img`，104,857,600 B，
 sha256 `b981585c22a253bcd4aab571800dea89f4fa8a3be6ddc3e394cb4fec6307e42e`，ramdisk 89,889,060 B，
 `recovery` sha256 `9b90b1bc…`。
+
+## 磨砂区域裁成面板的圆角，不再露出矩形边
+
+- 上一版模糊按面板的**外接矩形**写回，四角在圆角之外会露出一块磨砂的矩形，截图里红线标的就是这些边。
+- `blur_rect` 增加圆角参数：只写圆角矩形内的像素，四角之外保持原页面；调用传 `m.card_radius`。
+- UI 473 项测试全过，clippy 全绿。
+
+圆角磨砂版镜像：`port/skyward-plq110-0.6.2-ossi-frost2.img`，104,857,600 B，
+sha256 `83e7f2966afcde5fa5908399d00ca8dd9a5e374db03f8edc061c7e83ed1becf1`，ramdisk 89,889,524 B，
+`recovery` sha256 `c8174ece…`。

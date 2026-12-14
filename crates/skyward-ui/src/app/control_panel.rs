@@ -130,7 +130,7 @@ impl App {
         // its words do not stand through the glass.
         if let Some(rect) = frame.sheet {
             let rect = Rect { y: rect.y + shift as f32, ..rect };
-            blur_rect(out, rect, m.dp(10.0) as u32);
+            blur_rect(out, rect, m.dp(10.0) as u32, m.card_radius);
         }
         let panel = &frame.canvas;
         if panel.h <= self.h && panel.whole() {
@@ -144,7 +144,7 @@ impl App {
 
 /// Blur the part of `out` inside `rect`, a box blur a few pixels wide: what
 /// the page under the control center's glass shows as.
-fn blur_rect(out: &mut Canvas, rect: Rect, radius: u32) {
+fn blur_rect(out: &mut Canvas, rect: Rect, radius: u32, corner: f32) {
     if radius == 0 {
         return;
     }
@@ -157,6 +157,23 @@ fn blur_rect(out: &mut Canvas, rect: Rect, radius: u32) {
         return;
     }
     let (rw, rh) = (x1 - x0, y1 - y0);
+    let corner = corner.max(0.0).round() as u32;
+    // A pixel of the patch that lies outside the sheet's rounded corners is
+    // left as it was: the glass's shape, not a rectangle, is frosted.
+    let inside = |x: u32, y: u32| -> bool {
+        if corner == 0 {
+            return true;
+        }
+        let c = corner as f32;
+        let (cx, cy) = match (x < corner, y < corner, x + corner >= rw, y + corner >= rh) {
+            (true, true, _, _) => (c, c),
+            (_, true, true, _) => (rw as f32 - c, c),
+            (true, _, _, true) => (c, rh as f32 - c),
+            (_, _, true, true) => (rw as f32 - c, rh as f32 - c),
+            _ => return true,
+        };
+        (x as f32 - cx).powi(2) + (y as f32 - cy).powi(2) <= c * c
+    };
     let row = (rw * 4) as usize;
     let mut src = vec![0u8; row * rh as usize];
     for y in 0..rh {
@@ -202,8 +219,14 @@ fn blur_rect(out: &mut Canvas, rect: Rect, radius: u32) {
         }
     }
     for y in 0..rh {
-        let to = (((y0 + y) * w + x0) * 4) as usize;
-        out.data[to..to + row].copy_from_slice(&src[(y * rw * 4) as usize..(y * rw * 4) as usize + row]);
+        for x in 0..rw {
+            if !inside(x, y) {
+                continue;
+            }
+            let to = (((y0 + y) * w + x0 + x) * 4) as usize;
+            let from = ((y * rw + x) * 4) as usize;
+            out.data[to..to + 4].copy_from_slice(&src[from..from + 4]);
+        }
     }
 }
 
