@@ -142,7 +142,9 @@ impl App {
         // The sheet is drawn over the page it is raised on: the clock and
         // the pencil lie on that page, the sheet itself a rounded layer a
         // little narrower than the screen.
-        let shift = self.control_away.round() as i32;
+        // A finger carrying the panel up moves it up: the page under it
+        // comes into view below.
+        let shift = -(self.control_away.round() as i32);
         // The page under the glass is blurred where the sheet covers it, so
         // its words do not stand through the glass.
         if let (Some(rect), Some(blurred)) = (frame.sheet, &self.control_under_blurred) {
@@ -342,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn the_page_shows_above_the_panel_while_it_is_dragged_up() {
+    fn the_page_shows_below_the_panel_while_it_is_dragged_up() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Record, W, H, PPD);
         app.state.data = Data::Open;
@@ -358,12 +360,15 @@ mod tests {
         app.compose(&mut during, &f, &i, "12:00", 30);
         let row = W as usize * 4;
         let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
-        // Above the panel the page under shows, not black.
-        assert_eq!(line(&during, 8), line(&under, 8), "the page shows above the panel");
-        // And in the bare part of the panel's own top, where the clock is
-        // not: the panel lets the page through there too.
-        let inside = (app.control_away.round() as usize + 40).min(H as usize - 1);
-        assert_eq!(line(&during, inside), line(&under, inside), "the panel's bare top shows the page");
+        // The panel's top is carried up with the finger: the band below the
+        // status bar is the panel itself, not the page left behind by a
+        // panel that moved the other way.
+        let away = app.control_away.round() as usize;
+        let lifted = 40usize.min(H as usize - 1);
+        assert_ne!(line(&during, lifted), line(&under, lifted), "the sheet is carried up with the finger");
+        // Below the lifted panel the page under shows, not black.
+        let below = ((panel as usize).saturating_sub(away) + 40).min(H as usize - 1);
+        assert_eq!(line(&during, below), line(&under, below), "the page shows below the panel");
     }
 
     #[test]
