@@ -4329,7 +4329,14 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
                 Some(DownloadEnd::Stopped) => y = widgets::footnote(c, t, f, y, l.pick(texts::update::PAUSED)),
                 _ => {}
             }
-            let title = l.pick(if matches!(have, Have::Part(_)) { texts::update::RESUME } else { texts::update::DOWNLOAD });
+            let title = match have {
+                Have::Part(_) => l.pick(texts::update::RESUME),
+                // The newest system is this one already: the same package
+                // again is still worth offering, for a written-over
+                // recovery or a slot that was swapped.
+                _ if !newer => l.pick(texts::skyward_update::DOWNLOAD_AND_UPDATE),
+                _ => l.pick(texts::update::DOWNLOAD),
+            };
             let had = match have {
                 Have::Part(done) => Some(texts::update::downloaded(l, fmt::file_size(done))),
                 _ => None,
