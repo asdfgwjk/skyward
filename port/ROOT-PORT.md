@@ -1414,3 +1414,15 @@ sha256 `7f4b8025fffe3cbdeb6d599f848d318864f3daaf1043ec31b1135073253f3113`，ramd
 底页底色版镜像：`port/skyward-plq110-0.6.2-ossi-underbg.img`，104,857,600 B，
 sha256 `325a92e2c2d6324e6415fe396f17debb15d679c0547078425e1eac6fc89a8143`，ramdisk 89,890,591 B，
 `recovery` sha256 `366b3869…`。
+
+## 首页回到玻璃基线的淡紫底（以 0.5.32-glass 为准）
+
+- 从 0.5.32-glass 的首页取样：底色约 `#cdc6da`（淡紫灰），白卡片压在上面；当前 0.6.2 首页是灰白 `#f3f3f3`。
+- `pages::home` 用 `HOME_FIELD = rgb(0xcd,0xc6,0xda)` 作首页底色（暗色主题与分屏侧栏仍用主题底色），
+  `Frame.bg` 也设成该色：控制中心下拉时面板外面的底页、滚动边缘都是这层淡紫。
+- 预览 `preview-field3/02-home-light.png` 确认首页是淡紫底 + 白卡片。
+- 分屏两个测试按“侧栏保持主题底色”通过；UI 474 项全过，clippy 全绿。
+
+玻璃首页版镜像：`port/skyward-plq110-0.6.2-ossi-field.img`，104,857,600 B，
+sha256 `9af344240d1ce73cc3c54b15c565520776f232fd3cedcbd7e80d83bb70175d78`，ramdisk 89,890,575 B，
+`recovery` sha256 `b1c9adc6…`。

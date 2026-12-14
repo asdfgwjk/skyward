@@ -29,6 +29,10 @@ use skyward_systems::{Held, Who};
 use skyward_vab::{Slot, Standing};
 use std::path::Path;
 
+/// The glass baseline's field behind the home page: a light lavender, a
+/// little darker than the pages' own grey, as the 0.5.32-glass build has it.
+const HOME_FIELD: Rgba = Rgba::rgb(0xcd, 0xc6, 0xda);
+
 // The colours the stock Settings fills its icons' tiles with, the same in
 // light and dark mode.
 const BLUE: Rgba = Rgba::rgb(0x34, 0x82, 0xff);
@@ -366,7 +370,10 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     // A short panel holds fewer rows than the home page has once apps,
     // images and recordings are all on it: let it scroll through all of
     // them rather than crop the last section.
-    let mut c = sheet(cx, if m.h < 1600 { m.h * 6 } else { m.h * 3 }, t.pal.bg);
+    // The field is the home page's own; a split sidebar keeps the page grey,
+    // which its edge and the pages beside it are drawn against.
+    let field = if t.dark || active.is_some() { t.pal.bg } else { HOME_FIELD };
+    let mut c = sheet(cx, if m.h < 1600 { m.h * 6 } else { m.h * 3 }, field);
     let mut out = Vec::new();
     // The search bar is left room on the page and drawn over it, folding
     // away as the page scrolls up.
@@ -502,7 +509,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     } else {
         std::borrow::Cow::Owned(cx.state.home_title.clone())
     };
-    Frame { back: false, fold: Some(fold), ..Frame::new(t, c.crop_height(height), out, title, cards_top) }
+    Frame { back: false, fold: Some(fold), bg: field, ..Frame::new(t, c.crop_height(height), out, title, cards_top) }
 }
 
 /// The wireless file transfer: the folder offered, whether the service
