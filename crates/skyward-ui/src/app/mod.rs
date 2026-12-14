@@ -1460,6 +1460,8 @@ pub struct App {
     /// drawn canvas.
     control_under: Option<(Screen, f32)>,
     control_under_canvas: Option<Canvas>,
+    /// The page under the control center, blurred once for its glass.
+    control_under_blurred: Option<Canvas>,
     /// How far up the panel has been dragged, the finger that last moved it,
     /// and the slide carrying it once the finger lets go.
     control_away: f32,
@@ -1631,6 +1633,7 @@ impl App {
             lock_under_canvas: None,
             control_under: None,
             control_under_canvas: None,
+            control_under_blurred: None,
             control_away: 0.0,
             control_last: None,
             control_slide: None,

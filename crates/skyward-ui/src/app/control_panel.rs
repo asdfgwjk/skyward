@@ -27,6 +27,7 @@ impl App {
         }
         self.control_under = Some((self.screen(), self.top().1));
         self.control_under_canvas = None;
+        self.control_under_blurred = None;
         self.control_away = 0.0;
         self.control_last = None;
         self.control_slide = None;
@@ -36,6 +37,7 @@ impl App {
     pub(super) fn clear_control(&mut self) {
         self.control_under = None;
         self.control_under_canvas = None;
+        self.control_under_blurred = None;
         self.control_away = 0.0;
         self.control_last = None;
         self.control_slide = None;
@@ -107,6 +109,7 @@ impl App {
             let frame = pages::render(under, &cx);
             let mut canvas = Canvas::new(m.w, self.h);
             canvas.blit_band(&frame.canvas, 0);
+            self.control_under_blurred = Some(blur_canvas(&canvas, m.dp(18.0) as u32));
             self.control_under_canvas = Some(canvas);
         }
         if let Some(canvas) = &self.control_under_canvas {
@@ -128,9 +131,8 @@ impl App {
         let shift = self.control_away.round() as i32;
         // The page under the glass is blurred where the sheet covers it, so
         // its words do not stand through the glass.
-        if let Some(rect) = frame.sheet {
-            let rect = Rect { y: rect.y + shift as f32, ..rect };
-            blur_rect(out, rect, m.dp(18.0) as u32, m.card_radius);
+        if let (Some(rect), Some(blurred)) = (frame.sheet, &self.control_under_blurred) {
+            frost_rect(out, blurred, rect, shift, m.card_radius);
         }
         let panel = &frame.canvas;
         if panel.h <= self.h && panel.whole() {
@@ -142,90 +144,97 @@ impl App {
     }
 }
 
-/// Blur the part of `out` inside `rect`, a box blur a few pixels wide: what
-/// the page under the control center's glass shows as.
-fn blur_rect(out: &mut Canvas, rect: Rect, radius: u32, corner: f32) {
-    if radius == 0 {
-        return;
+/// The whole canvas blurred, a box blur `radius` pixels wide: the page the
+/// glass shows, made once rather than a frame at a time.
+fn blur_canvas(src: &Canvas, radius: u32) -> Canvas {
+    let mut c = src.clone();
+    if radius > 0 {
+        box_blur(&mut c.data, c.w as usize, c.h as usize, radius as i32);
     }
-    let (w, h) = (out.w, out.h);
-    let x0 = rect.x.max(0.0) as u32;
-    let y0 = rect.y.max(0.0) as u32;
-    let x1 = ((rect.x + rect.w) as u32).min(w);
-    let y1 = ((rect.y + rect.h) as u32).min(h);
-    if x1 <= x0 + 2 || y1 <= y0 + 2 {
-        return;
-    }
-    let (rw, rh) = (x1 - x0, y1 - y0);
-    let corner = corner.max(0.0).round() as u32;
-    // A pixel of the patch that lies outside the sheet's rounded corners is
-    // left as it was: the glass's shape, not a rectangle, is frosted.
-    let inside = |x: u32, y: u32| -> bool {
-        if corner == 0 {
-            return true;
-        }
-        let c = corner as f32;
-        let (cx, cy) = match (x < corner, y < corner, x + corner >= rw, y + corner >= rh) {
-            (true, true, _, _) => (c, c),
-            (_, true, true, _) => (rw as f32 - c, c),
-            (true, _, _, true) => (c, rh as f32 - c),
-            (_, _, true, true) => (rw as f32 - c, rh as f32 - c),
-            _ => return true,
-        };
-        (x as f32 - cx).powi(2) + (y as f32 - cy).powi(2) <= c * c
-    };
-    let row = (rw * 4) as usize;
-    let mut src = vec![0u8; row * rh as usize];
-    for y in 0..rh {
-        let from = (((y0 + y) * w + x0) * 4) as usize;
-        src[(y * rw * 4) as usize..(y * rw * 4) as usize + row].copy_from_slice(&out.data[from..from + row]);
-    }
-    let mut tmp = src.clone();
-    let r = radius as i32;
-    for y in 0..rh {
-        for x in 0..rw {
-            let mut acc = [0u32; 4];
-            let mut n = 0u32;
-            for k in -r..=r {
-                let xx = (x as i32 + k).clamp(0, rw as i32 - 1) as u32;
-                let at = ((y * rw + xx) * 4) as usize;
-                for c in 0..4 {
-                    acc[c] += src[at + c] as u32;
-                }
-                n += 1;
+    c
+}
+
+/// A box blur of `data`, `w` by `h`, in place: one pass across and one down,
+/// each a window slid from pixel to pixel.
+fn box_blur(data: &mut [u8], w: usize, h: usize, r: i32) {
+    let n = (2 * r + 1) as u32;
+    let mut tmp = data.to_vec();
+    for y in 0..h {
+        let base = y * w * 4;
+        let mut acc = [0u32; 4];
+        for k in -r..=r {
+            let x = k.clamp(0, w as i32 - 1) as usize;
+            for c in 0..4 {
+                acc[c] += data[base + x * 4 + c] as u32;
             }
-            let at = ((y * rw + x) * 4) as usize;
+        }
+        for x in 0..w {
+            let at = base + x * 4;
             for c in 0..4 {
                 tmp[at + c] = (acc[c] / n) as u8;
             }
-        }
-    }
-    for y in 0..rh {
-        for x in 0..rw {
-            let mut acc = [0u32; 4];
-            let mut n = 0u32;
-            for k in -r..=r {
-                let yy = (y as i32 + k).clamp(0, rh as i32 - 1) as u32;
-                let at = ((yy * rw + x) * 4) as usize;
-                for c in 0..4 {
-                    acc[c] += tmp[at + c] as u32;
-                }
-                n += 1;
-            }
-            let at = ((y * rw + x) * 4) as usize;
+            let add = (x as i32 + r + 1).clamp(0, w as i32 - 1) as usize;
+            let rem = (x as i32 - r).clamp(0, w as i32 - 1) as usize;
             for c in 0..4 {
-                src[at + c] = (acc[c] / n) as u8;
+                acc[c] += data[base + add * 4 + c] as u32;
+                acc[c] -= data[base + rem * 4 + c] as u32;
             }
         }
     }
+    for x in 0..w {
+        let mut acc = [0u32; 4];
+        for k in -r..=r {
+            let y = k.clamp(0, h as i32 - 1) as usize;
+            for c in 0..4 {
+                acc[c] += tmp[(y * w + x) * 4 + c] as u32;
+            }
+        }
+        for y in 0..h {
+            let at = (y * w + x) * 4;
+            for c in 0..4 {
+                data[at + c] = (acc[c] / n) as u8;
+            }
+            let add = (y as i32 + r + 1).clamp(0, h as i32 - 1) as usize;
+            let rem = (y as i32 - r).clamp(0, h as i32 - 1) as usize;
+            for c in 0..4 {
+                acc[c] += tmp[(add * w + x) * 4 + c] as u32;
+                acc[c] -= tmp[(rem * w + x) * 4 + c] as u32;
+            }
+        }
+    }
+}
+
+/// Put the blurred page inside the sheet's rounded shape, `shift` pixels
+/// down: what shows through the glass.
+fn frost_rect(out: &mut Canvas, blurred: &Canvas, rect: Rect, shift: i32, corner: f32) {
+    let (w, h) = (out.w, out.h);
+    let x0 = rect.x.max(0.0) as u32;
+    let y0 = (rect.y + shift as f32).max(0.0) as u32;
+    let x1 = ((rect.x + rect.w) as u32).min(w);
+    let y1 = (((rect.y + rect.h) as u32).saturating_add_signed(shift)).min(h);
+    if x1 <= x0 || y1 <= y0 {
+        return;
+    }
+    let corner = corner.max(0.0).round() as u32;
+    let (rw, rh) = (x1 - x0, y1 - y0);
     for y in 0..rh {
         for x in 0..rw {
-            if !inside(x, y) {
-                continue;
+            if corner > 0 {
+                let c = corner as f32;
+                let (cx, cy) = match (x < corner, y < corner, x + corner >= rw, y + corner >= rh) {
+                    (true, true, _, _) => (c, c),
+                    (_, true, true, _) => (rw as f32 - c, c),
+                    (true, _, _, true) => (c, rh as f32 - c),
+                    (_, _, true, true) => (rw as f32 - c, rh as f32 - c),
+                    _ => continue,
+                };
+                if (x as f32 - cx).powi(2) + (y as f32 - cy).powi(2) > c * c {
+                    continue;
+                }
             }
-            let to = (((y0 + y) * w + x0 + x) * 4) as usize;
-            let from = ((y * rw + x) * 4) as usize;
-            out.data[to..to + 4].copy_from_slice(&src[from..from + 4]);
+            let at = (((y0 + y) * w + x0 + x) * 4) as usize;
+            let from = (((y0 + y) * blurred.w + x0 + x) * 4) as usize;
+            out.data[at..at + 4].copy_from_slice(&blurred.data[from..from + 4]);
         }
     }
 }

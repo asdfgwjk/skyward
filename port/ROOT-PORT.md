@@ -1383,3 +1383,15 @@ sha256 `83e7f2966afcde5fa5908399d00ca8dd9a5e374db03f8edc061c7e83ed1becf1`，ramd
 强磨砂版镜像：`port/skyward-plq110-0.6.2-ossi-frost3.img`，104,857,600 B，
 sha256 `8da6186ef384802c04cd35d43707a503763b2cf83c647b6416e78079fac7cbd7`，ramdisk 89,889,524 B，
 `recovery` sha256 `755c6181…`。
+
+## 磨砂改成“一次算好，每帧只贴”
+
+- 之前每帧都在 `blur_rect` 里做 18dp（54px）盒式模糊，一次约 4 亿次乘加，下拉拖动的每一帧都卡住；
+  录屏里“面板外面一黑一黑”就是 UI 卡顿/录制线程拿不到新帧。
+- 现在下面的页面只模糊**一次**（`blur_canvas`，滑窗盒式 O(w·h)），存进 `control_under_blurred`；
+  每帧只按面板圆角矩形从模糊图拷贝一层（`frost_rect`），拖动时随 `shift` 移动。
+- UI 473 项测试全过，clippy 全绿。
+
+顺畅磨砂版镜像：`port/skyward-plq110-0.6.2-ossi-frost4.img`，104,857,600 B，
+sha256 `7f4b8025fffe3cbdeb6d599f848d318864f3daaf1043ec31b1135073253f3113`，ramdisk 89,890,671 B，
+`recovery` sha256 `59eba9cd…`。
