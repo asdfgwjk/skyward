@@ -493,6 +493,21 @@ mod tests {
     }
 
     #[test]
+    fn the_recording_pill_lies_in_the_bar_under_the_camera() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.record_started("a.avi".into(), "spec".into(), 0);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let (body, _, _) = app.record_hits.expect("the pill is drawn");
+        let t = app.theme();
+        let m = &t.m;
+        let status = m.back_cy - m.dp(28.0);
+        let bar = crate::widgets::bar_bottom(&t);
+        assert!(body.y >= status, "the pill stays under the status bar and the camera's hole");
+        assert!(body.y + body.h <= bar + 0.5, "the pill lies in the bar, clear of the page below");
+    }
+
+    #[test]
     fn the_record_page_starts_and_stops_a_take() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Record, W, H, PPD);
