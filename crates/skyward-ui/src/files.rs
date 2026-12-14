@@ -18,6 +18,9 @@ use std::path::{Component, Path};
 /// Where the path strip starts on an unscrolled page; scrolled up to the
 /// bar, it stays right under it.
 pub const STRIP_TOP_DP: f32 = 164.0;
+/// The SD card's place: where the phone's card, its card partition, is
+/// mounted while one is in it.
+pub const SD_CARD: &str = "/SD卡";
 const STRIP_DP: f32 = 51.0;
 const PILL_TOP_DP: f32 = 13.0;
 const PILL_DP: f32 = 33.0;
@@ -504,7 +507,7 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, out: &mut Vec<Hit>
     let px = m.dp(11.0);
     let here = |on: bool| if on { (p.here, p.here_text) } else { (p.pill, p.pill_text) };
     let in_sdcard = s.files.path.starts_with("/sdcard");
-    let in_sd = s.files.path.starts_with("/mnt/media_rw");
+    let in_sd = s.files.path.starts_with(SD_CARD);
     let in_usb = s.files.path.starts_with("/mnt/usb");
     let internal = !in_sdcard && !in_sd && !in_usb;
     let storage = [

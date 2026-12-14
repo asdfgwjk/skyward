@@ -303,7 +303,7 @@ impl App {
                 let root = match k {
                     0 => "/",
                     1 => "/sdcard",
-                    2 => "/mnt/media_rw",
+                    2 => crate::files::SD_CARD,
                     _ => "/mnt/usb",
                 };
                 self.state.file_multi = false;

@@ -377,6 +377,14 @@ impl App {
     /// gone back up to shows where it was left, as the stock file manager
     /// does; any other starts from its top.
     fn show_folder(&mut self, screen: Screen, folder: String, files: Result<Vec<FileRow>, String>, listed: i64) {
+        // The SD card's place is there only while a card is in: without one
+        // the page says so rather than what the system said.
+        let files = match files {
+            Err(why) if folder == crate::files::SD_CARD && why.contains("No such file or directory") => {
+                Err(self.state.lang.among("未插入 SD 卡", "未插入 SD 卡", "No SD card inserted").to_string())
+            }
+            other => other,
+        };
         let left = &self.state.folder(screen).path;
         if folder != *left && self.screen() == screen {
             // Climbing out of a folder, the keys come back to it; any other
@@ -418,6 +426,18 @@ mod tests {
     use super::*;
     use crate::app::testing::*;
     use skyward_install::Failure;
+
+    #[test]
+    fn an_absent_sd_card_says_so() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Files, W, H, PPD);
+        assert_eq!(tap(&mut app, &f, &i, Action::FileStorage(2)), vec![Effect::ReadDir("/SD卡".into())], "the card chip goes to the card's place");
+        app.set_files("/SD卡".into(), Err("read /SD卡: No such file or directory (os error 2)".into()), LISTED);
+        assert_eq!(app.state.files.entries, Err("未插入 SD 卡".to_string()), "the page says the card is not in");
+        // Another folder that cannot be read still says what the system did.
+        app.set_files("/vendor".into(), Err("read /vendor: Permission denied (os error 13)".into()), LISTED);
+        assert_eq!(app.state.files.entries, Err("read /vendor: Permission denied (os error 13)".to_string()));
+    }
 
     #[test]
     fn the_file_manager_walks_folders_and_back_up_to_the_root() {
