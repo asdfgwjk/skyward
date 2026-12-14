@@ -1222,3 +1222,16 @@ UI 470 项测试全过，clippy 全绿。
 四项功能版镜像：`port/skyward-plq110-0.6.1-ossi-anim4.img`，104,857,600 B，
 sha256 `9136baaa06a63405ca3be9b95f47b285f929840cb5249e9e1a8ea6d1c177739d`，ramdisk 89,890,982 B，
 `recovery` sha256 `5eedc102…`。
+
+## 录屏：设置能保存，胶囊不再压摄像头
+
+- **设置保存**：录屏的分辨率比例/画质/帧率/容器原来只在内存里，重启就回到默认；
+  现在进 `settings.json` 的 `record_scale/record_quality/record_fps/record_format`
+  （`Settings::of`/`apply`，serde 缺省与 `Record::default` 对齐 2/1/1/0），由已有的 Keeper 写 /metadata。
+- **胶囊位置**：默认 y 从 `12dp`（状态栏/前摄孔里）改为 `bar_bottom + 8dp`，拖动下限也抬到状态栏下，
+  胶囊不会再落到前摄孔下面点不到。
+- UI 470 项测试全过，clippy 全绿。
+
+录屏两修版镜像：`port/skyward-plq110-0.6.1-ossi-record.img`，104,857,600 B，
+sha256 `50cd4e98a8bf9f1bf31468f391cfb9cfbb2e12b96c1898397dcb22f4e5188096`，ramdisk 89,892,257 B，
+`recovery` sha256 `57ed9706…`。
