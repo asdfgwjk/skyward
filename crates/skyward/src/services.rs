@@ -496,6 +496,37 @@ fn command(s: &Service, who: &Credentials, given: &Given, handed: &[(String, Own
     cmd
 }
 
+/// The processes whose executable lies on one of `mounted`.
+fn running_from(mounted: &[Mounted]) -> Result<Vec<u32>> {
+    let mut pids = Vec::new();
+    for e in fs::read_dir("/proc").with_context(|| "read /proc")?.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|n| n.parse().ok()) else { continue };
+        let Ok(exe) = fs::read_link(e.path().join("exe")) else { continue };
+        if mounted.iter().any(|m| exe.starts_with(&m.mount_point)) && !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
+    Ok(pids)
+}
+
+/// Every file `pid` has mapped or open, by the path the kernel shows for
+/// it, which is how a program keeps working after its files are written
+/// over.
+fn pin_process(pid: u32, what: &str, files: &mut BTreeSet<PathBuf>) -> Result<()> {
+    let process = Process::new(pid as i32).with_context(|| format!("open process {pid}"))?;
+    for map in process.maps().with_context(|| format!("read the mappings of {what}"))? {
+        if let MMapPath::Path(p) = map.pathname {
+            files.insert(p);
+        }
+    }
+    for fd in process.fd().with_context(|| format!("read the files {what} has open"))? {
+        if let FDTarget::Path(p) = fd.with_context(|| format!("read a file {what} has open"))?.target {
+            files.insert(p);
+        }
+    }
+    Ok(())
+}
+
 /// Lock in memory every file the running programs have mapped or open on
 /// the `mounted` partitions, so they keep working once those partitions
 /// are written over, and give the mount points the files are on. The
@@ -506,17 +537,16 @@ pub fn pin(services: &[Service], mounted: &[Mounted]) -> Result<Vec<PathBuf>> {
     // memory to keep either.
     for s in services.iter().filter(|s| !s.oneshot) {
         let Some(pid) = running(&s.path) else { continue };
-        let process = Process::new(pid as i32).with_context(|| format!("open process {pid}"))?;
-        for map in process.maps().with_context(|| format!("read the mappings of {}", s.path))? {
-            if let MMapPath::Path(p) = map.pathname {
-                files.insert(p);
-            }
+        pin_process(pid, &s.path, &mut files)?;
+    }
+    // And every other program still running from the partitions being
+    // written over: the supplicant and logd Skyward started itself, and
+    // whatever the system's own services left in memory.
+    for pid in running_from(mounted)? {
+        if services.iter().any(|s| !s.oneshot && running(&s.path) == Some(pid)) {
+            continue;
         }
-        for fd in process.fd().with_context(|| format!("read the files {} has open", s.path))? {
-            if let FDTarget::Path(p) = fd.with_context(|| format!("read a file {} has open", s.path))?.target {
-                files.insert(p);
-            }
-        }
+        pin_process(pid, "a program from the installed system", &mut files)?;
     }
     let mut busy: Vec<PathBuf> = Vec::new();
     for file in files {
@@ -583,9 +613,19 @@ pub fn reachable() -> bool {
 
 /// A process already running `path`.
 pub fn running(path: &str) -> Option<u32> {
-    fs::read_dir("/proc").ok()?.flatten().find_map(|e| {
+    let exact = fs::read_dir("/proc").ok()?.flatten().find_map(|e| {
         let pid: u32 = e.file_name().to_str()?.parse().ok()?;
         (fs::read_link(e.path().join("exe")).ok()? == Path::new(path)).then_some(pid)
+    });
+    // The configuration's path may name a file the running program reached
+    // another way: through a symlink, an overlay, or its own mount
+    // namespace. Its name still says which program it is.
+    exact.or_else(|| {
+        let name = Path::new(path).file_name()?;
+        fs::read_dir("/proc").ok()?.flatten().find_map(|e| {
+            let pid: u32 = e.file_name().to_str()?.parse().ok()?;
+            (fs::read_link(e.path().join("exe")).ok()?.file_name()? == name).then_some(pid)
+        })
     })
 }
 
