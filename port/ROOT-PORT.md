@@ -1251,3 +1251,19 @@ sha256 `50cd4e98a8bf9f1bf31468f391cfb9cfbb2e12b96c1898397dcb22f4e5188096`，ramd
 合并拦阻版镜像：`port/skyward-plq110-0.6.1-ossi-guards.img`，104,857,600 B，
 sha256 `e6d658ccc96570f8581ce43f674c82529037c4dca3564543f9cad3d53d0a2fad`，ramdisk 89,892,736 B，
 `recovery` sha256 `c9107747…`。
+
+## 17series 全量对比（v0.2.49...v0.5.49）里再落两处通用修复
+
+翻了 89 个提交的变更记录（docs/CHANGES.md），大多数是 17 系列机型特有或上游 0.6.x 已有的功能；
+先落两处与机型无关、风险低的：
+
+- **DNS 兜底（v0.5.17）**：网络给的 DNS 服务器一个都不答时，依次退到 `223.5.5.5 → 119.29.29.29 → 1.1.1.1`；
+  但“网络根本没给服务器”仍按原来的错误报（`lookup(host, &[])` 不变）。
+- **电池读数宽松化（v0.5.21）**：`charge_full` 等只用于显示的节点读不出来（负数、占位符）时当作没有该读数，
+  不再让整条电池信息失败；只有 `capacity` 与 `status` 仍是必须的。
+
+net 64 项、info 9 项、UI 471 项测试全过，clippy 全绿。
+
+DNS/电池版镜像：`port/skyward-plq110-0.6.1-ossi-dns.img`，104,857,600 B，
+sha256 `7cc66dbde3b34775fee8eb1d40f49cc2879c37935dd53ef7496321a282688889`，ramdisk 89,892,788 B，
+`recovery` sha256 `c24c6380…`。
