@@ -1594,9 +1594,9 @@ pub fn lock(cx: &Ctx) -> Frame {
 /// the phone's state on a card of its own.
 // The sheet is glass, not a card: it lets the page under it through, dark
 // enough that the tiles and words stay legible.
-const CONTROL_SHEET: Rgba = Rgba::rgb(0x12, 0x12, 0x17).with_alpha(0xe8);
-/// A card on that sheet, a step lighter than it.
-const CONTROL_CARD: Rgba = Rgba::rgb(0x1f, 0x1f, 0x26);
+const CONTROL_SHEET: Rgba = Rgba::rgb(0x28, 0x29, 0x2d).with_alpha(0xcc);
+/// A card on that sheet, a step darker than it.
+const CONTROL_CARD: Rgba = Rgba::rgb(0x1e, 0x1e, 0x26).with_alpha(0xd9);
 /// The track a tile or a capsule stands on while it is off.
 const CONTROL_TRACK: Rgba = Rgba::rgb(0x2e, 0x2e, 0x38);
 

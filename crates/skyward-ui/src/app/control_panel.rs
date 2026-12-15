@@ -10,6 +10,10 @@ const KEEP: f32 = 0.2;
 /// How long its slide takes.
 const SLIDE_MS: u64 = 260;
 
+/// How much of the page behind the panel is kept lit, as the phone's own
+/// shade leaves it: the rest is darkened so the glass reads over it.
+const CONTROL_KEEP: f32 = 0.427;
+
 /// A panel let go: where it was, where it goes, and since when.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PanelSlide {
@@ -135,7 +139,13 @@ impl App {
             self.control_under_blurred = Some(blur_canvas(&canvas, m.dp(18.0) as u32));
             self.control_under_canvas = Some(canvas);
         }
-        if let Some(canvas) = &self.control_under_canvas {
+        // The page the panel is raised over is blurred and darkened whole,
+        // as the phone's own shade leaves it: the glass shows through the
+        // dimming and the page does not read under the panel's words.
+        if let Some(blurred) = &self.control_under_blurred {
+            out.blit_at(blurred, 0, 0);
+            out.dim(CONTROL_KEEP);
+        } else if let Some(canvas) = &self.control_under_canvas {
             out.blit_at(canvas, 0, 0);
         }
         // The sheet's own design is laid out at 480 dpi, whatever the panel
@@ -154,11 +164,6 @@ impl App {
         // A finger carrying the panel up moves it up: the page under it
         // comes into view below.
         let shift = -(self.control_away.round() as i32);
-        // The page under the glass is blurred where the sheet covers it, so
-        // its words do not stand through the glass.
-        if let (Some(rect), Some(blurred)) = (frame.sheet, &self.control_under_blurred) {
-            frost_rect(out, blurred, rect, shift, panel_theme.m.card_radius);
-        }
         let panel = &frame.canvas;
         if panel.h <= self.h && panel.whole() {
             out.lay(panel, 0, shift, 1.0);
@@ -241,49 +246,15 @@ fn box_blur(data: &mut [u8], w: usize, h: usize, r: i32) {
     }
 }
 
-/// Put the blurred page inside the sheet's rounded shape, `shift` pixels
-/// down: what shows through the glass.
-fn frost_rect(out: &mut Canvas, blurred: &Canvas, rect: Rect, shift: i32, corner: f32) {
-    let (w, h) = (out.w, out.h);
-    let x0 = rect.x.max(0.0) as u32;
-    let y0 = (rect.y + shift as f32).max(0.0) as u32;
-    let x1 = ((rect.x + rect.w) as u32).min(w);
-    let y1 = (((rect.y + rect.h) as u32).saturating_add_signed(shift)).min(h);
-    if x1 <= x0 || y1 <= y0 {
-        return;
-    }
-    let corner = corner.max(0.0).round() as u32;
-    let (rw, rh) = (x1 - x0, y1 - y0);
-    let c = corner as f32;
-    for y in 0..rh {
-        for x in 0..rw {
-            // Only the four rounded corners leave pixels out; the rest of
-            // the sheet is frosted whole.
-            if corner > 0 {
-                let centre = match (x < corner, y < corner, x + corner >= rw, y + corner >= rh) {
-                    (true, true, _, _) => Some((c, c)),
-                    (_, true, true, _) => Some((rw as f32 - c, c)),
-                    (true, _, _, true) => Some((c, rh as f32 - c)),
-                    (_, _, true, true) => Some((rw as f32 - c, rh as f32 - c)),
-                    _ => None,
-                };
-                if let Some((cx, cy)) = centre
-                    && (x as f32 - cx).powi(2) + (y as f32 - cy).powi(2) > c * c
-                {
-                    continue;
-                }
-            }
-            let at = (((y0 + y) * w + x0 + x) * 4) as usize;
-            let from = (((y0 + y) * blurred.w + x0 + x) * 4) as usize;
-            out.data[at..at + 4].copy_from_slice(&blurred.data[from..from + 4]);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::testing::*;
+
+    /// Whether `line`, as drawn, is `blurred` darkened by the shade's dim.
+    fn is_dimmed_blurred(line: &[u8], blurred: &[u8]) -> bool {
+        line.chunks(4).zip(blurred.chunks(4)).all(|(got, was)| (0..3).all(|k| (f32::from(got[k]) - f32::from(was[k]) * CONTROL_KEEP).abs() <= 3.0))
+    }
 
     #[test]
     fn the_panel_follows_the_finger_and_goes_when_let_go_far_enough() {
@@ -328,7 +299,9 @@ mod tests {
         let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
         let below = app.height as usize + 200;
         assert!(below < H as usize, "a row of the page shows below the sheet");
-        assert_eq!(line(&during, below), line(&under, below), "the page shows while the finger is down");
+        let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
+        let row_of = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
+        assert!(is_dimmed_blurred(&line(&during, below), &row_of(blurred, below)), "the page under shows blurred and dimmed while the finger is down");
     }
 
     #[test]
@@ -377,7 +350,9 @@ mod tests {
         assert_ne!(line(&during, lifted), line(&under, lifted), "the sheet is carried up with the finger");
         // Below the lifted panel the page under shows, not black.
         let below = ((panel as usize).saturating_sub(away) + 40).min(H as usize - 1);
-        assert_eq!(line(&during, below), line(&under, below), "the page shows below the panel");
+        let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
+        let row_of = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
+        assert!(is_dimmed_blurred(&line(&during, below), &row_of(blurred, below)), "the page below the panel shows blurred and dimmed");
     }
 
     #[test]
@@ -414,22 +389,6 @@ mod tests {
     }
 
     #[test]
-    fn the_frost_covers_the_sheet_beside_its_rounded_corners() {
-        let (w, h) = (400u32, 300u32);
-        let mut out = Canvas::new(w, h);
-        out.fill_rect(0.0, 0.0, w as f32, h as f32, Rgba::rgb(200, 0, 0));
-        let mut blurred = Canvas::new(w, h);
-        blurred.fill_rect(0.0, 0.0, w as f32, h as f32, Rgba::rgb(0, 0, 200));
-        frost_rect(&mut out, &blurred, Rect::new(50.0, 50.0, 300.0, 200.0), 0, 40.0);
-        let px = |x: usize, y: usize| out.data[(y * w as usize + x) * 4..][..4].to_vec();
-        assert_eq!(px(200, 150), vec![0, 0, 200, 255], "the middle of the sheet is frosted");
-        assert_eq!(px(200, 60), vec![0, 0, 200, 255], "so is a row near the top, between the corners");
-        assert_eq!(px(300, 240), vec![0, 0, 200, 255], "and a row near the foot");
-        assert_eq!(px(52, 52), vec![200, 0, 0, 255], "a corner outside the rounding is left as it was");
-        assert_eq!(px(10, 10), vec![200, 0, 0, 255], "and so is the page beyond the sheet");
-    }
-
-    #[test]
     fn the_sheet_lies_on_the_page_it_was_raised_over() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
@@ -441,13 +400,35 @@ mod tests {
         app.compose(&mut over, &f, &i, "12:00", 0);
         let row = W as usize * 4;
         let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
-        // Under the sheet the page it was raised over shows as it stands;
-        // where the sheet is, it does not.
+        // The page it was raised over shows below the sheet, blurred and
+        // darkened whole; where the sheet is, it does not show itself.
         let below = app.height as usize + 200;
         assert!(below < H as usize, "the sheet ends above the foot of the screen");
-        assert_eq!(line(&over, below), line(&under, below), "the page shows below the sheet");
+        assert_ne!(line(&over, below), line(&under, below), "the page below the sheet is dimmed");
         let inside = app.height as usize - 200;
         assert_ne!(line(&over, inside), line(&under, inside), "the sheet covers the page there");
+    }
+
+    #[test]
+    fn the_page_behind_the_panel_is_blurred_and_dimmed() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut plain = Canvas::new(W, H);
+        app.compose(&mut plain, &f, &i, "12:00", 0);
+        let _ = plain;
+        app.act(Action::Open(Screen::Control), 0);
+        let mut over = Canvas::new(W, H);
+        app.compose(&mut over, &f, &i, "12:00", 0);
+        let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
+        let px = |c: &Canvas, x: usize, y: usize| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec();
+        for (x, y) in [(W as usize - 60, 120usize), (W as usize / 2, app.height as usize + 200)] {
+            let want: Vec<f32> = px(blurred, x, y).iter().map(|v| f32::from(*v) * CONTROL_KEEP).collect();
+            let got = px(&over, x, y);
+            for (w, g) in want.iter().zip(&got) {
+                assert!((w - f32::from(*g)).abs() <= 3.0, "the page behind the panel is blurred and dimmed at {x},{y}: {got:?}");
+            }
+        }
     }
 
     #[test]
