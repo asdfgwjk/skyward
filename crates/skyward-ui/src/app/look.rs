@@ -502,9 +502,9 @@ mod tests {
         let t = app.theme();
         let m = &t.m;
         let px = |c: &Canvas, x: usize, y: usize| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec();
-        let top = px(&out, W as usize / 2, (m.status_cy + m.dp(14.0) + m.dp(10.0)) as usize);
+        let top = px(&out, W as usize / 2, (m.status_cy + m.dp(28.0) + m.dp(10.0)) as usize);
         assert!(top.iter().all(|&c| c < 60), "the prompt is the dark card at the top: {top:?}");
-        let row = (m.status_cy + m.dp(14.0) + m.dp(10.0)) as usize;
+        let row = (m.status_cy + m.dp(28.0) + m.dp(10.0)) as usize;
         for x in [(m.margin + m.dp(6.0)) as usize, (m.w as f32 - m.margin - m.dp(6.0)) as usize] {
             let edge = px(&out, x, row);
             assert!(edge.iter().all(|&c| c < 60), "it goes across the screen: {edge:?}");

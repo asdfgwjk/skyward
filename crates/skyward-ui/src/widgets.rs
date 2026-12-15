@@ -1000,7 +1000,7 @@ pub fn toast(c: &mut Canvas, t: &Theme, f: &Fonts, text: &str, under_pill: bool)
     let w = m.w as f32 - m.margin * 2.0;
     let lines = wrap(c, &f.heading, text, px, w - side * 2.0);
     let h = line_h + m.sub_pitch * lines.len().saturating_sub(1) as f32;
-    let (x, y) = (m.margin, m.status_cy + m.dp(14.0) + if under_pill { m.dp(35.0) } else { 0.0 });
+    let (x, y) = (m.margin, m.status_cy + m.dp(28.0) + if under_pill { m.dp(21.0) } else { 0.0 });
     c.fill_round_rect(x, y, w, h, m.card_radius.min(h / 2.0), Rgba::rgb(30, 30, 30).with_alpha(235));
     for (k, line) in lines.iter().enumerate() {
         c.text_vc(&f.heading, line, x + side, y + line_h / 2.0 + m.sub_pitch * k as f32, px, Rgba::rgb(255, 255, 255), None);

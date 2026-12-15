@@ -113,8 +113,8 @@ impl App {
         {
             // Drawn whole: a band leaves the wallpaper, a picture of the
             // whole screen, black under the sheet while the panel is
-            // dragged open.
-            let _ = scroll;
+            // dragged open. It shows the page as it stood, at the scroll it
+            // had: pulling the panel down does not carry the page with it.
             let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
             let frame = pages::render(under, &cx);
             // The page's own colour under its drawing: a page whose field the
@@ -122,7 +122,16 @@ impl App {
             // without this the glass would show black where the page is.
             let mut canvas = Canvas::new(m.w, self.h);
             canvas.fill_rect(0.0, 0.0, m.w as f32, self.h as f32, frame.bg);
-            canvas.blit_band(&frame.canvas, 0);
+            let row = m.w as usize * 4;
+            let first = scroll.round().max(0.0) as usize;
+            let rows = self.h as usize;
+            for y in 0..rows {
+                let from = (first + y) * row;
+                if from + row > frame.canvas.data.len() {
+                    break;
+                }
+                canvas.data[y * row..y * row + row].copy_from_slice(&frame.canvas.data[from..from + row]);
+            }
             self.control_under_blurred = Some(blur_canvas(&canvas, m.dp(18.0) as u32));
             self.control_under_canvas = Some(canvas);
         }

@@ -3835,14 +3835,12 @@ pub fn partitions(cx: &Ctx) -> Frame {
     let rows = [
         Row::new(l.pick(texts::partition::FLASH)).icon(GREEN, Icon::Install).subtitle(l.pick(texts::partition::FLASH_NOTE)),
         Row::new(l.pick(texts::partition::FILESYSTEM)).icon(RED, Icon::Mount).subtitle(l.pick(texts::partition::FILESYSTEM_NOTE)),
-        Row::new(l.pick(texts::partition::MOUNT)).icon(PURPLE, Icon::Mount).subtitle(l.pick(texts::partition::MOUNT_NOTE)),
         Row::new(l.among("镜像备份", "映像備份", "Image backup")).icon(BLUE, Icon::Backup),
     ];
     let list = widgets::list(&mut c, t, f, top, &rows);
     out.extend(hits(&list.rows, &[
         Action::Open(Screen::Install),
         Action::Open(Screen::Filesystems),
-        Action::Open(Screen::Mount),
         Action::Open(Screen::ImageBackup),
     ]));
     let bottom = list.bottom;
