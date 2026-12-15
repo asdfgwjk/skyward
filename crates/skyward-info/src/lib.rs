@@ -573,6 +573,10 @@ fn is_mountpoint(path: &Path) -> Result<bool> {
 }
 
 /// The battery as it is now.
+/// The fuel gauge's last real answer, so that a tick that cannot read it
+/// keeps showing what it last said instead of another source's estimate.
+static LAST_GAUGE: Mutex<Option<Battery>> = Mutex::new(None);
+
 pub fn battery_now() -> Result<Option<Battery>> {
     // The fuel gauge's own answer first, then the converter's. The gauge is
     // asked a few times before it is given up on, as the phone's own health
@@ -594,6 +598,16 @@ pub fn battery_now() -> Result<Option<Battery>> {
     }
     if let Some(b) = &gauge
         && b.level > 0
+    {
+        if let Ok(mut last) = LAST_GAUGE.lock() {
+            *last = Some(b.clone());
+        }
+        return Ok(Some(b.clone()));
+    }
+    // The gauge answered before and does not now: its last answer stands, so
+    // the level does not swing to another source's idea of it and back.
+    if let Ok(last) = LAST_GAUGE.lock()
+        && let Some(b) = last.as_ref()
     {
         return Ok(Some(b.clone()));
     }

@@ -553,6 +553,45 @@ const LIB_FIRMWARE: &str = "/lib/firmware";
 /// it to say it is running: it boots from its firmware in the background, and
 /// the modules loaded after this talk to it as soon as they load.
 #[cfg(target_os = "android")]
+/// Run the charger's gauge authentication, as the phone's own init would
+/// have, now that the partitions it lives on are mounted and the charger's
+/// driver is loaded; and switch the charge path on where the driver names
+/// a node for it. Without this the OPLUS fuel gauge keeps timing out and
+/// the battery's capacity reads zero.
+#[cfg(target_os = "android")]
+fn authenticate_gauge() -> Result<()> {
+    const PROGRAMS: [&str; 3] = ["/vendor/bin/gauge_authenticate", "/odm/bin/gauge_authenticate", "/my_product/bin/gauge_authenticate"];
+    let mut ran = false;
+    for path in PROGRAMS {
+        if !Path::new(path).is_file() {
+            continue;
+        }
+        skyward_sys::kmsg(&format!("the fuel gauge is authenticated by {path}"))?;
+        match std::process::Command::new(path).status() {
+            Ok(status) => skyward_sys::kmsg(&format!("{path} ended: {status}"))?,
+            Err(e) => skyward_sys::kmsg(&format!("{path} did not run: {e:#}"))?,
+        }
+        ran = true;
+        break;
+    }
+    if !ran {
+        skyward_sys::kmsg("no gauge_authenticate on the phone's partitions; the battery level will come from its voltage")?;
+    }
+    for node in [
+        "/sys/class/oplus_chg/battery/charging_enabled",
+        "/sys/class/oplus_chg/usb/charger_enable",
+        "/sys/class/power_supply/battery/charging_enabled",
+    ] {
+        if Path::new(node).exists() {
+            match std::fs::write(node, "1\n") {
+                Ok(()) => skyward_sys::kmsg(&format!("the charge path is on: wrote 1 to {node}"))?,
+                Err(e) => skyward_sys::kmsg(&format!("{node} did not take 1: {e}"))?,
+            }
+        }
+    }
+    Ok(())
+}
+
 fn start_subsystem(name: &str) -> Result<()> {
     // The processor's firmware is asked for by name as it starts, and the
     // loader looks in /lib/firmware before anywhere else.
@@ -655,6 +694,12 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     for path in load_modules(cfg, &cfg.modules.load)? {
         skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
     }
+    // The phone's own init runs the charger's gauge authentication from
+    // its `on init`, before /vendor is mounted, and the run fails: the fuel
+    // gauge then never comes up and every capacity reads zero. Run it here
+    // instead, once the partitions and the modules are in, and turn the
+    // charge path on where the driver exposes it.
+    authenticate_gauge()?;
     if !cfg.owners.is_empty() {
         let handed = hand_over(&cfg.owners)?;
         skyward_sys::kmsg(&format!("{handed} of the phone's own files handed to the accounts its init gives them"))?;
