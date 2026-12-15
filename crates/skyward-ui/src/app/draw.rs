@@ -305,7 +305,7 @@ impl App {
                 widgets::status_bar(out, &full_t, f, &self.bar(clock, info), full_t.pal.status);
             }
             if let Some((text, _)) = &self.toast {
-                widgets::toast(out, &full_t, f, text);
+                widgets::toast(out, &full_t, f, text, self.state.record.on);
             }
             self.compose_power_menu(out, &full_t, f, now);
             return;
@@ -339,7 +339,7 @@ impl App {
             widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
         }
         if let Some((text, _)) = &self.toast {
-            widgets::toast(out, &t, f, text);
+            widgets::toast(out, &t, f, text, self.state.record.on);
         }
         self.compose_power_menu(out, &t, f, now);
         if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
@@ -759,7 +759,7 @@ impl App {
             widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
         }
         if let Some((text, _)) = &self.toast {
-            widgets::toast(out, &t, f, text);
+            widgets::toast(out, &t, f, text, self.state.record.on);
         }
     }
 

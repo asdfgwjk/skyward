@@ -483,6 +483,23 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_is_a_capsule_at_the_top() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.say("已卸载", 0);
+        let mut out = Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        let t = app.theme();
+        let m = &t.m;
+        let px = |c: &Canvas, x: usize, y: usize| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec();
+        let top = px(&out, W as usize / 2, (m.status_cy + m.dp(14.0) + m.dp(10.0)) as usize);
+        assert!(top.iter().all(|&c| c < 60), "the prompt is the dark capsule at the top: {top:?}");
+        let bottom = px(&out, W as usize / 2, (m.h as f32 - m.dp(100.0)) as usize);
+        assert!(bottom.iter().any(|&c| c > 150), "the bottom is the page, not the prompt: {bottom:?}");
+    }
+
+    #[test]
     fn the_recording_pill_pauses_drags_and_stops_the_take() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);

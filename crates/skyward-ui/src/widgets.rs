@@ -989,14 +989,17 @@ fn chip(t: &Theme, (cx, cy, r): (f32, f32, f32)) -> (Canvas, i32, i32) {
 
 /// A short message in a dark capsule above the bottom edge, on as many
 /// lines as it takes between the screen's margins.
-pub fn toast(c: &mut Canvas, t: &Theme, f: &Fonts, text: &str) {
+pub fn toast(c: &mut Canvas, t: &Theme, f: &Fonts, text: &str, under_pill: bool) {
     let m = &t.m;
     let px = m.sub_px;
     let (side, line_h) = (m.dp(20.0), m.dp(44.0));
     let lines = wrap(c, &f.heading, text, px, m.w as f32 - m.margin * 2.0 - side * 2.0);
     let widest = lines.iter().map(|line| c.text_width(&f.heading, line, px)).fold(0.0, f32::max);
     let (w, h) = (widest + side * 2.0, line_h + m.sub_pitch * lines.len().saturating_sub(1) as f32);
-    let (x, y) = ((m.w as f32 - w) / 2.0, m.h as f32 - m.dp(120.0));
+    // A prompt of the phone's own kind: a dark capsule at the top of the
+    // panel, just under the status bar; while a take is being recorded the
+    // recording pill has that place, so the prompt comes down below it.
+    let (x, y) = ((m.w as f32 - w) / 2.0, m.status_cy + m.dp(14.0) + if under_pill { m.dp(35.0) } else { 0.0 });
     c.fill_round_rect(x, y, w, h, line_h / 2.0, Rgba::rgb(30, 30, 30).with_alpha(235));
     for (k, line) in lines.iter().enumerate() {
         c.text_center(&f.heading, line, m.w as f32 / 2.0, y + line_h / 2.0 + m.sub_pitch * k as f32, px, Rgba::rgb(255, 255, 255));
@@ -3558,12 +3561,12 @@ mod tests {
         assert_eq!(enter(&wide).x + enter(&wide).w, enter(&plain).x + enter(&plain).w, "from the same right end");
         assert!(space(&wide).w > enter(&wide).w, "and the space bar stays the widest key");
         // A message too long for a line of the screen takes more.
-        let dark = |c: &Canvas| ink_box(c, Rect::new(0.0, 2000.0, 1200.0, 608.0), |p| p[0] < 80);
+        let dark = |c: &Canvas| ink_box(c, Rect::new(0.0, 0.0, 1200.0, 900.0), |p| p[0] < 80);
         let mut c = Canvas::filled(1200, 2608, t.pal.bg);
-        toast(&mut c, &t, &f, "Saved");
+        toast(&mut c, &t, &f, "Saved", false);
         let one = dark(&c);
         let mut c = Canvas::filled(1200, 2608, t.pal.bg);
-        toast(&mut c, &t, &f, "Снимок экрана сохранён во внутренней памяти телефона, в папке Pictures/Screenshots");
+        toast(&mut c, &t, &f, "Снимок экрана сохранён во внутренней памяти телефона, в папке Pictures/Screenshots", false);
         let two = dark(&c);
         assert!(two.0 >= t.m.margin && two.2 <= 1200.0 - t.m.margin, "between the screen's margins: {two:?}");
         assert!(two.3 - two.1 > one.3 - one.1 && two.1 == one.1, "taller, from the same top: {one:?} {two:?}");
