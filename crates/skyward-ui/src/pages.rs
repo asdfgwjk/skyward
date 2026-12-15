@@ -1630,7 +1630,7 @@ pub fn control(cx: &Ctx) -> Frame {
     let content_right = right - inner;
     // The clock, the date beside it and the recovery's name under it.
     let top = m.status_cy + m.dp(22.0);
-    let clock_px = m.title_px * 1.5;
+    let clock_px = m.title_px * 2.0;
     let clock = fmt::clock(s.now, zone);
     let clock_w = c.text_width(&f.title, &clock, clock_px);
     let date_px = m.sub_px * 1.05;
@@ -1642,9 +1642,9 @@ pub fn control(cx: &Ctx) -> Frame {
     // The sheet's own shape, and what stands on it: the tiles, the two
     // sliders and the phone's state.
     let panel_top = top + clock_px + m.dp(4.0) + m.sub_px + m.dp(2.0);
-    let side = m.dp(48.0);
-    let label = m.sub_px * 0.95;
-    let pitch = side + label + m.dp(28.0);
+    let side = m.dp(62.0);
+    let label = m.sub_px * 1.15;
+    let pitch = side + label + m.dp(14.0);
     let shown = shown_tiles(s);
     let rows = shown.len().div_ceil(4) as f32;
     let grid_top = panel_top + inner;
@@ -1652,12 +1652,12 @@ pub fn control(cx: &Ctx) -> Frame {
     let gap = m.dp(28.0);
     let capsule_w = (content_right - content_x - gap) / 2.0;
     let capsules_y = grid_top + rows * pitch + m.dp(16.0);
-    // The sheet ends under the state card, a margin below it, both its
-    // ends rounded: the page shows through below it.
-    let card_h = m.dp(72.0);
-    let card_y = capsules_y + capsule_h + inner + m.dp(11.0);
-    let sheet_h = card_y + card_h + m.dp(32.0) - panel_top;
-    let panel_h = sheet_h;
+    // The sheet ends under the sliders, a margin below them, both its ends
+    // rounded; the card of the phone's state stands on the page under it.
+    let sheet_h = capsules_y + capsule_h + m.dp(28.0) - panel_top;
+    let card_h = m.dp(78.0);
+    let card_y = panel_top + sheet_h + m.dp(11.0);
+    let panel_h = card_y + card_h - panel_top;
     // What lies over the darkened page: the clock, the date, the name and
     // the pencil, in light ink, as the phone's own shade writes them over a
     // page it has darkened.
@@ -1666,7 +1666,7 @@ pub fn control(cx: &Ctx) -> Frame {
     c.text_top(&f.body, &fmt::date(l, s.now, zone), content_x + clock_w + m.dp(12.0), date_y, date_px, under.text, None);
     c.text_top(&f.body, "Skyward", content_x, top + clock_px + m.dp(4.0), m.sub_px, under.text, None);
     // The sheet's shadow, then the sheet itself.
-    c.shadow_round_rect(left, panel_top, right - left, panel_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
+    c.shadow_round_rect(left, panel_top, right - left, sheet_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
     c.fill_round_rect(left, panel_top, right - left, sheet_h, m.card_radius, CONTROL_SHEET);
     c.fill_circle(bcx, bcy, d / 2.0, t.pal.accent);
     let ink = Rgba::rgb(0xff, 0xff, 0xff);
@@ -1756,13 +1756,14 @@ pub fn control(cx: &Ctx) -> Frame {
             parts.push(format!("{:.1}°C", temp as f32 / 10.0));
         }
     }
+    c.shadow_round_rect(left, card_y, right - left, card_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
     c.fill_round_rect(left, card_y, right - left, card_h, m.card_radius, t.pal.card);
     let icon_side = m.dp(40.0);
     c.fill_round_rect(left + m.dp(18.0), card_y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
     icons::glyph(&mut c, Icon::Phone, left + m.dp(18.0) + icon_side / 2.0, card_y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
     let text_x = left + m.dp(18.0) + icon_side + m.dp(16.0);
-    c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(13.0), m.row_title_px, t.pal.text, None);
-    c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(41.0), m.sub_px, t.pal.subtitle, None);
+    c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(15.0), m.dp(22.0), t.pal.text, None);
+    c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(46.0), m.dp(17.0), t.pal.subtitle, None);
     // The page under the sheet shows below it: the frame ends under it.
     let end = ((panel_top + panel_h + m.bottom_margin).ceil() as u32).min(c.h);
     // The shape of the sheet, for the compose to frost what lies under it:
