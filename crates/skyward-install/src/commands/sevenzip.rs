@@ -3,7 +3,7 @@
 //! output with `-so`, or into a folder, `x` keeping the folders the files
 //! are in. Names pick files as 7-Zip's do; the archive is read as a zip.
 
-use super::{copy, Failed, Io, CHUNK};
+use super::{copy_piped, Failed, Io, CHUNK};
 use anyhow::{anyhow, bail, Context, Result};
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions, Permissions};
@@ -265,7 +265,7 @@ fn extract(request: &Request, io: &mut Io) -> Result<()> {
 
 /// Take `entry` out into `folder`, under the folders it is in inside the
 /// archive where the request keeps them.
-fn take_out<R: Read>(entry: &mut ZipFile<'_, R>, folder: &Path, request: &Request) -> Result<()> {
+fn take_out<R: Read + Send>(entry: &mut ZipFile<'_, R>, folder: &Path, request: &Request) -> Result<()> {
     let name = entry.name().to_string();
     let inside = entry.enclosed_name().with_context(|| format!("{name} leads out of the folder it would be taken out to"))?;
     let path = match (request.folders, entry.is_dir()) {
@@ -298,8 +298,8 @@ fn take_out<R: Read>(entry: &mut ZipFile<'_, R>, folder: &Path, request: &Reques
 
 /// Copy the file `name` out of the archive into `to`, which `target`
 /// names.
-fn pour(entry: &mut dyn Read, to: &mut dyn Write, name: &str, target: &str) -> Result<()> {
-    match copy(entry, to) {
+fn pour<R: Read + Send>(entry: &mut R, to: &mut dyn Write, name: &str, target: &str) -> Result<()> {
+    match copy_piped(entry, to) {
         Ok(_) => Ok(()),
         Err(Failed::Reading(e)) => Err(anyhow!(e).context(format!("read {name} from the archive"))),
         Err(Failed::Writing(e)) => Err(anyhow!(e).context(format!("write {name} to {target}"))),

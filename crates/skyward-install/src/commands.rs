@@ -77,7 +77,7 @@ pub fn run(name: &OsStr, args: &[OsString]) -> Option<i32> {
 
 /// Where copying stopped.
 #[derive(Debug)]
-enum Failed {
+pub(crate) enum Failed {
     Reading(io::Error),
     Writing(io::Error),
 }
@@ -107,6 +107,65 @@ fn copy(from: &mut dyn Read, to: &mut dyn Write) -> Result<u64, Failed> {
         COPIED.fetch_add(read as u64, Ordering::Relaxed);
         copied += read as u64;
     }
+}
+
+/// Copy what is left of `from` to `to`, giving how much there was, the next
+/// block read while the one before goes out: a pipe whose reader takes each
+/// block slowly leaves the writing waiting on it, and the block after would
+/// have to wait for that reading too; the two going on at once take the time
+/// of the slower side alone.
+pub(crate) fn copy_piped<R: Read + Send>(from: &mut R, to: &mut dyn Write) -> Result<u64, Failed> {
+    enum Said {
+        Block(Vec<u8>, usize),
+        Stopped(io::Error),
+    }
+    let (full, filled) = std::sync::mpsc::sync_channel::<Said>(3);
+    let (back, emptied) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+    for _ in 0..4 {
+        let _ = back.send(vec![0u8; CHUNK]);
+    }
+    std::thread::scope(|scope| {
+        scope.spawn(move || loop {
+            let mut buf = match emptied.recv() {
+                Ok(buf) => buf,
+                Err(_) => return,
+            };
+            let at = std::time::Instant::now();
+            match from.read(&mut buf) {
+                Ok(0) => return,
+                Ok(read) => {
+                    READ_NANOS.fetch_add(at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                    if full.send(Said::Block(buf, read)).is_err() {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    READ_NANOS.fetch_add(at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                    let _ = full.send(Said::Stopped(e));
+                    return;
+                }
+            }
+        });
+        let result = (|| -> Result<u64, Failed> {
+            let mut copied = 0u64;
+            for said in filled {
+                match said {
+                    Said::Stopped(e) => return Err(Failed::Reading(e)),
+                    Said::Block(buf, read) => {
+                        let at = std::time::Instant::now();
+                        to.write_all(&buf[..read]).map_err(Failed::Writing)?;
+                        WRITE_NANOS.fetch_add(at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                        COPIED.fetch_add(read as u64, Ordering::Relaxed);
+                        copied += read as u64;
+                        let _ = back.send(buf);
+                    }
+                }
+            }
+            Ok(copied)
+        })();
+        drop(back);
+        result
+    })
 }
 
 #[cfg(test)]

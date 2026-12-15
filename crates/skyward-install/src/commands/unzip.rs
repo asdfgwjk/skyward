@@ -6,7 +6,7 @@
 //! checked against its checksum as it is read, which ziptool does for `-t`
 //! alone.
 
-use super::{copy, Failed, Io, CHUNK};
+use super::{copy, copy_piped, Failed, Io, CHUNK};
 use flate2::Crc;
 use std::collections::BTreeSet;
 use std::ffi::{CStr, CString, OsString};
@@ -264,7 +264,7 @@ fn unzip(request: &Request, io: &mut Io) -> Result<i32, String> {
         } else if request.list || request.verbose {
             list(&entry, &name, request.verbose, io)?;
         } else if request.pipe {
-            copy(&mut entry, io.output).map_err(|e| match e {
+            copy_piped(&mut entry, io.output).map_err(|e| match e {
                 Failed::Reading(e) => format!("failed to extract {name}: {e}"),
                 Failed::Writing(e) => format!("failed to write {name} to stdout: {e}"),
             })?;
