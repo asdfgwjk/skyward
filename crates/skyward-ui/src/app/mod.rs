@@ -627,6 +627,10 @@ pub enum Action {
     ModuleOpen(usize),
     /// Turn the module at this place on or off.
     ModuleToggle(usize),
+    /// Switch every module that can be switched off, as a rescue.
+    ModuleDisableAll,
+    /// Take the online KernelSU release from this channel.
+    PickKernelSuChannel(usize),
     /// Mark the module at this place to be removed at the next start, or
     /// keep it.
     ModuleRemove(usize),
@@ -746,7 +750,7 @@ pub enum Effect {
     InstallKernelSu { kmi: String, module: Option<String> },
     /// Fetch KernelSU's latest release and write its module of this KMI
     /// into the current slot.
-    InstallKernelSuLatest { kmi: String, module: Option<String> },
+    InstallKernelSuLatest { kmi: String, module: Option<String>, channel: usize },
     /// Write the stock boot image KernelSU replaced back.
     RestoreKernelSu,
     /// Read what the phone runs and Magisk's payloads say, as its page

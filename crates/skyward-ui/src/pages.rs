@@ -1202,17 +1202,38 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
     };
     let chosen = s.kernel_su_kmi.or(status.default).unwrap_or(0);
     let picked = status.kmis.get(chosen);
-    let state = l.pick(if status.installed { texts::kernel_su::INSTALLED } else { texts::kernel_su::NOT_INSTALLED }).to_string();
-    let version = status.version.clone().unwrap_or_else(|| {
-        l.pick(if status.built_in { texts::kernel_su::BUILT_IN } else { texts::kernel_su::NONE }).to_string()
-    });
+    // What runs now: the kernel's KMI, the partition the chosen module goes
+    // into, and the state of the boot image the phone starts from.
+    let magisk_on = s.magisk.as_ref().is_some_and(|m| m.as_ref().is_ok_and(|m| m.installed));
+    let boot = if status.installed {
+        match status.has_backup {
+            true => l.among("已修补 KernelSU · 已保存原厂备份", "已修補 KernelSU · 已儲存原廠備份", "KernelSU patched · stock backup kept").to_string(),
+            false => l.among("已修补 KernelSU", "已修補 KernelSU", "KernelSU patched").to_string(),
+        }
+    } else if magisk_on {
+        l.among("已检测到 Magisk", "已偵測到 Magisk", "Magisk detected").to_string()
+    } else {
+        l.among("原厂未修补", "原廠未修補", "Stock, unpatched").to_string()
+    };
     let facts = [
-        (l.pick(texts::kernel_su::STATUS), state),
-        (l.pick(texts::fonts::VERSION), version),
+        (l.among("内核 KMI", "核心 KMI", "Kernel KMI"), picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string())),
         (l.pick(texts::kernel_su::TARGET), picked.map(|k| k.target.clone()).unwrap_or_default()),
+        (l.among("启动镜像状态", "啟動映像狀態", "Boot image state"), boot),
     ];
     let mut y = widgets::info_card(&mut c, t, f, top, &facts);
     y += t.m.dp(10.0);
+    // The channel the online fetch takes its release from.
+    let channel_names = ["KernelSU", "SukiSU-Ultra", "KernelSU-Next"];
+    let channel_repos = ["tiann/KernelSU", "SukiSU-Nova/SukiSU-Nova", "KernelSU-Next/KernelSU-Next"];
+    let channel_rows: Vec<Row> = channel_names
+        .iter()
+        .zip(channel_repos)
+        .enumerate()
+        .map(|(at, (name, repo))| Row::new(name).subtitle(repo).trail(Trail::Check(s.kernel_su_channel == at)))
+        .collect();
+    let channel_list = widgets::list(&mut c, t, f, y, &channel_rows);
+    out.extend(hits(&channel_list.rows, &[Action::PickKernelSuChannel(0), Action::PickKernelSuChannel(1), Action::PickKernelSuChannel(2)]));
+    y = channel_list.bottom + t.m.card_gap;
     let kmi_value = picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
     let kmi = widgets::list(
         &mut c,
@@ -1434,7 +1455,21 @@ pub fn modules(cx: &Ctx) -> Frame {
             out.push(Hit { rect: Rect::new(row.x + row.w - w, row.y, w, row.h), action: Action::ModuleToggle(at) });
         }
     }
-    let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::modules::NOTE));
+    let mut y = list.bottom;
+    if let Some(Ok(rows)) = &s.modules
+        && rows.iter().any(|module| module.editable && module.enabled)
+    {
+        let off = widgets::list(
+            &mut c,
+            t,
+            f,
+            y + t.m.card_gap,
+            &[Row::new(l.among("全部禁用（安全救砖）", "全部停用（安全救磚）", "Switch every module off")).tint(t.pal.danger).trail(Trail::None)],
+        );
+        out.extend(hits(&off.rows, &[Action::ModuleDisableAll]));
+        y = off.bottom;
+    }
+    let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::modules::NOTE));
     if s.typing {
         keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
     }

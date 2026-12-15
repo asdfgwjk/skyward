@@ -574,6 +574,21 @@ impl App {
                     return vec![Effect::ModuleSwitch { id: module.id.clone(), on: !module.enabled }];
                 }
             }
+            Action::ModuleDisableAll => {
+                if let Some(Ok(list)) = &self.state.modules {
+                    return list
+                        .iter()
+                        .filter(|module| module.editable && module.enabled)
+                        .map(|module| Effect::ModuleSwitch { id: module.id.clone(), on: false })
+                        .collect();
+                }
+            }
+            Action::PickKernelSuChannel(at) => {
+                if at < 3 {
+                    self.state.kernel_su_channel = at;
+                    self.refresh();
+                }
+            }
             Action::ModuleRemove(at) => {
                 if let Some(Ok(list)) = &self.state.modules
                     && let Some(module) = list.get(at).filter(|module| module.editable)
@@ -1724,7 +1739,7 @@ impl App {
                     self.kernel_su_started();
                     let module = self.state.kernel_su_ko.clone();
                     let effect = if self.state.kernel_su_online {
-                        Effect::InstallKernelSuLatest { kmi, module }
+                        Effect::InstallKernelSuLatest { kmi, module, channel: self.state.kernel_su_channel }
                     } else {
                         Effect::InstallKernelSu { kmi, module }
                     };

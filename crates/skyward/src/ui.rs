@@ -3591,14 +3591,14 @@ impl Pages<'_> {
                 skyward_sys::kmsg(&format!("writing KernelSU {kmi} into the current slot"))?;
                 self.root_worker = Some(root::Worker::start(root::Task::InstallKernelSu { kmi, slot: None, module })?);
             }
-            Effect::InstallKernelSuLatest { kmi, module } => {
+            Effect::InstallKernelSuLatest { kmi, module, channel } => {
                 ensure!(self.root_worker.is_none(), "KernelSU is being written already");
                 ensure!(self.magisk_worker.is_none(), "Magisk is being written already");
                 ensure!(self.installer.is_none(), "an installer is running already");
                 ensure!(self.systems_worker.as_ref().is_none_or(|w| !systems::Worker::busy(w)), "the second system is being written");
                 skyward_sys::kmsg(&format!("fetching and writing the latest KernelSU {kmi} into the current slot"))?;
                 let servers = self.servers.clone();
-                self.root_worker = Some(root::Worker::start(root::Task::InstallKernelSuLatest { kmi, slot: None, servers, module })?);
+                self.root_worker = Some(root::Worker::start(root::Task::InstallKernelSuLatest { kmi, slot: None, servers, module, channel })?);
             }
             Effect::RestoreKernelSu => {
                 ensure!(self.root_worker.is_none(), "KernelSU is being written already");

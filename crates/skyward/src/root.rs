@@ -23,7 +23,7 @@ const MAGISK_WORK: &str = "/tmp/skyward-magisk";
 
 pub enum Task {
     InstallKernelSu { kmi: String, slot: Option<Slot>, module: Option<String> },
-    InstallKernelSuLatest { kmi: String, slot: Option<Slot>, servers: Servers, module: Option<String> },
+    InstallKernelSuLatest { kmi: String, slot: Option<Slot>, servers: Servers, module: Option<String>, channel: usize },
     RestoreKernelSu,
     InstallMagisk { slot: Option<Slot> },
     RestoreMagisk,
@@ -48,11 +48,12 @@ impl Worker {
             };
             let end = match task {
                 Task::InstallKernelSu { kmi, slot, module } => install(&kmi, slot, module.as_deref(), &stage),
-                Task::InstallKernelSuLatest { kmi, slot, servers, module } => {
+                Task::InstallKernelSuLatest { kmi, slot, servers, module, channel } => {
                     install_latest(
                         &kmi,
                         slot,
                         servers,
+                        channel,
                         module.as_deref(),
                         &stage,
                         &|version| {
@@ -310,33 +311,49 @@ impl Payload {
     }
 }
 
-const KERNELSU_LATEST: &str = "https://api.github.com/repos/tiann/KernelSU/releases/latest";
+/// The upstream channels a KernelSU release is taken from, as the pages
+/// offer them: the official build, SukiSU-Ultra and KernelSU-Next.
+const KERNELSU_CHANNELS: [&str; 3] = [
+    "https://api.github.com/repos/tiann/KernelSU/releases/latest",
+    "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest",
+    "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/releases/latest",
+];
 
-fn download_latest(kmi_id: &str, servers: Servers, stage: &dyn Fn(KernelSuStage)) -> Result<Payload> {
+fn download_latest(kmi_id: &str, servers: Servers, channel: usize, stage: &dyn Fn(KernelSuStage)) -> Result<Payload> {
     stage(KernelSuStage::Preparing);
+    let latest = KERNELSU_CHANNELS[channel.min(KERNELSU_CHANNELS.len() - 1)];
     let agent = http::agent(servers);
     let mut response = agent
-        .get(KERNELSU_LATEST)
+        .get(latest)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .header("User-Agent", format!("Skyward/{}", skyward_info::VERSION))
         .call()
-        .with_context(|| format!("ask {KERNELSU_LATEST}"))?;
+        .with_context(|| format!("ask {latest}"))?;
     let status = response.status();
-    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {KERNELSU_LATEST}"))?;
+    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {latest}"))?;
     ensure!(status.is_success(), "GitHub answered {status}: {}", clip(&body));
     let release: Value = serde_json::from_str(&body).context("read GitHub's KernelSU release")?;
     let tag = release.get("tag_name").and_then(Value::as_str).context("the KernelSU release names no tag")?.to_string();
     let assets = release.get("assets").and_then(Value::as_array).context("the KernelSU release names no assets")?;
     let named = |name: &str| assets.iter().find(|a| a.get("name").and_then(Value::as_str) == Some(name));
-    let ksud = named("ksud-aarch64-linux-android").context("the KernelSU release names no aarch64 ksud")?;
-    let ko_name = format!("lkm-aarch64-{kmi_id}_kernelsu.ko");
-    let ko = named(&ko_name).with_context(|| format!("the KernelSU release has no {ko_name}"))?;
+    let ksud = named("ksud-aarch64-linux-android")
+        .or_else(|| named("ksud-aarch64-unknown-linux-musl"))
+        .context("the KernelSU release names no aarch64 ksud")?;
+    let ko = named(&format!("lkm-aarch64-{kmi_id}_kernelsu.ko"))
+        .or_else(|| named(&format!("aarch64_{kmi_id}_kernelsu.ko")))
+        .or_else(|| {
+            let suffix = format!("{kmi_id}_kernelsu.ko");
+            assets.iter().find(|a| {
+                a.get("name").and_then(Value::as_str).is_some_and(|name| name.contains("aarch64") && name.ends_with(&suffix) && !name.contains("susfs"))
+            })
+        })
+        .with_context(|| format!("the KernelSU release has no {kmi_id} LKM"))?;
     let manager = assets
         .iter()
         .find(|a| {
             a.get("name").and_then(Value::as_str).is_some_and(|name| {
-                name.starts_with("KernelSU_") && name.ends_with("-release.apk") && !name.contains("spoofed")
+                name.ends_with(".apk") && (name.ends_with("-release.apk") || name.contains("KernelSU")) && !name.contains("spoofed")
             })
         })
         .context("the KernelSU release names no manager APK")?;
@@ -420,6 +437,7 @@ fn install_latest(
     kmi_id: &str,
     slot: Option<Slot>,
     servers: Servers,
+    channel: usize,
     module: Option<&str>,
     stage: &dyn Fn(KernelSuStage),
     fetched: &dyn Fn(String),
@@ -427,7 +445,7 @@ fn install_latest(
 ) -> KernelSuEnd {
     let run = || -> Result<KernelSuEnd> {
         let kmi = skyward_root::find(kmi_id).with_context(|| format!("KernelSU has no KMI {kmi_id}"))?;
-        let payload = match download_latest(kmi_id, servers, stage) {
+        let payload = match download_latest(kmi_id, servers, channel, stage) {
             Ok(payload) => {
                 fetched(payload.version.clone());
                 payload

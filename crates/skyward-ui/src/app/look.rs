@@ -466,6 +466,15 @@ mod tests {
     }
 
     #[test]
+    fn the_ksu_page_takes_a_channel() {
+        let mut app = App::new(Screen::KernelSu, W, H, PPD);
+        app.act(Action::PickKernelSuChannel(2), 0);
+        assert_eq!(app.state.kernel_su_channel, 2, "the page keeps the channel chosen");
+        app.act(Action::PickKernelSuChannel(9), 0);
+        assert_eq!(app.state.kernel_su_channel, 2, "a channel that is not there is left alone");
+    }
+
+    #[test]
     fn the_recording_tile_starts_and_stops_the_take() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);

@@ -167,6 +167,9 @@ pub struct State {
     /// Whether the latest KernelSU release is fetched for the next write
     /// instead of the built-in payloads.
     pub kernel_su_online: bool,
+    /// Which upstream KernelSU channel the online fetch takes its release
+    /// from: 0 KernelSU, 1 SukiSU-Ultra, 2 KernelSU-Next.
+    pub kernel_su_channel: usize,
     /// Writing KernelSU, or how it last ended.
     pub kernel_su_job: Option<KernelSuJob>,
     /// What the phone runs and Magisk's payloads say, as its page last read
@@ -437,6 +440,7 @@ impl Default for State {
             kernel_su_kmi: None,
             kernel_su_ko: None,
             kernel_su_online: false,
+            kernel_su_channel: 0,
             kernel_su_job: None,
             magisk: None,
             magisk_job: None,
