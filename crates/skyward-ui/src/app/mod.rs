@@ -730,6 +730,8 @@ pub enum Effect {
     Screenshot { storage: bool },
     /// Offer internal storage to a computer over USB, or stop.
     FileTransfer(bool),
+    /// Raise the charger's current limit, or put it back as it was.
+    FastCharge(bool),
     /// Start receiving a package over USB.
     Sideload,
     /// Take the password the lock screen kept away.

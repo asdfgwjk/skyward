@@ -127,6 +127,7 @@ impl App {
                 let on = match switch {
                     Switch::Vibrate => &mut self.state.vibrate,
                     Switch::FileTransfer => &mut self.state.file_transfer,
+                    Switch::FastCharge => &mut self.state.fast_charge,
                     Switch::Compress => &mut self.state.compress,
                     Switch::Verify => &mut self.state.verify,
                     Switch::Signature => &mut self.state.check_signature,
@@ -145,6 +146,9 @@ impl App {
                 self.refresh();
                 if switch == Switch::FileTransfer {
                     return vec![Effect::FileTransfer(now_on)];
+                }
+                if switch == Switch::FastCharge {
+                    return vec![Effect::FastCharge(now_on)];
                 }
                 if matches!(switch, Switch::WlanAuto | Switch::WlanRemember) {
                     return vec![Effect::WlanSettings { auto_join: self.state.wlan_auto, remember: self.state.wlan_remember }];

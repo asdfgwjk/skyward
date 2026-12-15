@@ -25,6 +25,8 @@ pub enum Switch {
     Vibrate,
     /// Offer internal storage to a computer over USB.
     FileTransfer,
+    /// Raise the charger's current limit while the recovery runs.
+    FastCharge,
     /// Compress a backup.
     Compress,
     /// Read a backup back once it is written.
@@ -484,6 +486,26 @@ mod tests {
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 3000), [Effect::FileTransfer(true)]);
         app.file_transfer_failed(false, "无法开启文件传输", 4000);
         assert!(!app.state.file_transfer, "the switch shows how it stands");
+    }
+
+    #[test]
+    fn the_fast_charge_switch_has_the_runtime_follow_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        assert!(app.state.fast_charge, "on until turned off");
+        let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::FastCharge));
+        if y > H as f32 * 0.9 {
+            scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
+        }
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FastCharge), 2000), [Effect::FastCharge(false)]);
+        assert!(!app.state.fast_charge);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FastCharge), 3000), [Effect::FastCharge(true)]);
+        let kept = skyward_ui_json_check(&app);
+        assert!(kept.contains("\"fast_charge\": true"), "the switch is kept between starts: {kept}");
+    }
+
+    fn skyward_ui_json_check(app: &App) -> String {
+        crate::settings::Settings::of(&app.state).text()
     }
 
     #[test]

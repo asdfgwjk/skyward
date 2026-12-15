@@ -192,6 +192,8 @@ pub struct State {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// The charger's current limit is raised while the recovery runs.
+    pub fast_charge: bool,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
@@ -450,6 +452,7 @@ impl Default for State {
             ko_drive: Folder::new(""),
             vibration: SLIDER_START,
             file_transfer: true,
+            fast_charge: true,
             reboot: 0,
             wipe: [false; WIPES.len()],
             cache_partition: false,

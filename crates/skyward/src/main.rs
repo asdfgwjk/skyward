@@ -14,6 +14,7 @@ mod decrypt;
 #[cfg(target_os = "android")]
 mod apps;
 mod appstate;
+mod fast_charge;
 mod fetch;
 mod fileserve;
 mod filework;

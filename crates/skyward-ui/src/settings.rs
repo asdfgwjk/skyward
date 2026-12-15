@@ -72,6 +72,8 @@ pub struct Settings {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// The charger's current limit is raised while the recovery runs.
+    pub fast_charge: bool,
     pub install: Install,
     pub backup: Backup,
     pub logs: Logs,
@@ -259,6 +261,7 @@ impl Settings {
             auto_root: ["off", "kernelsu", "magisk"].get(state.auto_root).copied().unwrap_or("off").to_string(),
             vibration: state.vibration,
             file_transfer: state.file_transfer,
+            fast_charge: state.fast_charge,
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -361,6 +364,7 @@ impl Settings {
             state.vibration = self.vibration;
         }
         state.file_transfer = self.file_transfer;
+        state.fast_charge = self.fast_charge;
         if self.record_scale < crate::record::SCALES.len() {
             state.record.scale = self.record_scale;
         }

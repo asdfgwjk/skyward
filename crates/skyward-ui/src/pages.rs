@@ -1975,6 +1975,14 @@ pub fn settings(cx: &Ctx) -> Frame {
     let usb = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::settings::FILE_TRANSFER)).icon(BLUE, Icon::Usb).trail(Trail::Switch(s.file_transfer))]);
     out.extend(hits(&usb.rows, &[Action::Toggle(Switch::FileTransfer)]));
     y = widgets::footnote(&mut c, t, f, usb.bottom, l.pick(texts::settings::FILE_TRANSFER_NOTE));
+    y = widgets::section(&mut c, t, f, y, l.among("充电", "充電", "Charging"));
+    let charge = widgets::list(&mut c, t, f, y, &[Row::new(l.among("快速充电", "快速充電", "Fast charging")).icon(ORANGE, Icon::Battery).trail(Trail::Switch(s.fast_charge))]);
+    out.extend(hits(&charge.rows, &[Action::Toggle(Switch::FastCharge)]));
+    y = widgets::footnote(&mut c, t, f, charge.bottom, l.among(
+        "开启后提高恢复模式下的充电电流上限，接在充电器上的手机会充得更快；关闭则按厂家的设置充电。",
+        "開啟後提高恢復模式下的充電電流上限，接在充電器上的手機會充得更快；關閉則依原廠設定充電。",
+        "Raises the current limit while the recovery runs, so a phone on a charger fills faster; switched off, it charges as the maker set it.",
+    ));
     y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::DEBUGGING));
     let debug = widgets::list(&mut c, t, f, y, &[
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),

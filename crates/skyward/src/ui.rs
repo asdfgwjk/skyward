@@ -37,6 +37,7 @@ use skyward_net::release::{Installed, Release, Unanswered};
 use skyward_net::wlan::{Power as WlanPower, Stage as Joining, Wlan};
 use crate::apps;
 use crate::fetch;
+use crate::fast_charge;
 use crate::fileserve;
 use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
@@ -1713,6 +1714,11 @@ impl<'a> Pages<'a> {
                     skyward_sys::kmsg(&format!("file transfer did not start: {e:#}"))?;
                     app.file_transfer_failed(false, &skyward_ui::fmt::transfer_failed(app.state.lang, &format!("{e:#}")), monotonic_ms());
                 }
+            }
+        }
+        if app.state.fast_charge {
+            if let Err(e) = fast_charge::apply(true) {
+                skyward_sys::kmsg(&format!("charging stayed as the maker set it: {e:#}"))?;
             }
         }
         if fastboot {
@@ -3811,6 +3817,13 @@ impl Pages<'_> {
             }
             Effect::EnterRecovery => self.enter_recovery()?,
             Effect::FileTransfer(on) => self.file_transfer(on, now)?,
+            Effect::FastCharge(on) => {
+                if let Err(e) = fast_charge::apply(on) {
+                    skyward_sys::kmsg(&format!("charging stayed as the maker set it: {e:#}"))?;
+                    let said = self.app.state.lang.among("充电电流没有提高：", "充電電流沒有提高：", "Could not raise the charge current: ");
+                    self.app.report(&format!("{said}{e:#}"), now);
+                }
+            }
         }
         Ok(Vec::new())
     }
