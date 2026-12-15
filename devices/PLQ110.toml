@@ -84,6 +84,11 @@ load = [
     "oplus_bsp_tp_hbp_syna_s3910",
     "qcom-hv-haptics",
     "nxp-nci",
+    # The charger's driver and the ADSP's loader: without them the charger
+    # never comes up, so the battery level has no gauge to read and the
+    # phone does not charge while the recovery runs.
+    "oplus_chg_v2",
+    "adsp_loader_dlkm",
 ]
 
 # The USB port's own modules are left to the phone, as the OnePlus 13 port —
@@ -185,6 +190,16 @@ user = "system"
 group = "system"
 mode = 0o660
 paths = ["/dev/hbp0", "/dev/hbp_core"]
+
+# The SD card, where the phone has one: /dev/block/by-name/rannki. Mounted
+# read-write at /SD卡 so the file manager and the terminal show it; a phone
+# without the partition is left alone.
+[[service]]
+path = "/system/bin/sh"
+args = ["-c", "[ -e /dev/block/by-name/rannki ] && mkdir -p '/SD卡' && { mount -t ext4 -o rw,noatime,nosuid,nodev /dev/block/by-name/rannki '/SD卡' || mount -t f2fs -o rw,noatime,nosuid,nodev /dev/block/by-name/rannki '/SD卡' || mount -t vfat -o rw,noatime,nosuid,nodev /dev/block/by-name/rannki '/SD卡' || mount -o rw,noatime,nosuid,nodev /dev/block/by-name/rannki '/SD卡' || true; }"]
+oneshot = true
+user = "root"
+groups = ["root"]
 
 # Charging: this build's vendor partition has no gauge_authenticate, and the
 # charger's gauge init then times out. Try any copy of the program the phone
