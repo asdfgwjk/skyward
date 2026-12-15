@@ -251,11 +251,15 @@ fn main() -> Result<()> {
     let started = std::time::Instant::now();
     if let Some(code) = skyward_install::commands::run(name, &args) {
         let said: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let (reading, writing, copied) = skyward_install::commands::spent();
         let _ = skyward_sys::kmsg(&format!(
-            "{} {} for {:.1}s, exit {code}",
+            "{} {} for {:.1}s (read {:.1}s, write {:.1}s, {} MB), exit {code}",
             name.to_string_lossy(),
             said.join(" "),
-            started.elapsed().as_secs_f64()
+            started.elapsed().as_secs_f64(),
+            reading,
+            writing,
+            copied / 1_000_000u64
         ));
         std::process::exit(code);
     }

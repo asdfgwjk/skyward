@@ -470,8 +470,18 @@ fn conclude(done: Done, served: Result<Option<Fault>>, origin: Origin) -> Outcom
 fn install<S>(ctx: &mut Context, mount: Option<&Mount<S>>, size: u64, file_name: Option<&str>) -> Result<Done> {
     // The decompression and the writes go at the CPU's top while they run:
     // a cluster under a load-following governor stays at the frequency the
-    // load asks for, and an install asks for all of it.
-    let _top = skyward_sys::cpu::at_top().ok();
+    // load asks for, and an install asks for all of it. What was done to
+    // them goes to the log, so a slow step can be told from a slow CPU.
+    let top = skyward_sys::cpu::at_top();
+    match &top {
+        Ok(top) => {
+            let _ = kmsg(&format!("install: the CPUs run at their top: {}", top.raised().join(", ")));
+        }
+        Err(e) => {
+            let _ = kmsg(&format!("install: the CPUs stay as they are: {e:#}"));
+        }
+    }
+    let _top = top.ok();
     let file = File::open(fuse::PACKAGE).context("open the package")?;
     let package = package::identify(BufReader::with_capacity(1 << 16, file))?;
     let _ = kmsg(&format!("install: {}", describe(&package)));

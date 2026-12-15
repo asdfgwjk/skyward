@@ -41,16 +41,24 @@ pub fn run_as_system() -> Result<Vec<String>> {
     Ok(done)
 }
 
-/// How the clusters ran before [`at_top`] took them, for the guard that
-/// puts them back as they were.
+/// How the clusters were raised to their top, for the log; and what each
+/// was before, for the guard that puts it back as it was.
 pub struct Top {
-    saved: Vec<(std::path::PathBuf, String)>,
+    restore: Vec<(std::path::PathBuf, String)>,
+    raised: Vec<String>,
+}
+
+impl Top {
+    /// What was done to the clusters, a cluster to a line.
+    pub fn raised(&self) -> &[String] {
+        &self.raised
+    }
 }
 
 impl Drop for Top {
     fn drop(&mut self) {
-        for (path, governor) in &self.saved {
-            let _ = fs::write(path, governor);
+        for (path, was) in &self.restore {
+            let _ = fs::write(path, was);
         }
     }
 }
@@ -61,19 +69,30 @@ impl Drop for Top {
 /// stay at the frequency the load asks for. The phone's own recovery
 /// leaves them at their top; the guard puts them back as they were.
 pub fn at_top() -> Result<Top> {
-    let mut saved = Vec::new();
+    let mut restore = Vec::new();
+    let mut raised = Vec::new();
     for policy in policies()? {
         let name = policy.file_name().expect("a policy has a name").to_string_lossy().into_owned();
-        let path = policy.join("scaling_governor");
         let available = fs::read_to_string(policy.join("scaling_available_governors")).with_context(|| format!("read {name}'s governors"))?;
-        if !available.split_whitespace().any(|g| g == "performance") {
+        if available.split_whitespace().any(|g| g == "performance") {
+            let path = policy.join("scaling_governor");
+            let before = fs::read_to_string(&path).with_context(|| format!("read {name}'s governor"))?;
+            fs::write(&path, "performance").with_context(|| format!("set {name}'s governor to performance"))?;
+            restore.push((path, before.trim().to_string()));
+            raised.push(format!("{name} performance"));
             continue;
         }
-        let before = fs::read_to_string(&path).with_context(|| format!("read {name}'s governor"))?;
-        fs::write(&path, "performance").with_context(|| format!("set {name}'s governor to performance"))?;
-        saved.push((path, before.trim().to_string()));
+        // A cluster that offers no performance governor is held at its top
+        // frequency by its least: whichever governor runs, it cannot go
+        // below it.
+        let top = fs::read_to_string(policy.join("scaling_max_freq")).with_context(|| format!("read {name}'s top frequency"))?;
+        let path = policy.join("scaling_min_freq");
+        let before = fs::read_to_string(&path).with_context(|| format!("read {name}'s least frequency"))?;
+        fs::write(&path, top.trim()).with_context(|| format!("hold {name} at {} Hz", top.trim()))?;
+        restore.push((path, before.trim().to_string()));
+        raised.push(format!("{name} at {} Hz", top.trim()));
     }
-    Ok(Top { saved })
+    Ok(Top { restore, raised })
 }
 
 /// The clusters' frequency policies, in order.

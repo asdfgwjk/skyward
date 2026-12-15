@@ -12,6 +12,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) mod avbctl;
 mod resetprop;
@@ -22,6 +23,23 @@ mod zstandard;
 /// How much is read and written at a time: a whole partition image may go
 /// through a command.
 const CHUNK: usize = 1 << 20;
+
+/// The time the commands have spent reading and writing, in nanoseconds,
+/// and the bytes that went through them: where a pipeline's minutes go is
+/// the slow side of it.
+static READ_NANOS: AtomicU64 = AtomicU64::new(0);
+static WRITE_NANOS: AtomicU64 = AtomicU64::new(0);
+static COPIED: AtomicU64 = AtomicU64::new(0);
+
+/// What the commands have spent reading and writing so far, in seconds,
+/// and how many bytes went through them.
+pub fn spent() -> (f64, f64, u64) {
+    (
+        READ_NANOS.load(Ordering::Relaxed) as f64 / 1e9,
+        WRITE_NANOS.load(Ordering::Relaxed) as f64 / 1e9,
+        COPIED.load(Ordering::Relaxed),
+    )
+}
 
 /// What a command reads and writes besides the files it names.
 struct Io<'a> {
@@ -69,13 +87,24 @@ fn copy(from: &mut dyn Read, to: &mut dyn Write) -> Result<u64, Failed> {
     let mut chunk = vec![0; CHUNK];
     let mut copied = 0;
     loop {
+        let at = std::time::Instant::now();
         let read = match from.read(&mut chunk) {
             Ok(0) => return Ok(copied),
             Ok(read) => read,
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(Failed::Reading(e)),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {
+                READ_NANOS.fetch_add(at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                continue;
+            }
+            Err(e) => {
+                READ_NANOS.fetch_add(at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                return Err(Failed::Reading(e));
+            }
         };
+        READ_NANOS.fetch_add(at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        let at = std::time::Instant::now();
         to.write_all(&chunk[..read]).map_err(Failed::Writing)?;
+        WRITE_NANOS.fetch_add(at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        COPIED.fetch_add(read as u64, Ordering::Relaxed);
         copied += read as u64;
     }
 }
