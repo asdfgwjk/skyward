@@ -1652,12 +1652,12 @@ pub fn control(cx: &Ctx) -> Frame {
     let gap = m.dp(28.0);
     let capsule_w = (content_right - content_x - gap) / 2.0;
     let capsules_y = grid_top + rows * pitch + m.dp(16.0);
-    // The sheet runs to the foot of the screen, its own glass over the
-    // darkened page, with the state card standing on it.
-    let sheet_h = (m.h as f32) - panel_top;
-    let panel_h = sheet_h;
+    // The sheet ends under the state card, a margin below it, both its
+    // ends rounded: the page shows through below it.
     let card_h = m.dp(72.0);
     let card_y = capsules_y + capsule_h + inner + m.dp(11.0);
+    let sheet_h = card_y + card_h + m.dp(32.0) - panel_top;
+    let panel_h = sheet_h;
     // What lies over the darkened page: the clock, the date, the name and
     // the pencil, in light ink, as the phone's own shade writes them over a
     // page it has darkened.
@@ -1763,8 +1763,8 @@ pub fn control(cx: &Ctx) -> Frame {
     let text_x = left + m.dp(18.0) + icon_side + m.dp(16.0);
     c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(13.0), m.row_title_px, t.pal.text, None);
     c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(41.0), m.sub_px, t.pal.subtitle, None);
-    // The sheet is the whole screen's height now: the frame is the screen.
-    let end = (m.h).min(c.h);
+    // The page under the sheet shows below it: the frame ends under it.
+    let end = ((panel_top + panel_h + m.bottom_margin).ceil() as u32).min(c.h);
     // The shape of the sheet, for the compose to frost what lies under it:
     // the glass shows the page below blurred, not its words.
     let sheet = Some(Rect::new(left, panel_top, right - left, panel_h));
