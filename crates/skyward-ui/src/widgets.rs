@@ -993,16 +993,17 @@ pub fn toast(c: &mut Canvas, t: &Theme, f: &Fonts, text: &str, under_pill: bool)
     let m = &t.m;
     let px = m.sub_px;
     let (side, line_h) = (m.dp(20.0), m.dp(44.0));
-    let lines = wrap(c, &f.heading, text, px, m.w as f32 - m.margin * 2.0 - side * 2.0);
-    let widest = lines.iter().map(|line| c.text_width(&f.heading, line, px)).fold(0.0, f32::max);
-    let (w, h) = (widest + side * 2.0, line_h + m.sub_pitch * lines.len().saturating_sub(1) as f32);
-    // A prompt of the phone's own kind: a dark capsule at the top of the
-    // panel, just under the status bar; while a take is being recorded the
-    // recording pill has that place, so the prompt comes down below it.
-    let (x, y) = ((m.w as f32 - w) / 2.0, m.status_cy + m.dp(14.0) + if under_pill { m.dp(35.0) } else { 0.0 });
-    c.fill_round_rect(x, y, w, h, line_h / 2.0, Rgba::rgb(30, 30, 30).with_alpha(235));
+    // A prompt of the phone's own kind: a card across the screen's width at
+    // the top of the panel, just under the status bar, its words to the
+    // left; while a take is being recorded the recording pill has that
+    // place, so the prompt comes down below it.
+    let w = m.w as f32 - m.margin * 2.0;
+    let lines = wrap(c, &f.heading, text, px, w - side * 2.0);
+    let h = line_h + m.sub_pitch * lines.len().saturating_sub(1) as f32;
+    let (x, y) = (m.margin, m.status_cy + m.dp(14.0) + if under_pill { m.dp(35.0) } else { 0.0 });
+    c.fill_round_rect(x, y, w, h, m.card_radius.min(h / 2.0), Rgba::rgb(30, 30, 30).with_alpha(235));
     for (k, line) in lines.iter().enumerate() {
-        c.text_center(&f.heading, line, m.w as f32 / 2.0, y + line_h / 2.0 + m.sub_pitch * k as f32, px, Rgba::rgb(255, 255, 255));
+        c.text_vc(&f.heading, line, x + side, y + line_h / 2.0 + m.sub_pitch * k as f32, px, Rgba::rgb(255, 255, 255), None);
     }
 }
 

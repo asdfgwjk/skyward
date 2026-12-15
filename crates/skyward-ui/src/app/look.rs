@@ -494,7 +494,12 @@ mod tests {
         let m = &t.m;
         let px = |c: &Canvas, x: usize, y: usize| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec();
         let top = px(&out, W as usize / 2, (m.status_cy + m.dp(14.0) + m.dp(10.0)) as usize);
-        assert!(top.iter().all(|&c| c < 60), "the prompt is the dark capsule at the top: {top:?}");
+        assert!(top.iter().all(|&c| c < 60), "the prompt is the dark card at the top: {top:?}");
+        let row = (m.status_cy + m.dp(14.0) + m.dp(10.0)) as usize;
+        for x in [(m.margin + m.dp(6.0)) as usize, (m.w as f32 - m.margin - m.dp(6.0)) as usize] {
+            let edge = px(&out, x, row);
+            assert!(edge.iter().all(|&c| c < 60), "it goes across the screen: {edge:?}");
+        }
         let bottom = px(&out, W as usize / 2, (m.h as f32 - m.dp(100.0)) as usize);
         assert!(bottom.iter().any(|&c| c > 150), "the bottom is the page, not the prompt: {bottom:?}");
     }
