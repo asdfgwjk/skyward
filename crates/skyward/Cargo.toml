@@ -45,6 +45,7 @@ skyward-mtp = { path = "../skyward-mtp" }
 skyward-omapi = { path = "../skyward-omapi" }
 skyward-programs = { path = "../skyward-programs" }
 skyward-root = { path = "../skyward-root" }
+skyward-ksu = { path = "../skyward-ksu" }
 skyward-systems = { path = "../skyward-systems" }
 skyward-net = { path = "../skyward-net" }
 serde_json = "1.0.154"

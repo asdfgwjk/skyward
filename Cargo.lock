@@ -2527,6 +2527,7 @@ dependencies = [
  "skyward-files",
  "skyward-info",
  "skyward-install",
+ "skyward-ksu",
  "skyward-lp",
  "skyward-modules",
  "skyward-mtp",
@@ -2587,6 +2588,7 @@ dependencies = [
  "abootimg-oxide",
  "anyhow",
  "cpio",
+ "flate2",
  "libc",
  "lz4_flex 0.14.0",
  "tempfile",
@@ -2671,6 +2673,18 @@ dependencies = [
  "zerocopy",
  "zip 8.6.0",
  "zstd",
+]
+
+[[package]]
+name = "skyward-ksu"
+version = "0.6.2-ossi"
+dependencies = [
+ "abootimg-oxide",
+ "anyhow",
+ "hex",
+ "sha1 0.10.7",
+ "skyward-bootimg",
+ "tempfile",
 ]
 
 [[package]]

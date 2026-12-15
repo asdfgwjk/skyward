@@ -1,7 +1,7 @@
 use crate::app::{
     Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
     FileOp, FileTask, Fold, Folder, Frame, FsAction, ItemState, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keep, Keys,
-    LeftOutWhy, Log, Pick, Place, Region, Rows, Task,
+    LeftOutWhy, Log, Pick, Place, Region, Rows, Task, BootKind,
     Fetch, Screen, Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink,
     Wipe,
     ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
@@ -1205,12 +1205,18 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
     // What runs now: the kernel's KMI, the partition the chosen module goes
     // into, and the state of the boot image the phone starts from.
     let magisk_on = s.magisk.as_ref().is_some_and(|m| m.as_ref().is_ok_and(|m| m.installed));
-    let boot = if status.installed {
+    let patched = match status.boot {
+        Some(BootKind::KernelSu) => true,
+        Some(BootKind::Magisk) => false,
+        Some(BootKind::Stock) => false,
+        None => status.installed,
+    };
+    let boot = if patched {
         match status.has_backup {
             true => l.among("已修补 KernelSU · 已保存原厂备份", "已修補 KernelSU · 已儲存原廠備份", "KernelSU patched · stock backup kept").to_string(),
             false => l.among("已修补 KernelSU", "已修補 KernelSU", "KernelSU patched").to_string(),
         }
-    } else if magisk_on {
+    } else if matches!(status.boot, Some(BootKind::Magisk)) || magisk_on {
         l.among("已检测到 Magisk", "已偵測到 Magisk", "Magisk detected").to_string()
     } else {
         l.among("原厂未修补", "原廠未修補", "Stock, unpatched").to_string()
@@ -1305,7 +1311,7 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
     y = online.bottom + t.m.card_gap;
     y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::ONLINE_NOTE));
 
-    if status.has_backup {
+    if status.has_backup || patched {
         let restore_target = status.backup_target.as_deref().or_else(|| picked.map(|k| k.target.as_str())).unwrap_or("boot");
         let restore_label = texts::kernel_su::restore_target(l, restore_target);
         let restore = widgets::list(&mut c, t, f, y, &[Row::new(&restore_label).icon(BLUE, Icon::Restore)]);

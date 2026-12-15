@@ -14,6 +14,15 @@ pub struct KmiRow {
     pub target: String,
 }
 
+/// What the boot image the phone starts from is patched with, as the image
+/// itself says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BootKind {
+    Stock,
+    KernelSu,
+    Magisk,
+}
+
 /// What the phone and KernelSU's payloads say before anything is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernelSuStatus {
@@ -24,6 +33,8 @@ pub struct KernelSuStatus {
     pub built_in: bool,
     /// The stock image this recovery wrote KernelSU over is still there.
     pub has_backup: bool,
+    /// What the boot image the phone starts from holds now.
+    pub boot: Option<BootKind>,
     /// The partition the record's backup came from.
     pub backup_target: Option<String>,
     pub version: Option<String>,
@@ -180,6 +191,7 @@ mod tests {
             installed: false,
             built_in: false,
             has_backup: false,
+            boot: Some(BootKind::Stock),
             backup_target: None,
             version: None,
             unlocked: true,

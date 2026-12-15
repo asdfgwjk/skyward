@@ -1,11 +1,11 @@
 //! Writing KernelSU into the current slot: the KMI the page picked, the
 //! phone's own `ksud`, and the boot image it came with.
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use skyward_install::{ImageKind, Ramdisk};
 use serde_json::Value;
-use skyward_ui::app::{KernelSuEnd, KernelSuStage, KernelSuStatus, KmiRow, MagiskStatus};
+use skyward_ui::app::{BootKind, KernelSuEnd, KernelSuStage, KernelSuStatus, KmiRow, MagiskStatus};
 use skyward_net::http::{self, Servers};
 use skyward_vab::Slot;
 use std::fs::{self, File};
@@ -107,16 +107,32 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
     let has_backup = record.as_deref().is_some_and(backup_present);
     let backup_target = record.as_deref().and_then(recorded_target);
     let version = installed.then(read_version).flatten();
+    let target = kmis.get(default.unwrap_or(0)).map(|k| k.target.as_str()).unwrap_or("boot").to_string();
+    let boot = boot_kind(&target, suffix);
     Ok(KernelSuStatus {
         installed,
         built_in,
         has_backup,
+        boot,
         backup_target,
         version,
         unlocked: info.boot.unlocked.unwrap_or(false),
         slot: info.slot.map(|s| s.letter().to_string()),
         default,
         kmis,
+    })
+}
+
+/// What the boot image the phone starts from holds, as the image itself
+/// says: KernelSU's LKM in its ramdisk, Magisk's, or neither.
+fn boot_kind(target: &str, suffix: &str) -> Option<BootKind> {
+    let path = Path::new(skyward_block::BY_NAME).join(format!("{target}{suffix}"));
+    let bytes = fs::read(&path).ok()?;
+    let state = skyward_ksu::inspect_image(&bytes).ok()?;
+    Some(match state {
+        skyward_ksu::BootState::Stock => BootKind::Stock,
+        skyward_ksu::BootState::KernelSu { .. } => BootKind::KernelSu,
+        skyward_ksu::BootState::Magisk => BootKind::Magisk,
     })
 }
 
@@ -563,12 +579,45 @@ fn install_with_payload(
     Ok(KernelSuEnd::Installed { target: format!("{target}{suffix}"), backup: backup.display().to_string(), manager })
 }
 
+/// Take KernelSU's LKM out of the boot image the phone starts from, and
+/// nothing else: the stock image the manager kept stays untouched.
+fn unpatch_image(stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
+    let suffix = skyward_vab::current_slot()?.map(|slot| slot.suffix().to_string()).unwrap_or_default();
+    for name in ["init_boot", "boot"] {
+        let partition = Path::new(skyward_block::BY_NAME).join(format!("{name}{suffix}"));
+        let Ok(raw) = fs::read(&partition) else { continue };
+        if !matches!(skyward_ksu::inspect_image(&raw)?, skyward_ksu::BootState::KernelSu { .. }) {
+            continue;
+        }
+        stage(KernelSuStage::Patching);
+        let unpatch = skyward_ksu::unpatch_lkm(&raw)?;
+        stage(KernelSuStage::Writing);
+        let tmp = Path::new(MAGISK_WORK).join("unpatched.img");
+        fs::create_dir_all(MAGISK_WORK).context("make the temporary KernelSU folder")?;
+        fs::write(&tmp, &unpatch).context("write the unpatched boot image")?;
+        let len = unpatch.len() as u64;
+        let mut file = File::open(&tmp)?;
+        skyward_install::image::flash(&mut file, len, std::slice::from_ref(&partition), &mut |_, _| {})
+            .with_context(|| format!("write {}", partition.display()))?;
+        stage(KernelSuStage::Checking);
+        return Ok(KernelSuEnd::Restored { target: format!("{name}{suffix}") });
+    }
+    bail!("no boot image with KernelSU's LKM was found to unpatch")
+}
+
 fn restore(stage: &dyn Fn(KernelSuStage)) -> KernelSuEnd {
     restore_inner(stage).unwrap_or_else(|e| KernelSuEnd::Failed(format!("{e:#}")))
 }
 
 fn restore_inner(stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
-    let text = fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)).context("no KernelSU backup record")?;
+    // A KernelSU the manager installed leaves no stock image of ours beside
+    // it: the LKM is taken out of the boot image itself then.
+    let record = fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)).ok();
+    let kept = record.as_deref().and_then(|text| field(text, "backup")).map(PathBuf::from).filter(|path| path.is_file());
+    if kept.is_none() {
+        return unpatch_image(stage);
+    }
+    let text = record.context("no KernelSU backup record")?;
     ensure!(field(&text, "stock").as_deref() != Some("0"), "the KernelSU record's backup is not a stock image");
     let target = field(&text, "target").context("the KernelSU record names no target")?;
     let slot = field(&text, "slot").unwrap_or_default();
