@@ -559,6 +559,25 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out:
     y + m.dp(4.0) - y0
 }
 
+/// The storage `path` is on: the shared storage, the card, the drive, or
+/// the root of the phone the rest hangs from.
+pub fn storage_root(path: &str) -> &'static str {
+    for root in ["/mnt/usb", SD_CARD, "/sdcard"] {
+        if path == root || path.starts_with(&format!("{root}/")) {
+            return root;
+        }
+    }
+    "/"
+}
+
+/// Whether going back from `path` to `up` stays on the storage `path` is
+/// on. A storage's own root is as far back as the page climbs: above it is
+/// another storage, and going back there leaves the page instead.
+pub fn climbs(path: &str, up: &str) -> bool {
+    let root = storage_root(path);
+    root == "/" || up == root || up.starts_with(&format!("{root}/"))
+}
+
 /// The storage a path is under, named as the chips name it, and how many of
 /// the path's parts that name stands for: `(/sdcard/Download)` is internal
 /// storage's `Download`.
@@ -761,6 +780,19 @@ mod tests {
             }
         }
         assert!(off.is_empty(), "off the middle (20, 23):\n{}", off.join("\n"));
+    }
+
+    #[test]
+    fn going_back_stops_at_the_storage_it_is_on() {
+        assert!(climbs("/sdcard/Download", "/sdcard"), "a folder of the shared storage climbs to it");
+        assert!(climbs("/sdcard/Download/Skyward", "/sdcard/Download"));
+        assert!(!climbs("/sdcard", "/"), "the shared storage's own root is the end");
+        assert!(!climbs("/SD卡", "/"), "so is the card's");
+        assert!(climbs("/SD卡/rom", "/SD卡"));
+        assert!(climbs("/mnt/usb/ROMs", "/mnt/usb"));
+        assert!(!climbs("/mnt/usb", "/mnt"), "the drive's root is the end of it");
+        assert!(climbs("/vendor/firmware", "/vendor"), "the phone's own root climbs like any folder");
+        assert!(climbs("/vendor", "/"));
     }
 
     #[test]

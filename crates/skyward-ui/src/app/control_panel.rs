@@ -295,13 +295,11 @@ mod tests {
         assert_eq!(app.screen(), Screen::Control, "the drag opens the panel");
         let mut during = Canvas::new(W, H);
         app.compose(&mut during, &f, &i, "12:00", 60);
-        let row = W as usize * 4;
-        let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
-        let below = app.height as usize + 200;
-        assert!(below < H as usize, "a row of the page shows below the sheet");
+        // Beside the sheet's edge the page under shows, blurred and dimmed.
+        let beside = 100usize;
         let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
-        let row_of = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
-        assert!(is_dimmed_blurred(&line(&during, below), &row_of(blurred, below)), "the page under shows blurred and dimmed while the finger is down");
+        let edge = |c: &Canvas, y: usize| (0..8usize).flat_map(|x| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec()).collect::<Vec<u8>>();
+        assert!(is_dimmed_blurred(&edge(&during, beside), &edge(blurred, beside)), "the page under shows blurred and dimmed while the finger is down");
     }
 
     #[test]
@@ -400,12 +398,15 @@ mod tests {
         app.compose(&mut over, &f, &i, "12:00", 0);
         let row = W as usize * 4;
         let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
-        // The page it was raised over shows below the sheet, blurred and
-        // darkened whole; where the sheet is, it does not show itself.
-        let below = app.height as usize + 200;
-        assert!(below < H as usize, "the sheet ends above the foot of the screen");
-        assert_ne!(line(&over, below), line(&under, below), "the page below the sheet is dimmed");
+        // The sheet runs to the foot of the screen: the page it was raised
+        // over shows only beside it and above it, blurred and darkened, and
+        // where the sheet is, it does not show itself.
+        let beside = 100usize;
+        let edge = |c: &Canvas, y: usize| (0..8usize).flat_map(|x| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec()).collect::<Vec<u8>>();
+        let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
+        assert!(is_dimmed_blurred(&edge(&over, beside), &edge(blurred, beside)), "the page beside the sheet shows blurred and dimmed");
         let inside = app.height as usize - 200;
+        assert!(inside < H as usize, "the sheet reaches the foot of the screen");
         assert_ne!(line(&over, inside), line(&under, inside), "the sheet covers the page there");
     }
 
@@ -422,7 +423,9 @@ mod tests {
         app.compose(&mut over, &f, &i, "12:00", 0);
         let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
         let px = |c: &Canvas, x: usize, y: usize| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec();
-        for (x, y) in [(W as usize - 60, 120usize), (W as usize / 2, app.height as usize + 200)] {
+        // The page shows beside the sheet and at the foot's corners, where
+        // the sheet's rounding leaves it out.
+        for (x, y) in [(W as usize - 10, 120usize), (10usize, H as usize - 10)] {
             let want: Vec<f32> = px(blurred, x, y).iter().map(|v| f32::from(*v) * CONTROL_KEEP).collect();
             let got = px(&over, x, y);
             for (w, g) in want.iter().zip(&got) {

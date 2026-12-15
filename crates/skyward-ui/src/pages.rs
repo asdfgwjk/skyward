@@ -1594,7 +1594,7 @@ pub fn lock(cx: &Ctx) -> Frame {
 /// the phone's state on a card of its own.
 // The sheet is glass, not a card: it lets the page under it through, dark
 // enough that the tiles and words stay legible.
-const CONTROL_SHEET: Rgba = Rgba::rgb(0x28, 0x29, 0x2d).with_alpha(0xcc);
+const CONTROL_SHEET: Rgba = Rgba::rgb(0x28, 0x29, 0x2d).with_alpha(0x80);
 /// A card on that sheet, a step darker than it.
 const CONTROL_CARD: Rgba = Rgba::rgb(0x1e, 0x1e, 0x26).with_alpha(0xd9);
 /// The track a tile or a capsule stands on while it is off.
@@ -1652,16 +1652,19 @@ pub fn control(cx: &Ctx) -> Frame {
     let gap = m.dp(28.0);
     let capsule_w = (content_right - content_x - gap) / 2.0;
     let capsules_y = grid_top + rows * pitch + m.dp(16.0);
-    let sheet_h = capsules_y + capsule_h + inner - panel_top;
+    // The sheet runs to the foot of the screen, its own glass over the
+    // darkened page, with the state card standing on it.
+    let sheet_h = (m.h as f32) - panel_top;
+    let panel_h = sheet_h;
     let card_h = m.dp(72.0);
-    let card_y = panel_top + sheet_h + m.dp(11.0);
-    let panel_h = card_y + card_h - panel_top;
-    // What lies over the page: the clock, the date, the name and the pencil,
-    // in the ink the page below writes in.
-    let under = cx.t.pal;
+    let card_y = capsules_y + capsule_h + inner + m.dp(11.0);
+    // What lies over the darkened page: the clock, the date, the name and
+    // the pencil, in light ink, as the phone's own shade writes them over a
+    // page it has darkened.
+    let under = t.pal;
     c.text_top(&f.title, &clock, content_x, top, clock_px, under.text, None);
-    c.text_top(&f.body, &fmt::date(l, s.now, zone), content_x + clock_w + m.dp(12.0), date_y, date_px, under.subtitle, None);
-    c.text_top(&f.body, "Skyward", content_x, top + clock_px + m.dp(4.0), m.sub_px, under.subtitle, None);
+    c.text_top(&f.body, &fmt::date(l, s.now, zone), content_x + clock_w + m.dp(12.0), date_y, date_px, under.text, None);
+    c.text_top(&f.body, "Skyward", content_x, top + clock_px + m.dp(4.0), m.sub_px, under.text, None);
     // The sheet's shadow, then the sheet itself.
     c.shadow_round_rect(left, panel_top, right - left, panel_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
     c.fill_round_rect(left, panel_top, right - left, sheet_h, m.card_radius, CONTROL_SHEET);
@@ -1689,7 +1692,7 @@ pub fn control(cx: &Ctx) -> Frame {
         let icon_ink = if on { Rgba::rgb(0xff, 0xff, 0xff) } else { t.pal.text };
         c.fill_circle(cx0, cy0, side / 2.0, fill);
         icons::glyph(c, tile.icon, cx0, cy0, side * 0.5, icon_ink);
-        c.text_center_in(&f.body, name, cx0, cy0 + side / 2.0 + label * 0.9 + m.dp(2.0), label, t.pal.subtitle, cell - m.dp(4.0));
+        c.text_center_in(&f.body, name, cx0, cy0 + side / 2.0 + label * 0.9 + m.dp(2.0), label, t.pal.text, cell - m.dp(4.0));
         let hit = Rect::new(cx0 - side / 2.0, top0, side, side + label + m.dp(8.0));
         let action = match tile.action {
             TileAction::Screen(screen) => Action::Open(screen),
@@ -1760,9 +1763,8 @@ pub fn control(cx: &Ctx) -> Frame {
     let text_x = left + m.dp(18.0) + icon_side + m.dp(16.0);
     c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(13.0), m.row_title_px, t.pal.text, None);
     c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(41.0), m.sub_px, t.pal.subtitle, None);
-    // The sheet ends under the phone's state, its corners rounded: the page
-    // under it shows below.
-    let end = ((panel_top + panel_h + m.bottom_margin).ceil() as u32).min(c.h);
+    // The sheet is the whole screen's height now: the frame is the screen.
+    let end = (m.h).min(c.h);
     // The shape of the sheet, for the compose to frost what lies under it:
     // the glass shows the page below blurred, not its words.
     let sheet = Some(Rect::new(left, panel_top, right - left, panel_h));
