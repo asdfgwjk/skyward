@@ -22,15 +22,8 @@ const SLEEP_DISABLED: &str = "/sys/devices/system/cpu/qcom_lpm/parameters/sleep_
 /// down where Qualcomm's idle driver keeps them up: what was done, for the
 /// log.
 pub fn run_as_system() -> Result<Vec<String>> {
-    let mut policies: Vec<_> = fs::read_dir(CPUFREQ)
-        .with_context(|| format!("list {CPUFREQ}"))?
-        .map(|e| e.map(|e| e.path()))
-        .collect::<std::io::Result<_>>()
-        .with_context(|| format!("list {CPUFREQ}"))?;
-    policies.retain(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("policy")));
-    policies.sort();
     let mut done = Vec::new();
-    for policy in &policies {
+    for policy in &policies()? {
         let name = policy.file_name().expect("a policy has a name").to_string_lossy().into_owned();
         let available = fs::read_to_string(policy.join("scaling_available_governors")).with_context(|| format!("read {name}'s governors"))?;
         match governor(&available) {
@@ -46,6 +39,53 @@ pub fn run_as_system() -> Result<Vec<String>> {
         done.push("idle cores power down".into());
     }
     Ok(done)
+}
+
+/// How the clusters ran before [`at_top`] took them, for the guard that
+/// puts them back as they were.
+pub struct Top {
+    saved: Vec<(std::path::PathBuf, String)>,
+}
+
+impl Drop for Top {
+    fn drop(&mut self) {
+        for (path, governor) in &self.saved {
+            let _ = fs::write(path, governor);
+        }
+    }
+}
+
+/// Have every cluster run at its top frequency while work that wants the
+/// CPU goes on: an install decompresses on a thread or two, and under the
+/// load-following governors this recovery runs the clusters with, they
+/// stay at the frequency the load asks for. The phone's own recovery
+/// leaves them at their top; the guard puts them back as they were.
+pub fn at_top() -> Result<Top> {
+    let mut saved = Vec::new();
+    for policy in policies()? {
+        let name = policy.file_name().expect("a policy has a name").to_string_lossy().into_owned();
+        let path = policy.join("scaling_governor");
+        let available = fs::read_to_string(policy.join("scaling_available_governors")).with_context(|| format!("read {name}'s governors"))?;
+        if !available.split_whitespace().any(|g| g == "performance") {
+            continue;
+        }
+        let before = fs::read_to_string(&path).with_context(|| format!("read {name}'s governor"))?;
+        fs::write(&path, "performance").with_context(|| format!("set {name}'s governor to performance"))?;
+        saved.push((path, before.trim().to_string()));
+    }
+    Ok(Top { saved })
+}
+
+/// The clusters' frequency policies, in order.
+fn policies() -> Result<Vec<std::path::PathBuf>> {
+    let mut policies: Vec<_> = fs::read_dir(CPUFREQ)
+        .with_context(|| format!("list {CPUFREQ}"))?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<std::io::Result<_>>()
+        .with_context(|| format!("list {CPUFREQ}"))?;
+    policies.retain(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("policy")));
+    policies.sort();
+    Ok(policies)
 }
 
 /// The governor to run a cluster with, of the ones `available` lists.

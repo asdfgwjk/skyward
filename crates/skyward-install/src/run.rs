@@ -468,6 +468,10 @@ fn conclude(done: Done, served: Result<Option<Fault>>, origin: Origin) -> Outcom
 /// Install the package being served, `size` bytes; `file_name` is the name
 /// of its file, where it is one on the phone.
 fn install<S>(ctx: &mut Context, mount: Option<&Mount<S>>, size: u64, file_name: Option<&str>) -> Result<Done> {
+    // The decompression and the writes go at the CPU's top while they run:
+    // a cluster under a load-following governor stays at the frequency the
+    // load asks for, and an install asks for all of it.
+    let _top = skyward_sys::cpu::at_top().ok();
     let file = File::open(fuse::PACKAGE).context("open the package")?;
     let package = package::identify(BufReader::with_capacity(1 << 16, file))?;
     let _ = kmsg(&format!("install: {}", describe(&package)));
@@ -1228,6 +1232,7 @@ fn run_binary(ctx: &Context) -> Result<(i32, bool)> {
             Ok(Said::Request(Request::Print(text))) if text.is_empty() => {}
             Ok(Said::Request(Request::Print(text))) => {
                 writeln!(log, "{text}").context("write the log")?;
+                let _ = kmsg(&format!("install: {text}"));
                 ctx.send(Event::Print(text));
             }
             Ok(Said::Request(Request::WipeCache)) => {

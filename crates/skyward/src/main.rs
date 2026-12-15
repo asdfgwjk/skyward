@@ -246,7 +246,17 @@ fn main() -> Result<()> {
     }
     // Install scripts run the commands linked to this binary by their names.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    // The commands install scripts run are timed into the kernel log: what
+    // an install spends its minutes on shows there.
+    let started = std::time::Instant::now();
     if let Some(code) = skyward_install::commands::run(name, &args) {
+        let said: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let _ = skyward_sys::kmsg(&format!(
+            "{} {} for {:.1}s, exit {code}",
+            name.to_string_lossy(),
+            said.join(" "),
+            started.elapsed().as_secs_f64()
+        ));
         std::process::exit(code);
     }
     match Cli::parse().cmd {
