@@ -309,7 +309,11 @@ fn recorded_target(text: &str) -> Option<String> {
 
 struct Payload {
     module: Vec<u8>,
+    /// KernelSU's bootstrapper: `ksud`, or the standalone `ksuinit` that a
+    /// release such as FinaSU ships in its place.
     ksud: Vec<u8>,
+    /// Whether the bytes in `ksud` are `ksuinit` rather than `ksud`.
+    ksuinit: bool,
     /// The manager's APK, where one was fetched; the built-in payloads do
     /// not carry it, so it is taken from storage instead.
     manager: Option<Vec<u8>>,
@@ -321,6 +325,7 @@ impl Payload {
         Payload {
             module: kmi.module.to_vec(),
             ksud: skyward_root::ksud().to_vec(),
+            ksuinit: false,
             manager: None,
             version: skyward_root::VERSION.to_string(),
         }
@@ -328,11 +333,12 @@ impl Payload {
 }
 
 /// The upstream channels a KernelSU release is taken from, as the pages
-/// offer them: the official build, SukiSU-Ultra and KernelSU-Next.
-const KERNELSU_CHANNELS: [&str; 3] = [
+/// offer them: the official build, SukiSU-Ultra, KernelSU-Next and FinaSU.
+const KERNELSU_CHANNELS: [&str; 4] = [
     "https://api.github.com/repos/tiann/KernelSU/releases/latest",
     "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest",
     "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/releases/latest",
+    "https://api.github.com/repos/LyraVoid/FinaSU/releases/latest",
 ];
 
 fn download_latest(kmi_id: &str, servers: Servers, channel: usize, stage: &dyn Fn(KernelSuStage)) -> Result<Payload> {
@@ -353,9 +359,17 @@ fn download_latest(kmi_id: &str, servers: Servers, channel: usize, stage: &dyn F
     let tag = release.get("tag_name").and_then(Value::as_str).context("the KernelSU release names no tag")?.to_string();
     let assets = release.get("assets").and_then(Value::as_array).context("the KernelSU release names no assets")?;
     let named = |name: &str| assets.iter().find(|a| a.get("name").and_then(Value::as_str) == Some(name));
-    let ksud = named("ksud-aarch64-linux-android")
+    let (patcher, ksuinit) = match named("ksud-aarch64-linux-android")
         .or_else(|| named("ksud-aarch64-unknown-linux-musl"))
-        .context("the KernelSU release names no aarch64 ksud")?;
+    {
+        Some(asset) => (asset, false),
+        None => (
+            named("ksuinit-aarch64")
+                .or_else(|| named("aarch64_ksuinit"))
+                .context("the KernelSU release names no aarch64 ksud or ksuinit")?,
+            true,
+        ),
+    };
     let ko = named(&format!("lkm-aarch64-{kmi_id}_kernelsu.ko"))
         .or_else(|| named(&format!("aarch64_{kmi_id}_kernelsu.ko")))
         .or_else(|| {
@@ -373,10 +387,10 @@ fn download_latest(kmi_id: &str, servers: Servers, channel: usize, stage: &dyn F
             })
         })
         .context("the KernelSU release names no manager APK")?;
-    let ksud = fetch(&agent, ksud, stage).context("download KernelSU's ksud")?;
+    let ksud = fetch(&agent, patcher, stage).context("download KernelSU's bootstrapper")?;
     let module = fetch(&agent, ko, stage).context("download KernelSU's module")?;
     let manager = fetch(&agent, manager, stage).context("download KernelSU's manager")?;
-    Ok(Payload { module, ksud, manager: Some(manager), version: tag })
+    Ok(Payload { module, ksud, ksuinit, manager: Some(manager), version: tag })
 }
 
 fn fetch(agent: &ureq::Agent, asset: &Value, stage: &dyn Fn(KernelSuStage)) -> Result<Vec<u8>> {
@@ -508,32 +522,43 @@ fn install_with_payload(
     fs::create_dir_all(KERNELSU_WORK).context("make the temporary KernelSU folder")?;
     stage(KernelSuStage::BackingUp);
     let (backup, sum, stock) = stock_backup(&Path::new(ROOT_DIR).join(KERNELSU_MANIFEST), &partition, target, suffix, "stock", kernelsu_patched)?;
-    let ksud = Path::new(KERNELSU_WORK).join("ksud");
-    write_asset(&ksud, &payload.ksud)?;
-    let ko = Path::new(KERNELSU_WORK).join(format!("{}.ko", kmi.id));
-    write_asset(&ko, &payload.module)?;
     let patched = Path::new(KERNELSU_WORK).join("patched.img");
     stage(KernelSuStage::Patching);
-    let out = Command::new(&ksud)
-        .arg("boot-patch")
-        .arg("-b")
-        .arg(&partition)
-        .arg("-m")
-        .arg(&ko)
-        .arg("-o")
-        .arg(KERNELSU_WORK)
-        .arg("--out-name")
-        .arg("patched.img")
-        .arg("--kmi")
-        .arg(kmi.id)
-        .output()
-        .context("run KernelSU's ksud")?;
-    ensure!(
-        out.status.success(),
-        "ksud failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    if payload.ksuinit {
+        // A release with no `ksud` (FinaSU) gives `ksuinit` itself: the LKM
+        // and it go into the stock ramdisk here, and the image is written
+        // the same way.
+        let stock = fs::read(&backup).with_context(|| format!("read {}", backup.display()))?;
+        let sha1 = skyward_ksu::sha1_hex(&stock);
+        let image = skyward_ksu::patch_lkm(&stock, &payload.ksud, &payload.module, Some(&sha1))
+            .context("patch the boot image with KernelSU's LKM")?;
+        fs::write(&patched, &image).context("write the patched boot image")?;
+    } else {
+        let ksud = Path::new(KERNELSU_WORK).join("ksud");
+        write_asset(&ksud, &payload.ksud)?;
+        let ko = Path::new(KERNELSU_WORK).join(format!("{}.ko", kmi.id));
+        write_asset(&ko, &payload.module)?;
+        let out = Command::new(&ksud)
+            .arg("boot-patch")
+            .arg("-b")
+            .arg(&partition)
+            .arg("-m")
+            .arg(&ko)
+            .arg("-o")
+            .arg(KERNELSU_WORK)
+            .arg("--out-name")
+            .arg("patched.img")
+            .arg("--kmi")
+            .arg(kmi.id)
+            .output()
+            .context("run KernelSU's ksud")?;
+        ensure!(
+            out.status.success(),
+            "ksud failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     stage(KernelSuStage::Checking);
     let len = fs::metadata(&patched).with_context(|| format!("read {}", patched.display()))?.len();
     ensure!(len <= partition_size, "the patched image is {len} bytes; {partition:?} holds {partition_size}");
