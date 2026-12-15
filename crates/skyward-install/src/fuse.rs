@@ -342,11 +342,11 @@ fn error(unique: u64, errno: i32) -> Vec<u8> {
 }
 
 #[cfg(target_os = "android")]
-pub use device::{mount, Mount, Mounted};
+pub use device::{link, mount, unlink, Mount, Mounted};
 
 #[cfg(target_os = "android")]
 mod device {
-    use super::{Fault, Followed, Handled, Server, Source, EXIT, MOUNT_POINT};
+    use super::{Fault, Followed, Handled, Server, Source, EXIT, MOUNT_POINT, PACKAGE};
     use crate::adb::Offer;
     use anyhow::{Context, Result};
     use std::ffi::CString;
@@ -401,6 +401,38 @@ mod device {
             return Err(std::io::Error::last_os_error()).context("mount the package at /sideload");
         }
         Ok(Mounted { dev, offer })
+    }
+
+    /// Put a package that is a file on the phone where scripts are told it
+    /// lies, as a link to the file itself: a script reads the file at the
+    /// file's own speed, with no filesystem of ours in the way. Only a
+    /// package served from the computer, whose bytes do not lie on the
+    /// phone, needs one.
+    pub fn link(path: &Path) -> Result<()> {
+        link_at(path, Path::new(MOUNT_POINT))
+    }
+
+    fn link_at(path: &Path, point: &Path) -> Result<()> {
+        if !point.try_exists().with_context(|| format!("look for {}", point.display()))? {
+            fs::create_dir(point).with_context(|| format!("create {}", point.display()))?;
+        }
+        // An earlier recovery that died while installing leaves its
+        // filesystem mounted there.
+        if skyward_block::mount::is_mount_point(point)? {
+            skyward_block::mount::umount_detach(point)?;
+        }
+        let at = point.join("package.zip");
+        match fs::remove_file(&at) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("take away {}", at.display())),
+        }
+        std::os::unix::fs::symlink(path, &at).with_context(|| format!("link {} to {}", at.display(), path.display()))
+    }
+
+    /// Take the link away again.
+    pub fn unlink() {
+        let _ = fs::remove_file(PACKAGE);
     }
 
     impl Mounted {
