@@ -2499,6 +2499,14 @@ fn install_title(l: Lang, source: Source) -> &'static str {
 }
 
 /// What a place is called at the top of its folders.
+/// Where a place's files start, from the top of the phone.
+fn place_root(place: Place) -> &'static str {
+    match place {
+        Place::Storage => "/sdcard",
+        Place::UsbDrive => "/mnt/usb",
+    }
+}
+
 fn place_name(l: Lang, place: Place) -> &'static str {
     l.pick(match place {
         Place::Storage => texts::place::STORAGE,
@@ -4885,7 +4893,7 @@ fn file_page(cx: &Ctx, otg: bool) -> Frame {
         None
     };
     let title = if otg { l.among("U 盘", "USB 隨身碟", "USB drive") } else { l.pick(texts::page::FILES) };
-    Frame { dock, button, ..listing(cx, &s.files, root, absent, l.pick(texts::files::NONE), Action::OpenEntry, title) }
+    Frame { dock, button, ..listing(cx, &s.files, root, "", absent, l.pick(texts::files::NONE), Action::OpenEntry, title) }
 }
 
 /// A place's folders and the files in them that can be installed, to
@@ -4903,7 +4911,7 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
         _ => None,
     };
     let empty = l.pick(texts::choose::NONE);
-    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE))
+    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), place_root(place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE))
 }
 
 /// A place's folders and the `.ko` modules in them, to choose one as
@@ -4924,6 +4932,7 @@ pub fn choose_ko(cx: &Ctx, place: Place) -> Frame {
         cx,
         s.folder(Screen::ChooseKo(place)),
         place_name(l, place),
+        place_root(place),
         absent,
         empty,
         Action::ChooseKoEntry,
@@ -4936,10 +4945,12 @@ pub fn choose_ko(cx: &Ctx, place: Place) -> Frame {
 /// entries in one list on the plain page, each row drawn as it scrolls into
 /// view and touched for `action`. In place of the list, `absent` says why
 /// nothing of the folder can be shown, and `empty` that it holds nothing.
+#[allow(clippy::too_many_arguments)]
 fn listing(
     cx: &Ctx,
     folder: &Folder,
     top: &str,
+    root: &str,
     absent: Option<(&str, &str)>,
     empty: &str,
     action: fn(usize) -> Action,
@@ -4949,7 +4960,14 @@ fn listing(
     let bg = files::page(t);
     let mut c = sheet(cx, t.m.h, bg);
     let mut chips = Vec::new();
-    files::chips(&mut c, t, f, cx.state, &mut chips);
+    // Where the list shown stands, by its full path: a chooser's folder is
+    // kept from the top of the phone, as the chips hold it.
+    let shown = if folder.path.starts_with('/') || root.is_empty() {
+        folder.path.clone()
+    } else {
+        format!("{}/{}", root.trim_end_matches('/'), folder.path)
+    };
+    files::chips(&mut c, t, f, cx.state, &shown, &mut chips);
     let action = if cx.state.file_multi { Action::FileSelect } else { action };
     let rows = match (absent, &folder.entries) {
         (Some((note, why)), _) => {
@@ -4970,7 +4988,11 @@ fn listing(
             Some(files::rows(t, f, &shown, action))
         }
     };
-    let pinned = Some(files::strip(t, f, top, &folder.path));
+    let (strip_top, skip) = match root.is_empty() {
+        true => (top.to_string(), 0),
+        false => files::root_of(cx.state.lang, &shown),
+    };
+    let pinned = Some(files::strip(t, f, &strip_top, &shown, skip));
     Frame { bg, rows, pinned, hits: chips, ..Frame::new(t, c, Vec::new(), title, t.m.dp(files::STRIP_TOP_DP)) }
 }
 

@@ -497,7 +497,7 @@ pub fn order(s: &State, entries: &[FileRow]) -> Vec<usize> {
 
 /// The chips under the path: the storage to look in, the field and the way
 /// the list is ordered, and the way into selecting several entries.
-pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, out: &mut Vec<Hit>) -> f32 {
+pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out: &mut Vec<Hit>) -> f32 {
     let m = &t.m;
     let p = palette(t);
     let l = s.lang;
@@ -506,9 +506,9 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, out: &mut Vec<Hit>
     let gap = m.dp(7.0);
     let px = m.dp(11.0);
     let here = |on: bool| if on { (p.here, p.here_text) } else { (p.pill, p.pill_text) };
-    let in_sdcard = s.files.path.starts_with("/sdcard");
-    let in_sd = s.files.path.starts_with(SD_CARD);
-    let in_usb = s.files.path.starts_with("/mnt/usb");
+    let in_sdcard = folder.starts_with("/sdcard");
+    let in_sd = folder.starts_with(SD_CARD);
+    let in_usb = folder.starts_with("/mnt/usb");
     let internal = !in_sdcard && !in_sd && !in_usb;
     let storage = [
         (l.among("内部存储", "內部儲存", "Internal").to_string(), internal, Action::FileStorage(0)),
@@ -559,7 +559,22 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, out: &mut Vec<Hit>
     y + m.dp(4.0) - y0
 }
 
-pub fn strip(t: &Theme, f: &Fonts, top: &str, folder: &str) -> Pinned {
+/// The storage a path is under, named as the chips name it, and how many of
+/// the path's parts that name stands for: `(/sdcard/Download)` is internal
+/// storage's `Download`.
+pub fn root_of(l: Lang, path: &str) -> (String, usize) {
+    let usb = ("/mnt/usb", l.among("U 盘", "USB 隨身碟", "USB drive"), 2);
+    let sd = (SD_CARD, l.among("SD 卡", "SD 卡", "SD card"), 1);
+    let internal = ("/sdcard", l.among("内部存储", "內部儲存", "Internal"), 1);
+    for (prefix, name, skip) in [usb, sd, internal] {
+        if path == prefix || path.starts_with(&format!("{prefix}/")) {
+            return (name.to_string(), skip);
+        }
+    }
+    (l.among("根目录", "根目錄", "Root").to_string(), 0)
+}
+
+pub fn strip(t: &Theme, f: &Fonts, top: &str, folder: &str, skip: usize) -> Pinned {
     let m = &t.m;
     let p = palette(t);
     let mut c = Canvas::new(m.w, m.dp(STRIP_DP).round() as u32);
@@ -568,7 +583,7 @@ pub fn strip(t: &Theme, f: &Fonts, top: &str, folder: &str) -> Pinned {
         Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
         _ => None,
     });
-    let names: Vec<String> = std::iter::once(top.to_string()).chain(below).collect();
+    let names: Vec<String> = std::iter::once(top.to_string()).chain(below.skip(skip)).collect();
     let px = m.dp(PILL_TEXT_DP);
     let widths: Vec<f32> = names.iter().map(|n| c.text_width(&f.value, n, px) + m.dp(PILL_PAD_DP) * 2.0).collect();
     let step = m.dp(ARROW_GAP_DP) * 2.0 + m.dp(ARROW_DP);
@@ -582,7 +597,7 @@ pub fn strip(t: &Theme, f: &Fonts, top: &str, folder: &str) -> Pinned {
         c.fill_round_rect(x, top, w, h, h / 2.0, fill);
         c.text_center(&f.value, name, x + w / 2.0, top + h / 2.0, px, ink);
         if !here {
-            hits.push(Hit { rect: Rect::new(x, top, w, h), action: Action::OpenAncestor(k) });
+            hits.push(Hit { rect: Rect::new(x, top, w, h), action: Action::OpenAncestor(k + skip) });
             arrow(&mut c, t, x + w + m.dp(ARROW_GAP_DP), top + h / 2.0, p.arrow);
         }
         x += w + step;
@@ -616,7 +631,7 @@ mod tests {
         let m = &t.m;
         let mut c = Canvas::new(m.w, m.h);
         let mut hits = Vec::new();
-        chips(&mut c, &t, &f, &s, &mut hits);
+        chips(&mut c, &t, &f, &s, "/", &mut hits);
         let top = hits.iter().map(|h| h.rect.y).fold(f32::INFINITY, f32::min);
         let mut row: Vec<&Hit> = hits.iter().filter(|h| (h.rect.y - top).abs() < 1.0).collect();
         assert!(row.len() > 1, "a row of chips");
@@ -752,12 +767,16 @@ mod tests {
     fn the_path_goes_up_by_its_capsules_and_shows_its_end_when_long() {
         let f = crate::font::bundled();
         let t = Theme::light(1440, 3200, 3.5);
-        let path = strip(&t, &f, "根目录", "/system/bin");
+        let path = strip(&t, &f, "根目录", "/system/bin", 0);
         let ups: Vec<Action> = path.hits.iter().map(|h| h.action).collect();
         assert_eq!(ups, [Action::OpenAncestor(0), Action::OpenAncestor(1)], "the root and system go up; bin is where we are");
-        let place = strip(&t, &f, "内部存储", "Download");
-        assert_eq!(place.hits.iter().map(|h| h.action).collect::<Vec<_>>(), [Action::OpenAncestor(0)], "a place's top goes up");
-        let deep = strip(&t, &f, "根目录", "/data/media/0/Android/data/com.example.something.long/files/cache/images");
+        let place = strip(&t, &f, "内部存储", "/sdcard/Download", 1);
+        assert_eq!(place.hits.iter().map(|h| h.action).collect::<Vec<_>>(), [Action::OpenAncestor(1)], "a place's top goes up, and the storage above it is not offered");
+        let (name, skip) = root_of(Lang::En, "/sdcard/Download");
+        assert_eq!((name.as_str(), skip), ("Internal", 1), "the storage names its own root");
+        let (name, skip) = root_of(Lang::En, "/mnt/usb/ROMs");
+        assert_eq!((name.as_str(), skip), ("USB drive", 2));
+        let deep = strip(&t, &f, "根目录", "/data/media/0/Android/data/com.example.something.long/files/cache/images", 0);
         let last = deep.hits.last().expect("the capsules before the folder shown");
         assert!(last.rect.x + last.rect.w < t.m.w as f32, "the end shows");
         assert!(deep.hits[0].rect.x < 0.0, "the start runs off the left edge");

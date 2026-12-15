@@ -312,8 +312,24 @@ impl App {
                 };
                 self.state.file_multi = false;
                 self.state.file_selected.clear();
-                self.state.files = Folder::new(root);
-                return vec![Effect::ReadDir(root.into())];
+                // The list on the page shown moves to the storage named: the
+                // chooser's own folder, not the file manager's behind it.
+                let screen = self.screen();
+                match screen {
+                    Screen::Files => {
+                        self.state.files = Folder::new(root);
+                        return vec![Effect::ReadDir(root.into())];
+                    }
+                    Screen::Choose(place) => {
+                        self.state.folder_mut(screen).reset(root);
+                        return vec![Effect::ReadPlace(place, root.into())];
+                    }
+                    Screen::ChooseKo(place) => {
+                        self.state.folder_mut(screen).reset(root);
+                        return vec![Effect::ReadKoPlace(place, root.into())];
+                    }
+                    other => unreachable!("{other:?} lists no storage"),
+                }
             }
             Action::FileSort => {
                 self.state.file_sort_set = true;

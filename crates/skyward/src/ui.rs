@@ -354,22 +354,32 @@ fn list(app: &mut App, folder: String) -> Result<()> {
 /// Read a folder of `place` to choose a file to install in, as it is now;
 /// `folder` is its path from the place's top.
 fn list_place(app: &mut App, place: Place, folder: String) -> Result<()> {
-    let files = read_folder(&in_place(place, &folder)).map_err(|e| format!("{e:#}"));
-    app.set_place(place, folder, files, unix_now()?);
+    let at = in_place(place, &folder);
+    let files = read_folder(&at).map_err(|e| format!("{e:#}"));
+    // The folder is kept by its full path: the chips move a chooser to a
+    // storage outside the place it started in, and every step under it
+    // stays on the same storage.
+    app.set_place(place, at.to_string_lossy().into_owned(), files, unix_now()?);
     Ok(())
 }
 
 /// List a folder of `place` for choosing a kernel module, as [`list_place`]
 /// lists one for choosing a package.
 fn list_ko_place(app: &mut App, place: Place, folder: String) -> Result<()> {
-    let files = read_folder(&in_place(place, &folder)).map_err(|e| format!("{e:#}"));
-    app.set_ko_place(place, folder, files, unix_now()?);
+    let at = in_place(place, &folder);
+    let files = read_folder(&at).map_err(|e| format!("{e:#}"));
+    app.set_ko_place(place, at.to_string_lossy().into_owned(), files, unix_now()?);
     Ok(())
 }
 
 /// Where `path`, from the top of `place`, is: internal storage is the
 /// owner's shared storage, where the data partition shows it.
 fn in_place(place: Place, path: &str) -> PathBuf {
+    // A path from the top of the phone is taken as it is: a chooser that
+    // moved to another storage keeps the full path of the folder shown.
+    if path.starts_with('/') {
+        return PathBuf::from(path);
+    }
     let top = match place {
         Place::Storage => Path::new(skyward_crypto::data::SDCARD),
         Place::UsbDrive => Path::new(USB_DRIVE),

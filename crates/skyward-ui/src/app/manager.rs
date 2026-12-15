@@ -133,6 +133,15 @@ impl Folder {
         Folder { path: path.into(), entries: Ok(Vec::new()), listed: 0, left: Vec::new() }
     }
 
+    /// Another folder in place of this one, as a storage chip moves it: the
+    /// folders left behind let go, the list comes from the read it asks for.
+    pub(super) fn reset(&mut self, path: &str) {
+        self.path = path.into();
+        self.entries = Ok(Vec::new());
+        self.listed = 0;
+        self.left.clear();
+    }
+
     /// The entry at this place in the list.
     pub(super) fn entry(&self, i: usize) -> &FileRow {
         &self.entries.as_ref().expect("an entry touched is one the list shows")[i]
@@ -426,6 +435,22 @@ mod tests {
     use super::*;
     use crate::app::testing::*;
     use skyward_install::Failure;
+
+    #[test]
+    fn the_storage_chips_move_the_list_on_the_screen_they_are_on() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Choose(Place::Storage), W, H, PPD);
+        app.state.data = Data::Open;
+        app.state.files = Folder::new("/");
+        app.set_place(Place::Storage, "/sdcard".into(), Ok(vec![entry("update.zip", FileKind::File)]), LISTED);
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::FileStorage(2)),
+            vec![Effect::ReadPlace(Place::Storage, "/SD卡".into())],
+            "the chooser's own list moves to the SD card"
+        );
+        assert_eq!(app.state.storage.path, "/SD卡", "the folder the chooser shows is the card's");
+        assert_eq!(app.state.files.path, "/", "the file manager behind it is left where it was");
+    }
 
     #[test]
     fn an_absent_sd_card_says_so() {
