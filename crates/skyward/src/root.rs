@@ -142,7 +142,7 @@ fn read_version() -> Option<String> {
         .or_else(|| program_version("/data/adb/ksud", "ksud "))
         .or_else(|| program_version("/data/adb/ksu/bin/ksud", "ksud "))
         .or_else(|| fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)).ok().and_then(|text| field(&text, "version")));
-    detailed(semver, package_version_code("me.weishu.kernelsu"))
+    detailed(semver, package_version_code("me.weishu.kernelsu").or_else(|| package_version_code("me.yuki.fina")))
 }
 
 /// The manager's version code, as Android keeps it in `packages.list`, is
@@ -317,6 +317,9 @@ struct Payload {
     /// The manager's APK, where one was fetched; the built-in payloads do
     /// not carry it, so it is taken from storage instead.
     manager: Option<Vec<u8>>,
+    /// The APK's own name, as the release wrote it: FinaSU's manager is
+    /// `FinaSU_..._release.apk`, not KernelSU's.
+    manager_name: Option<String>,
     version: String,
 }
 
@@ -327,6 +330,7 @@ impl Payload {
             ksud: skyward_root::ksud().to_vec(),
             ksuinit: false,
             manager: None,
+            manager_name: None,
             version: skyward_root::VERSION.to_string(),
         }
     }
@@ -387,10 +391,11 @@ fn download_latest(kmi_id: &str, servers: Servers, channel: usize, stage: &dyn F
             })
         })
         .context("the KernelSU release names no manager APK")?;
+    let manager_name = manager.get("name").and_then(Value::as_str).map(ToOwned::to_owned);
     let ksud = fetch(&agent, patcher, stage).context("download KernelSU's bootstrapper")?;
     let module = fetch(&agent, ko, stage).context("download KernelSU's module")?;
     let manager = fetch(&agent, manager, stage).context("download KernelSU's manager")?;
-    Ok(Payload { module, ksud, ksuinit, manager: Some(manager), version: tag })
+    Ok(Payload { module, ksud, ksuinit, manager: Some(manager), manager_name, version: tag })
 }
 
 fn fetch(agent: &ureq::Agent, asset: &Value, stage: &dyn Fn(KernelSuStage)) -> Result<Vec<u8>> {
@@ -532,6 +537,9 @@ fn install_with_payload(
         let sha1 = skyward_ksu::sha1_hex(&stock);
         let image = skyward_ksu::patch_lkm(&stock, &payload.ksud, &payload.module, Some(&sha1))
             .context("patch the boot image with KernelSU's LKM")?;
+        // The LKM travels inside the boot image: say so, as FinaSU's own
+        // boot image patcher does.
+        let image = with_ksu_config(&image, b"bundled=1")?;
         fs::write(&patched, &image).context("write the patched boot image")?;
     } else {
         let ksud = Path::new(KERNELSU_WORK).join("ksud");
@@ -565,12 +573,13 @@ fn install_with_payload(
     let mut file = File::open(&patched).with_context(|| format!("open {}", patched.display()))?;
     let image = skyward_install::image::open(&mut file, len).context("read the patched boot image")?;
     ensure!(matches!(image.kind, ImageKind::Boot { .. }), "the patch did not make a boot image");
+    let manager_name = payload.manager_name.take().unwrap_or_else(|| skyward_root::MANAGER_NAME.to_string());
     let manager_bytes = payload.manager.take().or_else(|| manager_apk(skyward_root::MANAGER_NAME));
     let manager = match manager_bytes {
         Some(bytes) => {
             let manager_dir = Path::new(skyward_crypto::data::SDCARD).join("Download/Skyward");
             fs::create_dir_all(&manager_dir).context("make the folder for the KernelSU manager")?;
-            let path = manager_dir.join(skyward_root::MANAGER_NAME);
+            let path = manager_dir.join(&manager_name);
             write_file(&path, &bytes, 0o644)?;
             path.display().to_string()
         }
@@ -602,6 +611,27 @@ fn install_with_payload(
     fs::write(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST), manifest).context("write the KernelSU record")?;
     fs::remove_dir_all(KERNELSU_WORK).ok();
     Ok(KernelSuEnd::Installed { target: format!("{target}{suffix}"), backup: backup.display().to_string(), manager })
+}
+
+/// Add `ksu_config` to a freshly patched image, its flags space-separated
+/// as KernelSU's boot patcher writes them.
+fn with_ksu_config(image_bytes: &[u8], flags: &[u8]) -> Result<Vec<u8>> {
+    let mut image = skyward_bootimg::BootImage::parse(image_bytes).context("parse the patched boot image")?;
+    let (mut rd, fmt) = skyward_bootimg::Ramdisk::decode_with_format(&image.ramdisk).context("decode the patched ramdisk")?;
+    let data = match rd.find("ksu_config") {
+        Some(entry) => {
+            let mut data = entry.data.clone();
+            if !data.is_empty() {
+                data.push(b' ');
+            }
+            data.extend_from_slice(flags);
+            data
+        }
+        None => flags.to_vec(),
+    };
+    rd.put("ksu_config", 0o644, data).context("write ksu_config")?;
+    image.ramdisk = rd.encode_in_process(fmt).context("repack the patched ramdisk")?;
+    image.to_bytes()
 }
 
 /// Take KernelSU's LKM out of the boot image the phone starts from, and
