@@ -423,24 +423,55 @@ mod tests {
     }
 
     #[test]
-    fn holding_a_tile_opens_the_page_that_chooses_the_tiles() {
+    fn holding_a_tile_opens_the_page_it_stands_for() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
         let mut out = Canvas::new(W, H);
         app.compose(&mut out, &f, &i, "12:00", 0);
         let frame = app.frame(&f, &i);
-        let tile = frame
+        let (action, tile) = frame
             .hits
             .iter()
-            .find(|h| !matches!(h.action, Action::Slider(_) | Action::Open(Screen::Tiles)) && matches!(h.action, Action::Open(_) | Action::Toggle(_)))
-            .expect("a tile")
-            .rect
-            .centre();
+            .find_map(|h| match h.action {
+                Action::Open(screen) if screen != Screen::Tiles => Some((screen, h.rect.centre())),
+                _ => None,
+            })
+            .expect("a tile that opens a page");
         app.touch(Touch::Down(tile.0, tile.1), &f, 0);
         app.tick(600);
-        assert_eq!(app.screen(), Screen::Tiles, "a hold opens the page that chooses the tiles");
+        assert_eq!(app.screen(), action, "a hold opens the page the tile stands for");
         app.touch(Touch::Up, &f, 700);
-        assert_eq!(app.screen(), Screen::Tiles, "letting go does not take the tile as well");
+        assert_eq!(app.screen(), action, "letting go does not take the tile as well");
+    }
+
+    #[test]
+    fn a_hold_on_a_toggle_tile_opens_its_page() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        app.state.wlan = Some(Wlan { power: Power::On, ..Default::default() });
+        let mut out = Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        let frame = app.frame(&f, &i);
+        let wlan = frame
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Toggle(Switch::Wlan))
+            .expect("the WLAN tile")
+            .rect
+            .centre();
+        app.touch(Touch::Down(wlan.0, wlan.1), &f, 0);
+        app.tick(600);
+        assert_eq!(app.screen(), Screen::Wlan, "a held toggle opens its page, it does not switch");
+        assert!(app.state.wlan.as_ref().is_some_and(|w| w.power == Power::On), "the hold leaves the switch alone");
+    }
+
+    #[test]
+    fn the_recording_tile_starts_and_stops_the_take() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        tap(&mut app, &f, &i, Action::RecordToggle);
+        let started = app.act(Action::RecordToggle, 0);
+        assert!(started.iter().any(|e| matches!(e, Effect::RecordStart | Effect::RecordStop)), "the tile answers with the take");
     }
 
     #[test]
@@ -480,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recording_pill_lies_in_the_bar_under_the_camera() {
+    fn the_recording_pill_lies_at_the_top_under_the_camera() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.record_started("a.avi".into(), "spec".into(), 0);
@@ -488,10 +519,9 @@ mod tests {
         let (body, _, _) = app.record_hits.expect("the pill is drawn");
         let t = app.theme();
         let m = &t.m;
-        let status = m.back_cy - m.dp(28.0);
-        let bar = crate::widgets::bar_bottom(&t);
-        assert!(body.y >= status, "the pill stays under the status bar and the camera's hole");
-        assert!(body.y + body.h <= bar + 0.5, "the pill lies in the bar, clear of the page below");
+        assert_eq!(body.y, m.status_cy + m.dp(14.0), "the pill sits at the top, under the status bar");
+        assert!(body.y + body.h <= crate::widgets::bar_bottom(&t), "and above the page below");
+        assert_eq!((body.w, body.h), (m.dp(100.0), m.dp(27.0)), "small, as the glass build's is");
     }
 
     #[test]

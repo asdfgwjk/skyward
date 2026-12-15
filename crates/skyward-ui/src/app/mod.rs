@@ -1960,23 +1960,40 @@ impl App {
         Some(if self.bright.on { active + after - dim_span(after) } else { active + after })
     }
 
+    /// The page the tile under the point stands for, where it has one: a
+    /// toggle's page too, as a phone's own long press opens it.
+    fn tile_page_at(&self, x: f32, y: f32) -> Option<Screen> {
+        let frame = self.frame.as_ref()?;
+        let hit = frame.hits.iter().find(|hit| hit.rect.contains(x, y))?;
+        match hit.action {
+            Action::Open(screen) => Some(screen),
+            Action::Toggle(Switch::Wlan) => Some(Screen::Wlan),
+            Action::Toggle(Switch::FileTransfer) => Some(Screen::Serve),
+            Action::Sleep => Some(Screen::ScreenOff),
+            Action::RecordToggle => Some(Screen::Record),
+            _ => None,
+        }
+    }
+
     /// Let time pass: the panel dims and goes off once left alone long
     /// enough, a gliding page moves on, a page past its end springs back,
     /// the bar and its title follow the scroll, and a message past its
     /// deadline goes away.
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
-        if let Some((at, _, _)) = self.tile_hold
+        if let Some((at, x, y)) = self.tile_hold
             && now >= at + 550
             && self.screen() == Screen::Control
         {
             self.tile_hold = None;
             self.tile_held = true;
             self.dirty = true;
-            fx.push(Effect::Haptic);
-            // Held, a tile opens the page that chooses the tiles: the
-            // control center itself no longer edits in place.
-            fx.extend(self.act(Action::Open(Screen::Tiles), now));
+            // Held, a tile opens the page it stands for; one with no page
+            // of its own stays as it is.
+            if let Some(page) = self.tile_page_at(x, y) {
+                fx.push(Effect::Haptic);
+                fx.extend(self.act(Action::Open(page), now));
+            }
         }
         if self.record_tick(now) {
             self.dirty = true;

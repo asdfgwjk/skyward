@@ -74,6 +74,8 @@ pub(crate) enum TileAction {
     Toggle(Switch),
     Shot,
     Sleep,
+    /// Start or stop the screen recording.
+    Record,
     /// The power menu, which is laid over the page rather than opened as one.
     Power,
 }
@@ -101,7 +103,7 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "apps", icon: Icon::Layers, color: SLATE, action: TileAction::Screen(Screen::DataApps) },
     Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
-    Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Screen(Screen::Record) },
+    Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Record },
     Tile { id: "terminal", icon: Icon::Terminal, color: SLATE, action: TileAction::Screen(Screen::Terminal) },
     Tile { id: "backup", icon: Icon::Backup, color: BLUE, action: TileAction::Screen(Screen::Backup) },
     Tile { id: "restore", icon: Icon::Restore, color: PURPLE, action: TileAction::Screen(Screen::Restore) },
@@ -1581,33 +1583,33 @@ pub fn control(cx: &Ctx) -> Frame {
     let content_x = left + inner;
     let content_right = right - inner;
     // The clock, the date beside it and the recovery's name under it.
-    let top = m.status_cy + m.dp(10.0);
-    let clock_px = m.title_px * 1.25;
+    let top = m.status_cy + m.dp(22.0);
+    let clock_px = m.title_px * 1.5;
     let clock = fmt::clock(s.now, zone);
     let clock_w = c.text_width(&f.title, &clock, clock_px);
     let date_px = m.sub_px * 1.05;
     let date_y = top + clock_px - date_px * 1.25;
-    // The way into the tile editing, at the top right: a pencil, and once
-    // editing, the tick that puts it away.
-    let d = m.dp(44.0);
-    let (bcx, bcy) = (right - inner - d / 2.0, top + clock_px * 0.45);
+    // The way into the tile editing: a pencil over the last tile column.
+    let cell = (right - left) / 4.0;
+    let d = m.dp(34.0);
+    let (bcx, bcy) = (left + cell * 3.5, top + clock_px * 0.45);
     // The sheet's own shape, and what stands on it: the tiles, the two
     // sliders and the phone's state.
-    let panel_top = top + clock_px + m.dp(4.0) + m.sub_px + m.dp(20.0);
-    let cell = (content_right - content_x) / 4.0;
-    let side = m.dp(56.0);
+    let panel_top = top + clock_px + m.dp(4.0) + m.sub_px + m.dp(2.0);
+    let side = m.dp(48.0);
     let label = m.sub_px * 0.95;
     let pitch = side + label + m.dp(28.0);
     let shown = shown_tiles(s);
     let rows = shown.len().div_ceil(4) as f32;
     let grid_top = panel_top + inner;
-    let capsule_h = m.dp(44.0);
+    let capsule_h = m.dp(40.0);
     let gap = m.dp(28.0);
     let capsule_w = (content_right - content_x - gap) / 2.0;
     let capsules_y = grid_top + rows * pitch + m.dp(16.0);
-    let card_h = m.dp(90.0);
-    let card_y = capsules_y + capsule_h + m.dp(22.0);
-    let panel_h = card_y + card_h + inner - panel_top;
+    let sheet_h = capsules_y + capsule_h + inner - panel_top;
+    let card_h = m.dp(72.0);
+    let card_y = panel_top + sheet_h + m.dp(11.0);
+    let panel_h = card_y + card_h - panel_top;
     // What lies over the page: the clock, the date, the name and the pencil,
     // in the ink the page below writes in.
     let under = cx.t.pal;
@@ -1616,7 +1618,7 @@ pub fn control(cx: &Ctx) -> Frame {
     c.text_top(&f.body, "Skyward", content_x, top + clock_px + m.dp(4.0), m.sub_px, under.subtitle, None);
     // The sheet's shadow, then the sheet itself.
     c.shadow_round_rect(left, panel_top, right - left, panel_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
-    c.fill_round_rect(left, panel_top, right - left, panel_h, m.card_radius, CONTROL_SHEET);
+    c.fill_round_rect(left, panel_top, right - left, sheet_h, m.card_radius, CONTROL_SHEET);
     c.fill_circle(bcx, bcy, d / 2.0, t.pal.accent);
     let ink = Rgba::rgb(0xff, 0xff, 0xff);
     // A pencil: its shaft, its tip and the band that holds it. It opens the
@@ -1634,7 +1636,7 @@ pub fn control(cx: &Ctx) -> Frame {
     let mut place = |c: &mut Canvas, tile: &Tile, on: bool, name: &str, out: &mut Vec<Hit>| {
         let at_now = at;
         at += 1;
-        let cx0 = content_x + cell * ((at_now % 4) as f32 + 0.5);
+        let cx0 = left + cell * ((at_now % 4) as f32 + 0.5);
         let top0 = grid_top + (at_now / 4) as f32 * pitch;
         let cy0 = top0 + side / 2.0;
         let fill = if on { tile_color(s, tile.id).unwrap_or(t.pal.accent) } else { t.pal.track };
@@ -1648,6 +1650,7 @@ pub fn control(cx: &Ctx) -> Frame {
             TileAction::Toggle(switch) => Action::Toggle(switch),
             TileAction::Shot => Action::Shot,
             TileAction::Sleep => Action::Sleep,
+            TileAction::Record => Action::RecordToggle,
             TileAction::Power => Action::PowerMenu,
         };
         out.push(Hit { rect: hit, action });
@@ -1704,13 +1707,13 @@ pub fn control(cx: &Ctx) -> Frame {
             parts.push(format!("{:.1}°C", temp as f32 / 10.0));
         }
     }
-    c.fill_round_rect(content_x, card_y, content_right - content_x, card_h, m.card_radius, t.pal.card);
+    c.fill_round_rect(left, card_y, right - left, card_h, m.card_radius, t.pal.card);
     let icon_side = m.dp(40.0);
-    c.fill_round_rect(content_x + m.dp(18.0), card_y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
-    icons::glyph(&mut c, Icon::Phone, content_x + m.dp(18.0) + icon_side / 2.0, card_y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
-    let text_x = content_x + m.dp(18.0) + icon_side + m.dp(16.0);
-    c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(18.0), m.row_title_px, t.pal.text, None);
-    c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(52.0), m.sub_px, t.pal.subtitle, None);
+    c.fill_round_rect(left + m.dp(18.0), card_y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
+    icons::glyph(&mut c, Icon::Phone, left + m.dp(18.0) + icon_side / 2.0, card_y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
+    let text_x = left + m.dp(18.0) + icon_side + m.dp(16.0);
+    c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(13.0), m.row_title_px, t.pal.text, None);
+    c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(41.0), m.sub_px, t.pal.subtitle, None);
     // The sheet ends under the phone's state, its corners rounded: the page
     // under it shows below.
     let end = ((panel_top + panel_h + m.bottom_margin).ceil() as u32).min(c.h);
