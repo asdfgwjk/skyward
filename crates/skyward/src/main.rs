@@ -247,13 +247,15 @@ fn main() -> Result<()> {
     // Install scripts run the commands linked to this binary by their names.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     // The commands install scripts run are timed into the kernel log: what
-    // an install spends its minutes on shows there.
+    // an install spends its minutes on shows there, and what the command
+    // was running in, the pipeline it is a part of among it.
+    let pipeline = pipeline();
     let started = std::time::Instant::now();
     if let Some(code) = skyward_install::commands::run(name, &args) {
         let said: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let (reading, writing, copied) = skyward_install::commands::spent();
         let _ = skyward_sys::kmsg(&format!(
-            "{} {} for {:.1}s (read {:.1}s, write {:.1}s, {} MB), exit {code}",
+            "{} {} for {:.1}s (read {:.1}s, write {:.1}s, {} MB), exit {code} in [{pipeline}]",
             name.to_string_lossy(),
             said.join(" "),
             started.elapsed().as_secs_f64(),
@@ -914,6 +916,35 @@ fn adopt_installed_version(props: &std::collections::HashMap<String, String>) ->
         skyward_sys::kmsg(&format!("{name} is the installed system's {value}"))?;
     }
     Ok(())
+}
+
+/// The pipeline a command runs in: what its output goes to, and the other
+/// commands the script gave with it at the same time.
+fn pipeline() -> String {
+    let mut said = Vec::new();
+    if let Ok(to) = std::fs::read_link("/proc/self/fd/1") {
+        said.push(format!("out {}", to.display()));
+    }
+    let me = std::process::id() as i32;
+    let group = unsafe { libc::getpgid(0) };
+    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
+        if pid == me || unsafe { libc::getpgid(pid) } != group {
+            continue;
+        }
+        let Ok(cmd) = std::fs::read(format!("/proc/{pid}/cmdline")) else { continue };
+        let cmd = String::from_utf8_lossy(&cmd).replace('\0', " ");
+        let cmd = cmd.trim().chars().take(100).collect::<String>();
+        if !cmd.is_empty() {
+            said.push(cmd);
+        }
+    }
+    let mut all = said.join(" | ");
+    if all.len() > 400 {
+        all.truncate(397);
+        all.push_str("...");
+    }
+    all
 }
 
 /// The recovery service. Its own folder is made and its log kept there from

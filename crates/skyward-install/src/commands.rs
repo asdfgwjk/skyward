@@ -67,6 +67,16 @@ fn command(name: &OsStr) -> Option<Command> {
 /// give the status it ends with; none when `name` is not one of them.
 pub fn run(name: &OsStr, args: &[OsString]) -> Option<i32> {
     let command = command(name)?;
+    // The pipe a command writes into is given all the room it may have: the
+    // reader takes it in the blocks it was told to write in, and a block's
+    // worth of the package can be there for it to take at once.
+    let room = std::fs::read_to_string("/proc/sys/fs/pipe-max-size")
+        .ok()
+        .and_then(|size| size.trim().parse::<i32>().ok())
+        .unwrap_or(1 << 20);
+    unsafe {
+        libc::fcntl(1, libc::F_SETPIPE_SZ, (1 << 20).min(room));
+    }
     // As with the programs these stand in for, writing to a pipe whose
     // reader has gone ends the command.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
