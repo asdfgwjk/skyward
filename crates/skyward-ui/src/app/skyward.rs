@@ -22,6 +22,8 @@ pub struct SkywardJob {
     pub stage: Option<SkywardStage>,
     /// Bytes a second, while it downloads.
     pub rate: u64,
+    /// The host the download is coming from: a mirror or github.com itself.
+    pub from: String,
     pub outcome: Option<SkywardEnd>,
     /// Stopping the download was asked for and is under way.
     pub stopping: bool,
@@ -65,10 +67,11 @@ impl App {
 
     /// How far updating Skyward has come, and how fast the download goes,
     /// in bytes a second.
-    pub fn skyward_progress(&mut self, stage: SkywardStage, rate: u64) {
+    pub fn skyward_progress(&mut self, stage: SkywardStage, rate: u64, from: &str) {
         let job = self.state.skyward_job.as_mut().expect("only an update under way moves on");
         job.stage = Some(stage);
         job.rate = rate;
+        job.from = from.to_string();
         if self.watching(Screen::SkywardUpdate) {
             self.refresh();
         }
@@ -124,7 +127,7 @@ mod tests {
         assert!(tap(&mut app, &f, &i, Action::UpdateSkyward).is_empty(), "an install under way goes first");
         app.state.install = Install::Idle;
         assert_eq!(tap(&mut app, &f, &i, Action::UpdateSkyward), vec![Effect::UpdateSkyward(build.clone())]);
-        app.skyward_progress(SkywardStage::Download(Progress::Downloading { done: 10_000_000, total: 42_739_608 }), 2_000_000);
+        app.skyward_progress(SkywardStage::Download(Progress::Downloading { done: 10_000_000, total: 42_739_608 }), 2_000_000, "ghfast.top");
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Settings, "the build downloads on when its page is left");
         assert!(app.state.skyward_job.is_some());
@@ -134,7 +137,7 @@ mod tests {
         // An end lights the panel, and a touch just after only keeps it lit.
         app.skyward_ended(SkywardEnd::Stopped, 0);
         assert_eq!(tap_at(&mut app, &f, &i, Action::UpdateSkyward, 2000), vec![Effect::UpdateSkyward(build.clone())], "a download stopped carries on");
-        app.skyward_progress(SkywardStage::Write { done: 1 << 20, total: 4 << 20 }, 0);
+        app.skyward_progress(SkywardStage::Write { done: 1 << 20, total: 4 << 20 }, 0, "");
         assert!(!app.frame(&f, &i).hits.iter().any(|h| h.action == Action::StopSkywardUpdate), "writing goes on to its end");
         app.key(Key::Back, 2100);
         assert_eq!(app.screen(), Screen::Settings, "the build is written on when its page is left");

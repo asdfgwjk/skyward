@@ -2983,7 +2983,7 @@ impl Pages<'_> {
         let mut fetched = false;
         for ev in told {
             match ev {
-                updates::Event::Progress(progress, rate) => self.app.download_progress(progress, rate),
+                updates::Event::Progress(progress, rate, _from) => self.app.download_progress(progress, rate),
                 updates::Event::Ended(end) => {
                     let release = self.app.state.newest().context("a download is of the newest system")?.clone();
                     let end = match end {
@@ -3028,8 +3028,8 @@ impl Pages<'_> {
         let mut updated = false;
         for ev in told {
             match ev {
-                updates::Event::Progress(progress, rate) => self.app.skyward_progress(SkywardStage::Download(progress), rate),
-                updates::Event::Writing { done, total } => self.app.skyward_progress(SkywardStage::Write { done, total }, 0),
+                updates::Event::Progress(progress, rate, from) => self.app.skyward_progress(SkywardStage::Download(progress), rate, &from),
+                updates::Event::Writing { done, total } => self.app.skyward_progress(SkywardStage::Write { done, total }, 0, ""),
                 updates::Event::Ended(end) => {
                     let end = match end {
                         updates::End::Updated(slots) => SkywardEnd::Updated(slots),

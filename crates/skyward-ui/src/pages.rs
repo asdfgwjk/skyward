@@ -3779,9 +3779,9 @@ fn task_detail(task: Task, s: &State, l: Lang) -> String {
             Some(job) => format!("{} · {}/{}", l.among("文件", "檔案", "Files"), job.checked, job.total),
             None => String::new(),
         },
-        Task::Skyward => match s.skyward_job.as_ref().and_then(|job| Some((job.stage?, job.rate))) {
-            Some((SkywardStage::Download(progress), rate)) => downloaded(l, progress, rate).1,
-            Some((SkywardStage::Write { done, total }, _)) => texts::common::share_done(l, percent(share(done, total))),
+        Task::Skyward => match s.skyward_job.as_ref().and_then(|job| Some((job.stage?, job.rate, job.from.as_str()))) {
+            Some((SkywardStage::Download(progress), rate, from)) => downloaded(l, progress, rate, from).1,
+            Some((SkywardStage::Write { done, total }, _, _)) => texts::common::share_done(l, percent(share(done, total))),
             None => l.among("准备中", "準備中", "Getting ready").to_string(),
         },
     }
@@ -4368,7 +4368,7 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
         (Some(job), _) if job.outcome.is_none() => {
             let (heading, detail, share) = match job.progress {
                 None => (l.pick(texts::installing::GETTING_READY), String::new(), None),
-                Some(p) => downloaded(l, p, job.rate),
+                Some(p) => downloaded(l, p, job.rate, ""),
             };
             y = widgets::progress_card(c, t, f, y + t.m.card_gap, heading, &detail, share);
             let label = l.pick(if job.stopping { texts::update::PAUSING } else { texts::update::PAUSE });
@@ -4416,14 +4416,16 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
 /// What a progress card says of a download, and the share of it done:
 /// what an earlier download left being checked, or the rest coming at
 /// `rate` bytes a second.
-fn downloaded(l: Lang, progress: Progress, rate: u64) -> (&'static str, String, Option<f32>) {
+fn downloaded(l: Lang, progress: Progress, rate: u64, from: &str) -> (&'static str, String, Option<f32>) {
     match progress {
         Progress::Checking { done, total } => (l.pick(texts::update::CHECKING_PART), format!("{} / {}", fmt::file_size(done), fmt::file_size(total)), Some(share(done, total))),
-        Progress::Downloading { done, total } => (
-            l.pick(texts::update::DOWNLOADING),
-            format!("{} / {} · {}/s", fmt::file_size(done), fmt::file_size(total), fmt::file_size(rate)),
-            Some(share(done, total)),
-        ),
+        Progress::Downloading { done, total } => {
+            let detail = match from.is_empty() {
+                true => format!("{} / {} · {}/s", fmt::file_size(done), fmt::file_size(total), fmt::file_size(rate)),
+                false => format!("{} / {} · {}/s · {}", fmt::file_size(done), fmt::file_size(total), fmt::file_size(rate), from),
+            };
+            (l.pick(texts::update::DOWNLOADING), detail, Some(share(done, total)))
+        }
     }
 }
 
@@ -4479,7 +4481,7 @@ fn skyward_online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
         Some(job) if job.outcome.is_none() => {
             let (heading, detail, share) = match job.stage {
                 None => (l.pick(texts::installing::GETTING_READY), String::new(), None),
-                Some(SkywardStage::Download(p)) => downloaded(l, p, job.rate),
+                Some(SkywardStage::Download(p)) => downloaded(l, p, job.rate, &job.from),
                 Some(SkywardStage::Write { done, total }) => {
                     let part = share(done, total);
                     (l.pick(texts::skyward_update::WRITING), texts::common::share_done(l, percent(part)), Some(part))

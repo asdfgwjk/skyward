@@ -25,6 +25,11 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(200);
 /// How long the speed shown is taken over.
 const RATE_OVER: Duration = Duration::from_secs(3);
 
+/// 低于这个速度就换下一个源：直连 github.com 只有 6–23 KB/s，能用的镜像
+/// 780 KB/s。40 KB/s 是两者的中间，比它慢的一分钟连 2.5 MB 都拿不到，
+/// 换源比硬等划算。
+const SLOW_RATE: u64 = 40 * 1024;
+
 /// How many tries in a row may fail with nothing more downloaded before
 /// the download gives up, and how long it waits between them.
 const TRIES: u32 = 5;
@@ -53,9 +58,10 @@ pub enum Event {
     Checked(Result<Option<Release>, Unanswered>),
     /// What GitHub answered of Skyward's newest release.
     SkywardChecked(Result<Newest, Unanswered>),
-    /// How far the download has come, and how fast it goes, in bytes a
-    /// second.
-    Progress(Progress, u64),
+    /// How far the download has come, how fast it goes in bytes a second, and
+    /// where it comes from: the host of the source in use, so the page can say
+    /// whether it is a mirror or github.com itself.
+    Progress(Progress, u64, String),
     /// Skyward's build is written into the recovery partitions and read
     /// back: bytes so far, of all.
     Writing { done: u64, total: u64 },
@@ -250,12 +256,20 @@ fn fetch(
 ) -> End {
     let mut url = 0;
     let mut failed = 0;
+    // 因为太慢主动换源的次数。换够了就不再嫌慢，宁可慢慢下完也不来回跳。
+    let mut slow_switches = 0usize;
+    let slow_cap = urls.len() * 2;
     let mut samples: Vec<(Instant, u64)> = Vec::new();
     let mut told = Instant::now() - PROGRESS_EVERY;
     loop {
         if stop.load(Ordering::Relaxed) {
             return End::Stopped;
         }
+        // 这一源是谁，页面要显示；取消这一源下载而不结束整件事，也靠它。
+        let from = host(&urls[url]).to_string();
+        let cancel = AtomicBool::new(false);
+        let may_switch = slow_switches < slow_cap;
+        let began = Instant::now();
         let a = http::agent(servers.clone());
         *using.lock().expect("the agent is not held by a thread that panicked") = Some(a.clone());
         let mut came = None::<u64>;
@@ -275,22 +289,40 @@ fn fetch(
                 (Some((t0, d0)), Some((t1, d1))) if t1 > t0 => ((d1 - d0) as f64 / t1.duration_since(*t0).as_secs_f64()) as u64,
                 _ => 0,
             };
+            // 跑满三秒还算不出这个速度，说明这条源太慢：现在就换，别等它自己断。
+            if may_switch && rate > 0 && rate < SLOW_RATE && began.elapsed() >= RATE_OVER {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            // 用户按了停止，也一样从这里断。
+            if stop.load(Ordering::Relaxed) {
+                cancel.store(true, Ordering::Relaxed);
+            }
             if told.elapsed() >= PROGRESS_EVERY {
                 told = Instant::now();
-                tell(Event::Progress(p, rate));
+                tell(Event::Progress(p, rate, from.clone()));
             }
             last = Some((p, rate));
         };
-        let result = download::fetch(&a, &urls[url], path, sum, None, stop, &mut progress);
+        let result = download::fetch(&a, &urls[url], path, sum, None, &cancel, &mut progress);
         // How far it came shows in the end, whatever stopped it.
         if let Some((p, rate)) = last {
-            tell(Event::Progress(p, rate));
+            tell(Event::Progress(p, rate, from.clone()));
         }
         let e = match result {
             Ok(()) => return End::Downloaded,
             Err(e) => e,
         };
-        if e.is::<skyward_net::Stopped>() || stop.load(Ordering::Relaxed) {
+        if e.is::<skyward_net::Stopped>() {
+            if stop.load(Ordering::Relaxed) {
+                return End::Stopped;
+            }
+            // 是我们嫌这一源慢才断的：换下一个，不等那三秒的失败间隔。
+            slow_switches += 1;
+            let _ = skyward_sys::kmsg(&format!("{name} from {from} came in under {SLOW_RATE} B/s; the next source is tried"));
+            url = (url + 1) % urls.len();
+            continue;
+        }
+        if stop.load(Ordering::Relaxed) {
             return End::Stopped;
         }
         if let Some(room) = e.downcast_ref::<NoRoom>() {
