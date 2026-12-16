@@ -18,7 +18,13 @@ impl App {
 
     /// Install the module the zip at `path`, from the top of `place`, holds,
     /// the modules page saying so until it is done.
-    pub(super) fn install_module(&mut self, place: Place, path: String, _size: u64, now: u64) -> Vec<Effect> {
+    pub(super) fn install_module(
+        &mut self,
+        place: Place,
+        path: String,
+        _size: u64,
+        now: u64,
+    ) -> Vec<Effect> {
         // A module lives on the data partition, so the zip cannot be read
         // before it is open.
         if !matches!(self.state.data, Data::Open | Data::Locked { .. }) {
@@ -31,6 +37,7 @@ impl App {
         }
         self.state.module_installing = Some(path.clone());
         self.state.script_output.clear();
+        self.state.script_back = 0;
         self.state.module_note = None;
         self.refresh();
         // The page that asked for the zip gives way to the install's own,
@@ -46,11 +53,11 @@ impl App {
 
     /// A line the module's installer said.
     pub fn module_said(&mut self, line: String) {
-        let shown = &mut self.state.script_output;
-        if shown.len() == SCRIPT_LINES {
-            shown.remove(0);
-        }
-        shown.push(line);
+        super::install::said(
+            &mut self.state.script_output,
+            &mut self.state.script_back,
+            line,
+        );
         self.refresh();
     }
 
@@ -70,19 +77,29 @@ impl App {
 
     /// Turn the module at `at` on or off.
     pub(super) fn module_toggle(&mut self, at: usize) -> Vec<Effect> {
-        let Some(module) = self.state.modules.get(at).cloned() else { return Vec::new() };
+        let Some(module) = self.state.modules.get(at).cloned() else {
+            return Vec::new();
+        };
         let disabled = !module.disabled;
         self.state.modules[at].disabled = disabled;
         self.refresh();
-        vec![Effect::ModuleDisable { id: module.id, disabled }]
+        vec![Effect::ModuleDisable {
+            id: module.id,
+            disabled,
+        }]
     }
 
     /// Have the system take the module at `at` away at the next start, or
     /// keep it after all.
     pub(super) fn module_remove(&mut self, at: usize, remove: bool) -> Vec<Effect> {
-        let Some(module) = self.state.modules.get(at).cloned() else { return Vec::new() };
+        let Some(module) = self.state.modules.get(at).cloned() else {
+            return Vec::new();
+        };
         self.state.modules[at].removing = remove;
         self.refresh();
-        vec![Effect::ModuleRemove { id: module.id, remove }]
+        vec![Effect::ModuleRemove {
+            id: module.id,
+            remove,
+        }]
     }
 }

@@ -701,6 +701,7 @@ storage = "内部存储"
 usb_drive = "U 盘"
 
 [installing]
+engine_output = "更新引擎输出"
 update_writing = "第 1 步，共 3 步：写入新系统 {p}%"
 update_verifying = "第 2 步，共 3 步：校验 {partition}（{n}/{count}）"
 update_finishing = "第 3 步，共 3 步：完成安装"
@@ -797,6 +798,7 @@ send_again = "再次发送"
 leave_rescue = "退出救援模式"
 reboot_to_system = "重启到系统"
 reboot_to_recovery = "重启到恢复模式"
+reboot_to_merge = "<推荐>重启到 {slot} 槽位的Skyward完成系统合并后启动"
 installed = "安装成功"
 nothing_written = "未写入任何内容。"
 to_slot = "新系统已安装到槽位 {slot}，重启后将从该槽位启动。"
@@ -1253,9 +1255,9 @@ swipe = "右滑解锁"
 
 
 [modules]
-install = "从文件安装模块"
+stop = "停止安装"
+install = "安装模块"
 not_a_zip = "这不是模块 zip"
-installing = "正在安装 {name}"
 closed = "先打开 data 分区"
 title = "KernelSU 模块"
 none = "没有已安装的模块"
@@ -1273,6 +1275,8 @@ enable_note = "关掉只是不再加载，模块仍然装着；下次启动时�
 gone = "这个模块已经不在 data 分区上了"
 
 [web]
+scripted = "这个页面靠脚本自己绘制，而此恢复模式无法运行脚本，所以它的大部分文字读不到。"
+not_https = "这个地址没有通过 HTTPS 应答。主机可能只支持普通 HTTP，或者根本不是网页服务器。"
 address = "网址"
 open = "打开"
 no_page = "还没有打开页面"

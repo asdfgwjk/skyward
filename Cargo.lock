@@ -483,6 +483,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
 
 [[package]]
+name = "core_detect"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
+
+[[package]]
 name = "cpio"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -834,6 +840,20 @@ dependencies = [
  "sec1",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "encoding_rs"
+version = "0.8.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
+dependencies = [
+ "cfg-if",
+ "core_detect",
+ "multiversion_no_op",
+ "rustversion",
+ "scopeguard",
+ "simdutf8",
 ]
 
 [[package]]
@@ -1657,6 +1677,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "multiversion_no_op"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
+
+[[package]]
 name = "nix"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2279,6 +2305,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "scopeguard"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
 name = "scrypt"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2451,7 +2483,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 
 [[package]]
 name = "skyward"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2464,6 +2496,7 @@ dependencies = [
  "skyward-backup",
  "skyward-binder",
  "skyward-block",
+ "skyward-browser",
  "skyward-config",
  "skyward-crypto",
  "skyward-files",
@@ -2480,6 +2513,7 @@ dependencies = [
  "skyward-systems",
  "skyward-ui",
  "skyward-vab",
+ "skyward-web",
  "tempfile",
  "ureq",
  "zip 8.6.0",
@@ -2488,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-backup"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "hex",
@@ -2503,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-binder"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -2512,7 +2546,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-block"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "hex",
@@ -2524,7 +2558,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-bootimg"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "abootimg-oxide",
  "anyhow",
@@ -2535,8 +2569,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "skyward-browser"
+version = "0.4.1"
+dependencies = [
+ "anyhow",
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
 name = "skyward-config"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -2545,7 +2593,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-crypto"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2561,7 +2609,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-files"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -2569,7 +2617,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-info"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -2583,7 +2631,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-install"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "abootimg-oxide",
  "anyhow",
@@ -2613,7 +2661,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-lp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "sha2 0.10.9",
@@ -2622,15 +2670,17 @@ dependencies = [
 
 [[package]]
 name = "skyward-lsp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
+ "rusqlite",
  "tempfile",
+ "zip 8.6.0",
 ]
 
 [[package]]
 name = "skyward-modules"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -2639,7 +2689,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-mtp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "jiff",
@@ -2652,7 +2702,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-net"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "aes",
  "anyhow",
@@ -2674,7 +2724,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-omapi"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "skyward-binder",
@@ -2683,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-pack"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2701,7 +2751,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-preview"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "png",
@@ -2718,7 +2768,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-programs"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "roxmltree",
@@ -2730,7 +2780,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-sys"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -2739,7 +2789,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-system-init"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -2752,7 +2802,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-systems"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "abootimg-oxide",
  "anyhow",
@@ -2771,7 +2821,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-ui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ab_glyph",
  "ab_glyph_rasterizer",
@@ -2806,7 +2856,7 @@ dependencies = [
 
 [[package]]
 name = "skyward-vab"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "libc",
@@ -2814,6 +2864,16 @@ dependencies = [
  "skyward-binder",
  "skyward-block",
  "skyward-lp",
+]
+
+[[package]]
+name = "skyward-web"
+version = "0.4.1"
+dependencies = [
+ "anyhow",
+ "brotli-decompressor",
+ "encoding_rs",
+ "flate2",
 ]
 
 [[package]]

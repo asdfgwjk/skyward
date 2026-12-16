@@ -701,6 +701,7 @@ storage = "內部儲存空間"
 usb_drive = "USB 隨身碟"
 
 [installing]
+engine_output = "更新引擎輸出"
 update_writing = "第 1 步，共 3 步：寫入新系統 {p}%"
 update_verifying = "第 2 步，共 3 步：驗證 {partition}（{n}/{count}）"
 update_finishing = "第 3 步，共 3 步：完成安裝"
@@ -797,6 +798,7 @@ send_again = "再次傳送"
 leave_rescue = "結束救援模式"
 reboot_to_system = "重新啟動到系統"
 reboot_to_recovery = "重新啟動到復原模式"
+reboot_to_merge = "<推薦>重啟到 {slot} 槽位的Skyward完成系統合併後啟動"
 installed = "安裝成功"
 nothing_written = "未寫入任何內容。"
 to_slot = "新系統已安裝到槽位 {slot}，重新啟動後將從該槽位啟動。"
@@ -1253,9 +1255,9 @@ swipe = "右滑解鎖"
 
 
 [modules]
-install = "從檔案安裝模組"
+stop = "停止安裝"
+install = "安裝模組"
 not_a_zip = "這不是模組 zip"
-installing = "正在安裝 {name}"
 closed = "先開啟 data 分區"
 title = "KernelSU 模組"
 none = "沒有已安裝的模組"
@@ -1273,6 +1275,8 @@ enable_note = "關掉只是不再載入，模組仍然裝著；下次啟動時�
 gone = "這個模組已經不在 data 分區上了"
 
 [web]
+scripted = "這個頁面靠指令碼自己繪製，而此復原模式無法執行指令碼，所以它的大部分文字讀不到。"
+not_https = "這個位址沒有透過 HTTPS 回應。主機可能只支援一般 HTTP，或者根本不是網頁伺服器。"
 address = "網址"
 open = "打開"
 no_page = "還沒有打開頁面"

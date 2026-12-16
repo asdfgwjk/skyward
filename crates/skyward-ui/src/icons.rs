@@ -49,6 +49,8 @@ pub enum Icon {
     Phone,
     /// A padlock, as the stock Settings' lock screen shows it.
     Lock,
+    /// A tick, as the stock Settings marks a finished job.
+    Done,
     /// Three dots in a circle, as the stock Settings' more settings show
     /// them.
     More,
@@ -195,6 +197,7 @@ const GEAR: &[Part] = &[
     )),
 ];
 
+const DONE: &[Part] = &[add(Shape::Line("M7.5,14.6L11.8,18.9L20.5,10.2", 2.6))];
 const POWER: &[Part] = &[add(Shape::Line("M10.14,9.48A6.9,6.9 0 1 0 17.86,9.48", 2.4)), add(Shape::Line("M14,5.9V13", 2.4))];
 
 const GLOBE: &[Part] = &[add(Shape::Fill(
@@ -365,6 +368,7 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Phone => (PHONE, 1.0),
         Icon::Lock => (LOCK, 1.0),
         Icon::More => (MORE, 1.0),
+        Icon::Done => (DONE, 1.0),
         Icon::Folder => (FOLDER, FOLDER_SCALE),
         Icon::Log => (LOG, 1.0),
         Icon::Shield => (SHIELD, 1.0),

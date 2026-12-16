@@ -8,6 +8,9 @@ impl App {
         let l = self.state.lang;
         match action {
             Action::Open(s) => {
+                // A menu is part of the page it hangs over: going on to
+                // another page leaves it closed.
+                self.state.module_menu = false;
                 if s == Screen::Search && self.screen() == Screen::Home {
                     // The bar moves up from where it stands unfolded: a
                     // page easing there for the keys gets there at once.
@@ -32,7 +35,10 @@ impl App {
                 self.settle_page();
                 self.refresh();
             }
-            Action::Back | Action::CloseSearch => return self.back(now),
+            Action::Back | Action::CloseSearch => {
+                self.state.module_menu = false;
+                return self.back(now);
+            }
             Action::Theme { dark } => {
                 if self.state.dark != dark {
                     self.state.dark = dark;
@@ -246,9 +252,20 @@ impl App {
             Action::ModuleToggle(at) => return self.module_toggle(at),
             Action::LspToggle(at) => return self.lsp_toggle(at),
             Action::ModuleRemove { at, remove } => return self.module_remove(at, remove),
+            Action::StopModule => return vec![Effect::StopModuleInstall],
+            Action::ModuleMenu(open) => {
+                self.state.module_menu = open;
+                self.refresh();
+            }
+            Action::ModuleInstall => {
+                self.state.module_menu = false;
+                self.open(Screen::ChooseModule(Place::Storage));
+                return self.arrive_at(Screen::ChooseModule(Place::Storage));
+            }
             Action::BrowserGo => return self.browser_go(now),
             Action::BrowserLink(at) => return self.browser_link(at),
             Action::BrowserBack => return self.browser_back(),
+            Action::BrowserReload => return self.browser_reload(),
             Action::Language(l) => {
                 self.state.lang = l;
                 self.state.language_chosen = true;

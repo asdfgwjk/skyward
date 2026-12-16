@@ -716,6 +716,7 @@ storage = "Внутренняя память"
 usb_drive = "USB-накопитель"
 
 [installing]
+engine_output = "Вывод механизма обновления"
 update_writing = "Шаг 1 из 3: запись новой системы {p}%"
 update_verifying = "Шаг 2 из 3: проверка {partition} ({n}/{count})"
 update_finishing = "Шаг 3 из 3: завершение"
@@ -812,6 +813,7 @@ send_again = "Отправить снова"
 leave_rescue = "Выйти из режима спасения"
 reboot_to_system = "Перезагрузить в систему"
 reboot_to_recovery = "Перезагрузить в рекавери"
+reboot_to_merge = "Recommended: restart to slot {slot}'s Skyward to merge the system, then start"
 installed = "Установлено"
 nothing_written = "Ничего не записано."
 to_slot = "Новая система установлена в слот {slot}, с которого телефон запустится после перезагрузки."
@@ -1274,9 +1276,9 @@ swipe = "Смахните вправо, чтобы разблокировать"
 
 
 [modules]
-install = "Установить модуль"
+stop = "Stop installing"
+install = "Install a module"
 not_a_zip = "Это не zip модуля"
-installing = "Установка {name}"
 closed = "Сначала откройте раздел data"
 title = "Модули KernelSU"
 none = "Модули не установлены"
@@ -1294,6 +1296,8 @@ enable_note = "Отключение оставляет модуль устано
 gone = "Этого модуля больше нет на разделе data"
 
 [web]
+scripted = "Эта страница рисует себя скриптами, а режим восстановления не может их выполнить, поэтому большая часть её текста отсутствует."
+not_https = "Этот адрес не ответил по HTTPS. Возможно, хост говорит по обычному HTTP или вовсе не является веб-сервером."
 address = "Адрес"
 open = "Открыть"
 no_page = "Страница не открыта"

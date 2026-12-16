@@ -716,6 +716,7 @@ storage = "Pamięć wewnętrzna"
 usb_drive = "Dysk USB"
 
 [installing]
+engine_output = "Dane wyjściowe mechanizmu aktualizacji"
 update_writing = "Krok 1 z 3: zapisywanie nowego systemu {p}%"
 update_verifying = "Krok 2 z 3: weryfikowanie {partition} ({n}/{count})"
 update_finishing = "Krok 3 z 3: kończenie"
@@ -812,6 +813,7 @@ send_again = "Wyślij ponownie"
 leave_rescue = "Wyjdź z trybu ratunkowego"
 reboot_to_system = "Restart do systemu"
 reboot_to_recovery = "Restart do recovery"
+reboot_to_merge = "Recommended: restart to slot {slot}'s Skyward to merge the system, then start"
 installed = "Zainstalowano"
 nothing_written = "Niczego nie zapisano."
 to_slot = "Nowy system jest zainstalowany w slocie {slot}, który uruchamia się po restarcie."
@@ -1274,9 +1276,9 @@ swipe = "Przesuń w prawo, aby odblokować"
 
 
 [modules]
-install = "Zainstaluj moduł"
+stop = "Stop installing"
+install = "Install a module"
 not_a_zip = "To nie jest zip modułu"
-installing = "Instalowanie {name}"
 closed = "Najpierw otwórz partycję data"
 title = "Moduły KernelSU"
 none = "Brak zainstalowanych modułów"
@@ -1294,6 +1296,8 @@ enable_note = "Wyłączenie zostawia moduł zainstalowany: system przestanie go 
 gone = "Tego modułu nie ma już na partycji data"
 
 [web]
+scripted = "Ta strona rysuje się skryptami, których ten tryb odzyskiwania nie uruchamia, więc brakuje większości jej tekstu."
+not_https = "Ten adres nie odpowiedział przez HTTPS. Host może mówić zwykłym HTTP albo wcale nie być serwerem WWW."
 address = "Adres"
 open = "Otwórz"
 no_page = "Brak otwartej strony"

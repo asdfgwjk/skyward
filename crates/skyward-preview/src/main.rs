@@ -1545,6 +1545,7 @@ fn nezha(cfg: &DeviceConfig) -> DeviceInfo {
         panel: Some((cfg.display.width, cfg.display.height)),
         screen: cfg.display.diagonal,
         os_version: Some("OS4.0.4.0.XPACNXM".into()),
+        build: Some("PLQ110_17.0.1.200(CN01)".into()),
         android: Some("17".into()),
         locale: Some("zh-CN".into()),
         security_patch: Some(PatchLevel { year: 2026, month: 10, day: 1 }),

@@ -716,6 +716,7 @@ storage = "Внутрішня пам’ять"
 usb_drive = "USB-накопичувач"
 
 [installing]
+engine_output = "Вивід механізму оновлення"
 update_writing = "Крок 1 із 3: запис нової системи {p}%"
 update_verifying = "Крок 2 із 3: перевірка {partition} ({n}/{count})"
 update_finishing = "Крок 3 із 3: завершення"
@@ -812,6 +813,7 @@ send_again = "Надіслати ще раз"
 leave_rescue = "Вийти з режиму порятунку"
 reboot_to_system = "Перезапуск у систему"
 reboot_to_recovery = "Перезапуск у режим відновлення"
+reboot_to_merge = "Recommended: restart to slot {slot}'s Skyward to merge the system, then start"
 installed = "Встановлено"
 nothing_written = "Нічого не записано."
 to_slot = "Нову систему встановлено в слот {slot}, який запускається після перезапуску."
@@ -1274,9 +1276,9 @@ swipe = "Проведіть управо, щоб розблокувати"
 
 
 [modules]
-install = "Встановити модуль"
+stop = "Stop installing"
+install = "Install a module"
 not_a_zip = "Це не zip модуля"
-installing = "Встановлення {name}"
 closed = "Спершу відкрийте розділ data"
 title = "Модулі KernelSU"
 none = "Модулів не встановлено"
@@ -1294,6 +1296,8 @@ enable_note = "Вимкнення залишає модуль встановле
 gone = "Цього модуля більше немає на розділі data"
 
 [web]
+scripted = "Ця сторінка малює себе скриптами, а режим відновлення не може їх виконати, тому більша частина її тексту відсутня."
+not_https = "Ця адреса не відповіла через HTTPS. Можливо, хост розмовляє звичайним HTTP або взагалі не є вебсервером."
 address = "Адреса"
 open = "Відкрити"
 no_page = "Сторінку не відкрито"

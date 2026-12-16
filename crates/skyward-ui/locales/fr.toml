@@ -711,6 +711,7 @@ storage = "Stockage interne"
 usb_drive = "Clé USB"
 
 [installing]
+engine_output = "Sortie du moteur de mise à jour"
 update_writing = "Étape 1/3\u00A0: écriture du nouveau système {p}\u00A0%"
 update_verifying = "Étape 2/3\u00A0: vérification de {partition} ({n}/{count})"
 update_finishing = "Étape 3/3\u00A0: finalisation"
@@ -807,6 +808,7 @@ send_again = "Renvoyer"
 leave_rescue = "Quitter le mode de secours"
 reboot_to_system = "Redémarrer le système"
 reboot_to_recovery = "Redémarrer en recovery"
+reboot_to_merge = "Recommended: restart to slot {slot}'s Skyward to merge the system, then start"
 installed = "Installation réussie"
 nothing_written = "Rien n’a été écrit."
 to_slot = "Le nouveau système est installé dans le slot {slot}, qui démarre après un redémarrage."
@@ -1267,9 +1269,9 @@ swipe = "Glissez vers la droite pour déverrouiller"
 
 
 [modules]
-install = "Installer un module"
+stop = "Stop installing"
+install = "Install a module"
 not_a_zip = "Ce n'est pas un zip de module"
-installing = "Installation de {name}"
 closed = "Ouvrez d'abord la partition de données"
 title = "Modules KernelSU"
 none = "Aucun module installé"
@@ -1287,6 +1289,8 @@ enable_note = "Désactiver laisse le module installé : le système cesse de le 
 gone = "Ce module n'est plus sur la partition de données"
 
 [web]
+scripted = "Cette page se dessine avec des scripts, que ce mode de récupération ne peut pas exécuter, si bien que l'essentiel de son texte manque."
+not_https = "Cette adresse n'a pas répondu en HTTPS. L'hôte parle peut-être en HTTP simple, ou n'est pas un serveur web."
 address = "Adresse"
 open = "Ouvrir"
 no_page = "Aucune page ouverte"

@@ -711,6 +711,7 @@ storage = "Armazenamento interno"
 usb_drive = "Drive USB"
 
 [installing]
+engine_output = "Saída do mecanismo de atualização"
 update_writing = "Etapa 1 de 3: gravando o novo sistema {p}%"
 update_verifying = "Etapa 2 de 3: verificando {partition} ({n}/{count})"
 update_finishing = "Etapa 3 de 3: finalizando"
@@ -807,6 +808,7 @@ send_again = "Enviar novamente"
 leave_rescue = "Sair do modo de resgate"
 reboot_to_system = "Reiniciar no sistema"
 reboot_to_recovery = "Reiniciar no recovery"
+reboot_to_merge = "Recommended: restart to slot {slot}'s Skyward to merge the system, then start"
 installed = "Instalado"
 nothing_written = "Nada foi gravado."
 to_slot = "O novo sistema está instalado no slot {slot}, que inicia após reiniciar."
@@ -1267,9 +1269,9 @@ swipe = "Deslize para a direita para desbloquear"
 
 
 [modules]
-install = "Instalar um módulo"
+stop = "Stop installing"
+install = "Install a module"
 not_a_zip = "Isto não é um zip de módulo"
-installing = "Instalando {name}"
 closed = "Abra primeiro a partição de dados"
 title = "Módulos do KernelSU"
 none = "Nenhum módulo instalado"
@@ -1287,6 +1289,8 @@ enable_note = "Desligar mantém o módulo instalado: o sistema para de carregá-
 gone = "Este módulo não está mais na partição de dados"
 
 [web]
+scripted = "Esta página se desenha com scripts, e este modo de recuperação não consegue executá-los, então falta grande parte do que ela diz."
+not_https = "Este endereço não respondeu por HTTPS. O host pode falar HTTP simples, ou não ser um servidor web."
 address = "Endereço"
 open = "Abrir"
 no_page = "Nenhuma página aberta"

@@ -1,4 +1,4 @@
-//! A page of the web, read as text and pictures.
+//! A page of the web, fetched and drawn as text and pictures.
 //!
 //! A recovery has no browser engine and no framework to put one on, so what
 //! this shows is what a page is made of rather than how it was styled: its
@@ -6,13 +6,16 @@
 //! a page gives them, and the links it holds. That is enough to read a
 //! release note, follow a download page, or look at what a page is showing.
 //!
-//! The fetching happens on a thread of its own, so that a page slow to
-//! answer does not hold the screen.
+//! What the page says is read in `skyward-web`, away from a network, and
+//! only fetched here; the fetching happens on a thread of its own, so that a
+//! page slow to answer does not hold the screen.
 
 use anyhow::{Context, Result};
 use skyward_net::http::Servers;
 use skyward_sys::worker::{self, Teller};
+use skyward_web as web;
 use std::os::fd::RawFd;
+use ureq::ResponseExt;
 
 /// The widest a picture is kept, in pixels: a page gives it the width of the
 /// screen, and a picture kept wider costs memory the pages need.
@@ -22,6 +25,8 @@ const IMAGE_WIDTH: u32 = 720;
 const IMAGES: usize = 6;
 /// What one picture may weigh before it is not fetched.
 const IMAGE_BYTES: usize = 4 << 20;
+/// What one page may weigh before it is not read.
+const PAGE_BYTES: usize = 8 << 20;
 
 /// What a page is made of, in the order it comes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +50,9 @@ pub struct Page {
     pub title: String,
     pub blocks: Vec<Block>,
     pub links: Vec<Link>,
+    /// Too little of the page came as words to be read: its content is
+    /// drawn by scripts, which a recovery cannot run.
+    pub scripted: bool,
 }
 
 /// A link the page holds: what it says, and where it goes, made whole
@@ -63,7 +71,26 @@ pub enum Command {
 /// What the thread tells the screen.
 pub enum Report {
     /// The page, or why it did not come.
-    Loaded(Box<Result<Page, String>>),
+    Loaded(Box<Result<Page, Failure>>),
+}
+
+/// Why a page did not come.
+#[derive(Debug)]
+pub enum Failure {
+    /// The address did not answer over HTTPS: the host may speak plain HTTP,
+    /// or may not be that kind of server.
+    Https,
+    /// The page did not come for any other reason, in the words it came with.
+    Said(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Https => f.write_str("the address did not answer over HTTPS"),
+            Failure::Said(why) => f.write_str(why),
+        }
+    }
 }
 
 pub struct Worker {
@@ -77,7 +104,11 @@ impl Worker {
         let agent = skyward_net::http::agent(servers);
         let worker = worker::Worker::start("browser", move |tell| {
             loop {
-                let mut fds = [libc::pollfd { fd: asked.fd(), events: libc::POLLIN, revents: 0 }];
+                let mut fds = [libc::pollfd {
+                    fd: asked.fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                }];
                 if unsafe { libc::poll(fds.as_mut_ptr(), 1, -1) } < 0 {
                     let e = std::io::Error::last_os_error();
                     if e.kind() == std::io::ErrorKind::Interrupted {
@@ -88,8 +119,7 @@ impl Worker {
                 for command in asked.take() {
                     match command {
                         Command::Fetch(url) => {
-                            let page = open(&agent, &url);
-                            tell.tell(Report::Loaded(Box::new(page.map_err(|e| format!("{e:#}")))));
+                            tell.tell(Report::Loaded(Box::new(open(&agent, &url))));
                         }
                     }
                 }
@@ -111,91 +141,125 @@ impl Worker {
     }
 }
 
-/// Open `url` and read it.
-fn open(agent: &ureq::Agent, url: &str) -> Result<Page> {
-    let url = whole(url);
-    let mut response = agent.get(&url).header("User-Agent", "Skyward").call().with_context(|| format!("open {url}"))?;
-    let status = response.status();
-    let body = response.body_mut().read_to_string().with_context(|| format!("read {url}"))?;
-    anyhow::ensure!(status.is_success(), "{url} answered {status}");
-    let title = between_ci(&body, "<title", "</title>").map(|t| text_of(&t)).unwrap_or_default();
-    let links = links_in(&url, &body);
+/// Open `url` and read it, fetching the pictures the page lays out.
+fn open(agent: &ureq::Agent, url: &str) -> Result<Page, Failure> {
+    let (landed, content_type, body) = reply(agent, url)?;
+    let html = web::decode(&body, content_type.as_deref());
+    let page = web::read(&landed, &html);
+    let scripted = page.scripted();
     let mut blocks = Vec::new();
     let mut shown = 0;
-    for block in blocks_of(&url, &body) {
+    for block in page.blocks {
         match block {
-            Raw::Text(text) => blocks.push(Block::Text(text)),
+            web::Block::Text(text) => blocks.push(Block::Text(text)),
             // A picture that does not come is left out rather than said to
             // be missing: a page is read for what it shows.
-            Raw::Picture(at) if shown < IMAGES => {
+            web::Block::Picture(at) if shown < IMAGES => {
                 if let Ok(image) = picture(agent, &at) {
                     shown += 1;
                     blocks.push(Block::Image(image));
                 }
             }
-            Raw::Picture(_) => {}
+            web::Block::Picture(_) => {}
         }
     }
-    Ok(Page { url, title, blocks, links })
+    Ok(Page {
+        url: page.url,
+        title: page.title,
+        scripted,
+        blocks,
+        links: page
+            .links
+            .into_iter()
+            .map(|l| Link {
+                text: l.text,
+                url: l.url,
+            })
+            .collect(),
+    })
 }
 
-/// `url` with the scheme a person leaves out put back.
-pub fn whole(url: &str) -> String {
-    let trimmed = url.trim();
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        return trimmed.to_string();
+/// What `url` answers with: the address it came from once any sending on is
+/// done, the `Content-Type` it gave, and its body, uncompressed. An address
+/// typed without a scheme is asked over HTTPS first, and once more over plain
+/// HTTP when something that does not speak TLS answers it.
+fn reply(agent: &ureq::Agent, url: &str) -> Result<(String, Option<String>, Vec<u8>), Failure> {
+    match fetch(agent, &web::whole(url)) {
+        Ok(answer) => Ok(answer),
+        // A server that speaks plain HTTP answers a ClientHello in its own
+        // words: the address is asked once more over HTTP.
+        Err(why) if plaintext(&why) => match web::plain(url) {
+            Some(plain) => fetch(agent, &plain).map_err(|_| Failure::Https),
+            None => Err(Failure::Https),
+        },
+        Err(why) => Err(Failure::Said(format!("{why:#}"))),
     }
-    format!("https://{trimmed}")
 }
 
-/// What a page is made of before its pictures are fetched.
-enum Raw {
-    Text(String),
-    /// The address of a picture, at the place in the page it comes.
-    Picture(String),
+/// What `url`, which names its scheme, answers with.
+fn fetch(agent: &ureq::Agent, url: &str) -> Result<(String, Option<String>, Vec<u8>)> {
+    let mut response = agent
+        .get(url)
+        .header("User-Agent", "Skyward")
+        .header("Accept-Encoding", "gzip, deflate, br")
+        .call()
+        .with_context(|| format!("open {url}"))?;
+    let status = response.status();
+    anyhow::ensure!(status.is_success(), "{url} answered {status}");
+    let landed = response.get_uri().to_string();
+    let content_type = field(&response, "content-type");
+    let encoding = field(&response, "content-encoding");
+    let raw = response
+        .body_mut()
+        .with_config()
+        .limit(PAGE_BYTES as u64)
+        .read_to_vec()
+        .with_context(|| format!("read {url}"))?;
+    let body =
+        web::decompressed(&raw, encoding.as_deref()).with_context(|| format!("unpack {url}"))?;
+    Ok((landed, content_type, body))
 }
 
-/// The blocks of `html`, in the order they come.
-fn blocks_of(base: &str, html: &str) -> Vec<Raw> {
-    let mut out = Vec::new();
-    let mut rest = html;
-    loop {
-        match find_ci(rest, "<img") {
-            Some(at) => {
-                let text = text_of(&rest[..at]);
-                if !text.is_empty() {
-                    out.push(Raw::Text(text));
-                }
-                let tail = &rest[at..];
-                let end = tail.find('>').map_or(tail.len(), |i| i + 1);
-                if let Some(src) = attribute(&tail[..end], "src") {
-                    let url = against(base, &src);
-                    if url.starts_with("http") {
-                        out.push(Raw::Picture(url));
-                    }
-                }
-                rest = &tail[end..];
-            }
-            None => {
-                let text = text_of(rest);
-                if !text.is_empty() {
-                    out.push(Raw::Text(text));
-                }
-                break;
-            }
-        }
-    }
-    out
+/// Whether `why` is what something that does not speak TLS answers a
+/// ClientHello: rustls calls the message corrupt, and an end that closes
+/// before its handshake leaves an unexpected end of file.
+fn plaintext(why: &anyhow::Error) -> bool {
+    let said = format!("{why:#}");
+    [
+        "InvalidContentType",
+        "InvalidMessage",
+        "received corrupt message",
+        "Peer disconnected",
+        "unexpected end of file",
+    ]
+    .iter()
+    .any(|what| said.contains(what))
+}
+
+/// What the response says under `name`, if it says anything.
+fn field(response: &ureq::http::Response<ureq::Body>, name: &str) -> Option<String> {
+    response
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
 }
 
 /// The picture at `url`, scaled to the width a page gives it.
 fn picture(agent: &ureq::Agent, url: &str) -> Result<Image> {
-    let mut response = agent.get(url).call().with_context(|| format!("open {url}"))?;
-    let bytes = response.body_mut().read_to_vec().with_context(|| format!("read {url}"))?;
-    anyhow::ensure!(bytes.len() <= IMAGE_BYTES, "{url} weighs {} bytes", bytes.len());
+    let (_, _, bytes) = reply(agent, url).map_err(|why| anyhow::anyhow!("{why}"))?;
+    anyhow::ensure!(
+        bytes.len() <= IMAGE_BYTES,
+        "{url} weighs {} bytes",
+        bytes.len()
+    );
     let (w, h, rgba) = decode(&bytes).with_context(|| format!("decode {url}"))?;
     let (tw, th) = fit(w, h, IMAGE_WIDTH);
-    Ok(Image { w: tw, h: th, rgba: skyward_ui::canvas::scaled(&rgba, w, h, tw, th) })
+    Ok(Image {
+        w: tw,
+        h: th,
+        rgba: skyward_ui::canvas::scaled(&rgba, w, h, tw, th),
+    })
 }
 
 /// `w` × `h` brought within `widest` across, its height kept in step.
@@ -252,12 +316,18 @@ fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
             }
         }
         png::ColorType::Indexed => {
-            anyhow::ensure!(depth == png::BitDepth::Eight, "an indexed picture of {depth:?} is not drawn");
+            anyhow::ensure!(
+                depth == png::BitDepth::Eight,
+                "an indexed picture of {depth:?} is not drawn"
+            );
             let palette = palette.context("an indexed picture without its palette")?;
             for (k, to) in rgba.chunks_exact_mut(4).enumerate() {
                 let at = buf[k] as usize * 3;
                 to[..3].copy_from_slice(&palette[at..at + 3]);
-                to[3] = trns.as_ref().and_then(|a| a.get(buf[k] as usize).copied()).unwrap_or(255);
+                to[3] = trns
+                    .as_ref()
+                    .and_then(|a| a.get(buf[k] as usize).copied())
+                    .unwrap_or(255);
             }
         }
     }
@@ -288,196 +358,26 @@ fn decode_jpeg(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
     Ok((w, h, rgba))
 }
 
-/// The words of `html`, one line per block, with the scripts and the styles
-/// left out and the entities read back as themselves.
-fn text_of(html: &str) -> String {
-    let mut out = String::with_capacity(html.len() / 2);
-    let mut rest = html;
-    while let Some(at) = rest.find('<') {
-        out.push_str(&rest[..at]);
-        let tail = &rest[at..];
-        let Some(end) = tail.find('>') else { break };
-        let tag = &tail[1..end];
-        let closing = tag.starts_with('/');
-        let name = tag
-            .trim_start_matches('/')
-            .split(|c: char| c.is_whitespace() || c == '/')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        rest = &tail[end + 1..];
-        match name.as_str() {
-            // Their contents are not words a reader wants.
-            "script" | "style" | "noscript" if !closing => {
-                let end_tag = format!("</{name}");
-                match find_ci(rest, &end_tag) {
-                    Some(i) => {
-                        rest = &rest[i..];
-                        if let Some(j) = rest.find('>') {
-                            rest = &rest[j + 1..];
-                        }
-                    }
-                    None => rest = "",
-                }
-            }
-            "br" | "p" | "div" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "pre" | "section" | "article"
-            | "header" | "footer" | "table" | "ul" | "ol" => out.push('\n'),
-            "li" => out.push_str("\n• "),
-            "td" | "th" => out.push(' '),
-            _ => {}
-        }
-    }
-    out.push_str(rest);
-    tidy(&unescape(&out))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// The links `html` holds, each with its address made whole against `base`.
-fn links_in(base: &str, html: &str) -> Vec<Link> {
-    let mut links = Vec::new();
-    let mut rest = html;
-    while let Some(at) = find_ci(rest, "<a ") {
-        let tail = &rest[at..];
-        let Some(end) = tail.find('>') else { break };
-        let open = &tail[..end];
-        rest = &tail[end + 1..];
-        let Some(href) = attribute(open, "href") else { continue };
-        let close = find_ci(rest, "</a>").unwrap_or(rest.len().min(400));
-        let said = tidy(&text_of(&rest[..close])).replace('\n', " ");
-        let said = said.trim();
-        if said.is_empty() {
-            continue;
-        }
-        let url = against(base, &href);
-        // Only what a recovery can open: no scripts, no mail, no anchors.
-        if !url.starts_with("http://") && !url.starts_with("https://") {
-            continue;
-        }
-        links.push(Link { text: said.to_string(), url });
-        if links.len() >= 120 {
-            break;
-        }
+    #[test]
+    fn a_plaintext_answer_to_a_handshake_is_told_from_another_failure() {
+        let said = |why: &str| plaintext(&anyhow::anyhow!("{why}"));
+        assert!(said(
+            "open https://192.168.186.187:8000: io: received corrupt message of type InvalidContentType"
+        ));
+        assert!(
+            said("io: received corrupt message of type InvalidMessage"),
+            "any message rustls calls corrupt"
+        );
+        assert!(said("io: unexpected end of file"), "a handshake cut short");
+        assert!(
+            said("io: Peer disconnected"),
+            "an end that closes without answering"
+        );
+        assert!(!said("open https://example.com: io: Connection refused"));
+        assert!(!said("https://example.com answered 404 Not Found"));
     }
-    links
-}
-
-/// The value of the attribute named `name` in a tag's text, without its
-/// quotes.
-fn attribute(tag: &str, name: &str) -> Option<String> {
-    let at = find_ci(tag, &format!("{name}="))?;
-    let after = &tag[at + name.len() + 1..];
-    let quote = after.chars().next()?;
-    let value = match quote {
-        '"' | '\'' => {
-            let body = &after[1..];
-            let end = body.find(quote)?;
-            &body[..end]
-        }
-        _ => {
-            let end = after.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(after.len());
-            &after[..end]
-        }
-    };
-    Some(unescape(value))
-}
-
-/// `href` made whole against `base`.
-fn against(base: &str, href: &str) -> String {
-    let href = href.trim();
-    if href.starts_with("http://") || href.starts_with("https://") {
-        return href.to_string();
-    }
-    if href.starts_with("//") {
-        return format!("https:{href}");
-    }
-    if href.starts_with('#') || href.is_empty() || href.starts_with("data:") || href.starts_with("javascript:") {
-        return String::new();
-    }
-    let (scheme, rest) = base.split_once("://").unwrap_or(("https", base));
-    let host = rest.split('/').next().unwrap_or(rest);
-    if href.starts_with('/') {
-        return format!("{scheme}://{host}{href}");
-    }
-    // A relative address is taken from the folder the page is in.
-    let folder = match rest.rfind('/') {
-        Some(at) if at > host.len() => &rest[..at],
-        _ => host,
-    };
-    format!("{scheme}://{folder}/{href}")
-}
-
-/// Where `needle` first is in `haystack`, ignoring case.
-fn find_ci(haystack: &str, needle: &str) -> Option<usize> {
-    let lower = haystack.to_ascii_lowercase();
-    let needle = needle.to_ascii_lowercase();
-    lower.find(&needle)
-}
-
-/// What is between `open` and `close`, ignoring case.
-fn between_ci(haystack: &str, open: &str, close: &str) -> Option<String> {
-    let at = find_ci(haystack, open)?;
-    let after = &haystack[at..];
-    let start = after.find('>')? + 1;
-    let body = &after[start..];
-    let end = find_ci(body, close)?;
-    Some(body[..end].to_string())
-}
-
-/// The five entities XML and HTML write, and the numbered ones, read back as
-/// themselves.
-fn unescape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        let after = &rest[at..];
-        let (text, skip) = if after.starts_with("&quot;") {
-            ("\"", 6)
-        } else if after.starts_with("&apos;") {
-            ("'", 6)
-        } else if after.starts_with("&lt;") {
-            ("<", 4)
-        } else if after.starts_with("&gt;") {
-            (">", 4)
-        } else if after.starts_with("&amp;") {
-            ("&", 5)
-        } else if after.starts_with("&nbsp;") {
-            (" ", 6)
-        } else if let Some(end) = after.find(';').filter(|e| *e <= 10) {
-            let number = &after[1..end];
-            let digit = number
-                .strip_prefix('#')
-                .map(|n| n.strip_prefix('x').map(|h| u32::from_str_radix(h, 16)).unwrap_or_else(|| n.parse()));
-            match digit.and_then(|d| d.ok()).and_then(char::from_u32) {
-                Some(c) => {
-                    out.push(c);
-                    rest = &after[end + 1..];
-                    continue;
-                }
-                None => ("&", 1),
-            }
-        } else {
-            ("&", 1)
-        };
-        out.push_str(text);
-        rest = &after[skip..];
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The lines of `text`, trimmed, with the blank ones run together and the
-/// ends taken off.
-fn tidy(text: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() && out.last().is_none_or(|last| last.is_empty()) {
-            continue;
-        }
-        out.push(line);
-    }
-    while out.last().is_some_and(|line| line.is_empty()) {
-        out.pop();
-    }
-    out.join("\n")
 }

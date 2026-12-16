@@ -6,6 +6,11 @@ license.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# The configuration is a database of SQLite's own, and the row a module is
+# turned over in is written by SQLite, with the index over it and the log
+# beside it.
+rusqlite = { version = "0.40.2", features = ["bundled"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

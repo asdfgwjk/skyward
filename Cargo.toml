@@ -11,6 +11,8 @@ members = [
     "crates/skyward-omapi",
     "crates/skyward-programs",
     "crates/skyward-ui",
+    "crates/skyward-browser",
+    "crates/skyward-web",
     "crates/skyward-crypto",
     "crates/skyward-files",
     "crates/skyward-info",

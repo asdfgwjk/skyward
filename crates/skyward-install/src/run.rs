@@ -15,8 +15,10 @@ use crate::ota::{self, Log, Status};
 use crate::package::{self, Build, Package, Phone, Update};
 use crate::script::{self, Bar, Request};
 use crate::signature::{self, Verdict};
-use crate::{Command, Event, Failure, Options, Outcome, Reflash, Refusal, Stage, ENGINE_LOG, SCRIPT_LOG};
-use anyhow::{anyhow, bail, ensure, Context as _, Result};
+use crate::{
+    Command, ENGINE_LOG, Event, Failure, Options, Outcome, Reflash, Refusal, SCRIPT_LOG, Stage,
+};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use skyward_sys::worker::{Teller, Worker};
 use skyward_sys::{kmsg, prop};
 use skyward_vab::{Slot, SlotMaps, SnapshotState};
@@ -24,12 +26,12 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -79,7 +81,9 @@ impl Installer {
     /// Install the file at `path`, from a thread of its own; `detach` and
     /// `options` as for [`Installer::start`].
     pub fn open(path: PathBuf, detach: Detach, options: Options) -> Result<Installer> {
-        Installer::spawn(Origin::File, detach, options, move |ctx| run_file(ctx, &path))
+        Installer::spawn(Origin::File, detach, options, move |ctx| {
+            run_file(ctx, &path)
+        })
     }
 
     /// Install the package the system asked for, from a thread of its own,
@@ -87,11 +91,21 @@ impl Installer {
     /// with an install script, as Android's own recovery installs one.
     /// `retry` when the install started before and a restart cut it off;
     /// `detach` and `options` as for [`Installer::start`].
-    pub fn asked(package: Asked, retry: bool, detach: Detach, options: Options) -> Result<Installer> {
-        Installer::spawn(Origin::Asked { retry }, detach, options, move |ctx| match &package {
-            Asked::File(path) => run_file(ctx, path),
-            Asked::Mapped(map) => run_mapped(ctx, map),
-        })
+    pub fn asked(
+        package: Asked,
+        retry: bool,
+        detach: Detach,
+        options: Options,
+    ) -> Result<Installer> {
+        Installer::spawn(
+            Origin::Asked { retry },
+            detach,
+            options,
+            move |ctx| match &package {
+                Asked::File(path) => run_file(ctx, path),
+                Asked::Mapped(map) => run_mapped(ctx, map),
+            },
+        )
     }
 
     /// Take USB over and wait for `adb rescue`, from a thread of its own:
@@ -113,12 +127,23 @@ impl Installer {
         let shared = Arc::new(Shared::default());
         let theirs = shared.clone();
         let worker = Worker::start("installer", move |events| {
-            let mut ctx = Context { events, commands: command_rx, shared: theirs, detach: Some(detach), options, origin };
+            let mut ctx = Context {
+                events,
+                commands: command_rx,
+                shared: theirs,
+                detach: Some(detach),
+                options,
+                origin,
+            };
             let outcome = work(&mut ctx);
             let _ = kmsg(&format!("install: {outcome:?}"));
             ctx.send(Event::Finished(outcome));
         })?;
-        Ok(Installer { commands, shared, worker })
+        Ok(Installer {
+            commands,
+            shared,
+            worker,
+        })
     }
 
     /// Readable while events wait.
@@ -233,17 +258,35 @@ enum Done {
     Engine(i32),
     /// The install script ended with this status; `wipe_cache` when it
     /// asked for the cache partition to be erased after.
-    Script { code: i32, wipe_cache: bool },
+    Script {
+        code: i32,
+        wipe_cache: bool,
+    },
     Error(anyhow::Error),
 }
 
 /// Install the package the computer offers. `rescue` tells the computer
 /// how the install went, as rescue does, where sideload only says the
 /// package was read.
-fn receive(ctx: &mut Context, mut conn: Connection<Endpoints>, offer: Offer, rescue: bool) -> (Outcome, Connection<Endpoints>) {
-    let _ = kmsg(&format!("install: {} bytes offered in blocks of {}", offer.size, offer.block_size));
+fn receive(
+    ctx: &mut Context,
+    mut conn: Connection<Endpoints>,
+    offer: Offer,
+    rescue: bool,
+) -> (Outcome, Connection<Endpoints>) {
+    let _ = kmsg(&format!(
+        "install: {} bytes offered in blocks of {}",
+        offer.size, offer.block_size
+    ));
     let ending = |outcome: &Outcome| match (rescue, outcome) {
-        (true, Outcome::Installed { .. } | Outcome::Flashed { .. } | Outcome::Ran { .. } | Outcome::SystemInstalled { .. }) | (false, _) => adb::DONE,
+        (
+            true,
+            Outcome::Installed { .. }
+            | Outcome::Flashed { .. }
+            | Outcome::Ran { .. }
+            | Outcome::SystemInstalled { .. },
+        )
+        | (false, _) => adb::DONE,
         (true, _) => adb::FAILED,
     };
     if let Err(e) = offer.check() {
@@ -274,7 +317,11 @@ fn run_file(ctx: &mut Context, path: &Path) -> Outcome {
         Ok(opened) => opened,
         Err(e) => return Outcome::Failed(Failure::Unreadable(format!("{e:#}"))),
     };
-    let _ = kmsg(&format!("install: {}, {} bytes", path.display(), offer.size));
+    let _ = kmsg(&format!(
+        "install: {}, {} bytes",
+        path.display(),
+        offer.size
+    ));
     serve_local(ctx, file, offer, path)
 }
 
@@ -285,12 +332,21 @@ fn run_mapped(ctx: &mut Context, map: &Path) -> Outcome {
         Ok(opened) => opened,
         Err(e) => return Outcome::Failed(Failure::Unreadable(format!("{e:#}"))),
     };
-    let _ = kmsg(&format!("install: the package {} maps, {} bytes", map.display(), offer.size));
+    let _ = kmsg(&format!(
+        "install: the package {} maps, {} bytes",
+        map.display(),
+        offer.size
+    ));
     serve_local(ctx, blocks, offer, map)
 }
 
 /// Serve a package the phone holds, which `path` names, and install it.
-fn serve_local<S: fuse::Source + Send + 'static>(ctx: &mut Context, source: S, offer: Offer, path: &Path) -> Outcome {
+fn serve_local<S: fuse::Source + Send + 'static>(
+    ctx: &mut Context,
+    source: S,
+    offer: Offer,
+    path: &Path,
+) -> Outcome {
     if offer.size == 0 {
         return Outcome::Refused(Refusal::Unknown);
     }
@@ -312,7 +368,9 @@ fn serve_local<S: fuse::Source + Send + 'static>(ctx: &mut Context, source: S, o
 /// rescue, how installing it went.
 fn finish(conn: &mut Connection<Endpoints>, message: &[u8; 8]) {
     if let Err(e) = conn.finish_with(message) {
-        let _ = kmsg(&format!("install: the computer did not take the end of the transfer: {e}"));
+        let _ = kmsg(&format!(
+            "install: the computer did not take the end of the transfer: {e}"
+        ));
     }
 }
 
@@ -353,20 +411,29 @@ fn rescue(ctx: &mut Context) -> Outcome {
                 }
                 Err(e) => Err(e),
             },
-            Service::RescueGetprop(name) => conn.take(remote).and_then(|()| conn.answer(rescue_answer(&name).as_bytes())),
+            Service::RescueGetprop(name) => conn
+                .take(remote)
+                .and_then(|()| conn.answer(rescue_answer(&name).as_bytes())),
             Service::RescueWipe { target, size } if target == "userdata" => {
                 ctx.send(Event::Wipe);
                 let erased = match ctx.commands.recv() {
                     Ok(Command::Wiped(erased)) => erased,
                     Ok(Command::Cancel) | Err(_) => break Ok(()),
-                    Ok(other) => break Err(anyhow!("rescue waiting for user data to be erased was told {other:?}")),
+                    Ok(other) => {
+                        break Err(anyhow!(
+                            "rescue waiting for user data to be erased was told {other:?}"
+                        ));
+                    }
                 };
-                conn.take(remote).and_then(|()| conn.answer(&adb::rescue_wiped(erased, size)))
+                conn.take(remote)
+                    .and_then(|()| conn.answer(&adb::rescue_wiped(erased, size)))
             }
             Service::Reboot(target) => {
                 // Taken and closed at once, as the phone leaves.
                 if let Err(e) = conn.take(remote).and_then(|()| conn.end()) {
-                    let _ = kmsg(&format!("rescue: the computer's reboot was not answered: {e}"));
+                    let _ = kmsg(&format!(
+                        "rescue: the computer's reboot was not answered: {e}"
+                    ));
                 }
                 ctx.send(Event::Reboot(target));
                 break Ok(());
@@ -391,7 +458,10 @@ fn rescue(ctx: &mut Context) -> Outcome {
 /// its charge.
 fn rescue_answer(name: &str) -> String {
     adb::rescue_getprop(name, |key| match key {
-        adb::BATTERY_LEVEL => skyward_info::battery_now().ok().flatten().map(|b| b.level.to_string()),
+        adb::BATTERY_LEVEL => skyward_info::battery_now()
+            .ok()
+            .flatten()
+            .map(|b| b.level.to_string()),
         key => prop(key),
     })
 }
@@ -408,9 +478,17 @@ fn conclude(done: Done, served: Result<Option<Fault>>, origin: Origin) -> Outcom
         }
         // A script that ended well read what it needed, whatever it tried
         // to read past.
-        (Done::Script { code: 0, wipe_cache }, served) => {
+        (
+            Done::Script {
+                code: 0,
+                wipe_cache,
+            },
+            served,
+        ) => {
             if !matches!(served, Ok(None)) {
-                let _ = kmsg(&format!("install: the package stopped being readable while the script ran: {served:?}"));
+                let _ = kmsg(&format!(
+                    "install: the package stopped being readable while the script ran: {served:?}"
+                ));
             }
             Outcome::Ran { wipe_cache }
         }
@@ -435,7 +513,9 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64) -> Result<Done> {
         // The system asks for packages that install themselves, as Android's
         // own recovery takes nothing else; an image needs someone to say
         // where it goes.
-        Package::Image(_) if matches!(ctx.origin, Origin::Asked { .. }) => Ok(Done::Decided(Outcome::Refused(Refusal::Image))),
+        Package::Image(_) if matches!(ctx.origin, Origin::Asked { .. }) => {
+            Ok(Done::Decided(Outcome::Refused(Refusal::Image)))
+        }
         Package::Image(kind) => flash_image(ctx, kind, size),
         Package::Script => run_script(ctx, size),
         Package::System(contents) => install_system(ctx, &contents),
@@ -469,37 +549,56 @@ fn install_system(ctx: &Context, contents: &skyward_systems::package::Contents) 
     let room = skyward_systems::install::room_now(slot)?;
     let sizes = skyward_systems::install::sizes(contents.least(), room);
     if sizes.is_empty() {
-        return refused(Refusal::NoRoom { least: contents.least(), room });
+        return refused(Refusal::NoRoom {
+            least: contents.least(),
+            room,
+        });
     }
     // The screen may have left the page before it heard the package came.
     if ctx.shared.cancelled() {
         return Ok(Done::Decided(Outcome::Cancelled));
     }
     let name = contents.manifest.name.clone();
-    ctx.send(Event::System { name: name.clone(), version: contents.manifest.version.clone(), sizes: sizes.clone() });
+    ctx.send(Event::System {
+        name: name.clone(),
+        version: contents.manifest.version.clone(),
+        sizes: sizes.clone(),
+    });
     let size = match ctx.commands.recv() {
         Ok(Command::InstallSystem { size }) => size,
         Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
         Ok(other) => bail!("a system waiting for its size was told {other:?}"),
     };
-    ensure!(sizes.contains(&size), "{size} bytes is not among the sizes offered, {sizes:?}");
+    ensure!(
+        sizes.contains(&size),
+        "{size} bytes is not among the sizes offered, {sizes:?}"
+    );
     let program = Path::new("/").join(skyward_config::ramdisk::SYSTEM_INIT);
     let program = fs::read(&program).with_context(|| format!("read {}", program.display()))?;
-    let mut zip = zip::ZipArchive::new(BufReader::with_capacity(1 << 20, File::open(fuse::PACKAGE).context("open the package")?)).context("read the package")?;
+    let mut zip = zip::ZipArchive::new(BufReader::with_capacity(
+        1 << 20,
+        File::open(fuse::PACKAGE).context("open the package")?,
+    ))
+    .context("read the package")?;
     let mut told: Option<Instant> = None;
     skyward_systems::install::install(&mut zip, contents, size, &program, slot, &mut |step| {
         let stage = match step {
-            skyward_systems::install::Step::Allocating { done, total } => Stage::Allocating { done, total },
+            skyward_systems::install::Step::Allocating { done, total } => {
+                Stage::Allocating { done, total }
+            }
             skyward_systems::install::Step::Writing { done, total } => Stage::Root { done, total },
             skyward_systems::install::Step::Finishing => Stage::Storing,
         };
-        let last = matches!(stage, Stage::Storing) || matches!(stage, Stage::Allocating { done, total } | Stage::Root { done, total } if done == total);
+        let last = matches!(stage, Stage::Storing)
+            || matches!(stage, Stage::Allocating { done, total } | Stage::Root { done, total } if done == total);
         if last || told.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
             ctx.send(Event::Progress(stage));
             told = Some(Instant::now());
         }
     })?;
-    let _ = kmsg(&format!("install: {name} installed beside the installed system, with {size} bytes for its root"));
+    let _ = kmsg(&format!(
+        "install: {name} installed beside the installed system, with {size} bytes for its root"
+    ));
     Ok(Done::Decided(Outcome::SystemInstalled { name }))
 }
 
@@ -530,8 +629,12 @@ fn short_of_charge(origin: Origin) -> Result<Option<Refusal>> {
 /// one to write over the boot set it keeps track of, so that it never puts
 /// back one older than what is there.
 fn installed_boot_set() -> Result<()> {
-    if skyward_systems::install::ensure_installed().context("put the installed system's boot set back")? {
-        let _ = kmsg("install: the installed system's boot set went back into the boot partitions first");
+    if skyward_systems::install::ensure_installed()
+        .context("put the installed system's boot set back")?
+    {
+        let _ = kmsg(
+            "install: the installed system's boot set went back into the boot partitions first",
+        );
     }
     Ok(())
 }
@@ -547,10 +650,16 @@ fn detach_once(ctx: &mut Context) -> Result<()> {
 
 fn describe(package: &Package) -> String {
     match package {
-        Package::Update(u) => format!("an update to {}", u.version().unwrap_or("an unnamed version")),
+        Package::Update(u) => format!(
+            "an update to {}",
+            u.version().unwrap_or("an unnamed version")
+        ),
         Package::Image(kind) => format!("an image of {kind:?}"),
         Package::Script => "a zip with an install script".into(),
-        Package::System(c) => format!("the system {} {}, to install beside the installed one", c.manifest.name, c.manifest.version),
+        Package::System(c) => format!(
+            "the system {} {}, to install beside the installed one",
+            c.manifest.name, c.manifest.version
+        ),
         Package::Unknown => "a file of no known kind".into(),
     }
 }
@@ -574,7 +683,10 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
     let version = update.version().map(str::to_string);
     let wipe = update.wipes();
     if waits(ctx.origin, wipe) {
-        ctx.send(Event::Ready { version: version.clone(), wipe });
+        ctx.send(Event::Ready {
+            version: version.clone(),
+            wipe,
+        });
         match ctx.commands.recv() {
             Ok(Command::Install) => {}
             Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
@@ -582,29 +694,186 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
         }
     }
     ctx.send(Event::Installing { version });
+    // What update_engine reads to take its snapshot path is taken from the
+    // installed system while it is still mounted, and set just before
+    // update_engine starts.
+    let snapshot = snapshot_props(slot)?;
     let kept = hold(ctx, slot)?;
     installed_boot_set()?;
     detach_once(ctx)?;
-    // update_engine mounts /metadata itself, as in the stock recovery, keeps
-    // the update's state there, and unmounts it when done. The recovery
-    // reads the state from it read-only again afterwards.
-    let metadata = Path::new(METADATA);
-    if skyward_block::mount::is_mount_point(metadata)? {
-        skyward_block::mount::umount(metadata)?;
+    // The slot the update goes to is the one not running, and the bootloader
+    // leaves its blocks read-only: every write to one of them fails with
+    // EPERM. The boot images the update brings are written to those blocks
+    // and not into super, so a slot left read-only takes the new system and
+    // keeps the old boot chain, and does not start.
+    let made =
+        writable(slot.other()).context("make the blocks of the slot that starts next writable")?;
+    let _ = kmsg(&format!(
+        "install: {made} blocks of the slot that starts next are writable"
+    ));
+    // The stock recovery keeps /metadata mounted, as its fstab has init mount
+    // it at the first stage, and update_engine finds it there and takes the
+    // locks it needs on it. One the recovery has taken away instead is one it
+    // has to put back itself, and a slot it cannot snapshot is a slot it
+    // writes over.
+    let showed = show_system();
+    if !skyward_block::mount::is_mount_point(Path::new(METADATA))? {
+        remount_metadata()?;
     }
+    set_snapshot_props(&snapshot);
+    // Said once, where the engine's own lines start: it reports the same
+    // failed transaction for every operation, and those are left out.
+    let _ = ctx.send(Event::Engine(
+        "the recovery has no checkpoint service, so those warnings are left out".to_string(),
+    ));
     let code = apply(ctx, mount, update);
+    if let Some(shown) = showed {
+        let _ = skyward_block::mount::umount(&shown);
+    }
     if let Err(e) = remount_metadata() {
         let _ = kmsg(&format!("install: /metadata not mounted again: {e:#}"));
     }
     Ok(match code? {
         0 => {
+            // update_engine writes the new partitions as snapshots and leaves
+            // the slot's vbmeta as it was, whose descriptors name the
+            // partitions it replaced: nothing verifies against them until the
+            // update merges, and a slot that cannot verify does not start.
+            // Verification is turned off there for that first start, with the
+            // bytes it held kept to go back afterwards. The slot the phone
+            // runs from is not touched, and a failure goes to the kernel log,
+            // as the update is in all the same.
+            if let Err(e) = crate::vbmeta::disable_verification(slot.other()) {
+                let _ = kmsg(&format!(
+                    "install: the verification of vbmeta{} stays on: {e:#}",
+                    slot.other().suffix()
+                ));
+            }
             if let Some(kept) = &kept {
                 reflash(ctx, kept, Ok(slot.other()));
             }
-            Done::Decided(Outcome::Installed { slot: slot.other(), wipe })
+            Done::Decided(Outcome::Installed {
+                slot: slot.other(),
+                wipe,
+            })
         }
         code => Done::Engine(code),
     })
+}
+
+/// The values update_engine is to see for its snapshot path: the installed
+/// system's where it names one, and otherwise what a phone with super and
+/// two slots can do; none at all on a phone that cannot snapshot.
+fn snapshot_props(slot: Slot) -> Result<Vec<(&'static str, String)>> {
+    let capable = Path::new(skyward_block::BY_NAME).join("super").exists();
+    let props = skyward_info::installed_props(slot)?;
+    Ok(ota::snapshot_props(&props, capable))
+}
+
+/// Set what update_engine reads to take its snapshot path rather than write
+/// over the slot the phone runs from, and leave what it will see in the
+/// kernel log.
+fn set_snapshot_props(wanted: &[(&'static str, String)]) {
+    if wanted.is_empty() {
+        let _ = kmsg(
+            "install: no super partition, so update_engine writes over the slot rather than taking snapshots",
+        );
+        return;
+    }
+    for (name, value) in wanted {
+        match skyward_sys::prop(name) {
+            Some(now) if now == *value => {}
+            Some(now) => {
+                let _ = kmsg(&format!(
+                    "install: {name} stays {now}, which init set, where the installed system says {value}"
+                ));
+            }
+            None => {
+                if let Err(e) = skyward_sys::set_prop(name, value) {
+                    let _ = kmsg(&format!(
+                        "install: {name} could not be set to {value}: {e:#}"
+                    ));
+                }
+            }
+        }
+    }
+    let seen: Vec<String> = wanted
+        .iter()
+        .map(|(name, _)| format!("{name}={}", prop(name).unwrap_or_else(|| "unset".into())))
+        .collect();
+    let _ = kmsg(&format!("install: update_engine sees {}", seen.join(", ")));
+}
+
+/// Show the installed system's own partition at `/system`, where its fstab is
+/// looked for, and say where it was shown so it can be taken away: a system
+/// the recovery keeps at `/mnt/system` is one the update cannot read.
+fn show_system() -> Option<&'static Path> {
+    const SHOWN: &str = "/system";
+    const MOUNTED: &str = "/mnt/system";
+    let shown = Path::new(SHOWN);
+    if skyward_block::mount::is_mount_point(shown).unwrap_or(false) {
+        return None;
+    }
+    if !skyward_block::mount::is_mount_point(Path::new(MOUNTED)).unwrap_or(false) {
+        return None;
+    }
+    if fs::create_dir_all(shown).is_err() {
+        return None;
+    }
+    let options = ["bind".to_string()];
+    match skyward_block::mount::mount(Path::new(MOUNTED), shown, "none", &options) {
+        Ok(()) => {
+            let _ = kmsg(&format!(
+                "install: {MOUNTED} is shown at {SHOWN} for the update to read"
+            ));
+            Some(shown)
+        }
+        Err(e) => {
+            let _ = kmsg(&format!(
+                "install: {MOUNTED} was not shown at {SHOWN}: {e:#}"
+            ));
+            None
+        }
+    }
+}
+
+/// Make the blocks the bootloader left read-only writable, and say how many
+/// were: the slot not running keeps its blocks read-only, and a write to one
+/// of them fails before anything reaches it.
+pub(crate) fn writable(slot: Slot) -> Result<usize> {
+    /// `BLKROSET`, which gives a block device the read-only state it is given.
+    const BLKROSET: libc::c_ulong = 0x125d;
+    let dir = Path::new(skyward_block::BY_NAME);
+    let suffix = slot.suffix();
+    let mut made = 0;
+    for entry in fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
+        let path = entry
+            .with_context(|| format!("read {}", dir.display()))?
+            .path();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !name.ends_with(suffix) {
+            continue;
+        }
+        let file = fs::File::open(&path).with_context(|| format!("open {}", path.display()))?;
+        let off: libc::c_int = 0;
+        // SAFETY: the descriptor is open, and the pointer is to a live integer
+        // of the kind BLKROSET reads.
+        if unsafe { libc::ioctl(file.as_raw_fd(), BLKROSET as _, &off as *const libc::c_int) } != 0
+        {
+            let e = io::Error::last_os_error();
+            // A device already writable takes the call; one that is no block
+            // device is none the update writes to.
+            if e.raw_os_error() != Some(libc::ENOTTY) {
+                return Err(e).with_context(|| format!("make {} writable", path.display()));
+            }
+            continue;
+        }
+        made += 1;
+    }
+    Ok(made)
 }
 
 /// This recovery, held before an install writes, when the screen asked to
@@ -614,9 +883,11 @@ fn hold(ctx: &Context, current: Slot) -> Result<Option<Kept>> {
     if !ctx.options.keep {
         return Ok(None);
     }
-    let kept = Kept::hold(Path::new(skyward_block::BY_NAME), current).context("hold this recovery from its partition")?;
+    let kept = Kept::hold(Path::new(skyward_block::BY_NAME), current)
+        .context("hold this recovery from its partition")?;
     if kept.is_none() {
-        let _ = kmsg("install: the recovery partition does not hold Skyward, so there is none to keep");
+        let _ =
+            kmsg("install: the recovery partition does not hold Skyward, so there is none to keep");
     }
     Ok(kept)
 }
@@ -630,6 +901,16 @@ fn reflash(ctx: &Context, kept: &Kept, next: Result<Slot>) {
         Ok(slots) => slots,
         Err(e) => return ctx.send(Event::Reflashed(Reflash::Failed(format!("{e:#}")))),
     };
+    // The blocks are cleared again here: update_engine leaves the slot it
+    // wrote read-only once it is done, and this write would be refused by
+    // what it left.
+    for slot in &slots {
+        if let Err(e) = writable(*slot) {
+            let _ = kmsg(&format!(
+                "install: the blocks of {slot:?} were not made writable: {e:#}"
+            ));
+        }
+    }
     let mut told: Option<Instant> = None;
     let written = kept.write(&slots, &mut |done, total| {
         if done == total || told.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
@@ -637,17 +918,32 @@ fn reflash(ctx: &Context, kept: &Kept, next: Result<Slot>) {
             told = Some(Instant::now());
         }
     });
-    let _ = kmsg(&format!("install: this recovery written back to {slots:?}: {written:?}"));
+    // One line, whatever went wrong: the log is written a line at a time, and
+    // the reason a `{:?}` puts after a newline would be lost with it.
+    let said = match &written {
+        Ok(()) => "written".to_string(),
+        Err(e) => format!("{e:#}"),
+    };
+    let _ = kmsg(&format!(
+        "install: this recovery written back to {slots:?}: {said}"
+    ));
     ctx.send(Event::Reflashed(match written {
         Ok(()) => Reflash::Written(slots),
         Err(e) => Reflash::Failed(format!("{e:#}")),
     }));
 }
 
+/// Leave /metadata as the recovery keeps it, mounted read-only: the update
+/// leaves it mounted writable, and a script may have taken it away whole.
 fn remount_metadata() -> Result<()> {
     let metadata = Path::new(METADATA);
-    if !skyward_block::mount::is_mount_point(metadata)? {
-        skyward_block::mount::mount_ro(&Path::new(skyward_block::BY_NAME).join("metadata"), metadata)?;
+    if skyward_block::mount::is_mount_point(metadata)? {
+        skyward_block::mount::remount_writable(metadata, false)?;
+    } else {
+        skyward_block::mount::mount_ro(
+            &Path::new(skyward_block::BY_NAME).join("metadata"),
+            metadata,
+        )?;
     }
     Ok(())
 }
@@ -655,9 +951,14 @@ fn remount_metadata() -> Result<()> {
 /// The phone, and the system on it as its mounted partitions tell.
 fn phone(slot: Slot) -> Result<Phone> {
     let props = skyward_info::installed_props(slot)?;
-    let installed = match (props.get("ro.build.date.utc"), props.get("ro.build.version.security_patch")) {
+    let installed = match (
+        props.get("ro.build.date.utc"),
+        props.get("ro.build.version.security_patch"),
+    ) {
         (Some(time), Some(patch)) => Some(Build {
-            timestamp: time.parse().with_context(|| format!("ro.build.date.utc {time:?}"))?,
+            timestamp: time
+                .parse()
+                .with_context(|| format!("ro.build.date.utc {time:?}"))?,
             security_patch: patch.clone(),
         }),
         _ => None,
@@ -671,13 +972,17 @@ fn phone(slot: Slot) -> Result<Phone> {
 
 /// Why there is too little charge to install, if there is.
 fn battery() -> Result<Option<Refusal>> {
-    Ok(skyward_info::battery_now()?.as_ref().and_then(crate::battery_refusal))
+    Ok(skyward_info::battery_now()?
+        .as_ref()
+        .and_then(crate::battery_refusal))
 }
 
 /// A line update_engine wrote that matters here.
 enum Line {
     Status(Status),
     Log(Log),
+    /// A line it wrote, as it stands, for the page to show.
+    Said(String),
 }
 
 /// Run update_engine on the package, telling the screen how far it is,
@@ -700,7 +1005,9 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
             Ok(())
         });
     }
-    let mut child = command.spawn().with_context(|| format!("start {}", ota::PROGRAM))?;
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("start {}", ota::PROGRAM))?;
     drop(status_write);
     let stderr = child.stderr.take().expect("stderr is piped");
     let mut log = File::create(ENGINE_LOG).with_context(|| format!("create {ENGINE_LOG}"))?;
@@ -720,6 +1027,7 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
             if let Some(l) = ota::log(line) {
                 let _ = tx.send(Line::Log(l));
             }
+            let _ = tx.send(Line::Said(line.to_string()));
             writeln!(log, "{line}")
         })
     });
@@ -735,7 +1043,10 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
             Ok(Line::Status(Status::Error(code))) => error = Some(code),
             Ok(Line::Log(Log::Partition(_))) => partitions += 1,
             Ok(Line::Log(Log::Overwriting)) => ctx.send(Event::Overwriting),
-            Ok(Line::Log(Log::Hashing { index, partition })) => verifying = Some((index, partition)),
+            Ok(Line::Log(Log::Hashing { index, partition })) => {
+                verifying = Some((index, partition))
+            }
+            Ok(Line::Said(said)) => ctx.send(Event::Engine(said)),
             Err(RecvTimeoutError::Timeout) => {}
             // Both outputs closed: the program has ended.
             Err(RecvTimeoutError::Disconnected) => break,
@@ -743,9 +1054,19 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
         let now = if finishing {
             Stage::Finishing
         } else if let Some((index, partition)) = &verifying {
-            Stage::Verifying { index: *index, count: partitions.max(index + 1), partition: partition.clone() }
+            Stage::Verifying {
+                index: *index,
+                count: partitions.max(index + 1),
+                partition: partition.clone(),
+            }
         } else {
-            Stage::Writing { done: mount.served().saturating_sub(update.payload_offset).min(total), total }
+            Stage::Writing {
+                done: mount
+                    .served()
+                    .saturating_sub(update.payload_offset)
+                    .min(total),
+                total,
+            }
         };
         let moved_on = std::mem::discriminant(&now) != std::mem::discriminant(&stage);
         if now != stage && (moved_on || told.elapsed() >= PROGRESS_EVERY) {
@@ -755,8 +1076,14 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
         }
     }
     let ended = child.wait().context("wait for update_engine")?;
-    status.join().expect("the status reader does not panic").context("read update_engine's status")?;
-    logged.join().expect("the log reader does not panic").context("read update_engine's log")?;
+    status
+        .join()
+        .expect("the status reader does not panic")
+        .context("read update_engine's status")?;
+    logged
+        .join()
+        .expect("the log reader does not panic")
+        .context("read update_engine's log")?;
     match (ended.code(), error) {
         (_, Some(code)) => Ok(code),
         (Some(code), None) => Ok(code),
@@ -784,19 +1111,37 @@ fn flash_image(ctx: &Context, kind: ImageKind, size: u64) -> Result<Done> {
     if partitions.is_empty() {
         return Ok(Done::Decided(Outcome::Refused(Refusal::NoPartition)));
     }
-    ctx.send(Event::Image { kind, size, partitions: partitions.clone() });
+    ctx.send(Event::Image {
+        kind,
+        size,
+        partitions: partitions.clone(),
+    });
     let (partition, slots) = match ctx.commands.recv() {
         Ok(Command::Flash { partition, slots }) => (partition, slots),
         Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
         Ok(other) => bail!("an image waiting for its partition was told {other:?}"),
     };
-    ensure!(partitions.contains(&partition), "{partition} is not among {partitions:?}");
+    ensure!(
+        partitions.contains(&partition),
+        "{partition} is not among {partitions:?}"
+    );
     ensure!(!slots.is_empty(), "no slot chosen for {partition}");
-    if [skyward_systems::store::BOOT, skyward_systems::store::INIT_BOOT].contains(&partition) {
+    if [
+        skyward_systems::store::BOOT,
+        skyward_systems::store::INIT_BOOT,
+    ]
+    .contains(&partition)
+    {
         installed_boot_set()?;
     }
-    let devices: Vec<_> = slots.iter().map(|&slot| image::device(dir, partition, slot)).collect();
-    let mut file = BufReader::with_capacity(1 << 20, File::open(fuse::PACKAGE).context("open the package")?);
+    let devices: Vec<_> = slots
+        .iter()
+        .map(|&slot| image::device(dir, partition, slot))
+        .collect();
+    let mut file = BufReader::with_capacity(
+        1 << 20,
+        File::open(fuse::PACKAGE).context("open the package")?,
+    );
     let mut told: Option<Instant> = None;
     image::flash(&mut file, size, &devices, &mut |done, total| {
         if done == total || told.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
@@ -850,20 +1195,28 @@ fn run_script(ctx: &mut Context, size: u64) -> Result<Done> {
     let mapped = match skyward_vab::snapshot_state()? {
         SnapshotState::None => skyward_vab::map_slot(slot)?,
         state => {
-            let _ = kmsg(&format!("install: the slot's partitions stay unmapped while an update is in flight ({state:?})"));
+            let _ = kmsg(&format!(
+                "install: the slot's partitions stay unmapped while an update is in flight ({state:?})"
+            ));
             SlotMaps::default()
         }
     };
     let mounted = skyward_block::mount::mount_ids()?;
     let ran = run_binary(ctx);
     if let Err(e) = clean_up(&mounted, &mapped) {
-        let _ = kmsg(&format!("install: not all the script left behind was taken away: {e:#}"));
+        let _ = kmsg(&format!(
+            "install: not all the script left behind was taken away: {e:#}"
+        ));
     }
     // What the script wrote over goes back however it ended, and so does
     // the recovery of the slot that starts next, which a package that
     // installs to the other slot switches to.
     if let Some(kept) = &kept {
-        reflash(ctx, kept, skyward_vab::boot::next_slot().context("ask which slot starts next"));
+        reflash(
+            ctx,
+            kept,
+            skyward_vab::boot::next_slot().context("ask which slot starts next"),
+        );
     }
     let (code, wipe_cache) = ran?;
     Ok(Done::Script { code, wipe_cache })
@@ -873,8 +1226,10 @@ fn run_script(ctx: &mut Context, size: u64) -> Result<Done> {
 /// phone's update keys, telling the screen how much of it the check has
 /// read; the screen leaving the page stops it.
 fn verify_signature(ctx: &Context, size: u64) -> Result<Verdict> {
-    let certificates = File::open(signature::CERTIFICATES).with_context(|| format!("open {}", signature::CERTIFICATES))?;
-    let keys = signature::keys(BufReader::new(certificates)).with_context(|| format!("read {}", signature::CERTIFICATES))?;
+    let certificates = File::open(signature::CERTIFICATES)
+        .with_context(|| format!("open {}", signature::CERTIFICATES))?;
+    let keys = signature::keys(BufReader::new(certificates))
+        .with_context(|| format!("read {}", signature::CERTIFICATES))?;
     let package = File::open(fuse::PACKAGE).context("open the package")?;
     let mut told: Option<Instant> = None;
     let verdict = signature::verify(package, size, &keys, |done, total| {
@@ -892,15 +1247,25 @@ fn verify_signature(ctx: &Context, size: u64) -> Result<Verdict> {
 fn extract_script() -> Result<()> {
     let zip = File::open(fuse::PACKAGE).context("open the package")?;
     let mut zip = zip::ZipArchive::new(BufReader::new(zip)).context("read the zip directory")?;
-    let mut script = zip.by_name(package::UPDATE_BINARY).context("open the install script")?;
+    let mut script = zip
+        .by_name(package::UPDATE_BINARY)
+        .context("open the install script")?;
     match fs::remove_file(BINARY) {
         Ok(()) => {}
         Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(e).with_context(|| format!("take away the {BINARY} an earlier install left")),
+        Err(e) => {
+            return Err(e)
+                .with_context(|| format!("take away the {BINARY} an earlier install left"));
+        }
     }
-    let mut out = OpenOptions::new().write(true).create_new(true).open(BINARY).with_context(|| format!("make {BINARY}"))?;
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(BINARY)
+        .with_context(|| format!("make {BINARY}"))?;
     io::copy(&mut script, &mut out).with_context(|| format!("write {BINARY}"))?;
-    out.set_permissions(fs::Permissions::from_mode(0o755)).with_context(|| format!("make {BINARY} runnable"))
+    out.set_permissions(fs::Permissions::from_mode(0o755))
+        .with_context(|| format!("make {BINARY} runnable"))
 }
 
 /// Give scripts written for other recoveries the shell they start with.
@@ -955,7 +1320,11 @@ fn run_binary(ctx: &Context) -> Result<(i32, bool)> {
         .current_dir("/")
         .env("PATH", SCRIPT_PATH)
         .stdin(Stdio::null())
-        .stdout(Stdio::from(output_write.try_clone().context("share the script's output")?))
+        .stdout(Stdio::from(
+            output_write
+                .try_clone()
+                .context("share the script's output")?,
+        ))
         .stderr(Stdio::from(output_write));
     // The script keeps its end of the request pipe across exec, makes files
     // as Android's recovery has it make them, and leads a process group of
@@ -982,7 +1351,8 @@ fn run_binary(ctx: &Context) -> Result<(i32, bool)> {
     // hold its outputs open past its end.
     thread::spawn(move || {
         lines(File::from(requests_read), |line| {
-            let said = script::parse(line).map_or_else(|| Said::Unknown(line.to_string()), Said::Request);
+            let said =
+                script::parse(line).map_or_else(|| Said::Unknown(line.to_string()), Said::Request);
             let _ = tx.send(said);
             Ok(())
         })
@@ -996,7 +1366,10 @@ fn run_binary(ctx: &Context) -> Result<(i32, bool)> {
 
     let started = Instant::now();
     let mut bar = Bar::default();
-    let thousandths = |bar: &Bar| bar.share(started.elapsed()).map(|share| (share * 1000.0).round() as u16);
+    let thousandths = |bar: &Bar| {
+        bar.share(started.elapsed())
+            .map(|share| (share * 1000.0).round() as u16)
+    };
     let (mut shown, mut told) = (None, Instant::now());
     let mut wipe_cache = false;
     let mut ended = None;
@@ -1011,25 +1384,37 @@ fn run_binary(ctx: &Context) -> Result<(i32, bool)> {
                 ctx.send(Event::Print(text));
             }
             Ok(Said::Request(Request::WipeCache)) => {
-                writeln!(log, "[asked for the cache partition to be erased after]").context("write the log")?;
+                writeln!(log, "[asked for the cache partition to be erased after]")
+                    .context("write the log")?;
                 wipe_cache = true;
             }
-            Ok(Said::Request(Request::Log(text))) => writeln!(log, "{text}").context("write the log")?,
-            Ok(Said::Request(Request::Other(what))) => writeln!(log, "[asked for {what}]").context("write the log")?,
+            Ok(Said::Request(Request::Log(text))) => {
+                writeln!(log, "{text}").context("write the log")?
+            }
+            Ok(Said::Request(Request::Other(what))) => {
+                writeln!(log, "[asked for {what}]").context("write the log")?
+            }
             Ok(Said::Request(moving)) => bar.hear(&moving, started.elapsed()),
-            Ok(Said::Unknown(line)) => writeln!(log, "[unknown request] {line}").context("write the log")?,
+            Ok(Said::Unknown(line)) => {
+                writeln!(log, "[unknown request] {line}").context("write the log")?
+            }
             Ok(Said::Output(line)) => writeln!(log, "{line}").context("write the log")?,
             Err(RecvTimeoutError::Timeout) => {}
             // Every output has closed: the script, and all it ran, are done.
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        if let Some(now) = thousandths(&bar).filter(|&now| shown != Some(now) && told.elapsed() >= PROGRESS_EVERY) {
+        if let Some(now) =
+            thousandths(&bar).filter(|&now| shown != Some(now) && told.elapsed() >= PROGRESS_EVERY)
+        {
             shown = Some(now);
             told = Instant::now();
             ctx.send(Event::Progress(Stage::Script { thousandths: now }));
         }
         if ended.is_none() {
-            ended = child.try_wait().context("see whether the install script has ended")?.map(|status| (status, Instant::now()));
+            ended = child
+                .try_wait()
+                .context("see whether the install script has ended")?
+                .map(|status| (status, Instant::now()));
         }
         if let Some((_, at)) = ended {
             if at.elapsed() >= LINGER && !others_ended {
@@ -1037,7 +1422,11 @@ fn run_binary(ctx: &Context) -> Result<(i32, bool)> {
                 others_ended = true;
             }
             if at.elapsed() >= LINGER * 2 {
-                writeln!(log, "[a program the script ran still holds its output, and is left]").context("write the log")?;
+                writeln!(
+                    log,
+                    "[a program the script ran still holds its output, and is left]"
+                )
+                .context("write the log")?;
                 break;
             }
         }
@@ -1052,7 +1441,12 @@ fn run_binary(ctx: &Context) -> Result<(i32, bool)> {
         None => child.wait().context("wait for the install script")?,
     };
     writeln!(log, "[ended: {status}]").context("write the log")?;
-    Ok((status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)), wipe_cache))
+    Ok((
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
+        wipe_cache,
+    ))
 }
 
 /// Take away what the script mounted and left mounted, the latest first,
@@ -1061,7 +1455,11 @@ fn run_binary(ctx: &Context) -> Result<(i32, bool)> {
 /// away.
 fn clean_up(before: &[(i32, PathBuf)], mapped: &SlotMaps) -> Result<()> {
     let kept: HashSet<i32> = before.iter().map(|(id, _)| *id).collect();
-    for (_, point) in skyward_block::mount::mount_ids()?.into_iter().rev().filter(|(id, _)| !kept.contains(id)) {
+    for (_, point) in skyward_block::mount::mount_ids()?
+        .into_iter()
+        .rev()
+        .filter(|(id, _)| !kept.contains(id))
+    {
         skyward_block::mount::umount_detach(&point)?;
     }
     skyward_vab::unmap_slot(mapped)?;
@@ -1071,7 +1469,12 @@ fn clean_up(before: &[(i32, PathBuf)], mapped: &SlotMaps) -> Result<()> {
 /// What the phone tells the computer it is.
 fn banner(mode: &str) -> Vec<u8> {
     let p = |name| prop(name).unwrap_or_default();
-    adb::banner(mode, &p("ro.product.name"), &p("ro.product.model"), &p("ro.product.device"))
+    adb::banner(
+        mode,
+        &p("ro.product.name"),
+        &p("ro.product.model"),
+        &p("ro.product.device"),
+    )
 }
 
 fn failed(e: anyhow::Error) -> Outcome {

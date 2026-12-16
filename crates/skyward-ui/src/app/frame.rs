@@ -44,6 +44,12 @@ pub struct Frame {
     /// A strip held at the bottom of the screen over the page; the page
     /// scrolls far enough for nothing to stay under it.
     pub dock: Option<Dock>,
+    /// The box an install prints its lines into, where it was drawn: a drag
+    /// on it scrolls its own lines rather than the page.
+    pub log: Option<widgets::Log>,
+    /// A small panel floating over the page and its bar, at its own place:
+    /// the modules page's menu under the bar's right-hand button.
+    pub popup: Option<(Canvas, i32, i32)>,
     /// A text field's blinking cursor, in page coordinates.
     pub caret: Option<widgets::Caret>,
     /// The round button at the right end of the bar: what it shows, and
@@ -208,6 +214,8 @@ impl Frame {
             fold: None,
             scrollback: None,
             dock: None,
+            log: None,
+            popup: None,
             caret: None,
             button: None,
         }

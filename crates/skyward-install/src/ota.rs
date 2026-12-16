@@ -1,10 +1,46 @@
 //! update_engine_sideload, the phone's own program that applies an A/B
-//! update package: how it is started, and what it reports while it works.
+//! update package: how it is started, what it reports while it works, and
+//! what makes it take its snapshot path.
 
 use crate::package::Update;
+use std::collections::HashMap;
 
 /// Where the recovery ramdisk keeps it.
 pub const PROGRAM: &str = "/system/bin/update_engine_sideload";
+
+/// The properties update_engine reads to take its snapshot path rather than
+/// write over the slot the phone runs from, and the value each falls back to
+/// on a phone with super and two slots whose installed system names none.
+pub const SNAPSHOT_PROPS: [(&str, &str); 4] = [
+    ("ro.virtual_ab.enabled", "true"),
+    ("ro.virtual_ab.retrofit", "false"),
+    ("ro.boot.dynamic_partitions", "true"),
+    ("ro.boot.dynamic_partitions_retrofit", "false"),
+];
+
+/// What each of [`SNAPSHOT_PROPS`] is to be set to before update_engine
+/// starts: the installed system's `props` where it names a value, and the
+/// property's own fallback otherwise; none at all on a phone that cannot
+/// snapshot.
+pub fn snapshot_props(
+    props: &HashMap<String, String>,
+    snapshot: bool,
+) -> Vec<(&'static str, String)> {
+    if !snapshot {
+        return Vec::new();
+    }
+    SNAPSHOT_PROPS
+        .iter()
+        .map(|&(name, fallback)| {
+            let value = props
+                .get(name)
+                .filter(|value| !value.is_empty())
+                .cloned()
+                .unwrap_or_else(|| fallback.to_string());
+            (name, value)
+        })
+        .collect()
+}
 
 /// Its arguments for `update`, read from the file `package`; it writes
 /// its status lines to `status_fd`.
@@ -33,7 +69,11 @@ pub fn status(line: &str) -> Option<Status> {
         return step.split_once('/')?.0.parse().ok().map(Status::Step);
     }
     let code = text.strip_prefix("Error applying update: ")?;
-    code.split_whitespace().next()?.parse().ok().map(Status::Error)
+    code.split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+        .map(Status::Error)
 }
 
 /// What its log on stderr tells beyond the status lines.
@@ -59,7 +99,10 @@ pub fn log(line: &str) -> Option<Log> {
     let rest = after(line, "Hashing partition ")?;
     let (index, rest) = rest.split_once(" (")?;
     let (name, _) = rest.split_once(')')?;
-    Some(Log::Hashing { index: index.parse().ok()?, partition: name.to_string() })
+    Some(Log::Hashing {
+        index: index.parse().ok()?,
+        partition: name.to_string(),
+    })
 }
 
 fn after<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
@@ -146,19 +189,34 @@ mod tests {
     #[test]
     fn the_log_names_partitions_and_the_one_being_read_back() {
         assert_eq!(
-            log("[INFO:delta_performer.cc(267)] PartitionInfo new vendor_boot sha256: 3f8a size: 100663296"),
+            log(
+                "[INFO:delta_performer.cc(267)] PartitionInfo new vendor_boot sha256: 3f8a size: 100663296"
+            ),
             Some(Log::Partition("vendor_boot".into()))
         );
         assert_eq!(
-            log("[INFO:filesystem_verifier_action.cc(377)] Hashing partition 3 (odm) on device /dev/block/dm-12"),
-            Some(Log::Hashing { index: 3, partition: "odm".into() })
+            log(
+                "[INFO:filesystem_verifier_action.cc(377)] Hashing partition 3 (odm) on device /dev/block/dm-12"
+            ),
+            Some(Log::Hashing {
+                index: 3,
+                partition: "odm".into()
+            })
         );
         assert_eq!(
-            log("[INFO:dynamic_partition_control_android.cc(1349)] Will overwrite existing partitions. Slot B may be unbootable until update finishes!"),
+            log(
+                "[INFO:dynamic_partition_control_android.cc(1349)] Will overwrite existing partitions. Slot B may be unbootable until update finishes!"
+            ),
             Some(Log::Overwriting)
         );
-        assert_eq!(log("[INFO:delta_performer.cc(267)] PartitionInfo old odm sha256: 00 size: 4"), None);
-        assert_eq!(log("[INFO:delta_performer.cc(108)] Completed 10/400 operations (2%)"), None);
+        assert_eq!(
+            log("[INFO:delta_performer.cc(267)] PartitionInfo old odm sha256: 00 size: 4"),
+            None
+        );
+        assert_eq!(
+            log("[INFO:delta_performer.cc(108)] Completed 10/400 operations (2%)"),
+            None
+        );
     }
 
     #[test]
@@ -168,5 +226,28 @@ mod tests {
         assert_eq!(Trouble::of(9), Trouble::Transfer);
         assert_eq!(Trouble::of(60), Trouble::NoSpace);
         assert_eq!(Trouble::of(1), Trouble::Other);
+    }
+
+    #[test]
+    fn the_snapshot_properties_prefer_the_installed_system_and_fall_back_where_it_says_none() {
+        let props: HashMap<String, String> = [
+            ("ro.virtual_ab.enabled".to_string(), "false".to_string()),
+            ("ro.virtual_ab.retrofit".to_string(), String::new()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            snapshot_props(&props, true),
+            [
+                ("ro.virtual_ab.enabled", "false".to_string()),
+                ("ro.virtual_ab.retrofit", "false".to_string()),
+                ("ro.boot.dynamic_partitions", "true".to_string()),
+                ("ro.boot.dynamic_partitions_retrofit", "false".to_string()),
+            ]
+        );
+        assert!(
+            snapshot_props(&props, false).is_empty(),
+            "a phone without super cannot snapshot"
+        );
     }
 }

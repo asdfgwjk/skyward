@@ -701,6 +701,7 @@ storage = "Penyimpanan internal"
 usb_drive = "Drive USB"
 
 [installing]
+engine_output = "Output mesin pembaruan"
 update_writing = "Langkah 1 dari 3: menulis sistem baru {p}%"
 update_verifying = "Langkah 2 dari 3: memverifikasi {partition} ({n}/{count})"
 update_finishing = "Langkah 3 dari 3: menyelesaikan"
@@ -797,6 +798,7 @@ send_again = "Kirim lagi"
 leave_rescue = "Keluar dari mode rescue"
 reboot_to_system = "Mulai ulang ke sistem"
 reboot_to_recovery = "Mulai ulang ke recovery"
+reboot_to_merge = "Recommended: restart to slot {slot}'s Skyward to merge the system, then start"
 installed = "Terinstal"
 nothing_written = "Tidak ada yang ditulis."
 to_slot = "Sistem baru terinstal di slot {slot}, yang booting setelah mulai ulang."
@@ -1253,9 +1255,9 @@ swipe = "Geser ke kanan untuk membuka"
 
 
 [modules]
-install = "Pasang modul"
+stop = "Stop installing"
+install = "Install a module"
 not_a_zip = "Ini bukan zip modul"
-installing = "Memasang {name}"
 closed = "Buka partisi data dulu"
 title = "Modul KernelSU"
 none = "Tidak ada modul terpasang"
@@ -1273,6 +1275,8 @@ enable_note = "Mematikan modul tidak menghapusnya: sistem berhenti memuatnya saa
 gone = "Modul ini tidak ada lagi di partisi data"
 
 [web]
+scripted = "Halaman ini menggambar dirinya dengan skrip, dan mode pemulihan ini tidak dapat menjalankannya, jadi sebagian besar isinya tidak tampil."
+not_https = "Alamat ini tidak menjawab lewat HTTPS. Host mungkin berbicara HTTP biasa, atau bukan server web sama sekali."
 address = "Alamat"
 open = "Buka"
 no_page = "Tidak ada halaman terbuka"

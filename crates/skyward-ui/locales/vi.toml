@@ -706,6 +706,7 @@ storage = "Bộ nhớ trong"
 usb_drive = "Ổ USB"
 
 [installing]
+engine_output = "Đầu ra của công cụ cập nhật"
 update_writing = "Bước 1/3: ghi hệ thống mới {p}%"
 update_verifying = "Bước 2/3: xác minh {partition} ({n}/{count})"
 update_finishing = "Bước 3/3: hoàn tất"
@@ -802,6 +803,7 @@ send_again = "Gửi lại"
 leave_rescue = "Thoát chế độ cứu hộ"
 reboot_to_system = "Khởi động lại vào hệ thống"
 reboot_to_recovery = "Khởi động lại vào recovery"
+reboot_to_merge = "Recommended: restart to slot {slot}'s Skyward to merge the system, then start"
 installed = "Đã cài"
 nothing_written = "Chưa ghi gì cả."
 to_slot = "Hệ thống mới đã được cài vào khe {slot}, khe này sẽ chạy sau khi khởi động lại."
@@ -1260,9 +1262,9 @@ swipe = "Vuốt sang phải để mở khóa"
 
 
 [modules]
-install = "Cài mô-đun"
+stop = "Stop installing"
+install = "Install a module"
 not_a_zip = "Đây không phải zip mô-đun"
-installing = "Đang cài {name}"
 closed = "Mở phân vùng data trước"
 title = "Mô-đun KernelSU"
 none = "Chưa cài mô-đun nào"
@@ -1280,6 +1282,8 @@ enable_note = "Tắt chỉ ngừng nạp mô-đun: nó vẫn được cài và h
 gone = "Mô-đun này không còn trên phân vùng data"
 
 [web]
+scripted = "Trang này tự vẽ bằng script, mà chế độ khôi phục này không chạy được script, nên phần lớn nội dung của nó bị thiếu."
+not_https = "Địa chỉ này không trả lời qua HTTPS. Máy chủ có thể nói HTTP thường, hoặc không phải là máy chủ web."
 address = "Địa chỉ"
 open = "Mở"
 no_page = "Chưa mở trang nào"

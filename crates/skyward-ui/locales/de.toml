@@ -706,6 +706,7 @@ storage = "Interner Speicher"
 usb_drive = "USB-Stick"
 
 [installing]
+engine_output = "Ausgabe der Update-Engine"
 update_writing = "Schritt 1 von 3: Neues System wird geschrieben {p} %"
 update_verifying = "Schritt 2 von 3: {partition} wird geprüft ({n}/{count})"
 update_finishing = "Schritt 3 von 3: Abschluss"
@@ -802,6 +803,7 @@ send_again = "Erneut senden"
 leave_rescue = "Rettungsmodus verlassen"
 reboot_to_system = "Neustart ins System"
 reboot_to_recovery = "Neustart ins Recovery"
+reboot_to_merge = "Recommended: restart to slot {slot}'s Skyward to merge the system, then start"
 installed = "Installiert"
 nothing_written = "Es wurde nichts geschrieben."
 to_slot = "Das neue System ist in Slot {slot} installiert, der nach einem Neustart startet."
@@ -1260,9 +1262,9 @@ swipe = "Zum Entsperren nach rechts ziehen"
 
 
 [modules]
-install = "Modul installieren"
+stop = "Stop installing"
+install = "Install a module"
 not_a_zip = "Das ist keine Modul-Zip"
-installing = "{name} wird installiert"
 closed = "Zuerst die Data-Partition öffnen"
 title = "KernelSU-Module"
 none = "Keine Module installiert"
@@ -1280,6 +1282,8 @@ enable_note = "Abschalten lässt das Modul installiert: das System lädt es beim
 gone = "Dieses Modul liegt nicht mehr auf der Data-Partition"
 
 [web]
+scripted = "Diese Seite zeichnet sich mit Skripten, die diese Wiederherstellung nicht ausführen kann, daher fehlt ein Großteil ihres Texts."
+not_https = "Diese Adresse hat nicht über HTTPS geantwortet. Der Host spricht vielleicht einfaches HTTP oder ist gar kein Webserver."
 address = "Adresse"
 open = "Öffnen"
 no_page = "Keine Seite geöffnet"

@@ -10,14 +10,27 @@ pub enum WebBlock {
     Image(Canvas),
 }
 
+/// One frame of the browser engine: width × height pixels top-down,
+/// ARGB8888, as the engine hands it over.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebFrame {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: std::sync::Arc<Vec<u8>>,
+}
+
 /// A page of the web as the browser shows it: the address it came from, its
-/// title, what it is made of, and the links it holds.
+/// title, what it is made of, the links it holds, and whether too little of
+/// it came as words to be read.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WebPage {
     pub url: String,
     pub title: String,
     pub blocks: Vec<WebBlock>,
     pub links: Vec<WebLink>,
+    /// Its content is drawn by scripts, which a recovery cannot run, so the
+    /// page's own words are missing.
+    pub scripted: bool,
 }
 
 /// A link on such a page: what it says, and where it goes.
@@ -48,10 +61,15 @@ pub struct Module {
 }
 
 /// One of the modules LSPosed loads: the package it is installed from, which
-/// is the name LSPosed knows it by, and whether the next start loads it.
+/// is the name LSPosed knows it by, what its own APK calls itself, and
+/// whether the next start loads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LspModule {
     pub package: String,
+    /// The label the module's APK gives, where it gives one that could be
+    /// read: the name to show in place of the package's.
+    pub label: Option<String>,
+    /// Whether the next start loads it.
     pub enabled: bool,
 }
 
@@ -100,12 +118,20 @@ pub struct State {
     /// What the last install of a module came to: the module's name, or why
     /// it did not go in.
     pub module_note: Option<String>,
+    /// The modules page's menu open, under the bar's right-hand button.
+    pub module_menu: bool,
     /// The modules LSPosed loads, as its own configuration names them.
     pub lsp: Vec<LspModule>,
+    /// Why they could not be read, or why the last one turned over was not:
+    /// the page says so, and the list stays as it was.
+    pub lsp_note: Option<String>,
     /// The address being typed on the browser's own page.
     pub browser_url: String,
     /// The page the browser shows, once one has come.
     pub browser: Option<WebPage>,
+    /// The last frame the engine drew, as the page shows it.
+    /// The last frame the engine drew, as the page shows it.
+    pub web_frame: Option<WebFrame>,
     /// A page is being fetched.
     pub browser_loading: bool,
     /// The last page did not come, and why.
@@ -120,6 +146,9 @@ pub struct State {
     pub package_name: Option<String>,
     /// What the install script last run showed, its latest lines.
     pub script_output: Vec<String>,
+    /// How many lines above the newest the box showing the install's log is
+    /// scrolled back; none shows the newest.
+    pub script_back: usize,
     /// A zip's install script runs only if the zip was signed with one of
     /// the phone's update keys.
     pub check_signature: bool,
@@ -283,9 +312,12 @@ impl Default for State {
             modules: Vec::new(),
             module_installing: None,
             module_note: None,
+            module_menu: false,
             lsp: Vec::new(),
+            lsp_note: None,
             browser_url: String::new(),
             browser: None,
+            web_frame: None,
             browser_loading: false,
             browser_why: None,
             browser_history: Vec::new(),
@@ -293,6 +325,7 @@ impl Default for State {
             source: Source::Computer,
             package_name: None,
             script_output: Vec::new(),
+            script_back: 0,
             check_signature: false,
             recovery_partitions: false,
             keep_recovery: true,
@@ -325,7 +358,10 @@ impl Default for State {
             usb_drive: None,
             drive: Folder::new(""),
             file: None,
-            fastboot: Fastboot { running: false, link: UsbLink::Unplugged },
+            fastboot: Fastboot {
+                running: false,
+                link: UsbLink::Unplugged,
+            },
             erase: Erase::default(),
             asked: Asked::default(),
             clip: None,
@@ -380,8 +416,12 @@ impl State {
     pub(super) fn folder_mut(&mut self, screen: Screen) -> &mut Folder {
         match screen {
             Screen::Files => &mut self.files,
-            Screen::Choose(Place::Storage) | Screen::ChooseModule(Place::Storage) => &mut self.storage,
-            Screen::Choose(Place::UsbDrive) | Screen::ChooseModule(Place::UsbDrive) => &mut self.drive,
+            Screen::Choose(Place::Storage) | Screen::ChooseModule(Place::Storage) => {
+                &mut self.storage
+            }
+            Screen::Choose(Place::UsbDrive) | Screen::ChooseModule(Place::UsbDrive) => {
+                &mut self.drive
+            }
             other => unreachable!("{other:?} lists no folder"),
         }
     }
@@ -423,7 +463,9 @@ impl State {
 
     /// Whether Skyward is being updated.
     pub fn updating_skyward(&self) -> bool {
-        self.skyward_job.as_ref().is_some_and(|j| j.outcome.is_none())
+        self.skyward_job
+            .as_ref()
+            .is_some_and(|j| j.outcome.is_none())
     }
 
     /// Whether the phone has the page `screen`: the WLAN page where the

@@ -706,6 +706,7 @@ storage = "Dahili depolama"
 usb_drive = "USB bellek"
 
 [installing]
+engine_output = "Güncelleme motoru çıktısı"
 update_writing = "Adım 1/3: yeni sistem yazılıyor %{p}"
 update_verifying = "Adım 2/3: {partition} doğrulanıyor ({n}/{count})"
 update_finishing = "Adım 3/3: tamamlanıyor"
@@ -802,6 +803,7 @@ send_again = "Yeniden gönder"
 leave_rescue = "Rescue modundan çık"
 reboot_to_system = "Sisteme yeniden başlat"
 reboot_to_recovery = "Kurtarma moduna yeniden başlat"
+reboot_to_merge = "Recommended: restart to slot {slot}'s Skyward to merge the system, then start"
 installed = "Yüklendi"
 nothing_written = "Hiçbir şey yazılmadı."
 to_slot = "Yeni sistem {slot} slotuna yüklendi ve yeniden başlatmadan sonra bu slot açılır."
@@ -1260,9 +1262,9 @@ swipe = "Kilidi açmak için sağa kaydırın"
 
 
 [modules]
-install = "Modül kur"
+stop = "Stop installing"
+install = "Install a module"
 not_a_zip = "Bu bir modül zip değil"
-installing = "{name} kuruluyor"
 closed = "Önce data bölümünü açın"
 title = "KernelSU modülleri"
 none = "Kurulu modül yok"
@@ -1280,6 +1282,8 @@ enable_note = "Kapatmak modülü kurulu bırakır: sistem bir sonraki açılış
 gone = "Bu modül artık data bölümünde değil"
 
 [web]
+scripted = "Bu sayfa kendini betiklerle çiziyor; bu kurtarma modu betikleri çalıştıramadığı için söylediklerinin çoğu eksik."
+not_https = "Bu adres HTTPS üzerinden yanıt vermedi. Sunucu düz HTTP konuşuyor olabilir ya da bir web sunucusu olmayabilir."
 address = "Adres"
 open = "Aç"
 no_page = "Açık sayfa yok"

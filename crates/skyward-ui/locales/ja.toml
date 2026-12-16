@@ -701,6 +701,7 @@ storage = "内部ストレージ"
 usb_drive = "USB ドライブ"
 
 [installing]
+engine_output = "アップデートエンジンの出力"
 update_writing = "ステップ 1/3：新しいシステムを書き込み中 {p}%"
 update_verifying = "ステップ 2/3：{partition} を検証中（{n}/{count}）"
 update_finishing = "ステップ 3/3：インストールを完了中"
@@ -797,6 +798,7 @@ send_again = "もう一度送信"
 leave_rescue = "レスキューモードを終了"
 reboot_to_system = "システムへ再起動"
 reboot_to_recovery = "リカバリモードへ再起動"
+reboot_to_merge = "Recommended: restart to slot {slot}'s Skyward to merge the system, then start"
 installed = "インストール完了"
 nothing_written = "何も書き込まれていません。"
 to_slot = "新しいシステムはスロット {slot} にインストールされました。再起動後にそのスロットから起動します。"
@@ -1253,9 +1255,9 @@ swipe = "右にスライドしてロック解除"
 
 
 [modules]
-install = "モジュールをインストール"
+stop = "Stop installing"
+install = "Install a module"
 not_a_zip = "これはモジュールの zip ではありません"
-installing = "{name} をインストール中"
 closed = "先に data パーティションを開いてください"
 title = "KernelSU モジュール"
 none = "インストールされたモジュールはありません"
@@ -1273,6 +1275,8 @@ enable_note = "無効にしてもモジュールは残ります。次の起動�
 gone = "このモジュールは data パーティションにありません"
 
 [web]
+scripted = "このページはスクリプトで描画されており、このリカバリではスクリプトを実行できないため、大部分の文章が表示されません。"
+not_https = "このアドレスは HTTPS で応答しませんでした。ホストは平文の HTTP を使っているか、そもそもウェブサーバーではない可能性があります。"
 address = "アドレス"
 open = "開く"
 no_page = "開いているページはありません"

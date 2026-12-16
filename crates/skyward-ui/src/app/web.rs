@@ -29,6 +29,15 @@ impl App {
         self.browser_open(&url)
     }
 
+    /// Load the page shown again.
+    pub(super) fn browser_reload(&mut self) -> Vec<Effect> {
+        let url = self.state.browser_url.clone();
+        if url.is_empty() {
+            return Vec::new();
+        }
+        vec![self.browser_ask(&url)]
+    }
+
     /// Go back to the page before this one.
     pub(super) fn browser_back(&mut self) -> Vec<Effect> {
         let Some(url) = self.state.browser_history.pop() else { return Vec::new() };
@@ -55,6 +64,14 @@ impl App {
         self.state.browser_why = None;
         self.refresh();
         Effect::FetchPage(url.to_string())
+    }
+
+    /// The engine drew a frame: the page shows it in place of any words.
+    pub fn web_frame(&mut self, frame: WebFrame) {
+        self.state.web_frame = Some(frame);
+        self.state.browser_loading = false;
+        self.state.browser_why = None;
+        self.refresh();
     }
 
     /// The page came.
