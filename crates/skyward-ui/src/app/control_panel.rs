@@ -169,8 +169,12 @@ impl App {
             out.lay(panel, 0, shift, 1.0);
         }
         // A pull from the status bar shows the panel only as far down as the
-        // finger has brought it: below that the page under it is as it was.
+        // finger has brought it, and the panel itself ends under the state
+        // card: below either the page under is as it was, with nothing of
+        // the overlay drawn over it.
         let reveal = self.control_reveal.round() as usize;
+        let below = (panel.h as i32 + shift).max(0) as usize;
+        let reveal = reveal.min(below);
         if reveal < out.h as usize
             && let Some(under) = &self.control_under_canvas
         {
@@ -346,11 +350,10 @@ mod tests {
         let away = app.control_away.round() as usize;
         let lifted = 40usize.min(H as usize - 1);
         assert_ne!(line(&during, lifted), line(&under, lifted), "the sheet is carried up with the finger");
-        // Below the lifted panel the page under shows, not black.
+        // Below the lifted panel the page under shows as it was: nothing of
+        // the panel or its overlay is drawn there.
         let below = ((panel as usize).saturating_sub(away) + 40).min(H as usize - 1);
-        let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
-        let row_of = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
-        assert!(is_dimmed_blurred(&line(&during, below), &row_of(blurred, below)), "the page below the panel shows blurred and dimmed");
+        assert_eq!(line(&during, below), line(&under, below), "the page below the panel is the page, not the overlay");
     }
 
     #[test]
@@ -423,15 +426,20 @@ mod tests {
         app.compose(&mut over, &f, &i, "12:00", 0);
         let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
         let px = |c: &Canvas, x: usize, y: usize| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec();
-        // The page shows beside the sheet and at the foot's corners, where
-        // the sheet's rounding leaves it out.
-        for (x, y) in [(W as usize - 10, 120usize), (10usize, H as usize - 10)] {
+        // The page shows beside the panel and above it, blurred and dimmed;
+        // below the panel's end the page is the page, with no overlay on it.
+        for (x, y) in [(W as usize - 10, 120usize), (10usize, 300usize)] {
             let want: Vec<f32> = px(blurred, x, y).iter().map(|v| f32::from(*v) * CONTROL_KEEP).collect();
             let got = px(&over, x, y);
             for (w, g) in want.iter().zip(&got) {
                 assert!((w - f32::from(*g)).abs() <= 3.0, "the page behind the panel is blurred and dimmed at {x},{y}: {got:?}");
             }
         }
+        let row = W as usize * 4;
+        let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
+        let foot = app.height as usize + 60;
+        assert!(foot < H as usize, "the panel ends above the foot of the screen");
+        assert_eq!(line(&over, foot), line(&plain, foot), "the page below the panel is the page, not the overlay");
     }
 
     #[test]
