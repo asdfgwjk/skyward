@@ -3249,8 +3249,10 @@ impl Pages<'_> {
                     let closing = sheet.closing;
                     let travel = if closing { sheet.start_y - y } else { y - sheet.start_y };
                     sheet.offset = travel.clamp(0.0, m.h as f32);
-                    let offset = sheet.offset;
-                    self.app.reveal_control(if closing { m.h as f32 - offset } else { offset });
+                    // The panel's foot is at the finger, not a touch's travel
+                    // into the status bar: the page shows below the finger
+                    // and not a row higher.
+                    self.app.reveal_control(*y);
                     true
                 }
                 None => false,
