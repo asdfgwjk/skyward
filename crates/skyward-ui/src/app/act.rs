@@ -223,6 +223,10 @@ impl App {
                     self.refresh();
                 }
             }
+            Action::WallpaperPage(page) => {
+                self.state.wallpaper_page = page;
+                self.refresh();
+            }
             Action::ServeToggle => {
                 let root = self.state.serve_dir.trim().to_string();
                 return match &self.state.serve {

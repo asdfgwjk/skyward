@@ -15,6 +15,8 @@ pub enum Slider {
     WallpaperZoom,
     WallpaperPanX,
     WallpaperPanY,
+    /// How opaque the cards are.
+    CardOpacity,
     Brightness,
     /// How strongly the motor taps.
     Vibration,
@@ -441,6 +443,7 @@ impl App {
             Slider::WallpaperZoom => (self.state.wallpaper_zoom - 1.0) / 3.0,
             Slider::WallpaperPanX => self.state.wallpaper_pan_x,
             Slider::WallpaperPanY => self.state.wallpaper_pan_y,
+            Slider::CardOpacity => (self.state.card_opacity - 0.2) / 0.8,
         }
     }
 
@@ -456,6 +459,7 @@ impl App {
             Slider::WallpaperPanX => self.state.wallpaper_pan_x = level,
             Slider::WallpaperPanY => self.state.wallpaper_pan_y = level,
             Slider::WallpaperZoom => self.state.wallpaper_zoom = 1.0 + level * 3.0,
+            Slider::CardOpacity => self.state.card_opacity = 0.2 + level * 0.8,
         }
         let value = level;
         if let Some(fr) = self.frame.as_mut() {

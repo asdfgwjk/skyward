@@ -395,6 +395,8 @@ pub enum Action {
     WallpaperSystem,
     /// Take the wallpaper at that place in the folder's list.
     WallpaperPick(usize),
+    /// Turn the wallpaper page to another page of the pictures.
+    WallpaperPage(usize),
     /// Pick the entry at this place of the home page, or place the one
     /// picked before it.
     HomePick(Entry),
@@ -1868,6 +1870,11 @@ impl App {
         };
         if let Some((r, g, b)) = self.state.accent {
             t.pal.accent = crate::color::Rgba::rgb(r, g, b);
+        }
+        let opacity = self.state.card_opacity.clamp(0.0, 1.0);
+        if opacity < 1.0 {
+            t.pal.card = t.pal.card.with_alpha((t.pal.card.a as f32 * opacity).round() as u8);
+            t.hero.card = t.hero.card.with_alpha((t.hero.card.a as f32 * opacity).round() as u8);
         }
         t
     }

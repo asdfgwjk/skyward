@@ -123,7 +123,8 @@ impl App {
                         | Slider::WallpaperDim
                         | Slider::WallpaperZoom
                         | Slider::WallpaperPanX
-                        | Slider::WallpaperPanY => None,
+                        | Slider::WallpaperPanY
+                        | Slider::CardOpacity => None,
                     };
                     if let Some(said) = said {
                         self.say(l.pick(said), now);

@@ -65,6 +65,9 @@ pub struct Settings {
     pub wlan_static: Option<StaticV4>,
     /// How blurred the lock screen's backdrop is, from 0 to 1.
     pub lock_blur: f32,
+    /// How opaque the cards are, from 0 to 1.
+    #[serde(default = "one")]
+    pub card_opacity: f32,
     /// Which root patches a new slot's boot after an update: none, KernelSU
     /// or Magisk.
     pub auto_root: String,
@@ -258,6 +261,7 @@ impl Settings {
             wlan_remember: state.wlan_remember,
             wlan_static: state.static_on.then(|| state.static_ip.clone()),
             lock_blur: state.lock_blur,
+            card_opacity: state.card_opacity,
             auto_root: ["off", "kernelsu", "magisk"].get(state.auto_root).copied().unwrap_or("off").to_string(),
             vibration: state.vibration,
             file_transfer: state.file_transfer,
@@ -354,6 +358,9 @@ impl Settings {
         }
         if (0.0..=1.0).contains(&self.lock_blur) {
             state.lock_blur = self.lock_blur;
+        }
+        if (0.2..=1.0).contains(&self.card_opacity) {
+            state.card_opacity = self.card_opacity;
         }
         state.auto_root = match self.auto_root.as_str() {
             "kernelsu" => 1,

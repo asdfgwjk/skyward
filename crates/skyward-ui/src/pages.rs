@@ -1438,7 +1438,7 @@ pub fn modules(cx: &Ctx) -> Frame {
                     (false, ..) => l.pick(texts::modules::READ_ONLY),
                     (true, _, true, _, _) => l.pick(texts::modules::REMOVING),
                     (true, true, false, true, _) => l.pick(texts::modules::PENDING),
-                    (true, false, false, _, _) => l.pick(texts::local::AVB_OFF),
+                    (true, false, false, _, _) => l.among("未启动", "未啟動", "Not started"),
                     (true, true, false, false, false) => module.note.as_str(),
                     (true, true, false, false, true) => module.about.as_str(),
                 };
@@ -1502,8 +1502,8 @@ pub fn module_info(cx: &Ctx) -> Frame {
     };
     let state = match (m.enabled, m.removing) {
         (true, true) => l.pick(texts::modules::REMOVING),
-        (true, false) => l.pick(texts::local::AVB_ON),
-        (false, _) => l.pick(texts::local::AVB_OFF),
+        (true, false) => l.among("已启动", "已啟動", "Started"),
+        (false, _) => l.among("未启动", "未啟動", "Not started"),
     };
     let facts = [
         (l.pick(texts::fonts::VERSION), m.note.clone()),
@@ -1540,7 +1540,7 @@ pub fn lock(cx: &Ctx) -> Frame {
     let m = &t.m;
     // The wallpaper the installed system keeps, blurred as the settings page
     // asks, under the clock; without one the page is painted plain.
-    let photo = crate::wallpaper::backdrop(s.wallpaper_file.as_deref(), m.w, m.h, s.lock_blur, s.wallpaper_dim, s.wallpaper_zoom, s.wallpaper_pan_x, s.wallpaper_pan_y);
+    let photo = crate::wallpaper::backdrop(s.wallpaper_file.as_deref(), m.w, m.h, s.lock_blur, s.wallpaper_dim, s.wallpaper_zoom, s.wallpaper_pan_x, s.wallpaper_pan_y, t.pal.bg);
     let on_photo = photo.is_some();
     let mut c = match photo {
         Some(mut bg) => {
@@ -1797,7 +1797,15 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
     let mut y = system.bottom + m.card_gap;
     // The pictures, two to a row, each with its own preview.
     if !s.wallpaper_files.is_empty() {
-        let heading = widgets::section(&mut c, t, f, y, l.pick(texts::wallpaper::PICTURES));
+        let total = s.wallpaper_files.len();
+        const SHOWN: usize = 6;
+        let pages = total.div_ceil(SHOWN).max(1);
+        let page = s.wallpaper_page.min(pages - 1);
+        let heading = if pages > 1 {
+            widgets::section(&mut c, t, f, y, &format!("{} · {} / {}", l.pick(texts::wallpaper::PICTURES), page + 1, pages))
+        } else {
+            widgets::section(&mut c, t, f, y, l.pick(texts::wallpaper::PICTURES))
+        };
         let gap = m.dp(12.0);
         let cell_w = (m.w as f32 - m.margin * 2.0 - gap) / 2.0;
         let cell_h = (cell_w * 0.56).round();
@@ -1805,12 +1813,11 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
         let mut row_top = heading;
         // Three rows hold six, which is what a page three screens tall
         // holds with the sliders under them.
-        const SHOWN: usize = 6;
-        for row in s.wallpaper_files.iter().take(SHOWN).collect::<Vec<_>>().chunks(2) {
+        for row in s.wallpaper_files.iter().skip(page * SHOWN).take(SHOWN).collect::<Vec<_>>().chunks(2) {
             for (column, path) in row.iter().enumerate() {
                 let x = m.margin + column as f32 * (cell_w + gap);
                 c.fill_round_rect(x, row_top, cell_w, cell_h, m.card_radius, t.pal.card);
-                if let Some(thumb) = crate::wallpaper::thumbnail(path.as_str(), cell_w.round() as u32, cell_h.round() as u32) {
+                if let Some(thumb) = crate::wallpaper::thumbnail(path.as_str(), cell_w.round() as u32, cell_h.round() as u32, t.pal.card) {
                     c.paint_picture_in(&thumb, x, row_top, cell_w, cell_h);
                 }
                 let name = path.rsplit('/').next().unwrap_or(path);
@@ -1824,14 +1831,31 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
             row_top += cell_h + name_h + gap;
         }
         y = row_top + m.dp(16.0);
+        if pages > 1 {
+            let mut rows: Vec<Row> = Vec::new();
+            let mut acts: Vec<Action> = Vec::new();
+            if page > 0 {
+                rows.push(Row::new(l.among("上一页", "上一頁", "Previous page")));
+                acts.push(Action::WallpaperPage(page - 1));
+            }
+            if page + 1 < pages {
+                rows.push(Row::new(l.among("下一页", "下一頁", "Next page")));
+                acts.push(Action::WallpaperPage(page + 1));
+            }
+            let list = widgets::list(&mut c, t, f, y, &rows);
+            out.extend(hits(&list.rows, &acts));
+            y = list.bottom + m.dp(16.0);
+        }
     }
     // How the chosen picture is shown.
     let section = widgets::section(&mut c, t, f, y + m.card_gap, l.among("调整", "調整", "Adjust"));
-    let sliders: [(Slider, &'static str); 4] = [
+    let sliders: [(Slider, &'static str); 6] = [
         (Slider::WallpaperDim, l.among("压暗", "壓暗", "Dim")),
         (Slider::WallpaperZoom, l.among("缩放", "縮放", "Zoom")),
         (Slider::WallpaperPanX, l.among("左右", "左右", "Left / right")),
         (Slider::WallpaperPanY, l.among("上下", "上下", "Up / down")),
+        (Slider::LockBlur, l.among("模糊", "模糊", "Blur")),
+        (Slider::CardOpacity, l.among("卡片不透明度", "卡片不透明度", "Card opacity")),
     ];
     let mut at = section;
     for (which, label) in sliders {
@@ -1840,6 +1864,8 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
             Slider::WallpaperZoom => (s.wallpaper_zoom - 1.0) / 3.0,
             Slider::WallpaperPanX => s.wallpaper_pan_x,
             Slider::WallpaperPanY => s.wallpaper_pan_y,
+            Slider::LockBlur => s.lock_blur,
+            Slider::CardOpacity => (s.card_opacity - 0.2) / 0.8,
             _ => 0.0,
         };
         let card = widgets::slider_card(&mut c, t, f, at, Caption::Sun, label, level, None);

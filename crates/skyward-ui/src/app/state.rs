@@ -36,6 +36,8 @@ pub struct State {
     /// says where there are none.
     pub wallpaper_files: Vec<String>,
     pub wallpaper_note: Option<String>,
+    /// Which page of the pictures the wallpaper page shows.
+    pub wallpaper_page: usize,
     /// How the chosen wallpaper is shown: dimmed from 0 to 1, zoomed from
     /// 1 to 4, and which part of it, 0.5 centred.
     pub wallpaper_dim: f32,
@@ -148,6 +150,8 @@ pub struct State {
     pub static_field: Field,
     /// How blurred the lock screen's backdrop is, from 0 to 1.
     pub lock_blur: f32,
+    /// How opaque the cards are, from 0 to 1.
+    pub card_opacity: f32,
     /// The pinyin typed but not yet taken as a word.
     pub composing: String,
     /// Whether the keyboard writes Chinese: the pinyin typed is offered as
@@ -378,6 +382,7 @@ impl Default for State {
             wallpaper_file: None,
             wallpaper_files: Vec::new(),
             wallpaper_note: None,
+            wallpaper_page: 0,
             wallpaper_dim: 0.35,
             wallpaper_zoom: 1.0,
             wallpaper_pan_x: 0.5,
@@ -437,6 +442,7 @@ impl Default for State {
             composing: String::new(),
             chinese: false,
             lock_blur: 0.35,
+            card_opacity: 1.0,
             auto_root: 0,
             kernel_su: None,
             kernel_su_kmi: None,
