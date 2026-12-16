@@ -184,6 +184,25 @@ impl App {
                 out.data[at..at + row].copy_from_slice(&under.data[at..at + row]);
             }
         }
+        // The overlay's foot is rounded at both ends: what the corners leave
+        // out is the page under, as the rows below the foot are.
+        let corner = (m.dp(20.0).round() as usize).min(reveal);
+        if corner > 0
+            && reveal <= out.h as usize
+            && let Some(under) = &self.control_under_canvas
+        {
+            let row = out.w as usize * 4;
+            let c = corner as f32;
+            for y in (reveal - corner)..reveal {
+                let d = (y - (reveal - corner)) as f32;
+                let s = (c * c - d * d).max(0.0).sqrt();
+                let cut = ((c - s).ceil() as usize).min(out.w as usize);
+                for x in (0..cut).chain((out.w as usize - cut)..out.w as usize) {
+                    let at = y * row + x * 4;
+                    out.data[at..at + 4].copy_from_slice(&under.data[at..at + 4]);
+                }
+            }
+        }
         let h = panel.h.min(self.h);
         self.height = h as f32;
         self.frame = Some(frame);

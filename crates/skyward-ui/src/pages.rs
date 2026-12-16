@@ -1764,9 +1764,9 @@ pub fn control(cx: &Ctx) -> Frame {
     let text_x = left + m.dp(18.0) + icon_side + m.dp(16.0);
     c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(15.0), m.dp(22.0), t.pal.text, None);
     c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(46.0), m.dp(17.0), t.pal.subtitle, None);
-    // The page under the panel shows below it: the frame is cut 5 dp under
+    // The page under the panel shows below it: the frame is cut 10 dp under
     // the state card, and what lies below that is not drawn at all.
-    let end = ((card_y + card_h + m.dp(5.0)).ceil() as u32).min(c.h);
+    let end = ((card_y + card_h + m.dp(10.0)).ceil() as u32).min(c.h);
     // The shape of the sheet, for the compose to frost what lies under it:
     // the glass shows the page below blurred, not its words.
     let sheet = Some(Rect::new(left, panel_top, right - left, panel_h));
