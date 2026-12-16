@@ -82,7 +82,87 @@ pub fn run(name: &OsStr, args: &[OsString]) -> Option<i32> {
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     let (stdin, stdout, stderr) = (io::stdin(), io::stdout(), io::stderr());
     let (mut input, mut output, mut errors) = (stdin.lock(), stdout.lock(), stderr.lock());
+    // A block device as the output is written raw: the bytes go to the
+    // device a whole megabyte at a time, the page cache out of the way, so
+    // a partition's write is the device's own pace and not the writeback's.
+    if let Some(mut direct) = Direct::open() {
+        let mut io = Io { input: &mut input, output: &mut direct, errors: &mut errors };
+        let code = command(args, &mut io);
+        let _ = direct.flush();
+        return Some(code);
+    }
     Some(command(args, &mut Io { input: &mut input, output: &mut output, errors: &mut errors }))
+}
+
+/// Whether the command's output went straight to a block device, raw.
+static DIRECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the command's output is written raw to a block device.
+pub fn direct() -> bool {
+    DIRECT.load(Ordering::Relaxed)
+}
+
+/// A block device a command writes into, held raw: whole megabytes go
+/// straight to the device, and what is left at the end goes as it is.
+struct Direct {
+    file: std::fs::File,
+    raw: Vec<u8>,
+    base: usize,
+    filled: usize,
+}
+
+impl Direct {
+    /// A block device on stdout, held raw; none where stdout is not one, or
+    /// where the device will not take raw writes.
+    fn open() -> Option<Direct> {
+        use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+        let path = std::fs::read_link("/proc/self/fd/1").ok()?;
+        if !std::fs::metadata(&path).ok()?.file_type().is_block_device() {
+            return None;
+        }
+        let file = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_DIRECT).open(&path).ok()?;
+        let raw = vec![0u8; CHUNK + 4096];
+        let base = raw.as_ptr().align_offset(4096);
+        if base + CHUNK > raw.len() {
+            return None;
+        }
+        DIRECT.store(true, Ordering::Relaxed);
+        Some(Direct { file, raw, base, filled: 0 })
+    }
+}
+
+impl Write for Direct {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let mut taken = 0;
+        while taken < buf.len() {
+            let room = CHUNK - self.filled;
+            let n = room.min(buf.len() - taken).min(self.raw.len() - self.base - self.filled);
+            self.raw[self.base + self.filled..self.base + self.filled + n].copy_from_slice(&buf[taken..taken + n]);
+            self.filled += n;
+            taken += n;
+            if self.filled == CHUNK {
+                self.file.write_all(&self.raw[self.base..self.base + CHUNK])?;
+                self.filled = 0;
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.filled > 0 {
+            let mut out = io::stdout().lock();
+            out.write_all(&self.raw[self.base..self.base + self.filled])?;
+            out.flush()?;
+            self.filled = 0;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Direct {
+    fn drop(&mut self) {
+        let _ = self.flush();
+    }
 }
 
 /// Where copying stopped.

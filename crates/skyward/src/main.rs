@@ -254,8 +254,9 @@ fn main() -> Result<()> {
     if let Some(code) = skyward_install::commands::run(name, &args) {
         let said: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let (reading, writing, copied) = skyward_install::commands::spent();
+        let raw = if skyward_install::commands::direct() { " raw" } else { "" };
         let _ = skyward_sys::kmsg(&format!(
-            "{} {} for {:.1}s (read {:.1}s, write {:.1}s, {} MB), exit {code} in [{pipeline}]",
+            "{} {} for {:.1}s (read {:.1}s, write {:.1}s, {} MB{raw}), exit {code} in [{pipeline}]",
             name.to_string_lossy(),
             said.join(" "),
             started.elapsed().as_secs_f64(),
