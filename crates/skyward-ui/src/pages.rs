@@ -1630,7 +1630,7 @@ pub fn control(cx: &Ctx) -> Frame {
     let content_right = right - inner;
     // The clock, the date beside it and the recovery's name under it.
     let top = m.status_cy + m.dp(22.0);
-    let clock_px = m.title_px * 2.0;
+    let clock_px = m.title_px * 1.75;
     let clock = fmt::clock(s.now, zone);
     let clock_w = c.text_width(&f.title, &clock, clock_px);
     let date_px = m.sub_px * 1.05;
@@ -1642,8 +1642,8 @@ pub fn control(cx: &Ctx) -> Frame {
     // The sheet's own shape, and what stands on it: the tiles, the two
     // sliders and the phone's state.
     let panel_top = top + clock_px + m.dp(4.0) + m.sub_px + m.dp(2.0);
-    let side = m.dp(62.0);
-    let label = m.sub_px * 1.15;
+    let side = m.dp(56.0);
+    let label = m.sub_px * 1.05;
     let pitch = side + label + m.dp(14.0);
     let shown = shown_tiles(s);
     let rows = shown.len().div_ceil(4) as f32;
@@ -1655,7 +1655,7 @@ pub fn control(cx: &Ctx) -> Frame {
     // The sheet ends under the sliders, a margin below them, both its ends
     // rounded; the card of the phone's state stands on the page under it.
     let sheet_h = capsules_y + capsule_h + m.dp(28.0) - panel_top;
-    let card_h = m.dp(78.0);
+    let card_h = m.dp(74.0);
     let card_y = panel_top + sheet_h + m.dp(11.0);
     let panel_h = card_y + card_h - panel_top;
     // What lies over the darkened page: the clock, the date, the name and
@@ -1762,8 +1762,8 @@ pub fn control(cx: &Ctx) -> Frame {
     c.fill_round_rect(left + m.dp(18.0), card_y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
     icons::glyph(&mut c, Icon::Phone, left + m.dp(18.0) + icon_side / 2.0, card_y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
     let text_x = left + m.dp(18.0) + icon_side + m.dp(16.0);
-    c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(15.0), m.dp(22.0), t.pal.text, None);
-    c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(46.0), m.dp(17.0), t.pal.subtitle, None);
+    c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(14.0), m.dp(19.0), t.pal.text, None);
+    c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(43.0), m.dp(15.0), t.pal.subtitle, None);
     // The page under the panel shows below it: the frame is cut 10 dp under
     // the state card, and what lies below that is not drawn at all.
     let end = ((card_y + card_h + m.dp(10.0)).ceil() as u32).min(c.h);
