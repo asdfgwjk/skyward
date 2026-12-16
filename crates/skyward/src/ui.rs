@@ -1134,6 +1134,18 @@ fn follow_system_zone(app: &mut App, kept: Option<&str>, info: &skyward_info::De
     }
 }
 
+/// Tell the pages whether the installed system's dark mode is on. The
+/// setting is read once the data partition is open, where it is kept.
+fn follow_system_dark(app: &mut App) -> Result<()> {
+    match skyward_info::kept_night_mode(Path::new(skyward_crypto::data::MOUNT)) {
+        Ok(dark) => app.set_system_dark(dark),
+        Err(e) => skyward_sys::kmsg(&format!(
+            "the installed system's dark mode was not read: {e:#}"
+        ))?,
+    }
+    Ok(())
+}
+
 /// The time zone init keeps in the data partition, once that is mounted.
 /// One that cannot be read goes to the kernel log, and counts as none.
 fn kept_time_zone() -> Result<Option<String>> {
@@ -1692,6 +1704,7 @@ impl<'a> Pages<'a> {
         // with no system names none, and keeps the zone chosen.
         if app.state.system_zone.is_none() {
             follow_system_zone(&mut app, None, &info)?;
+            follow_system_dark(&mut app)?;
         }
         app.set_now(unix_now()?);
         // The home page tells of a restart into the slot the system does not
@@ -2710,9 +2723,13 @@ impl Pages<'_> {
                     self.closed = opening.closed;
                     show_closed(&mut self.app, &self.closed)?;
                     follow_system_zone(&mut self.app, kept_time_zone()?.as_deref(), &self.info)?;
+                    follow_system_dark(&mut self.app)?;
+                    follow_system_dark(&mut self.app)?;
                 }
                 wipe::Event::Ended(outcome) => {
-                    let said = outcome.as_ref().map_or_else(wipe::said, |_| "done".to_string());
+                    let said = outcome
+                        .as_ref()
+                        .map_or_else(wipe::said, |_| "done".to_string());
                     skyward_sys::kmsg(&format!("erasing ended: {said}"))?;
                     // As with the phone's own recovery, the request is
                     // done with either way, so a restart starts the
@@ -3098,6 +3115,7 @@ impl Pages<'_> {
                 self.closed = opening.closed;
                 show_closed(&mut self.app, &self.closed)?;
                 follow_system_zone(&mut self.app, kept_time_zone()?.as_deref(), &self.info)?;
+                follow_system_dark(&mut self.app)?;
             }
             decrypt::Ended::Opened(Err(why)) => {
                 skyward_sys::kmsg(&format!("the data partition stays closed: {why}"))?;

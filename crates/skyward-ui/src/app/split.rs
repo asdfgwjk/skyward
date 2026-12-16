@@ -68,16 +68,28 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::Layout
         | Screen::HomeOrder
         | Screen::HomeTitle
-        | Screen::Accent => Some(Screen::Settings),
+        | Screen::Theme => Some(Screen::Settings),
         Screen::Reboot => Some(Screen::Reboot),
-        Screen::Home | Screen::Search | Screen::Fastboot | Screen::CantStart | Screen::Unhandled => None,
+        Screen::Home
+        | Screen::Search
+        | Screen::Fastboot
+        | Screen::CantStart
+        | Screen::Unhandled => None,
     }
 }
 
 pub(super) enum SidebarDrag {
     Idle,
-    Press { x: f32, y: f32, action: Option<Action>, edge: bool, at: u64 },
-    Scroll { last: f32 },
+    Press {
+        x: f32,
+        y: f32,
+        action: Option<Action>,
+        edge: bool,
+        at: u64,
+    },
+    Scroll {
+        last: f32,
+    },
 }
 
 pub(super) struct Split {
@@ -274,20 +286,12 @@ impl App {
     /// Theme formatted for the left navigation sidebar width.
     pub(super) fn sidebar_theme(&self) -> Theme {
         let sw = self.split.as_ref().map_or(self.w, |sp| sp.sidebar_w);
-        if self.state.dark {
-            Theme::dark(sw, self.h, self.px_per_dp)
-        } else {
-            Theme::light(sw, self.h, self.px_per_dp)
-        }
+        self.themed(sw, self.h, self.px_per_dp)
     }
 
     /// Theme formatted for the full display width (status bar, toast, charging).
     pub(super) fn full_theme(&self) -> Theme {
-        if self.state.dark {
-            Theme::dark(self.w, self.h, self.px_per_dp)
-        } else {
-            Theme::light(self.w, self.h, self.px_per_dp)
-        }
+        self.themed(self.w, self.h, self.px_per_dp)
     }
 
     /// Which home sidebar item corresponds to the currently active detail tree.
@@ -304,21 +308,34 @@ impl App {
     /// Compose the left navigation sidebar onto `sp.canvas`.
     pub(super) fn compose_sidebar(&mut self, f: &Fonts, info: &DeviceInfo, now: u64) {
         let desired_active = self.sidebar_active();
-        let searching = self.stack.get(1).is_some_and(|&(s, _, _)| s == Screen::Search);
+        let searching = self
+            .stack
+            .get(1)
+            .is_some_and(|&(s, _, _)| s == Screen::Search);
         let t = self.sidebar_theme();
         let m = t.m;
-        let dark = self.state.dark;
+        let dark = self.sidebar_theme().dark;
         let h = self.h;
         {
             let term = self.term.as_ref();
-            let sp = self.split.as_mut().expect("sidebar composed only in split view");
+            let sp = self
+                .split
+                .as_mut()
+                .expect("sidebar composed only in split view");
             if sp.active != desired_active {
                 sp.active = desired_active;
                 sp.invalidate_frame();
                 sp.row_press = None;
             }
             if sp.frame.is_none() {
-                let cx = Ctx { t: &t, f, info, state: &self.state, term, band: None };
+                let cx = Ctx {
+                    t: &t,
+                    f,
+                    info,
+                    state: &self.state,
+                    term,
+                    band: None,
+                };
                 let frame = pages::home_with_active(&cx, desired_active);
                 sp.height = frame.height(&t);
                 sp.frame = Some(frame);
@@ -1083,25 +1100,40 @@ mod tests {
         app.compose(&mut out, &f, &i, "12:00", 8750);
         assert!(app.light_on(Pane::Sidebar, 0.0).is_some());
 
-        // On a shorter landscape panel where Reboot falls below the viewport,
-        // stepping down Sidebar scrolls Reboot into view.
+        // On a shorter landscape panel where Home order falls below the viewport,
+        // stepping down Sidebar scrolls Home order into view.
         let mut short = App::new(Screen::Home, TW, 1400, TPPD);
         let mut short_out = Canvas::new(TW, 1400);
         short.compose(&mut short_out, &f, &i, "12:00", 0);
         for ms in 1..=60u64 {
             press(&mut short, Key::VolumeDown, ms * 10);
-            if short.focus_pane() == Pane::Sidebar && short.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Reboot))) {
+            if short.focus_pane() == Pane::Sidebar
+                && short.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::HomeOrder)))
+            {
                 break;
             }
         }
         short.tick(3000);
         short.compose(&mut short_out, &f, &i, "12:00", 3000);
-        assert_eq!(lit(&mut short, &f, &i), Some(Stop::Hit(Action::Open(Screen::Reboot))));
+        assert_eq!(
+            lit(&mut short, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::HomeOrder)))
+        );
         let reboot = short.lit().unwrap();
         let scroll = short.split.as_ref().unwrap().scroll;
-        eprintln!("reboot spot {:?} scroll {scroll} shows {}", reboot.rect, short.shows_on(Pane::Sidebar, &reboot, scroll));
-        assert!(scroll > 0.0, "short split sidebar scrolled to reveal Reboot");
-        assert!(short.shows_on(Pane::Sidebar, &reboot, scroll), "Reboot shown in sidebar viewport");
+        eprintln!(
+            "reboot spot {:?} scroll {scroll} shows {}",
+            reboot.rect,
+            short.shows_on(Pane::Sidebar, &reboot, scroll)
+        );
+        assert!(
+            scroll > 0.0,
+            "short split sidebar scrolled to reveal Home order"
+        );
+        assert!(
+            short.shows_on(Pane::Sidebar, &reboot, scroll),
+            "Home order shown in sidebar viewport"
+        );
     }
 
     #[test]

@@ -356,6 +356,14 @@ const TIME_ZONE: &str = "persist.sys.timezone";
 /// from the top of the data partition.
 const KEPT_PROPS: &str = "property/persistent_properties";
 
+/// Where Android keeps the settings of its first user, and the key that says
+/// whether the dark mode is on: 2 is on, 1 is off, 0 follows the clock.
+const SETTINGS_FILES: [&str; 2] = [
+    "system/users/0/settings_secure.xml",
+    "system/users/0/settings_system.xml",
+];
+const NIGHT_MODE: &str = "ui_night_mode";
+
 /// init's `PersistentProperties` from persistent_properties.proto.
 #[derive(Clone, PartialEq, prost::Message)]
 struct KeptProps {
@@ -387,6 +395,53 @@ pub fn kept_time_zone(data: &Path) -> Result<Option<String>> {
     let kept = KeptProps::decode(bytes.as_slice()).with_context(|| format!("read {} as init's kept properties", path.display()))?;
     let zone = kept.properties.into_iter().find(|p| p.name.as_deref() == Some(TIME_ZONE)).and_then(|p| p.value);
     Ok(zone.filter(|zone| !zone.is_empty()))
+}
+
+/// The installed system's dark mode, from the settings it keeps in the
+/// data partition mounted at `data`: `Some(true)` where `ui_night_mode` is
+/// 2, `Some(false)` where it is 0 or 1, and none where no settings file
+/// names it. The telephone's own choice is in the secure file; a system
+/// that keeps it in the other is read too.
+pub fn kept_night_mode(data: &Path) -> Result<Option<bool>> {
+    for name in SETTINGS_FILES {
+        let path = data.join(name);
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+        };
+        let xml = String::from_utf8_lossy(&bytes);
+        if let Some(value) = setting_value(&xml, NIGHT_MODE) {
+            return Ok(Some(value == "2"));
+        }
+    }
+    Ok(None)
+}
+
+/// The `value` of the `<setting>` whose `name` is `name`, from Android's
+/// settings XML, which is plain text on the builds Skyward reads.
+fn setting_value(xml: &str, name: &str) -> Option<String> {
+    for block in xml.split("<setting").skip(1) {
+        let tag = block.split('>').next()?;
+        if attr(tag, "name") == Some(name) {
+            return attr(tag, "value").map(str::to_string);
+        }
+    }
+    None
+}
+
+/// One attribute of a start tag, single or double quoted.
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    for quote in ['"', '\''] {
+        let pat = format!("{name}={quote}");
+        if let Some(at) = tag.find(&pat) {
+            let rest = &tag[at + pat.len()..];
+            if let Some(end) = rest.find(quote) {
+                return Some(&rest[..end]);
+            }
+        }
+    }
+    None
 }
 
 /// Build properties of the system the About page describes.
@@ -967,6 +1022,43 @@ mod tests {
         let text = "MemTotal:       15472464 kB\nMemFree:         2381608 kB\n";
         assert_eq!(mem_total(text).unwrap(), 15_472_464);
         assert!(mem_total("MemFree: 1 kB\n").is_err());
+    }
+
+    #[test]
+    fn the_dark_mode_the_system_is_set_to_is_read_from_its_settings() {
+        let data = tempfile::tempdir().unwrap();
+        assert_eq!(
+            kept_night_mode(data.path()).unwrap(),
+            None,
+            "a data partition made afresh"
+        );
+        let secure = data.path().join(SETTINGS_FILES[0]);
+        fs::create_dir_all(secure.parent().unwrap()).unwrap();
+        let settings = |value: u8| {
+            format!(
+                "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<settings version=\"1\">\n<setting id=\"1\" name=\"ui_night_mode\" value=\"{value}\" package=\"android\" />\n</settings>\n"
+            )
+        };
+        fs::write(&secure, settings(2)).unwrap();
+        assert_eq!(kept_night_mode(data.path()).unwrap(), Some(true));
+        fs::write(&secure, settings(1)).unwrap();
+        assert_eq!(kept_night_mode(data.path()).unwrap(), Some(false));
+        fs::write(&secure, settings(0)).unwrap();
+        assert_eq!(kept_night_mode(data.path()).unwrap(), Some(false));
+        fs::write(
+            &secure,
+            "<settings><setting name=\"other\" value=\"2\" /></settings>",
+        )
+        .unwrap();
+        let system = data.path().join(SETTINGS_FILES[1]);
+        fs::write(&system, settings(2)).unwrap();
+        assert_eq!(
+            kept_night_mode(data.path()).unwrap(),
+            Some(true),
+            "the other file is read when the secure one has none"
+        );
+        fs::remove_file(&secure).unwrap();
+        assert_eq!(kept_night_mode(data.path()).unwrap(), Some(true));
     }
 
     #[test]

@@ -52,6 +52,8 @@ pub enum Icon {
     /// Three dots in a circle, as the stock Settings' more settings show
     /// them.
     More,
+    /// A magnifier, for the page that finds a feature or a partition.
+    Search,
     /// A folder, as the stock Settings shows file transfer.
     Folder,
     /// A page with three lines of text cut out of it.
@@ -293,6 +295,13 @@ const LOCK: &[Part] = &[add(Shape::EvenOdd(
      C18.583,6.673 16.531,4.621 13.999,4.621C11.468,4.621 9.415,6.673 9.415,9.205V11.355Z",
 ))];
 
+const SEARCH: &[Part] = &[
+    add(Shape::EvenOdd(
+        "M11.6,5.6A6,6 0 1 1 11.6,17.6A6,6 0 1 1 11.6,5.6Z M11.6,8.0A3.6,3.6 0 1 0 11.6,15.2A3.6,3.6 0 1 0 11.6,8.0Z",
+    )),
+    add(Shape::Line("M15.9,15.9L21.3,21.3", 2.2)),
+];
+
 const MORE: &[Part] = &[add(Shape::EvenOdd(
     "M14,22.627C18.764,22.627 22.626,18.765 22.626,14.001C22.626,9.237 18.764,5.375 14,5.375C9.236,5.375 5.374,9.237 5.374,14.001\
      C5.374,18.765 9.236,22.627 14,22.627Z\
@@ -389,6 +398,7 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Phone => (PHONE, 1.0),
         Icon::Lock => (LOCK, 1.0),
         Icon::More => (MORE, 1.0),
+        Icon::Search => (SEARCH, 1.0),
         Icon::Folder => (FOLDER, FOLDER_SCALE),
         Icon::Log => (LOG, 1.0),
         Icon::Shield => (SHIELD, 1.0),
@@ -527,7 +537,7 @@ fn path(d: &str) -> tiny_skia::Path {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 24] = [
+    const ALL: [Icon; 25] = [
         Icon::Install,
         Icon::Backup,
         Icon::Restore,
@@ -544,6 +554,7 @@ mod tests {
         Icon::Phone,
         Icon::Lock,
         Icon::More,
+        Icon::Search,
         Icon::Folder,
         Icon::Log,
         Icon::Shield,

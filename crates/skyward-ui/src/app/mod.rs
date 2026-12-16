@@ -126,8 +126,8 @@ pub enum Screen {
     HomeOrder,
     /// The title the home page shows.
     HomeTitle,
-    /// The accent colour the pages take.
-    Accent,
+    /// The four themes, their accent colour and the automatic switches.
+    Theme,
     /// The wireless file transfer: a folder offered to the network.
     Serve,
     /// Downloading one file from an address typed in.
@@ -366,7 +366,11 @@ pub enum Action {
     /// Try opening the data partition again, after it did not open.
     OpenData,
     Back,
-    Theme { dark: bool },
+    Theme {
+        dark: bool,
+    },
+    /// Choose one of the four themes.
+    PickTheme(crate::theme::ThemeKind),
     Toggle(Switch),
     RebootTarget(usize),
     /// Choose or leave out what the wipe page erases.
@@ -1423,6 +1427,8 @@ fn keyboard_strip(t: &Theme, frame: &Frame) -> (Canvas, i32) {
 
 pub struct App {
     pub state: State,
+    /// The theme whose colours the frames and cached art were drawn with.
+    theme_now: Option<crate::theme::ThemeKind>,
     /// The pages open, the one shown last: each with how far it is
     /// scrolled and where the keys are on it.
     stack: Vec<(Screen, f32, Focus)>,
@@ -1609,6 +1615,7 @@ impl App {
         let hero = stack.last().expect("stack non-empty").0 == Screen::About;
         App {
             state: State::default(),
+            theme_now: None,
             stack,
             frame: None,
             spots: None,
@@ -1845,17 +1852,66 @@ impl App {
         self.corners = radius;
     }
 
-    pub fn theme(&self) -> Theme {
-        let w = self.pane_w();
-        let mut t = if self.state.dark {
-            Theme::dark(w, self.h, self.px_per_dp)
+    /// The theme the settings choose, before the system's dark mode and
+    /// the clock's hour have their say.
+    pub fn resolved_theme(&self) -> crate::theme::ThemeKind {
+        if self.state.night_theme {
+            let hour = crate::fmt::hour(self.state.now, self.state.zone());
+            if (7..19).contains(&hour) {
+                crate::theme::ThemeKind::Dawn
+            } else {
+                crate::theme::ThemeKind::Obsidian
+            }
+        } else if self.state.follow_system_theme {
+            if self.state.system_dark.unwrap_or(false) {
+                crate::theme::ThemeKind::Obsidian
+            } else {
+                crate::theme::ThemeKind::Dawn
+            }
         } else {
-            Theme::light(w, self.h, self.px_per_dp)
-        };
+            self.state.theme
+        }
+    }
+
+    /// A theme at a width, with the accent the pages were given, if one was.
+    pub(super) fn themed(&self, w: u32, h: u32, px_per_dp: f32) -> Theme {
+        let mut t = Theme::of(self.resolved_theme(), w, h, px_per_dp);
         if let Some((r, g, b)) = self.state.accent {
             t.pal.accent = crate::color::Rgba::rgb(r, g, b);
         }
         t
+    }
+
+    pub fn theme(&self) -> Theme {
+        self.themed(self.pane_w(), self.h, self.px_per_dp)
+    }
+
+    /// The chosen theme, the installed system's dark mode or the hour has
+    /// changed it. Clear what was drawn with the old colours and draw again.
+    pub(crate) fn settle_theme(&mut self) {
+        let kind = self.resolved_theme();
+        if self.theme_now == Some(kind) {
+            return;
+        }
+        self.theme_now = Some(kind);
+        self.state.dark = kind.dark();
+        self.chip = None;
+        self.button_chip = None;
+        self.titles = None;
+        self.search_words = None;
+        self.dither = None;
+        self.refresh();
+    }
+
+    /// The installed system's dark mode was read, or could not be: follow it
+    /// when the theme is set to.
+    pub fn set_system_dark(&mut self, dark: Option<bool>) {
+        if self.state.system_dark != dark {
+            self.state.system_dark = dark;
+            if self.state.follow_system_theme {
+                self.settle_theme();
+            }
+        }
     }
 
     pub fn screen(&self) -> Screen {

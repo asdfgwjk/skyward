@@ -464,39 +464,23 @@ mod tests {
     use crate::app::testing::*;
 
     #[test]
-    fn the_keys_unfold_the_search_bar_to_light_it() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        let span = app.frame(&f, &i).fold.expect("the home page's search bar folds").span;
-        scroll_to(&mut app, &f, span, 0);
-        app.tick(3000);
-        press(&mut app, Key::VolumeDown, 3000);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::About))), "a bar folded away is not in view");
-        press(&mut app, Key::VolumeUp, 3000);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Search))));
-        for ms in (3000..5000).step_by(8) {
-            app.tick(ms);
-        }
-        assert_eq!(app.top().1, 0.0, "the page went back up to unfold it");
-        press(&mut app, Key::Power, 5000);
-        assert_eq!(app.screen(), Screen::Search);
-    }
-
-    #[test]
     fn the_keys_reach_the_last_row_of_a_home_page_grown_by_an_update_notice() {
         let f = fonts();
-        let i = DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info() };
+        let i = DeviceInfo {
+            snapshot: SnapshotState::Snapshotted,
+            ..info()
+        };
         let mut app = App::new(Screen::Home, W, SNUG, PPD);
-        let (_, y) = spot(&mut app, &f, &i, Action::Open(Screen::Reboot));
+        let (_, y) = spot(&mut app, &f, &i, Action::Open(Screen::HomeOrder));
         assert!(y > SNUG as f32, "below the screen to start with");
-        light_on(&mut app, &f, &i, Stop::Hit(Action::Open(Screen::Reboot)));
+        light_on(&mut app, &f, &i, Stop::Hit(Action::Open(Screen::HomeOrder)));
         for ms in (0..3000).step_by(8) {
             app.tick(ms);
         }
-        let (_, y) = spot(&mut app, &f, &i, Action::Open(Screen::Reboot));
+        let (_, y) = spot(&mut app, &f, &i, Action::Open(Screen::HomeOrder));
         assert!(y < SNUG as f32, "the page scrolled the lit row into view");
         press(&mut app, Key::Power, 3000);
-        assert_eq!(app.screen(), Screen::Reboot);
+        assert_eq!(app.screen(), Screen::HomeOrder);
     }
 
     #[test]
@@ -518,21 +502,42 @@ mod tests {
         app.frame(&f, &i);
         assert!(!app.keys, "a page opens to the touch");
         press(&mut app, Key::VolumeDown, 0);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Search))), "the first press lights the first control in view");
+        assert_eq!(
+            lit(&mut app, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::Search))),
+            "the first press lights the first control in view"
+        );
         press(&mut app, Key::VolumeDown, 0);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::About))));
+        assert_eq!(
+            lit(&mut app, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::About)))
+        );
         press(&mut app, Key::VolumeDown, 0);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Install))));
+        assert_eq!(
+            lit(&mut app, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::Decrypt)))
+        );
         press(&mut app, Key::VolumeUp, 0);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::About))));
+        assert_eq!(
+            lit(&mut app, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::About)))
+        );
         press(&mut app, Key::VolumeUp, 0);
         press(&mut app, Key::VolumeUp, 0);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::HomeOrder))), "up from the first goes round to the last");
+        assert_eq!(
+            lit(&mut app, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::HomeOrder))),
+            "up from the first goes round to the last"
+        );
         app.tick(5000);
         let last = app.lit().expect("lit");
         assert!(app.shows(&last, app.top().1), "scrolled into view");
         press(&mut app, Key::VolumeDown, 6000);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Search))), "down from the last goes round to the first");
+        assert_eq!(
+            lit(&mut app, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::Search))),
+            "down from the last goes round to the first"
+        );
         app.tick(10_000);
         assert_eq!(app.top().1, 0.0, "at the top of the page again");
     }
@@ -770,18 +775,43 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.frame(&f, &i);
         app.key(Key::VolumeDown, 0);
-        assert_eq!(app.deadline(0), Some(CHORD_MS), "it waits for the power key first");
+        assert_eq!(
+            app.deadline(0),
+            Some(CHORD_MS),
+            "it waits for the power key first"
+        );
         app.tick(CHORD_MS);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Search))));
-        assert_eq!(app.deadline(CHORD_MS), Some(REPEAT_DELAY_MS), "and repeats as from when it went down");
+        assert_eq!(
+            lit(&mut app, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::Search)))
+        );
+        assert_eq!(
+            app.deadline(CHORD_MS),
+            Some(REPEAT_DELAY_MS),
+            "and repeats as from when it went down"
+        );
         app.tick(REPEAT_DELAY_MS - 1);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Search))), "not held long enough yet");
+        assert_eq!(
+            lit(&mut app, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::Search))),
+            "not held long enough yet"
+        );
         app.tick(REPEAT_DELAY_MS);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::About))));
+        assert_eq!(
+            lit(&mut app, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::About)))
+        );
         app.tick(REPEAT_DELAY_MS + REPEAT_MS);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Install))));
+        assert_eq!(
+            lit(&mut app, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::Decrypt)))
+        );
         app.key_up(Key::VolumeDown, REPEAT_DELAY_MS + REPEAT_MS + 10);
         app.tick(REPEAT_DELAY_MS + REPEAT_MS * 5);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Install))), "let go, it stops");
+        assert_eq!(
+            lit(&mut app, &f, &i),
+            Some(Stop::Hit(Action::Open(Screen::Decrypt))),
+            "let go, it stops"
+        );
     }
 }

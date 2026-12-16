@@ -45,6 +45,15 @@ pub struct State {
     /// The accent colour chosen, as red, green and blue; none is the
     /// theme's own.
     pub accent: Option<(u8, u8, u8)>,
+    /// The theme chosen by hand.
+    pub theme: crate::theme::ThemeKind,
+    /// Follow the installed system's dark mode.
+    pub follow_system_theme: bool,
+    /// Dawn through the day and Obsidian at night, by the clock's zone.
+    pub night_theme: bool,
+    /// The installed system's dark mode, once the data partition is open
+    /// and the setting was read; none until then.
+    pub system_dark: Option<bool>,
     /// The wireless file transfer's service, and the folder it offers.
     pub serve: Serving,
     pub serve_dir: String,
@@ -382,6 +391,10 @@ impl Default for State {
             wallpaper_pan_x: 0.5,
             wallpaper_pan_y: 0.5,
             accent: None,
+            theme: crate::theme::ThemeKind::Dawn,
+            follow_system_theme: false,
+            night_theme: false,
+            system_dark: None,
             serve: Serving::Off,
             serve_dir: "/data/media/0".into(),
             file_sort: FileSort::Name,

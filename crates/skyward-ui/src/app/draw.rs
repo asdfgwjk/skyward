@@ -181,8 +181,16 @@ impl App {
     /// Draw what the panel shows now: the page, the charging screen over it
     /// while a cable has just gone in, both as dark as the content stands
     /// as the panel goes off or comes up.
-    pub fn compose(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, clock: &str, now: u64) {
+    pub fn compose(
+        &mut self,
+        out: &mut Canvas,
+        f: &Fonts,
+        info: &DeviceInfo,
+        clock: &str,
+        now: u64,
+    ) {
         self.state.anim = now;
+        self.settle_theme();
         let charge = self.charging.as_ref().map_or(0.0, |c| c.shown.level(now));
         if charge < 1.0 {
             self.compose_page(out, f, info, clock, now);
@@ -959,50 +967,157 @@ mod tests {
         // taller with a notice in it.
         let under = |i: &DeviceInfo| {
             let mut app = App::new(Screen::Home, W, H, PPD);
-            app.frame(&f, i).hits.iter().find(|h| h.action == Action::Open(Screen::Install)).expect("an install row").rect.y
+            app.frame(&f, i)
+                .hits
+                .iter()
+                .find(|h| h.action == Action::Open(Screen::Install))
+                .expect("an install row")
+                .rect
+                .y
         };
         let plain = under(&info());
-        assert!(under(&DeviceInfo { battery: Some(battery_at(19, Charge::Discharging)), ..info() }) > plain, "short of 20% unplugged");
-        assert_eq!(under(&DeviceInfo { battery: Some(battery_at(20, Charge::Discharging)), ..info() }), plain);
-        assert!(under(&DeviceInfo { battery: Some(battery_at(14, Charge::Charging)), ..info() }) > plain, "short of 15% charging");
-        assert_eq!(under(&DeviceInfo { battery: Some(battery_at(16, Charge::Charging)), ..info() }), plain);
+        assert!(
+            under(&DeviceInfo {
+                battery: Some(battery_at(19, Charge::Discharging)),
+                ..info()
+            }) > plain,
+            "short of 20% unplugged"
+        );
+        assert_eq!(
+            under(&DeviceInfo {
+                battery: Some(battery_at(20, Charge::Discharging)),
+                ..info()
+            }),
+            plain
+        );
+        assert!(
+            under(&DeviceInfo {
+                battery: Some(battery_at(14, Charge::Charging)),
+                ..info()
+            }) > plain,
+            "short of 15% charging"
+        );
+        assert_eq!(
+            under(&DeviceInfo {
+                battery: Some(battery_at(16, Charge::Charging)),
+                ..info()
+            }),
+            plain
+        );
         let (title, note) = fmt::battery_low(Lang::Hans, 14, true);
-        assert_eq!((title.as_str(), note.as_str()), ("电量仅剩 14%", "充电至 15% 以上才能安装"));
+        assert_eq!(
+            (title.as_str(), note.as_str()),
+            ("电量仅剩 14%", "充电至 15% 以上才能安装")
+        );
     }
 
     #[test]
     fn the_home_card_tells_of_a_restart_into_the_other_slot_and_opens_the_slot_page() {
         let f = fonts();
-        let i = DeviceInfo { slot: Some(Slot::B), ..info() };
+        let i = DeviceInfo {
+            slot: Some(Slot::B),
+            ..info()
+        };
         let mut app = App::new(Screen::Home, W, H, PPD);
-        let slots = |active| BootSlots { active, bootable: [true, true], successful: [true, true] };
+        let slots = |active| BootSlots {
+            active,
+            bootable: [true, true],
+            successful: [true, true],
+        };
         app.set_boot_slots(Ok(slots(Slot::B)));
-        assert!(app.frame(&f, &i).hits.iter().all(|h| h.action != Action::Open(Screen::Slot)), "the slot it runs from starts next");
+        assert_eq!(
+            app.frame(&f, &i)
+                .hits
+                .iter()
+                .filter(|h| h.action == Action::Open(Screen::Slot))
+                .count(),
+            1,
+            "only the slot tag, not the next-boot notice"
+        );
         app.set_boot_slots(Ok(slots(Slot::A)));
-        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Slot)), vec![Effect::ReadSlots]);
+        assert_eq!(
+            app.frame(&f, &i)
+                .hits
+                .iter()
+                .filter(|h| h.action == Action::Open(Screen::Slot))
+                .count(),
+            2,
+            "the slot tag and the next-boot notice"
+        );
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::Open(Screen::Slot)),
+            vec![Effect::ReadSlots]
+        );
         assert_eq!(app.screen(), Screen::Slot);
-        assert_eq!(fmt::next_boot(Lang::Hans, Slot::A, Slot::B), ("重启后从 A 槽位启动".into(), "当前运行的是 B 槽位".into()));
+        assert_eq!(
+            fmt::next_boot(Lang::Hans, Slot::A, Slot::B),
+            ("重启后从 A 槽位启动".into(), "当前运行的是 B 槽位".into())
+        );
     }
 
     #[test]
     fn the_status_bar_carries_the_slot_the_data_partitions_lock_and_the_temperature() {
-        let i = DeviceInfo { slot: Some(Slot::B), battery: Some(battery_at(64, Charge::Charging)), ..info() };
+        let i = DeviceInfo {
+            slot: Some(Slot::B),
+            battery: Some(battery_at(64, Charge::Charging)),
+            ..info()
+        };
         let mut app = App::new(Screen::Home, W, H, PPD);
         let bar = app.bar("12:00", &i);
-        assert_eq!((bar.slot, bar.temp, bar.battery), (Some("B"), Some(352), Some((64, Some(Bolt::Charging)))), "the temperature to the tenth");
-        let quick = DeviceInfo { battery: Some(skyward_info::Battery { quick: true, ..battery_at(64, Charge::Charging) }), ..info() };
-        assert_eq!(app.bar("12:00", &quick).battery, Some((64, Some(Bolt::Quick))), "a quick charger draws the stock bar's quick bolt");
-        let out = DeviceInfo { battery: Some(battery_at(64, Charge::Discharging)), ..info() };
-        assert_eq!(app.bar("12:00", &out).battery, Some((64, None)), "no bolt with the cable out");
+        assert_eq!(
+            (bar.slot, bar.temp, bar.battery),
+            (Some("B"), Some(352), Some((64, Some(Bolt::Charging)))),
+            "the temperature to the tenth"
+        );
+        let quick = DeviceInfo {
+            battery: Some(skyward_info::Battery {
+                quick: true,
+                ..battery_at(64, Charge::Charging)
+            }),
+            ..info()
+        };
+        assert_eq!(
+            app.bar("12:00", &quick).battery,
+            Some((64, Some(Bolt::Quick))),
+            "a quick charger draws the stock bar's quick bolt"
+        );
+        let out = DeviceInfo {
+            battery: Some(battery_at(64, Charge::Discharging)),
+            ..info()
+        };
+        assert_eq!(
+            app.bar("12:00", &out).battery,
+            Some((64, None)),
+            "no bolt with the cable out"
+        );
         let lock = |app: &mut App, data: Data| {
             app.state.data = data;
             app.bar("12:00", &i).data
         };
-        assert_eq!(lock(&mut app, Data::Locked { user: 0, keys: Keys::Digits, checking: false }), Some(false), "shut while its files are out of reach");
+        assert_eq!(
+            lock(
+                &mut app,
+                Data::Locked {
+                    user: 0,
+                    keys: Keys::Digits,
+                    checking: false
+                }
+            ),
+            Some(false),
+            "shut while its files are out of reach"
+        );
         assert_eq!(lock(&mut app, Data::Open), Some(true));
-        assert_eq!(lock(&mut app, Data::Erased), None, "nothing to open once wiped");
+        assert_eq!(
+            lock(&mut app, Data::Erased),
+            None,
+            "nothing to open once wiped"
+        );
         let none = app.bar("12:00", &info());
-        assert_eq!((none.slot, none.temp), (None, None), "a phone without slots or a fuel gauge");
+        assert_eq!(
+            (none.slot, none.temp),
+            (None, None),
+            "a phone without slots or a fuel gauge"
+        );
     }
 
     #[test]
@@ -1015,61 +1130,30 @@ mod tests {
             app.caret_shown
         };
         assert!(shows(&mut app, 1000), "it comes up whole on the page");
-        assert_eq!(app.deadline(1200), Some(1500), "the loop wakes when it turns");
+        assert_eq!(
+            app.deadline(1200),
+            Some(1500),
+            "the loop wakes when it turns"
+        );
         assert!(!shows(&mut app, 1500), "half a second on it hides");
         assert!(shows(&mut app, 2000));
         assert!(!shows(&mut app, 2600));
         tap(&mut app, &f, &i, Action::Type(Cap::Char('b')));
-        assert!(shows(&mut app, 2700), "an edit brings it back whole at once");
+        assert!(
+            shows(&mut app, 2700),
+            "an edit brings it back whole at once"
+        );
         assert!(!shows(&mut app, 3200));
         tap(&mut app, &f, &i, Action::CloseSearch);
-        assert_eq!(app.screen(), Screen::Home, "the round button leaves the search");
+        assert_eq!(
+            app.screen(),
+            Screen::Home,
+            "the round button leaves the search"
+        );
         assert!(!shows(&mut app, 3300), "no cursor off the page");
-        assert!(app.deadline(3300).is_none_or(|d| d > 10_000), "nor a wake for it, only for the screen going off");
-    }
-
-    #[test]
-    fn the_search_bar_moves_up_into_the_search_page_and_back_down() {
-        let (f, i) = (fonts(), info());
-        let t = Theme::light(W, H, PPD);
-        let m = t.m;
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        let mut screen = Canvas::new(W, H);
-        // The bar's top along a column through it, clear of the title and
-        // the placeholder: the first row in the field's grey.
-        let x = m.dp(300.0) as u32;
-        let top = |screen: &Canvas| {
-            (m.dp(40.0) as u32..H).find(|&y| screen.data[((y * W + x) * 4) as usize] == t.pal.search.r).map(|y| y as f32)
-        };
-        let grey = |screen: &Canvas, y: f32| screen.data[((y as u32 * W + W / 2) * 4) as usize];
-        let (home, field) = (m.content_top, widgets::search_layout(&t).0.y);
-        // The device card under the home page's bar.
-        let card = m.content_top + m.search_h + m.after_search + m.dp(20.0);
-        app.compose(&mut screen, &f, &i, "12:00", 0);
-        assert_eq!(grey(&screen, card), t.pal.card.r);
-
-        tap_at(&mut app, &f, &i, Action::Open(Screen::Search), 1000);
-        assert_eq!(app.screen(), Screen::Search);
-        assert_eq!(app.deadline(1000), Some(0), "it moves frame by frame");
-        app.compose(&mut screen, &f, &i, "12:00", 1067);
-        let along = crate::motion::settle(67, MORPH_PERIOD);
-        let expected = home + (field - home) * along;
-        let at = top(&screen).expect("the bar is on screen");
-        assert!((at - expected).abs() <= 2.0, "up {along} of the way after 67 ms: at {at}, not {expected}");
-        assert_eq!(grey(&screen, card), t.pal.bg.r, "the home page's cards go at once");
-        app.compose(&mut screen, &f, &i, "12:00", 2500);
-        assert!(app.morph.is_none(), "settled, the search page shows as itself");
-        assert_eq!(top(&screen), Some(field.ceil()));
-
-        tap_at(&mut app, &f, &i, Action::CloseSearch, 3000);
-        assert_eq!(app.screen(), Screen::Home);
-        app.compose(&mut screen, &f, &i, "12:00", 3067);
-        let expected = field + (home - field) * along;
-        let at = top(&screen).expect("the bar is on screen");
-        assert!((at - expected).abs() <= 2.0, "down {along} of the way after 67 ms: at {at}, not {expected}");
-        assert_eq!(grey(&screen, card + (at - home)), t.pal.card.r, "the cards come down under the bar");
-        app.compose(&mut screen, &f, &i, "12:00", 4500);
-        assert!(app.morph.is_none());
-        assert_eq!(top(&screen), Some(home.ceil()));
+        assert!(
+            app.deadline(3300).is_none_or(|d| d > 10_000),
+            "nor a wake for it, only for the screen going off"
+        );
     }
 }

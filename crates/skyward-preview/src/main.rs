@@ -10,14 +10,17 @@ use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Joined, Link, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
-    Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice, Clip, Damage, Data, DownloadEnd,
-    DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, FileTask, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd, Key, Keys,
-    MountFailure, MountRow, Part, PartKind, PartStop, Pick, Place, Region, Screen, SkywardEnd, SkywardJob, SkywardStage, Source, State,
-    SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive, UsbLink, SCREEN_OFF, listed,
+    Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice,
+    Clip, Damage, Data, DownloadEnd, DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow,
+    FileTask, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd, Key, Keys, MountFailure,
+    MountRow, Part, PartKind, PartStop, Pick, Place, Region, SCREEN_OFF, Screen, SkywardEnd,
+    SkywardJob, SkywardStage, Source, State, SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive,
+    UsbLink, listed,
 };
 use skyward_ui::canvas::Drawn;
+use skyward_ui::theme::ThemeKind;
 use skyward_ui::widgets::{self, Bar, Bolt, Cap, Layer};
-use skyward_ui::{editor, fmt, pages, Canvas, Ctx, Fonts, Lang, Theme};
+use skyward_ui::{Canvas, Ctx, Fonts, Lang, Theme, editor, fmt, pages};
 use skyward_vab::{BootSlots, FailureCode, Hold, Slot, SnapshotState, Standing};
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -127,6 +130,20 @@ type MountShot<'a> = (&'a str, bool, &'a DeviceInfo, Option<MountFailure>, &'a [
 /// File name, page, dark theme, and what to set before the page is drawn.
 type PageShot<'a> = (&'a str, Screen, bool, &'a dyn Fn(&mut App));
 
+/// The theme a preview's dark flag stands for now that the settings pick
+/// one of four themes: Obsidian against Dawn, with the automatic choices
+/// off so the shot stays put.
+fn preview_theme(app: &mut App, dark: bool) {
+    app.state.theme = if dark {
+        ThemeKind::Obsidian
+    } else {
+        ThemeKind::Dawn
+    };
+    app.state.follow_system_theme = false;
+    app.state.night_theme = false;
+    app.state.dark = dark;
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let out = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("preview-out"));
@@ -176,30 +193,147 @@ fn main() -> Result<()> {
     }
 
     let info = nezha(&cfg);
-    let pending = DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info.clone() };
-    let pattern = Data::Locked { user: 0, keys: Keys::Pattern, checking: false };
+    // Only the screens this change is about, so they can be looked at
+    // without rendering the whole set.
+    if args.get(2).map(String::as_str) == Some("--home-theme") {
+        for (name, screen, dark) in [
+            ("02-home-light", Screen::Home, false),
+            ("03-home-dark", Screen::Home, true),
+            ("05-theme-light", Screen::Theme, false),
+            ("05-theme-dark", Screen::Theme, true),
+        ] {
+            let mut app = opened(screen, w, h, ppd);
+            preview_theme(&mut app, dark);
+            if screen == Screen::Home {
+                app.state.dual_boot = true;
+                app.state.wlan = Some(Wlan::default());
+            }
+            let path = out.join(format!("{name}.png"));
+            write_png(&path, &whole_page(&mut app, &fonts, &info))?;
+            println!("wrote {}", path.display());
+        }
+        for (name, screen, dark) in [
+            ("02-home-screen-light", Screen::Home, false),
+            ("03-home-screen-dark", Screen::Home, true),
+            ("05-theme-screen-light", Screen::Theme, false),
+            ("05-theme-screen-dark", Screen::Theme, true),
+        ] {
+            let mut app = opened(screen, w, h, ppd);
+            app.set_screen_corners(cfg.display.corner_radius as f32);
+            preview_theme(&mut app, dark);
+            if screen == Screen::Home {
+                app.state.dual_boot = true;
+                app.state.wlan = Some(Wlan::default());
+            }
+            app.frame(&fonts, &info);
+            app.tick(0);
+            let mut c = Canvas::new(w, h);
+            app.compose(&mut c, &fonts, &info, CLOCK, 0);
+            let path = out.join(format!("{name}.png"));
+            write_png(&path, &c)?;
+            println!("wrote {}", path.display());
+        }
+        return Ok(());
+    }
+    let pending = DeviceInfo {
+        snapshot: SnapshotState::Snapshotted,
+        ..info.clone()
+    };
+    let pattern = Data::Locked {
+        user: 0,
+        keys: Keys::Pattern,
+        checking: false,
+    };
     // Whole pages, the way a long screenshot shows them. The About page's
     // field is drawn only on screen, so it appears among the moments below.
-    let shots: [Shot; 12] = [
-        ("01-decrypt-dark", Screen::Decrypt, true, &info, pattern, &[0, 3, 4, 5, 8]),
+    let shots: [Shot; 13] = [
+        (
+            "01-decrypt-dark",
+            Screen::Decrypt,
+            true,
+            &info,
+            pattern,
+            &[0, 3, 4, 5, 8],
+        ),
         ("02-home-light", Screen::Home, false, &info, Data::Open, &[]),
-        ("03-home-dark-update-pending", Screen::Home, true, &pending, Data::Open, &[]),
-        ("04-settings-light", Screen::Settings, false, &info, Data::Open, &[]),
-        ("05-settings-dark", Screen::Settings, true, &info, Data::Open, &[]),
-        ("06-reboot-dark", Screen::Reboot, true, &info, Data::Open, &[]),
+        (
+            "03-home-dark-update-pending",
+            Screen::Home,
+            true,
+            &pending,
+            Data::Open,
+            &[],
+        ),
+        ("03-home-dark", Screen::Home, true, &info, Data::Open, &[]),
+        (
+            "04-settings-light",
+            Screen::Settings,
+            false,
+            &info,
+            Data::Open,
+            &[],
+        ),
+        (
+            "05-settings-dark",
+            Screen::Settings,
+            true,
+            &info,
+            Data::Open,
+            &[],
+        ),
+        (
+            "06-reboot-dark",
+            Screen::Reboot,
+            true,
+            &info,
+            Data::Open,
+            &[],
+        ),
         ("07-wipe-light", Screen::Wipe, false, &info, Data::Open, &[]),
-        ("09-specs-light", Screen::Specs, false, &info, Data::Open, &[]),
+        (
+            "09-specs-light",
+            Screen::Specs,
+            false,
+            &info,
+            Data::Open,
+            &[],
+        ),
         ("10-specs-dark", Screen::Specs, true, &info, Data::Open, &[]),
-        ("11-install-light", Screen::Install, false, &info, Data::Open, &[]),
-        ("12-install-dark-update-pending", Screen::Install, true, &pending, Data::Open, &[]),
-        ("13-screen-off-light", Screen::ScreenOff, false, &info, Data::Open, &[]),
+        (
+            "11-install-light",
+            Screen::Install,
+            false,
+            &info,
+            Data::Open,
+            &[],
+        ),
+        (
+            "12-install-dark-update-pending",
+            Screen::Install,
+            true,
+            &pending,
+            Data::Open,
+            &[],
+        ),
+        (
+            "13-screen-off-light",
+            Screen::ScreenOff,
+            false,
+            &info,
+            Data::Open,
+            &[],
+        ),
     ];
     for (name, screen, dark, info, data, pattern) in shots {
         let mut app = App::new(screen, w, h, ppd);
         app.state.lang = lang;
-        app.state.dark = dark;
+        preview_theme(&mut app, dark);
         app.state.data = data;
         app.state.pattern = pattern.to_vec();
+        if screen == Screen::Home {
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
+        }
         let path = out.join(format!("{name}.png"));
         write_png(&path, &whole_page(&mut app, &fonts, info))?;
         println!("wrote {}", path.display());
@@ -207,32 +341,74 @@ fn main() -> Result<()> {
 
     // The screen kept on, which warns about burn-in.
     let mut app = opened(Screen::ScreenOff, w, h, ppd);
-    app.state.dark = true;
-    app.state.screen_off = SCREEN_OFF.iter().position(Option::is_none).expect("one choice keeps the screen on");
+    preview_theme(&mut app, true);
+    app.state.screen_off = SCREEN_OFF
+        .iter()
+        .position(Option::is_none)
+        .expect("one choice keeps the screen on");
     let path = out.join("14-screen-off-never-dark.png");
     write_png(&path, &whole_page(&mut app, &fonts, &info))?;
     println!("wrote {}", path.display());
 
     // The sideload page through an install, as the installer tells it.
-    let recovery = ImageKind::Boot { kernel: false, ramdisk: Ramdisk::Recovery };
-    let slotted = |name: &str| FlashTarget { name: name.into(), place: FlashPlace::Slotted, likely: false };
+    let recovery = ImageKind::Boot {
+        kernel: false,
+        ramdisk: Ramdisk::Recovery,
+    };
+    let slotted = |name: &str| FlashTarget {
+        name: name.into(),
+        place: FlashPlace::Slotted,
+        likely: false,
+    };
     // A filesystem image named for vendor, which fits every logical
     // partition of a Xiaomi 13 Ultra.
-    let logical: Vec<FlashTarget> = ["vendor", "odm", "product", "system", "system_dlkm", "system_ext", "vendor_dlkm", "mi_ext"]
-        .map(|name| FlashTarget { name: name.into(), place: FlashPlace::Logical, likely: false })
-        .to_vec();
+    let logical: Vec<FlashTarget> = [
+        "vendor",
+        "odm",
+        "product",
+        "system",
+        "system_dlkm",
+        "system_ext",
+        "vendor_dlkm",
+        "mi_ext",
+    ]
+    .map(|name| FlashTarget {
+        name: name.into(),
+        place: FlashPlace::Logical,
+        likely: false,
+    })
+    .to_vec();
     let installing: [(&str, bool, Install); 22] = [
         ("30-sideload-waiting", false, Install::Waiting),
-        ("31-sideload-checking", false, Install::Checking { size: 7_103_043_868, stage: None }),
+        (
+            "31-sideload-checking",
+            false,
+            Install::Checking {
+                size: 7_103_043_868,
+                stage: None,
+            },
+        ),
         (
             "31-sideload-verifying-dark",
             true,
-            Install::Checking { size: 25_166_592, stage: Some(Stage::Signature { done: 10_485_760, total: 25_164_934 }) },
+            Install::Checking {
+                size: 25_166_592,
+                stage: Some(Stage::Signature {
+                    done: 10_485_760,
+                    total: 25_164_934,
+                }),
+            },
         ),
         (
             "32-sideload-choosing",
             false,
-            Install::Choosing(Choice { kind: recovery, size: 43_257_856, partitions: vec![slotted("recovery")], partition: 0, pick: Pick::Current }),
+            Install::Choosing(Choice {
+                kind: recovery,
+                size: 43_257_856,
+                partitions: vec![slotted("recovery")],
+                partition: 0,
+                pick: Pick::Current,
+            }),
         ),
         (
             "204-flash-choosing-logical",
@@ -331,7 +507,7 @@ fn main() -> Result<()> {
     ];
     for (name, dark, install) in installing {
         let mut app = opened(Screen::Installing, w, h, ppd);
-        app.state.dark = dark;
+        preview_theme(&mut app, dark);
         app.state.install = install;
         let path = out.join(format!("{name}.png"));
         write_png(&path, &whole_page(&mut app, &fonts, &info))?;
@@ -352,7 +528,7 @@ fn main() -> Result<()> {
     ];
     for (name, dark, info, failure, unmounted) in mounting {
         let mut app = opened(Screen::Mount, w, h, ppd);
-        app.state.dark = dark;
+        preview_theme(&mut app, dark);
         app.set_mounts(Ok(sample_mounts(unmounted)));
         if let Some(failure) = failure {
             app.mount_failed(failure);
@@ -455,13 +631,29 @@ fn main() -> Result<()> {
     };
     let usb_page = Screen::Choose(Place::UsbDrive);
     let adding = |app: &mut App, name: &str, security: Security, field: Field, choosing: bool| {
-        app.state.adding = Some(Adding { name: name.into(), security, field, choosing });
+        app.state.adding = Some(Adding {
+            name: name.into(),
+            security,
+            field,
+            choosing,
+        });
     };
-    let pages: [PageShot; 188] = [
+    let pages: [PageShot; 190] = [
+        ("05-theme-light", Screen::Theme, false, &|_| {}),
+        ("05-theme-dark", Screen::Theme, true, &|_| {}),
         ("11-install-light-locked", Screen::Install, false, &|app| {
-            app.state.data = Data::Locked { user: 0, keys: Keys::Digits, checking: false };
+            app.state.data = Data::Locked {
+                user: 0,
+                keys: Keys::Digits,
+                checking: false,
+            };
         }),
-        ("11-install-light-dual-boot", Screen::Install, false, &|app| app.state.dual_boot = true),
+        (
+            "11-install-light-dual-boot",
+            Screen::Install,
+            false,
+            &|app| app.state.dual_boot = true,
+        ),
         ("11-install-dark-usb", Screen::Install, true, &|app| {
             app.set_usb_drive(Some(UsbDrive::Shown));
         }),
@@ -1095,7 +1287,7 @@ fn main() -> Result<()> {
     ];
     for (name, screen, dark, set) in pages {
         let mut app = opened(screen, w, h, ppd);
-        app.state.dark = dark;
+        preview_theme(&mut app, dark);
         set(&mut app);
         let path = out.join(format!("{name}.png"));
         write_png(&path, &whole_page(&mut app, &fonts, &info))?;
@@ -1131,26 +1323,36 @@ fn main() -> Result<()> {
             app.set_fastboot(true, UsbLink::Connected);
             0
         }),
-        ("69-fastboot-dark-unplugged", Screen::Fastboot, true, &|app, f| {
-            app.set_fastboot(true, UsbLink::Unplugged);
-            keys_down(app, f, &info, 1)
+        (
+            "69-fastboot-dark-unplugged",
+            Screen::Fastboot,
+            true,
+            &|app, f| {
+                app.set_fastboot(true, UsbLink::Unplugged);
+                keys_down(app, f, &info, 1)
+            },
+        ),
+        // The home dashboard and the theme page as the panel shows them,
+        // with the status bar and, on the theme page, its title and back
+        // control. The home carries the WLAN row and the second-system tag.
+        ("02-home-screen-light", Screen::Home, false, &|app, _| {
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
+            0
         }),
-        // The home page's search bar folding away under a finger: its words
-        // fading, then the bar, folded whole once let go past halfway, and
-        // past that the large title going.
-        ("184-home-search-folding-light", Screen::Home, false, &|app, f| hold(app, f, 1900.0, 1834.0)),
-        ("185-home-search-folding-dark-late", Screen::Home, true, &|app, f| hold(app, f, 1900.0, 1790.0)),
-        ("186-home-search-folded-light", Screen::Home, false, &|app, f| drag(app, f, 1900.0, 1750.0)),
-        ("187-home-title-going-dark", Screen::Home, true, &|app, f| {
-            // The WLAN's row and a restart into the other slot make the page
-            // long enough to go on past the fold.
-            app.state.wlan = Some(joined(Joining::Connected(router_link())));
-            app.set_boot_slots(Ok(BootSlots { active: Slot::A, bootable: [true, true], successful: [true, true] }));
-            app.frame(f, &info);
-            hold(app, f, 1900.0, 1700.0)
+        ("03-home-screen-dark", Screen::Home, true, &|app, _| {
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
+            0
         }),
-        ("111-home-keys-light", Screen::Home, false, &|app, f| keys_down(app, f, &info, 3)),
-        ("112-home-keys-dark", Screen::Home, true, &|app, f| keys_down(app, f, &info, 9)),
+        ("05-theme-screen-light", Screen::Theme, false, &|_, _| 0),
+        ("05-theme-screen-dark", Screen::Theme, true, &|_, _| 0),
+        ("111-home-keys-light", Screen::Home, false, &|app, f| {
+            keys_down(app, f, &info, 3)
+        }),
+        ("112-home-keys-dark", Screen::Home, true, &|app, f| {
+            keys_down(app, f, &info, 9)
+        }),
         // A row held down until dark, then let go: the page it opens slides
         // in over it.
         ("119-home-row-held-light", Screen::Home, false, &|app, f| {
@@ -1199,7 +1401,7 @@ fn main() -> Result<()> {
     for (name, screen, dark, act) in moments {
         let mut app = opened(screen, w, h, ppd);
         app.set_screen_corners(cfg.display.corner_radius as f32);
-        app.state.dark = dark;
+        preview_theme(&mut app, dark);
         app.frame(&fonts, &info);
         app.tick(0);
         let now = act(&mut app, &fonts);
@@ -1218,20 +1420,38 @@ fn main() -> Result<()> {
     // The home page's card with each notice it gives: a battery too low to
     // install on, an update waiting to merge, and a restart into the other
     // slot; the data partition still shut.
-    let battery = info.battery.clone().map(|b| Battery { level: 12, charge: Charge::Discharging, ..b });
-    let wanting = DeviceInfo { battery, snapshot: SnapshotState::Snapshotted, ..info.clone() };
-    for (name, dark) in [("188-home-notices-light", false), ("189-home-notices-dark", true)] {
+    let battery = info.battery.clone().map(|b| Battery {
+        level: 12,
+        charge: Charge::Discharging,
+        ..b
+    });
+    let wanting = DeviceInfo {
+        battery,
+        snapshot: SnapshotState::Snapshotted,
+        ..info.clone()
+    };
+    for (name, dark) in [
+        ("188-home-notices-light", false),
+        ("189-home-notices-dark", true),
+    ] {
         let mut app = App::new(Screen::Home, w, h, ppd);
         app.state.lang = lang;
-        app.state.dark = dark;
-        app.set_boot_slots(Ok(BootSlots { active: Slot::A, bootable: [true, true], successful: [true, true] }));
+        preview_theme(&mut app, dark);
+        app.set_boot_slots(Ok(BootSlots {
+            active: Slot::A,
+            bootable: [true, true],
+            successful: [true, true],
+        }));
         let path = out.join(format!("{name}.png"));
         write_png(&path, &whole_page(&mut app, &fonts, &wanting))?;
         println!("wrote {}", path.display());
     }
 
     // The status bar's battery in each state, light and dark, one bar a row.
-    for (name, theme) in [("66-battery-light", light), ("67-battery-dark", Theme::dark(w, h, ppd))] {
+    for (name, theme) in [
+        ("66-battery-light", light),
+        ("67-battery-dark", Theme::dark(w, h, ppd)),
+    ] {
         let path = out.join(format!("{name}.png"));
         write_png(&path, &battery_states(&fonts, &theme))?;
         println!("wrote {}", path.display());
@@ -1799,7 +2019,7 @@ fn render_tablet(out: &Path, cfg: &DeviceConfig, fonts: &Fonts, lang: Lang, pane
         ] {
             let mut app = App::new(screen, tw, th, ppd);
             app.state.lang = lang;
-            app.state.dark = dark;
+            preview_theme(&mut app, dark);
             if screen == Screen::Decrypt {
                 app.state.pattern = vec![0, 3, 4, 5, 8];
             }
@@ -1863,7 +2083,7 @@ fn render_tablet(out: &Path, cfg: &DeviceConfig, fonts: &Fonts, lang: Lang, pane
     let make_tablet_app = |dark: bool| -> App {
         let mut app = App::new(Screen::Home, tw, th, ppd);
         app.state.lang = lang;
-        app.state.dark = dark;
+        preview_theme(&mut app, dark);
         app.state.data = Data::Open;
         app.set_screen_corners(corner_radius);
         app
@@ -1936,7 +2156,7 @@ fn render_tablet(out: &Path, cfg: &DeviceConfig, fonts: &Fonts, lang: Lang, pane
     ] {
         let mut app = App::new(screen, tw, th, ppd);
         app.state.lang = lang;
-        app.state.dark = true;
+        preview_theme(&mut app, true);
         app.state.data = data;
         app.state.pattern = pattern.to_vec();
         app.set_screen_corners(corner_radius);

@@ -108,13 +108,15 @@ impl App {
         }
         // The sheet's own design is laid out at 480 dpi, whatever the panel
         // sets for the pages: its circles and cards were drawn for it.
-        let mut panel_theme = if t.dark {
-            Theme::dark(m.w, m.h, 480.0 / 160.0)
-        } else {
-            Theme::light(m.w, m.h, 480.0 / 160.0)
+        let panel_theme = self.themed(m.w, m.h, 480.0 / 160.0);
+        let cx = Ctx {
+            t: &panel_theme,
+            f,
+            info,
+            state: &self.state,
+            term: self.term.as_ref(),
+            band: None,
         };
-        panel_theme.pal.accent = t.pal.accent;
-        let cx = Ctx { t: &panel_theme, f, info, state: &self.state, term: self.term.as_ref(), band: None };
         let frame = pages::render(Screen::Control, &cx);
         let panel = &frame.canvas;
         let h = panel.h.min(self.h);

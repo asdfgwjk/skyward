@@ -5,8 +5,9 @@
 //! a time zone by its name in the tz database, a part or a place by its
 //! name, so a later version that lists them otherwise reads them the same.
 
-use crate::app::{Place, State, SystemZone, SCREEN_OFF, TIME_ZONES};
 use crate::Lang;
+use crate::app::{Place, SCREEN_OFF, State, SystemZone, TIME_ZONES};
+use crate::theme::ThemeKind;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +37,17 @@ pub struct Settings {
     /// The language the pages last spoke, as a locale, for a start that
     /// names none, as fastboot's does.
     pub spoken: Option<String>,
+    /// The theme chosen by hand, by the name the appearance page keeps.
+    /// Settings written before there were four themes have none, and their
+    /// old `dark` choice becomes the matching Dawn or Obsidian.
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// Follow the installed system's dark mode.
+    #[serde(default)]
+    pub follow_system: bool,
+    /// Dawn through the day and Obsidian at night.
+    #[serde(default)]
+    pub night_theme: bool,
     pub dark: bool,
     /// The brightness slider's place, from 0 at its left end to 1.
     pub brightness: f32,
@@ -238,6 +250,9 @@ impl Settings {
         Settings {
             language: state.language_chosen.then(|| state.lang.tag().to_string()),
             spoken: Some(state.lang.tag().to_string()),
+            theme: Some(state.theme.id().to_string()),
+            follow_system: state.follow_system_theme,
+            night_theme: state.night_theme,
             dark: state.dark,
             brightness: state.brightness,
             screen_off: SCREEN_OFF[state.screen_off].map_or(0, |ms| ms / 1000),
@@ -320,7 +335,19 @@ impl Settings {
             state.lang = lang;
             state.language_chosen = true;
         }
-        state.dark = self.dark;
+        let theme = self
+            .theme
+            .as_deref()
+            .and_then(ThemeKind::from_id)
+            .unwrap_or(if self.dark {
+                ThemeKind::Obsidian
+            } else {
+                ThemeKind::Dawn
+            });
+        state.theme = theme;
+        state.follow_system_theme = self.follow_system;
+        state.night_theme = self.night_theme;
+        state.dark = theme.dark();
         if (0.0..=1.0).contains(&self.brightness) {
             state.brightness = self.brightness;
         }
@@ -532,6 +559,9 @@ mod tests {
         let state = State {
             lang: Lang::En,
             language_chosen: true,
+            theme: crate::theme::ThemeKind::Obsidian,
+            follow_system_theme: true,
+            night_theme: true,
             dark: true,
             brightness: 0.7,
             screen_off: 6,
@@ -555,36 +585,81 @@ mod tests {
         let mut back = State::default();
         kept.apply(&mut back);
         assert_eq!(Settings::of(&back), Settings::of(&state));
-        assert_eq!((back.lang, back.screen_off, back.time_zone), (Lang::En, 6, zone("America/New_York")));
+        assert_eq!(
+            (back.lang, back.screen_off, back.time_zone),
+            (Lang::En, 6, zone("America/New_York"))
+        );
         assert!(!back.follow_system_zone);
-        assert_eq!(back.system_zone, state.system_zone, "a zone of the system's that the pages do not list");
+        assert_eq!(
+            back.system_zone, state.system_zone,
+            "a zone of the system's that the pages do not list"
+        );
     }
 
     #[test]
     fn each_value_is_kept_as_what_it_means() {
         let system = Some(SystemZone::named("Europe/Rome").unwrap());
-        let state = State { screen_off: 3, time_zone: zone("Asia/Hong_Kong"), system_zone: system, backup: [true, false, false, false, true], ..State::default() };
+        let state = State {
+            screen_off: 3,
+            time_zone: zone("Asia/Hong_Kong"),
+            system_zone: system,
+            backup: [true, false, false, false, true],
+            ..State::default()
+        };
         let text = Settings::of(&state).text();
         let json: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(json["screen_off"], 120, "two minutes, in seconds");
         assert_eq!(json["time_zone"], "Asia/Hong_Kong");
-        assert_eq!(json["follow_system_time_zone"], true, "the system's zone is followed until one is chosen");
-        assert_eq!(json["system_time_zone"], "Europe/Rome", "by the name the system gives it");
-        assert_eq!(json["backup"]["parts"], serde_json::json!(["boot", "modem"]));
+        assert_eq!(
+            json["follow_system_time_zone"], true,
+            "the system's zone is followed until one is chosen"
+        );
+        assert_eq!(
+            json["system_time_zone"], "Europe/Rome",
+            "by the name the system gives it"
+        );
+        assert_eq!(
+            json["backup"]["parts"],
+            serde_json::json!(["boot", "modem"])
+        );
         assert_eq!(json["logs"]["to"], "temporary");
         assert_eq!(json["spoken"], "zh-Hans");
-        assert!(json.get("language").is_none(), "no language is chosen until one is");
-        let never = Settings::of(&State { screen_off: SCREEN_OFF.len() - 1, ..State::default() });
+        assert_eq!(json["theme"], "dawn");
+        assert_eq!(json["follow_system"], false);
+        assert_eq!(json["night_theme"], false);
+        assert_eq!(json["dark"], false);
+        assert!(
+            json.get("language").is_none(),
+            "no language is chosen until one is"
+        );
+        let never = Settings::of(&State {
+            screen_off: SCREEN_OFF.len() - 1,
+            ..State::default()
+        });
         assert_eq!(never.screen_off, 0, "a screen that stays on");
     }
 
     #[test]
     fn what_a_file_leaves_out_is_what_a_recovery_starts_with() {
-        let kept = Settings::read(r#"{ "dark": true, "backup": { "compress": true }, "colour": "blue" }"#).unwrap();
+        let kept =
+            Settings::read(r#"{ "dark": true, "backup": { "compress": true }, "colour": "blue" }"#)
+                .unwrap();
         let mut state = State::default();
         kept.apply(&mut state);
         assert!(state.dark && state.compress);
-        assert_eq!(Settings::of(&state), Settings { dark: true, backup: Backup { compress: true, ..Backup::default() }, ..Settings::default() });
+        assert_eq!(
+            Settings::of(&state),
+            Settings {
+                theme: Some("obsidian".into()),
+                dark: true,
+                backup: Backup {
+                    compress: true,
+                    ..Backup::default()
+                },
+                ..Settings::default()
+            },
+            "a settings file from before the themes keeps its dark choice as Obsidian"
+        );
         assert!(!state.language_chosen);
         assert!(Settings::read("dark = true").is_err(), "not JSON");
     }

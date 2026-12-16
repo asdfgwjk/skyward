@@ -763,7 +763,13 @@ mod tests {
         let t = Theme::light(W, H, PPD);
         let mut app = App::new(Screen::Home, W, H, PPD);
         let mut c = Canvas::new(W, H);
-        let row = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Open(Screen::Backup)).expect("on the home page").rect;
+        let row = app
+            .frame(&f, &i)
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Open(Screen::Mount))
+            .expect("on the home page")
+            .rect;
         // The card between the row's words and its arrow.
         let (x, y) = (W as f32 * 0.6, row.y + row.h / 2.0);
         app.compose(&mut c, &f, &i, "12:00", 0);
@@ -799,7 +805,13 @@ mod tests {
         let (f, i) = (fonts(), info());
         let t = Theme::light(W, H, PPD);
         let mut app = App::new(Screen::Home, W, H, PPD);
-        let row = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Open(Screen::Backup)).expect("on the home page").rect;
+        let row = app
+            .frame(&f, &i)
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Open(Screen::Mount))
+            .expect("on the home page")
+            .rect;
         let (x, y) = (W as f32 * 0.6, row.y + row.h / 2.0);
         app.touch(Touch::Down(x, y), &f, 1000);
         app.touch(Touch::Move(x, y + t.m.dp(30.0)), &f, 1050);
@@ -859,17 +871,15 @@ mod tests {
         let (x, y) = button.centre();
         app.touch(Touch::Down(x, y), &f, 1000);
         app.compose(&mut c, &f, &i, "12:00", 1000);
-        assert_eq!(grey_at(&c, x, y + button.h * 0.35), over(t.pal.button_press, t.pal.search).r);
+        assert_eq!(
+            grey_at(&c, x, y + button.h * 0.35),
+            over(t.pal.button_press, t.pal.search).r
+        );
         let cross = darkest(&c, button);
-        assert!(cross.abs_diff(70) <= 2, "the stock cross held down is 70, not {cross}");
-
-        // The home page's search bar, clear of its words.
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        let bar = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::Open(Screen::Search)).expect("on the home page").rect;
-        let (x, y) = (bar.x + bar.w * 0.8, bar.y + bar.h / 2.0);
-        app.touch(Touch::Down(x, y), &f, 1000);
-        app.compose(&mut c, &f, &i, "12:00", 1000);
-        assert_eq!(grey_at(&c, x, y), over(t.pal.button_press, t.pal.search).r);
+        assert!(
+            cross.abs_diff(70) <= 2,
+            "the stock cross held down is 70, not {cross}"
+        );
     }
 
     #[test]

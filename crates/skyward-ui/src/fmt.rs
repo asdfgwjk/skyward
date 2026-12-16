@@ -700,6 +700,11 @@ pub fn clock(unix: i64, zone: &TimeZone) -> String {
     format!("{:02}:{:02}", t.hour(), t.minute())
 }
 
+/// The hour of the day in `zone`, 0 through 23, for the automatic theme.
+pub fn hour(unix: i64, zone: &TimeZone) -> u8 {
+    local(unix, zone).hour().clamp(0, 23) as u8
+}
+
 /// A Unix time in `zone`, to the second, as the name of what is saved
 /// then, which sorts by it: `20261021-133000`.
 pub fn stamp(unix: i64, zone: &TimeZone) -> String {

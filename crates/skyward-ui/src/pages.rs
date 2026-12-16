@@ -1,10 +1,12 @@
 use crate::app::{
-    Action, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice, Confirm, Damage, Data, Dock, DownloadEnd, EraseStop, Field, FileKind,
-    FileOp, FileTask, Fold, Folder, Frame, FsAction, ItemState, RecordSetting, FsChoice, FsRow, Have, HeroArt, Hit, Install, JobEnd, KernelSuEnd, Keep, Keys,
-    LeftOutWhy, Log, Pick, Place, Region, Rows, Task,
-    Fetch, Screen, Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, Target, UsbDrive, UsbLink,
-    Wipe,
-    ADDABLE, BACKUP_PARTS, DATA_PART, DATA_PARTITION, DOWNLOADS, FASTBOOT_CHOICES, LOGS, MEDIA_PART, SCREEN_OFF, TARGETS, TIME_ZONES, UTC, WIPES, installs, listed, starting,
+    ADDABLE, Action, BACKUP_PARTS, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice,
+    Confirm, DATA_PART, DATA_PARTITION, DOWNLOADS, Damage, Data, Dock, DownloadEnd, Entry,
+    EraseStop, FASTBOOT_CHOICES, Fetch, Field, FileKind, FileOp, FileTask, Folder, Frame, FsAction,
+    FsChoice, FsRow, Have, HeroArt, Hit, Install, ItemState, JobEnd, Keep, KernelSuEnd, Keys, LOGS,
+    LeftOutWhy, Log, MEDIA_PART, Pick, Place, RecordSetting, Region, Rows, SCREEN_OFF, Screen,
+    Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch,
+    SystemsWork, TARGETS, TIME_ZONES, Target, Task, UTC, UsbDrive, UsbLink, WIPES, Wipe, installs,
+    listed, starting,
 };
 use crate::canvas::Canvas;
 use crate::color::Rgba;
@@ -13,13 +15,15 @@ use crate::files;
 use crate::fmt::{self, Verb};
 use crate::font::Fonts;
 use crate::geom::Rect;
-use crate::lang::{same, Lang, Text};
+use crate::icons::{self, Icon};
+use crate::lang::{Lang, Text, same};
 use crate::search;
 use crate::term::{self, Term};
 use crate::texts;
-use crate::theme::Theme;
-use crate::icons::{self, Icon};
-use crate::widgets::{self, Caption, Detail, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
+use crate::theme::{Theme, ThemeKind};
+use crate::widgets::{
+    self, Caption, Detail, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail,
+};
 use skyward_info::{DeviceInfo, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
 use skyward_net::download::Progress;
@@ -37,6 +41,19 @@ const PURPLE: Rgba = Rgba::rgb(0x77, 0x67, 0xf9);
 const SLATE: Rgba = Rgba::rgb(0x8c, 0x9d, 0xb0);
 const ORANGE: Rgba = Rgba::rgb(0xff, 0x69, 0x00);
 const RED: Rgba = Rgba::rgb(0xfa, 0x38, 0x2e);
+
+/// The eight accent colours the theme page offers, in the order it shows
+/// them. A chosen one goes into `State::accent`.
+const ACCENTS: [(u8, u8, u8); 8] = [
+    (102, 156, 255),
+    (61, 219, 132),
+    (167, 139, 250),
+    (254, 159, 67),
+    (244, 115, 182),
+    (247, 113, 112),
+    (45, 212, 192),
+    (250, 204, 22),
+];
 
 /// The colours a tile may be given, in the order the chooser turns them.
 pub(crate) const TILE_COLORS: [Rgba; 8] = [
@@ -184,7 +201,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Layout => layout(cx),
         Screen::HomeOrder => home_order(cx),
         Screen::HomeTitle => home_title(cx),
-        Screen::Accent => accent(cx),
+        Screen::Theme => theme_page(cx),
         Screen::Serve => serve(cx),
         Screen::Fetch => fetch(cx),
         Screen::DataApps => data_apps(cx),
@@ -349,12 +366,417 @@ fn fit(c: Canvas, t: &Theme, bottom: f32) -> Canvas {
 }
 
 fn hits(rects: &[Rect], actions: &[Action]) -> Vec<Hit> {
-    rects.iter().zip(actions).map(|(&rect, &action)| Hit { rect, action }).collect()
+    rects
+        .iter()
+        .zip(actions)
+        .map(|(&rect, &action)| Hit { rect, action })
+        .collect()
 }
 
-/// Recovery home, laid out like the Settings root: title, search, a device
-/// card, then grouped entries. The status bar carries the readings: the
-/// slot, the data partition's lock and the battery's temperature.
+/// How a tile's ink reads on `color`: black on a bright fill, white on a
+/// dark one.
+fn home_ink_on(color: Rgba) -> Rgba {
+    let lum = 0.2126 * color.r as f32 + 0.7152 * color.g as f32 + 0.0722 * color.b as f32;
+    if lum > 150.0 {
+        Rgba::rgb(0, 0, 0)
+    } else {
+        Rgba::rgb(255, 255, 255)
+    }
+}
+
+/// The colour of one of the four quick tiles' icon. The restore tile keeps
+/// the green the stock backup tools give it.
+fn home_quick_color(entry: Entry) -> Rgba {
+    match entry {
+        Entry::Restore => GREEN,
+        _ => entry.color(),
+    }
+}
+
+/// The entries the new home page lays out itself, rather than leaving them
+/// to the sections below.
+fn home_fixed(entry: Entry) -> bool {
+    matches!(
+        entry,
+        Entry::Install
+            | Entry::Backup
+            | Entry::Restore
+            | Entry::Reboot
+            | Entry::Mount
+            | Entry::Decrypt
+            | Entry::Advanced
+            | Entry::Settings
+            | Entry::Wipe
+    )
+}
+
+/// The line under the four quick tiles.
+fn home_quick_sub(entry: Entry, l: Lang) -> &'static str {
+    match entry {
+        Entry::Install => l.among("刷入 zip 包", "刷入 zip 包", "Flash zip packages"),
+        Entry::Backup => l.among("分区与数据", "分區與資料", "Partitions and data"),
+        Entry::Restore => l.among("从备份还原", "從備份還原", "Restore from backup"),
+        Entry::Reboot => l.among("系统 / recovery", "系統 / recovery", "System / recovery"),
+        _ => "",
+    }
+}
+
+/// The battery in the home summary: an outline with the charged part
+/// filled, and the terminal on its right; no bolt, the words beside it say
+/// whether it charges.
+fn home_battery(c: &mut Canvas, t: &Theme, x: f32, y: f32, level: u8) {
+    let m = &t.m;
+    let (w, h) = (m.dp(22.0), m.dp(12.0));
+    let stroke = m.dp(1.6);
+    c.stroke_round_rect(x, y, w, h, h / 2.0, stroke, t.pal.accent);
+    let pad = m.dp(2.6);
+    let inner_w = (w - pad * 2.0).max(0.0);
+    let inner_h = (h - pad * 2.0).max(0.0);
+    let ratio = (level as f32 / 100.0).clamp(0.0, 1.0);
+    if ratio > 0.0 {
+        c.fill_round_rect(
+            x + pad,
+            y + pad,
+            (inner_w * ratio).max(inner_h),
+            inner_h,
+            inner_h / 2.0,
+            t.pal.accent,
+        );
+    }
+    c.fill_round_rect(
+        x + w + m.dp(0.5),
+        y + (h - m.dp(5.0)) / 2.0,
+        m.dp(2.5),
+        m.dp(5.0),
+        m.dp(0.8),
+        t.pal.accent,
+    );
+}
+
+/// The device summary at the top of the home page: the phone, its system,
+/// the charge and the storage room, in one card.
+fn home_summary(c: &mut Canvas, t: &Theme, f: &Fonts, i: &DeviceInfo, l: Lang, top: f32) -> Rect {
+    let m = &t.m;
+    let x = m.margin;
+    let w = m.w as f32 - m.margin * 2.0;
+    let h = m.dp(134.0);
+    c.fill_round_rect(x, top, w, h, m.card_radius, t.pal.card);
+    let (left, right) = (x + m.inner, x + w - m.inner);
+    let version = format!("Skyward {VERSION}");
+    let vpx = m.dp(14.0);
+    let vw = c.text_width(&f.body, &version, vpx);
+    c.text_top(
+        &f.heading,
+        &i.model,
+        left,
+        top + m.dp(20.0),
+        m.dp(21.0),
+        t.pal.text,
+        Some((right - left - vw - m.dp(10.0)).max(m.dp(40.0))),
+    );
+    c.text_top(
+        &f.body,
+        &version,
+        right - vw,
+        top + m.dp(20.0),
+        vpx,
+        t.pal.subtitle,
+        None,
+    );
+    let sub = match &i.os_version {
+        Some(v) => format!("{} · {v}", i.codename),
+        None => i.codename.clone(),
+    };
+    c.text_top(
+        &f.body,
+        &sub,
+        left,
+        top + m.dp(48.0),
+        m.dp(15.0),
+        t.pal.subtitle,
+        Some(right - left),
+    );
+
+    if let Some(b) = &i.battery {
+        let cy = top + m.dp(80.0);
+        home_battery(c, t, left, cy - m.dp(6.0), b.level);
+        let level = format!("{}%", b.level);
+        let px = m.dp(16.0);
+        c.text_top(
+            &f.heading,
+            &level,
+            left + m.dp(30.0),
+            top + m.dp(74.0),
+            px,
+            t.pal.text,
+            None,
+        );
+        let lw = c.text_width(&f.heading, &level, px);
+        let charge = fmt::charge(l, b.charge);
+        c.text_top(
+            &f.heading,
+            charge,
+            left + m.dp(30.0) + lw + m.dp(6.0),
+            top + m.dp(74.0),
+            px,
+            t.pal.accent,
+            None,
+        );
+        if let Some(temp) = b.temp {
+            let text = fmt::celsius(temp);
+            let tw = c.text_width(&f.body, &text, m.dp(15.0));
+            c.text_top(
+                &f.body,
+                &text,
+                right - tw,
+                top + m.dp(74.0),
+                m.dp(15.0),
+                t.pal.subtitle,
+                None,
+            );
+        }
+    }
+
+    c.text_top(
+        &f.body,
+        l.among("存储空间", "儲存空間", "Storage"),
+        left,
+        top + m.dp(101.0),
+        m.dp(15.0),
+        t.pal.subtitle,
+        None,
+    );
+    if let Some(storage) = &i.storage {
+        if let Some(text) = fmt::storage_used(storage).map(|text| text.replace('/', " / ")) {
+            let tw = c.text_width(&f.body, &text, m.dp(15.0));
+            c.text_top(
+                &f.body,
+                &text,
+                right - tw,
+                top + m.dp(101.0),
+                m.dp(15.0),
+                t.pal.subtitle,
+                None,
+            );
+        }
+        let (bar_x, bar_y, bar_h) = (left, top + m.dp(120.0), m.dp(6.0));
+        let bar_w = right - left;
+        c.fill_round_rect(bar_x, bar_y, bar_w, bar_h, bar_h / 2.0, t.pal.track);
+        if let Some(free) = storage.free {
+            let used = storage.total.saturating_sub(free);
+            let ratio = (used as f32 / storage.total.max(1) as f32).clamp(0.0, 1.0);
+            if ratio > 0.0 {
+                c.fill_round_rect(
+                    bar_x,
+                    bar_y,
+                    (bar_w * ratio).max(bar_h),
+                    bar_h,
+                    bar_h / 2.0,
+                    t.pal.accent,
+                );
+            }
+        }
+    }
+    Rect::new(x, top, w, h)
+}
+
+/// One of the four quick tiles: its fill, its icon tile, its name and the
+/// line under it.
+#[allow(clippy::too_many_arguments)]
+fn home_quick_tile(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    l: Lang,
+    entry: Entry,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    primary: bool,
+    active: bool,
+) {
+    let m = &t.m;
+    let fill = if primary { t.pal.accent } else { t.pal.card };
+    c.fill_round_rect(x, y, w, h, m.dp(18.0), fill);
+    let (ix, iy, size) = (x + m.dp(15.0), y + m.dp(15.0), m.dp(39.0));
+    let (back, ink) = if primary {
+        (t.pal.bg, t.pal.accent)
+    } else {
+        (home_quick_color(entry), Rgba::rgb(255, 255, 255))
+    };
+    c.fill_round_rect(ix, iy, size, size, m.dp(10.0), back);
+    icons::glyph(
+        c,
+        entry.icon(),
+        ix + size / 2.0,
+        iy + size / 2.0,
+        m.dp(22.0),
+        ink,
+    );
+    let text = if primary {
+        home_ink_on(t.pal.accent)
+    } else {
+        t.pal.text
+    };
+    let sub = if primary {
+        text.with_alpha(200)
+    } else {
+        t.pal.subtitle
+    };
+    c.text_top(
+        &f.heading,
+        entry.name(l),
+        x + m.dp(15.0),
+        y + m.dp(74.0),
+        m.dp(18.0),
+        text,
+        Some(w - m.dp(30.0)),
+    );
+    c.text_top(
+        &f.body,
+        home_quick_sub(entry, l),
+        x + m.dp(15.0),
+        y + m.dp(99.0),
+        m.dp(13.0),
+        sub,
+        Some(w - m.dp(30.0)),
+    );
+    if active {
+        c.stroke_round_rect(
+            x + m.dp(1.5),
+            y + m.dp(1.5),
+            w - m.dp(3.0),
+            h - m.dp(3.0),
+            m.dp(18.0),
+            m.dp(2.5),
+            t.pal.accent,
+        );
+    }
+}
+
+/// One state tag under the device card. Returns where the next tag starts.
+#[allow(clippy::too_many_arguments)]
+fn home_tag(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    x: f32,
+    y: f32,
+    h: f32,
+    text: &str,
+    back: Rgba,
+    ink: Rgba,
+    action: Action,
+    out: &mut Vec<Hit>,
+) -> f32 {
+    let m = &t.m;
+    let px = m.dp(13.0);
+    let pad = m.dp(12.0);
+    let w = c.text_width(&f.heading, text, px) + pad * 2.0;
+    c.fill_round_rect(x, y, w, h, h / 2.0, back);
+    c.text_vc(&f.heading, text, x + pad, y + h / 2.0, px, ink, None);
+    out.push(Hit {
+        rect: Rect::new(x, y, w, h),
+        action,
+    });
+    x + w + m.dp(8.0)
+}
+
+/// The notices that ask for something: a low battery, an update waiting, a
+/// restart into the other slot, tasks still running, or a system that did
+/// not start. Drawn under the tags, a list of their own.
+fn home_alerts(cx: &Ctx, c: &mut Canvas, y: f32) -> Option<(f32, Vec<Hit>)> {
+    let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
+    let m = &t.m;
+    let low = match i
+        .battery
+        .as_ref()
+        .and_then(skyward_install::battery_refusal)
+    {
+        Some(Refusal::Battery { level, charging }) => Some(fmt::battery_low(l, level, charging)),
+        _ => None,
+    };
+    let next = match (i.slot, &cx.state.boot_slots) {
+        (Some(now), Some(Ok(slots))) if slots.active != now => {
+            Some(fmt::next_boot(l, slots.active, now))
+        }
+        _ => None,
+    };
+    let running = crate::app::running_tasks(cx.state);
+    let task_note: Option<String> = (!running.is_empty()).then(|| {
+        let names: Vec<&str> = running.iter().map(|task| task.title(l)).collect();
+        format!(
+            "{} · {}",
+            running.len(),
+            names.join(l.among("、", "、", ", "))
+        )
+    });
+    let mut rows = Vec::new();
+    let mut opens = Vec::new();
+    if let Some((title, note)) = &low {
+        rows.push(
+            Row::new(title)
+                .icon(RED, Icon::Battery)
+                .subtitle(note)
+                .trail(Trail::None),
+        );
+        opens.push(None);
+    }
+    if let Some(note) = fmt::snapshot_note(l, &i.snapshot) {
+        rows.push(
+            Row::new(fmt::snapshot(l, &i.snapshot))
+                .icon(ORANGE, Icon::Layers)
+                .subtitle(note)
+                .trail(Trail::Arrow),
+        );
+        opens.push(Some(Action::Open(Screen::Update)));
+    }
+    if let Some((title, note)) = &next {
+        rows.push(
+            Row::new(title)
+                .icon(ORANGE, Icon::Power)
+                .subtitle(note)
+                .trail(Trail::Arrow),
+        );
+        opens.push(Some(Action::Open(Screen::Slot)));
+    }
+    if let Some(note) = &task_note {
+        rows.push(
+            Row::new(l.among("任务", "任務", "Tasks"))
+                .icon(GREEN, Icon::Clock)
+                .subtitle(note)
+                .trail(Trail::Arrow),
+        );
+        opens.push(Some(Action::Open(Screen::Tasks)));
+    }
+    if cx.state.system_notice.is_some() {
+        let why = l.pick(texts::home::TAP_TO_SEE_WHY);
+        rows.push(
+            Row::new(l.pick(texts::systems::SECOND_FAILED))
+                .icon(RED, Icon::Systems)
+                .subtitle(why)
+                .trail(Trail::Arrow),
+        );
+        opens.push(Some(Action::Open(Screen::Systems)));
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let list = widgets::list(c, t, f, y + m.card_gap, &rows);
+    Some((
+        list.bottom,
+        list.rows
+            .iter()
+            .zip(opens)
+            .filter_map(|(&rect, action)| action.map(|action| Hit { rect, action }))
+            .collect(),
+    ))
+}
+
+/// Recovery home, now the dashboard the madrid build draws: the device and
+/// its state, the quick actions, the tools that are used most, and the
+/// sections the user arranged below them.
 pub fn home(cx: &Ctx) -> Frame {
     home_with_active(cx, None)
 }
@@ -363,146 +785,217 @@ pub fn home(cx: &Ctx) -> Frame {
 pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
     let m = &t.m;
-    // A short panel holds fewer rows than the home page has once apps,
-    // images and recordings are all on it: let it scroll through all of
-    // them rather than crop the last section.
     let mut c = sheet(cx, if m.h < 1600 { m.h * 6 } else { m.h * 3 }, t.pal.bg);
     let mut out = Vec::new();
-    // The search bar is left room on the page and drawn over it, folding
-    // away as the page scrolls up.
-    let bar = Rect::new(t.m.margin, t.m.content_top, t.m.w as f32 - t.m.margin * 2.0, t.m.search_h);
-    let mut y = bar.y + bar.h + t.m.after_search;
-    let cards_top = y;
-    let fold = Fold { bar, hint: l.pick(texts::search::HINT), span: cards_top - bar.y };
-    out.push(Hit { rect: bar, action: Action::Open(Screen::Search) });
+    let title = cx.state.home_title.clone();
+    let head = !title.is_empty();
+    let top = if head { m.content_top } else { m.dp(84.0) };
 
-    let sub = match &i.os_version {
-        Some(v) => format!("{} · {v}", i.codename),
-        None => i.codename.clone(),
-    };
-    // Under the phone's name the card holds only what asks for something to
-    // be done: a battery too low to install on, an update waiting to merge,
-    // and a restart into the slot the system does not run from now.
-    let low = match i.battery.as_ref().and_then(skyward_install::battery_refusal) {
-        Some(Refusal::Battery { level, charging }) => Some(fmt::battery_low(l, level, charging)),
-        _ => None,
-    };
-    let next = match (i.slot, &cx.state.boot_slots) {
-        (Some(now), Some(Ok(slots))) if slots.active != now => Some(fmt::next_boot(l, slots.active, now)),
-        _ => None,
-    };
-    // Work still going on in a page that was left: the card leads to it.
-    let running = crate::app::running_tasks(cx.state);
-    let task_note: Option<String> = (!running.is_empty()).then(|| {
-        let names: Vec<&str> = running.iter().map(|task| task.title(l)).collect();
-        format!("{} · {}", running.len(), names.join(l.among("、", "、", ", ")))
+    let card = home_summary(&mut c, t, f, i, l, top);
+    if active == Some(Screen::About) {
+        c.stroke_round_rect(
+            card.x + m.dp(1.5),
+            card.y + m.dp(1.5),
+            card.w - m.dp(3.0),
+            card.h - m.dp(3.0),
+            m.card_radius,
+            m.dp(2.5),
+            t.pal.accent,
+        );
+    }
+    // The version label doubles as the search button: the target home page
+    // has no search bar, and this keeps search one touch away.
+    let version = format!("Skyward {VERSION}");
+    let vw = c.text_width(&f.body, &version, m.dp(14.0));
+    out.push(Hit {
+        rect: Rect::new(
+            card.x + card.w - m.inner - vw - m.dp(8.0),
+            top + m.dp(8.0),
+            vw + m.dp(16.0),
+            m.dp(36.0),
+        ),
+        action: Action::Open(Screen::Search),
     });
-    let mut rows = Vec::new();
-    let mut opens = Vec::new();
-    if let Some((title, note)) = &low {
-        rows.push(Row::new(title).icon(RED, Icon::Battery).subtitle(note).trail(Trail::None));
-        opens.push(None);
+    out.push(Hit {
+        rect: Rect::new(card.x, top + m.dp(48.0), card.w, m.dp(86.0)),
+        action: Action::Open(Screen::About),
+    });
+
+    let y = top + m.dp(134.0);
+    let tag_y = y + m.dp(7.0);
+    let tag_h = m.dp(24.0);
+    let mut tx = m.margin;
+    if let Some(slot) = i.slot {
+        let text = format!("{} {}", l.among("槽位", "槽位", "Slot"), slot.letter());
+        tx = home_tag(
+            &mut c,
+            t,
+            f,
+            tx,
+            tag_y,
+            tag_h,
+            &text,
+            t.pal.badge,
+            BLUE,
+            Action::Open(Screen::Slot),
+            &mut out,
+        );
     }
-    if let Some(note) = fmt::snapshot_note(l, &i.snapshot) {
-        rows.push(Row::new(fmt::snapshot(l, &i.snapshot)).icon(ORANGE, Icon::Layers).subtitle(note).trail(Trail::Arrow));
-        opens.push(Some(Action::Open(Screen::Update)));
-    }
-    if let Some((title, note)) = &next {
-        rows.push(Row::new(title).icon(ORANGE, Icon::Power).subtitle(note).trail(Trail::Arrow));
-        opens.push(Some(Action::Open(Screen::Slot)));
-    }
-    if let Some(note) = &task_note {
-        rows.push(Row::new(l.among("任务", "任務", "Tasks")).icon(GREEN, Icon::Clock).subtitle(note).trail(Trail::Arrow));
-        opens.push(Some(Action::Open(Screen::Tasks)));
-    }
-    if cx.state.system_notice.is_some() {
-        let why = l.pick(texts::home::TAP_TO_SEE_WHY);
-        rows.push(Row::new(l.pick(texts::systems::SECOND_FAILED)).icon(RED, Icon::Systems).subtitle(why).trail(Trail::Arrow));
-        opens.push(Some(Action::Open(Screen::Systems)));
-    }
-    let card_active = if active == Some(Screen::About) {
-        Some(0)
-    } else {
-        opens.iter().position(|open| active.is_some_and(|a| *open == Some(Action::Open(a)))).map(|k| k + 1)
-    };
-    let card = widgets::device_card_active(&mut c, t, f, y, &i.model, &sub, &rows, card_active);
-    out.push(Hit { rect: card.rows[0], action: Action::Open(Screen::About) });
-    out.extend(card.rows[1..].iter().zip(&opens).filter_map(|(&rect, open)| open.map(|action| Hit { rect, action })));
-    y = card.bottom + t.m.card_gap;
-    // The four readings the pudding home keeps under the phone's name, in
-    // a card of their own: the slot, the data partition, the room left and
-    // the charge.
-    let slot = i.slot.map(Slot::letter).unwrap_or("\u{2014}");
-    let data = fmt::data(l, &cx.state.data).to_string();
-    let free = i.storage.as_ref().and_then(|storage| storage.free).map(fmt::gb).unwrap_or_else(|| "\u{2014}".to_owned());
-    let charge = match &i.battery {
-        Some(b) => format!("{}%", b.level),
-        None => "\u{2014}".to_owned(),
-    };
-    let readings = [
-        (slot.to_string(), l.among("当前槽位", "當前槽位", "Current slot")),
-        (data, l.among("数据分区", "資料分區", "Data")),
-        (free, l.among("可用空间", "可用空間", "Free")),
-        (charge, l.among("电量", "電量", "Battery")),
-    ];
-    let (left, right) = (m.margin, m.w as f32 - m.margin);
-    let box_h = m.dp(76.0);
-    c.fill_round_rect(left, y, right - left, box_h, m.card_radius, t.pal.card);
-    for (k, (value, label)) in readings.iter().enumerate() {
-        let cx = left + (right - left) * (k as f32 + 0.5) / 4.0;
-        c.text_center(&f.value, value, cx, y + box_h * 0.4, m.sub_px * 1.15, t.pal.text);
-        c.text_center(&f.body, label, cx, y + box_h * 0.74, m.sub_px * 0.9, t.pal.subtitle);
-    }
-    y += box_h + t.m.card_gap;
-    // On a phone whose WLAN the recovery brings up, the WLAN comes first
-    // under the device, as on the stock settings home; with it, where the
-    // phone can hold a second system, the two systems.
-    let mut rows = Vec::new();
-    let mut opens = Vec::new();
-    if let Some(w) = &cx.state.wlan {
-        rows.push(Row::new(l.pick(texts::page::WLAN)).icon(BLUE, Icon::Wlan).trail(Trail::Value(fmt::wlan_value(l, w))));
-        opens.push(Action::Open(Screen::Wlan));
-    }
-    let starts = systems_value(cx);
+    let status = fmt::data(l, &cx.state.data);
+    tx = home_tag(
+        &mut c,
+        t,
+        f,
+        tx,
+        tag_y,
+        tag_h,
+        status,
+        t.pal.card,
+        t.pal.text,
+        Action::Open(Screen::Decrypt),
+        &mut out,
+    );
     if cx.state.offers(Screen::Systems) {
-        let row = Row::new(l.pick(texts::page::DUAL_BOOT)).icon(PURPLE, Icon::Systems);
-        rows.push(match &starts {
-            Some(value) => row.trail(Trail::Value(value)),
-            None => row,
+        let no_second = l.among("未安装", "未安裝", "Not installed");
+        let text = match systems_value(cx) {
+            Some(value) if value.as_str() == l.pick(texts::home::NO_SECOND_SYSTEM) => {
+                no_second.to_string()
+            }
+            Some(value) => value,
+            None => no_second.to_string(),
+        };
+        tx = home_tag(
+            &mut c,
+            t,
+            f,
+            tx,
+            tag_y,
+            tag_h,
+            &text,
+            t.pal.badge,
+            t.pal.accent,
+            Action::Open(Screen::Systems),
+            &mut out,
+        );
+    }
+    let _ = tx;
+
+    let mut after = tag_y + tag_h;
+    let mut had_alerts = false;
+    if let Some((bottom, hits)) = home_alerts(cx, &mut c, after) {
+        out.extend(hits);
+        after = bottom;
+        had_alerts = true;
+    }
+    if let Some(w) = &cx.state.wlan {
+        let gap = if !had_alerts { m.dp(19.0) } else { m.card_gap };
+        let row = Row::new(l.pick(texts::page::WLAN))
+            .icon(BLUE, Icon::Wlan)
+            .trail(Trail::Value(fmt::wlan_value(l, w)));
+        let list = if active == Some(Screen::Wlan) {
+            widgets::list_active(&mut c, t, f, after + gap, &[row], Some(0))
+        } else {
+            widgets::list(&mut c, t, f, after + gap, &[row])
+        };
+        out.extend(hits(&list.rows, &[Action::Open(Screen::Wlan)]));
+        after = list.bottom;
+    }
+
+    let quick_y = after + m.card_gap;
+    let tile_w = (m.w as f32 - m.margin * 2.0 - m.card_gap) / 2.0;
+    let tile_h = m.dp(118.0);
+    for (at, entry) in [Entry::Install, Entry::Backup, Entry::Restore, Entry::Reboot]
+        .into_iter()
+        .enumerate()
+    {
+        let (col, row) = (at % 2, at / 2);
+        let x = m.margin + (tile_w + m.card_gap) * col as f32;
+        let y = quick_y + (tile_h + m.card_gap) * row as f32;
+        home_quick_tile(
+            &mut c,
+            t,
+            f,
+            l,
+            entry,
+            x,
+            y,
+            tile_w,
+            tile_h,
+            entry == Entry::Install,
+            active == Some(entry.screen()),
+        );
+        out.push(Hit {
+            rect: Rect::new(x, y, tile_w, tile_h),
+            action: entry.action(),
         });
-        opens.push(Action::Open(Screen::Systems));
     }
-    if !rows.is_empty() {
-        let first_active = opens.iter().position(|open| active.is_some_and(|a| *open == Action::Open(a)));
-        let first = widgets::list_active(&mut c, t, f, y, &rows, first_active);
-        out.extend(hits(&first.rows, &opens));
-        y = first.bottom + t.m.card_gap;
+    let mut after = quick_y + tile_h * 2.0 + m.card_gap;
+
+    let mut rows = Vec::new();
+    let mut acts = Vec::new();
+    let mut screens = Vec::new();
+    for entry in [
+        Entry::Mount,
+        Entry::Decrypt,
+        Entry::Advanced,
+        Entry::Settings,
+        Entry::Wipe,
+    ] {
+        let mut row = Row::new(entry.name(l)).icon(entry.color(), entry.icon());
+        if entry == Entry::Decrypt {
+            row = row.trail(Trail::Value(fmt::data(l, &cx.state.data)));
+        }
+        rows.push(row);
+        acts.push(entry.action());
+        screens.push(entry.screen());
     }
-    // The sections the home page holds, each a card: its name and the
-    // entries under it, in the order the user arranged.
+    let at = screens.iter().position(|&screen| active == Some(screen));
+    let list = if let Some(at) = at {
+        widgets::list_active(&mut c, t, f, after + m.card_gap, &rows, Some(at))
+    } else {
+        widgets::list(&mut c, t, f, after + m.card_gap, &rows)
+    };
+    out.extend(hits(&list.rows, &acts));
+    after = list.bottom;
+
     for section in &cx.state.home_sections {
-        let entries: Vec<crate::app::Entry> =
-            section.entries.iter().copied().filter(|entry| cx.state.offers(entry.screen())).collect();
+        let entries: Vec<Entry> = section
+            .entries
+            .iter()
+            .copied()
+            .filter(|entry| !home_fixed(*entry) && cx.state.offers(entry.screen()))
+            .collect();
         if entries.is_empty() {
             continue;
         }
-        let heading = if section.name.is_empty() { l.among("更多", "更多", "More") } else { section.name.as_str() };
-        let top = widgets::section(&mut c, t, f, y, heading);
-        let rows: Vec<Row> = entries.iter().map(|entry| Row::new(entry.name(l)).icon(entry.color(), entry.icon())).collect();
-        let list = widgets::list(&mut c, t, f, top, &rows);
+        let heading = if section.name.is_empty() {
+            l.among("更多", "更多", "More")
+        } else {
+            crate::app::section_name(l, &section.name)
+        };
+        let top = widgets::section(&mut c, t, f, after, heading);
+        let rows: Vec<Row> = entries
+            .iter()
+            .map(|entry| Row::new(entry.name(l)).icon(entry.color(), entry.icon()))
+            .collect();
         let acts: Vec<Action> = entries.iter().map(|entry| entry.action()).collect();
+        let screens: Vec<Screen> = entries.iter().map(|entry| entry.screen()).collect();
+        let at = screens.iter().position(|&screen| active == Some(screen));
+        let list = if let Some(at) = at {
+            widgets::list_active(&mut c, t, f, top, &rows, Some(at))
+        } else {
+            widgets::list(&mut c, t, f, top, &rows)
+        };
         out.extend(hits(&list.rows, &acts));
-        y = list.bottom + t.m.card_gap;
+        after = list.bottom + m.card_gap;
     }
-    // However little it holds, the page scrolls far enough to fold its bar
-    // away.
-    let height = fitted(t, y).max(t.m.h + fold.span.ceil() as u32);
-    let title = if cx.state.home_title.is_empty() {
-        std::borrow::Cow::Borrowed(HOME_TITLE)
-    } else {
-        std::borrow::Cow::Owned(cx.state.home_title.clone())
-    };
-    Frame { back: false, fold: Some(fold), ..Frame::new(t, c.crop_height(height), out, title, cards_top) }
+
+    let height = fitted(t, after);
+    let mut frame = Frame::new(t, c.crop_height(height), out, title, top);
+    frame.header = head;
+    frame.back = false;
+    frame.fold = None;
+    frame
 }
 
 /// The wireless file transfer: the folder offered, whether the service
@@ -884,35 +1377,114 @@ pub fn record(cx: &Ctx) -> Frame {
             "Takes go to DCIM/Screenrecords on internal storage and are written as they are recorded: a power cut loses the last second at most. Drag the pill anywhere.",
         ),
     );
-    Frame::new(t, fit(c, t, y), out, l.among("录屏", "錄影", "Screen recording"), top)
+    Frame::new(
+        t,
+        fit(c, t, y),
+        out,
+        l.among("录屏", "錄影", "Screen recording"),
+        top,
+    )
 }
 
-/// The accent colour the pages take: the theme's own, or one of a set.
-#[allow(clippy::type_complexity)]
-pub fn accent(cx: &Ctx) -> Frame {
+/// The four themes, the accent colour that overrides the chosen theme's own,
+/// and the two switches that let the installed system's dark mode or the
+/// clock's hour choose one.
+pub fn theme_page(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = page(cx);
-    let top = t.m.content_top;
-    const CHOICES: [(&str, &str, &str, (u8, u8, u8)); 9] = [
-        ("红", "紅", "Red", (0xfa, 0x38, 0x2e)),
-        ("橙", "橙", "Orange", (0xff, 0x69, 0x00)),
-        ("琥珀", "琥珀", "Amber", (0xf5, 0xa6, 0x23)),
-        ("绿", "綠", "Green", (0x1d, 0xcd, 0x3a)),
-        ("青", "青", "Teal", (0x00, 0xb8, 0xc8)),
-        ("蓝", "藍", "Blue", (0x34, 0x82, 0xff)),
-        ("靛", "靛", "Indigo", (0x5b, 0x5b, 0xf0)),
-        ("紫", "紫", "Purple", (0x77, 0x67, 0xf9)),
-        ("粉", "粉", "Pink", (0xff, 0x4f, 0xa0)),
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let cards = widgets::theme_cards(&mut c, t, f, l, top, s.theme, t.pal.accent);
+    let picks = [
+        Action::PickTheme(ThemeKind::Obsidian),
+        Action::PickTheme(ThemeKind::Graphite),
+        Action::PickTheme(ThemeKind::Midnight),
+        Action::PickTheme(ThemeKind::Dawn),
     ];
-    let mut rows = vec![Row::new(l.among("默认", "預設", "Default")).icon(t.pal.accent, Icon::Layers).trail(Trail::Check(s.accent.is_none()))];
-    let mut acts = vec![Action::Accent(None)];
-    for (hans, hant, en, (r, g, b)) in CHOICES {
-        rows.push(Row::new(l.among(hans, hant, en)).icon(Rgba::rgb(r, g, b), Icon::Layers).trail(Trail::Check(s.accent == Some((r, g, b)))));
-        acts.push(Action::Accent(Some((r, g, b))));
+    out.extend(hits(&cards.rows, &picks));
+
+    let mut y = widgets::section(
+        &mut c,
+        t,
+        f,
+        cards.bottom + m.dp(18.0),
+        l.among("强调色", "強調色", "Accent colour"),
+    );
+    let card_h = m.dp(74.0);
+    c.fill_round_rect(
+        m.margin,
+        y,
+        m.w as f32 - m.margin * 2.0,
+        card_h,
+        m.card_radius,
+        t.pal.card,
+    );
+    let swatch = m.dp(34.0);
+    let gap = m.dp(5.0);
+    let cy = y + card_h / 2.0;
+    for (k, &(r, g, b)) in ACCENTS.iter().enumerate() {
+        let cx = m.margin + m.dp(16.0) + swatch / 2.0 + (swatch + gap) * k as f32;
+        c.fill_circle(cx, cy, swatch / 2.0, Rgba::rgb(r, g, b));
+        if s.accent == Some((r, g, b)) {
+            c.stroke_circle(cx, cy, swatch / 2.0 + m.dp(3.0), m.dp(2.0), t.pal.text);
+        }
+        out.push(Hit {
+            rect: Rect::new(cx - swatch / 2.0, cy - swatch / 2.0, swatch, swatch),
+            action: Action::Accent(Some((r, g, b))),
+        });
     }
-    let list = widgets::list(&mut c, t, f, top, &rows);
-    let out = hits(&list.rows, &acts);
-    Frame::new(t, c.crop_height(fitted(t, list.bottom)), out, l.among("强调色", "強調色", "Accent colour"), top)
+    y += card_h;
+    y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.among(
+            "选中的颜色用于开关、滑块和高亮部分；重新选择主题会恢复该主题自带的强调色。",
+            "選中的顏色用於開關、滑塊和高亮部分；重新選擇主題會恢復該主題自帶的強調色。",
+            "The chosen colour is used for switches, sliders and highlights; choosing a theme again restores that theme's own accent.",
+        ),
+    );
+    y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.among(
+            "只换配色，页面布局不变。",
+            "只換配色，頁面佈局不變。",
+            "Only the colours change; the page layout stays.",
+        ),
+    );
+    y += m.card_gap;
+
+    let rows = [
+        Row::new(l.among("跟随系统", "跟隨系統", "Follow system"))
+            .subtitle(l.among(
+                "按安装系统的深色模式自动选择",
+                "按安裝系統的深色模式自動選擇",
+                "Takes the installed system's dark mode.",
+            ))
+            .trail(Trail::Switch(s.follow_system_theme)),
+        Row::new(l.among("夜间自动深色", "夜間自動深色", "Dark at night"))
+            .subtitle(l.among(
+                "按所选时区，07:00–19:00 使用晨雾，其余时间使用曜石。",
+                "按所選時區，07:00–19:00 使用晨霧，其餘時間使用曜石。",
+                "Dawn from 07:00 to 19:00 and Obsidian otherwise, by the clock's zone.",
+            ))
+            .trail(Trail::Switch(s.night_theme)),
+    ];
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(
+        &list.rows,
+        &[
+            Action::Toggle(Switch::FollowSystemTheme),
+            Action::Toggle(Switch::NightTheme),
+        ],
+    ));
+    let y = list.bottom;
+    Frame::new(t, fit(c, t, y), out, l.among("主题", "主題", "Theme"), top)
 }
 
 /// The home page's sections and the entries in them, to arrange: tap an
@@ -1842,63 +2414,181 @@ pub fn settings(cx: &Ctx) -> Frame {
     let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
-    let themes = widgets::theme_picker(&mut c, t, f, l, top + t.m.dp(8.9));
-    out.extend(hits(&themes.rows, &[Action::Theme { dark: false }, Action::Theme { dark: true }]));
-    let mut y = widgets::section(&mut c, t, f, themes.bottom, l.pick(texts::settings::BRIGHTNESS));
+    let mut y = widgets::section_first(&mut c, t, f, top, l.pick(texts::settings::BRIGHTNESS));
     let off = fmt::screen_off(l, SCREEN_OFF[s.screen_off]);
     let below = Row::new(l.pick(texts::page::SCREEN_TIMEOUT)).trail(Trail::Value(&off));
-    let slider = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.pick(texts::settings::SCREEN_BRIGHTNESS), s.brightness, Some(below));
-    out.push(Hit { rect: slider.track, action: Action::Slider(Slider::Brightness) });
+    let slider = widgets::slider_card(
+        &mut c,
+        t,
+        f,
+        y,
+        Caption::Sun,
+        l.pick(texts::settings::SCREEN_BRIGHTNESS),
+        s.brightness,
+        Some(below),
+    );
+    out.push(Hit {
+        rect: slider.track,
+        action: Action::Slider(Slider::Brightness),
+    });
     if let Some(r) = slider.below {
-        out.push(Hit { rect: r, action: Action::Open(Screen::ScreenOff) });
+        out.push(Hit {
+            rect: r,
+            action: Action::Open(Screen::ScreenOff),
+        });
     }
-    y = widgets::section(&mut c, t, f, slider.bottom, l.pick(texts::settings::LOCK_SCREEN));
+    y = widgets::section(
+        &mut c,
+        t,
+        f,
+        slider.bottom,
+        l.pick(texts::settings::LOCK_SCREEN),
+    );
     let below = Row::new(l.pick(texts::page::DOUBLE_TAP)).trail(Trail::Switch(s.double_tap));
-    let blur = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.pick(texts::settings::LOCK_BLUR), s.lock_blur, Some(below));
-    out.push(Hit { rect: blur.track, action: Action::Slider(Slider::LockBlur) });
+    let blur = widgets::slider_card(
+        &mut c,
+        t,
+        f,
+        y,
+        Caption::Sun,
+        l.pick(texts::settings::LOCK_BLUR),
+        s.lock_blur,
+        Some(below),
+    );
+    out.push(Hit {
+        rect: blur.track,
+        action: Action::Slider(Slider::LockBlur),
+    });
     if let Some(row) = blur.below {
-        out.push(Hit { rect: row, action: Action::Toggle(Switch::DoubleTap) });
+        out.push(Hit {
+            rect: row,
+            action: Action::Toggle(Switch::DoubleTap),
+        });
     }
-    y = widgets::section(&mut c, t, f, blur.bottom, l.pick(texts::settings::VIBRATION));
+    y = widgets::section(
+        &mut c,
+        t,
+        f,
+        blur.bottom,
+        l.pick(texts::settings::VIBRATION),
+    );
 
     let below = Row::new(l.pick(texts::settings::TOUCH_VIBRATION)).trail(Trail::Switch(s.vibrate));
-    let vibration = widgets::slider_card(&mut c, t, f, y, Caption::Vibrate, l.pick(texts::settings::VIBRATION_INTENSITY), s.vibration, Some(below));
-    out.push(Hit { rect: vibration.track, action: Action::Slider(Slider::Vibration) });
+    let vibration = widgets::slider_card(
+        &mut c,
+        t,
+        f,
+        y,
+        Caption::Vibrate,
+        l.pick(texts::settings::VIBRATION_INTENSITY),
+        s.vibration,
+        Some(below),
+    );
+    out.push(Hit {
+        rect: vibration.track,
+        action: Action::Slider(Slider::Vibration),
+    });
     if let Some(r) = vibration.below {
-        out.push(Hit { rect: r, action: Action::Toggle(Switch::Vibrate) });
+        out.push(Hit {
+            rect: r,
+            action: Action::Toggle(Switch::Vibrate),
+        });
     }
-    y = widgets::section(&mut c, t, f, vibration.bottom, l.pick(texts::settings::GENERAL));
-    let general = widgets::list(&mut c, t, f, y, &[
-        Row::new(l.pick(texts::page::LANGUAGE)).icon(BLUE, Icon::Globe).trail(Trail::Value(l.name())),
-        Row::new(l.pick(texts::page::TIME_ZONE)).icon(ORANGE, Icon::Clock).trail(Trail::Value(s.zone_name())),
-    ]);
-    out.extend(hits(&general.rows, &[Action::Open(Screen::Language), Action::Open(Screen::TimeZone)]));
-    y = widgets::section(&mut c, t, f, general.bottom, l.pick(texts::settings::APPEARANCE));
+    y = widgets::section(
+        &mut c,
+        t,
+        f,
+        vibration.bottom,
+        l.pick(texts::settings::GENERAL),
+    );
+    let general = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[
+            Row::new(l.pick(texts::page::LANGUAGE))
+                .icon(BLUE, Icon::Globe)
+                .trail(Trail::Value(l.name())),
+            Row::new(l.pick(texts::page::TIME_ZONE))
+                .icon(ORANGE, Icon::Clock)
+                .trail(Trail::Value(s.zone_name())),
+        ],
+    );
+    out.extend(hits(
+        &general.rows,
+        &[
+            Action::Open(Screen::Language),
+            Action::Open(Screen::TimeZone),
+        ],
+    ));
+    y = widgets::section(
+        &mut c,
+        t,
+        f,
+        general.bottom,
+        l.pick(texts::settings::APPEARANCE),
+    );
     let wallpaper_value = match &s.wallpaper_file {
         Some(path) => path.rsplit('/').next().unwrap_or(path),
         None => l.pick(texts::wallpaper::SYSTEM_VALUE),
     };
-    let look = widgets::list(&mut c, t, f, y, &[
-        Row::new(l.pick(texts::settings::WALLPAPER)).icon(PURPLE, Icon::Layers).trail(Trail::Value(wallpaper_value)),
-        Row::new(l.pick(texts::settings::HOME_LAYOUT)).icon(BLUE, Icon::Backup),
-        Row::new(l.among("强调色", "強調色", "Accent colour")).icon(GREEN, Icon::Layers),
-    ]);
+    let look = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[
+            Row::new(l.among("主题", "主題", "Theme")).icon(GREEN, Icon::Layers),
+            Row::new(l.pick(texts::settings::WALLPAPER))
+                .icon(PURPLE, Icon::Layers)
+                .trail(Trail::Value(wallpaper_value)),
+            Row::new(l.pick(texts::settings::HOME_LAYOUT)).icon(BLUE, Icon::Backup),
+        ],
+    );
     out.extend(hits(
         &look.rows,
-        &[Action::OpenWallpaper, Action::Open(Screen::Layout), Action::Open(Screen::Accent)],
+        &[
+            Action::Open(Screen::Theme),
+            Action::OpenWallpaper,
+            Action::Open(Screen::Layout),
+        ],
     ));
     y = widgets::section(&mut c, t, f, look.bottom, "USB");
-    let usb = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::settings::FILE_TRANSFER)).icon(BLUE, Icon::Usb).trail(Trail::Switch(s.file_transfer))]);
+    let usb = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[Row::new(l.pick(texts::settings::FILE_TRANSFER))
+            .icon(BLUE, Icon::Usb)
+            .trail(Trail::Switch(s.file_transfer))],
+    );
     out.extend(hits(&usb.rows, &[Action::Toggle(Switch::FileTransfer)]));
-    y = widgets::footnote(&mut c, t, f, usb.bottom, l.pick(texts::settings::FILE_TRANSFER_NOTE));
+    y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        usb.bottom,
+        l.pick(texts::settings::FILE_TRANSFER_NOTE),
+    );
     y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::DEBUGGING));
-    let debug = widgets::list(&mut c, t, f, y, &[
-        Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
-        ]);
+    let debug = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal)],
+    );
     out.extend(hits(&debug.rows, &[Action::Open(Screen::Terminal)]));
-    Frame::new(t, fit(c, t, debug.bottom), out, l.pick(texts::page::SETTINGS), top)
+    Frame::new(
+        t,
+        fit(c, t, debug.bottom),
+        out,
+        l.pick(texts::page::SETTINGS),
+        top,
+    )
 }
-
 
 /// How long the screen stays on with nothing touched, opened from the
 /// settings.

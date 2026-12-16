@@ -624,18 +624,73 @@ mod tests {
     }
 
     #[test]
-    fn an_accent_colour_is_chosen_and_the_theme_takes_it() {
+    fn an_accent_colour_is_chosen_and_reselecting_the_theme_restores_its_own() {
         use crate::color::Rgba;
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Accent, W, H, PPD);
+        let mut app = App::new(Screen::Theme, W, H, PPD);
         let own = app.theme().pal.accent;
-        tap(&mut app, &f, &i, Action::Accent(Some((0x1d, 0xcd, 0x3a))));
-        assert_eq!(app.state.accent, Some((0x1d, 0xcd, 0x3a)));
-        assert_eq!(app.theme().pal.accent, Rgba::rgb(0x1d, 0xcd, 0x3a), "the theme takes the colour");
-        assert_eq!(app.settings().accent, Some([0x1d, 0xcd, 0x3a]), "and the settings keep it");
-        tap(&mut app, &f, &i, Action::Accent(None));
-        assert_eq!(app.theme().pal.accent, own, "the default is the theme's own again");
+        let kind = app.state.theme;
+        tap(&mut app, &f, &i, Action::Accent(Some((102, 156, 255))));
+        assert_eq!(app.state.accent, Some((102, 156, 255)));
+        assert_eq!(
+            app.theme().pal.accent,
+            Rgba::rgb(102, 156, 255),
+            "the theme takes the colour"
+        );
+        assert_eq!(
+            app.settings().accent,
+            Some([102, 156, 255]),
+            "and the settings keep it"
+        );
+        tap(&mut app, &f, &i, Action::PickTheme(kind));
+        assert_eq!(
+            app.state.accent, None,
+            "choosing the theme again restores its own accent"
+        );
+        assert_eq!(app.theme().pal.accent, own);
         assert_eq!(app.settings().accent, None);
+    }
+
+    #[test]
+    fn the_theme_follows_the_system_and_the_hour() {
+        use crate::theme::ThemeKind;
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.night_theme = true;
+        app.state.follow_system_zone = true;
+        app.state.system_zone = Some(crate::app::SystemZone::named("UTC").unwrap());
+        for (hour, kind) in [
+            (6, ThemeKind::Obsidian),
+            (7, ThemeKind::Dawn),
+            (18, ThemeKind::Dawn),
+            (19, ThemeKind::Obsidian),
+        ] {
+            app.state.now = hour * 3600;
+            assert_eq!(app.resolved_theme(), kind, "at {hour}:00 UTC");
+            assert_eq!(app.theme().dark, kind.dark());
+        }
+        app.state.night_theme = false;
+        app.state.follow_system_theme = true;
+        app.set_system_dark(Some(true));
+        assert_eq!(app.resolved_theme(), ThemeKind::Obsidian);
+        app.set_system_dark(Some(false));
+        assert_eq!(app.resolved_theme(), ThemeKind::Dawn);
+        app.set_system_dark(None);
+        assert_eq!(
+            app.resolved_theme(),
+            ThemeKind::Dawn,
+            "unknown dark mode falls back to Dawn"
+        );
+    }
+
+    #[test]
+    fn the_theme_page_switches_follow_the_system_and_the_night() {
+        let mut app = App::new(Screen::Theme, W, H, PPD);
+        app.act(Action::Toggle(Switch::FollowSystemTheme), 0);
+        assert!(app.state.follow_system_theme);
+        app.act(Action::Toggle(Switch::NightTheme), 0);
+        assert!(app.state.night_theme);
+        app.act(Action::Toggle(Switch::FollowSystemTheme), 0);
+        assert!(!app.state.follow_system_theme);
     }
 
     #[test]

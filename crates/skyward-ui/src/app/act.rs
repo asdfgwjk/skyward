@@ -97,9 +97,21 @@ impl App {
             }
             Action::Back | Action::CloseSearch => return self.back(now),
             Action::Theme { dark } => {
-                if self.state.dark != dark {
-                    self.state.dark = dark;
-                    self.refresh();
+                let kind = if dark {
+                    crate::theme::ThemeKind::Obsidian
+                } else {
+                    crate::theme::ThemeKind::Dawn
+                };
+                if self.state.theme != kind {
+                    self.state.theme = kind;
+                    self.settle_theme();
+                }
+            }
+            Action::PickTheme(kind) => {
+                if self.state.theme != kind || self.state.accent.is_some() {
+                    self.state.theme = kind;
+                    self.state.accent = None;
+                    self.settle_theme();
                 }
             }
             // The switch moves at once; the runtime then tells how the WLAN
@@ -138,7 +150,11 @@ impl App {
                     Switch::WlanRemember => &mut self.state.wlan_remember,
                     Switch::KernelSuOnline => &mut self.state.kernel_su_online,
                     Switch::KeepBackups => &mut self.state.keep_backups,
-                    Switch::Wlan | Switch::SystemTimeZone => unreachable!("the switch is turned above"),
+                    Switch::FollowSystemTheme => &mut self.state.follow_system_theme,
+                    Switch::NightTheme => &mut self.state.night_theme,
+                    Switch::Wlan | Switch::SystemTimeZone => {
+                        unreachable!("the switch is turned above")
+                    }
                 };
                 *on = !*on;
                 let now_on = *on;

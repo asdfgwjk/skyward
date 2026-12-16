@@ -48,6 +48,10 @@ pub enum Switch {
     WlanRemember,
     /// Keep the time zone the installed system is set to.
     SystemTimeZone,
+    /// Follow the installed system's dark mode.
+    FollowSystemTheme,
+    /// Dawn through the day and Obsidian at night.
+    NightTheme,
     /// Fetch the latest KernelSU release for the next install.
     KernelSuOnline,
     /// Leave the backups in internal storage when it is wiped.
@@ -487,14 +491,21 @@ mod tests {
     }
 
     #[test]
-    fn theme_previews_switch_the_theme() {
+    fn the_four_theme_cards_switch_the_theme() {
+        use crate::theme::ThemeKind;
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Settings, W, H, PPD);
-        tap(&mut app, &f, &i, Action::Theme { dark: true });
-        assert!(app.state.dark);
-        assert!(app.theme().dark);
-        tap(&mut app, &f, &i, Action::Theme { dark: false });
-        assert!(!app.state.dark);
+        let mut app = App::new(Screen::Theme, W, H, PPD);
+        for kind in [
+            ThemeKind::Graphite,
+            ThemeKind::Midnight,
+            ThemeKind::Dawn,
+            ThemeKind::Obsidian,
+        ] {
+            tap(&mut app, &f, &i, Action::PickTheme(kind));
+            assert_eq!(app.state.theme, kind);
+            assert_eq!(app.state.dark, kind.dark());
+            assert_eq!(app.theme().dark, kind.dark());
+        }
     }
 
     #[test]

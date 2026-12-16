@@ -175,14 +175,77 @@ pub struct Theme {
     pub dark: bool,
 }
 
+/// The four themes offered by the appearance page, in the order the page
+/// shows them. The names are the ones the settings file keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeKind {
+    Obsidian,
+    Graphite,
+    Midnight,
+    Dawn,
+}
+
+impl ThemeKind {
+    pub const ALL: [ThemeKind; 4] = [
+        ThemeKind::Obsidian,
+        ThemeKind::Graphite,
+        ThemeKind::Midnight,
+        ThemeKind::Dawn,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            ThemeKind::Obsidian => "obsidian",
+            ThemeKind::Graphite => "graphite",
+            ThemeKind::Midnight => "midnight",
+            ThemeKind::Dawn => "dawn",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Some(match id {
+            "obsidian" => ThemeKind::Obsidian,
+            "graphite" => ThemeKind::Graphite,
+            "midnight" => ThemeKind::Midnight,
+            "dawn" => ThemeKind::Dawn,
+            _ => return None,
+        })
+    }
+
+    /// Whether the theme is a dark one.
+    pub fn dark(self) -> bool {
+        !matches!(self, ThemeKind::Dawn)
+    }
+}
+
 impl Theme {
     /// `px_per_dp` is the panel density over 160, e.g. 3.0 at 480 dpi.
     pub fn light(w: u32, h: u32, px_per_dp: f32) -> Self {
-        Theme { pal: LIGHT, hero: LIGHT_HERO, m: metrics(w, h, px_per_dp), dark: false }
+        Theme {
+            pal: LIGHT,
+            hero: LIGHT_HERO,
+            m: metrics(w, h, px_per_dp),
+            dark: false,
+        }
     }
 
     pub fn dark(w: u32, h: u32, px_per_dp: f32) -> Self {
-        Theme { pal: DARK, hero: DARK_HERO, m: metrics(w, h, px_per_dp), dark: true }
+        Theme {
+            pal: DARK,
+            hero: DARK_HERO,
+            m: metrics(w, h, px_per_dp),
+            dark: true,
+        }
+    }
+
+    /// One of the four themes the appearance page offers.
+    pub fn of(kind: ThemeKind, w: u32, h: u32, px_per_dp: f32) -> Self {
+        Theme {
+            pal: palette(kind),
+            hero: if kind.dark() { DARK_HERO } else { LIGHT_HERO },
+            m: metrics(w, h, px_per_dp),
+            dark: kind.dark(),
+        }
     }
 
     /// This theme with every card as it shows behind a row held down.
@@ -191,6 +254,42 @@ impl Theme {
         t.pal.card = over(self.pal.row_press, self.pal.card);
         t.hero.card = over(self.pal.row_press, self.hero.card);
         t
+    }
+}
+
+/// The palette of one of the four themes. The dark themes take their inks
+/// from the dark palette and only change the surfaces and the accent; Dawn
+/// takes the light palette's inks.
+fn palette(kind: ThemeKind) -> Palette {
+    match kind {
+        ThemeKind::Obsidian => Palette {
+            bg: Rgba::rgb(0, 0, 0),
+            card: Rgba::rgb(26, 26, 28),
+            accent: Rgba::rgb(61, 219, 132),
+            search: Rgba::rgb(26, 26, 28),
+            badge: Rgba::rgb(29, 40, 64),
+            ..DARK
+        },
+        ThemeKind::Graphite => Palette {
+            bg: Rgba::rgb(27, 27, 29),
+            card: Rgba::rgb(30, 30, 32),
+            accent: Rgba::rgb(102, 156, 255),
+            search: Rgba::rgb(30, 30, 32),
+            badge: Rgba::rgb(29, 40, 64),
+            ..DARK
+        },
+        ThemeKind::Midnight => Palette {
+            bg: Rgba::rgb(0, 0, 0),
+            card: Rgba::rgb(23, 22, 20),
+            accent: Rgba::rgb(254, 159, 67),
+            search: Rgba::rgb(23, 22, 20),
+            badge: Rgba::rgb(52, 35, 21),
+            ..DARK
+        },
+        ThemeKind::Dawn => Palette {
+            accent: Rgba::rgb(79, 110, 253),
+            ..LIGHT
+        },
     }
 }
 

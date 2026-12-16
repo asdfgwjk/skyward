@@ -7,7 +7,7 @@ use crate::icons::{self, Icon};
 use crate::lang::Lang;
 use crate::sprite::Sprite;
 use crate::texts;
-use crate::theme::Theme;
+use crate::theme::{Theme, ThemeKind};
 use std::f32::consts::FRAC_PI_4;
 use unicode_script::{Script, UnicodeScript};
 
@@ -2758,6 +2758,164 @@ pub fn output_row(c: &mut Canvas, t: &Theme, f: &Fonts, lines: &[String], i: usi
     let first = base + if i == 0 { above } else { 0.0 };
     for (k, part) in parts.iter().enumerate() {
         c.text(face, part, m.margin + m.inner, first + pitch * k as f32, m.sub_px, t.pal.info, None);
+    }
+}
+
+/// The four themes, as two rows of two cards. Each card is drawn in the
+/// theme it offers: its own ground and card, the theme's accent in the
+/// little switch, and the active one has a ring in the page's accent. The
+/// rows are the cards in `ThemeKind::ALL` order.
+pub fn theme_cards(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    l: Lang,
+    top: f32,
+    active: ThemeKind,
+    accent: Rgba,
+) -> Block {
+    let m = &t.m;
+    let gap = m.dp(12.0);
+    let card_w = (m.w as f32 - m.margin * 2.0 - gap) / 2.0;
+    let card_h = m.dp(140.0);
+    let radius = m.dp(18.0);
+    let ring = m.dp(2.5);
+    let mut rows = Vec::with_capacity(4);
+    for (at, kind) in ThemeKind::ALL.into_iter().enumerate() {
+        let (col, row) = (at % 2, at / 2);
+        let x = m.margin + (card_w + gap) * col as f32;
+        let y = top + (card_h + gap) * row as f32;
+        let lt = Theme::of(kind, m.w, m.h, m.px_per_dp);
+        c.fill_round_rect(x, y, card_w, card_h, radius, lt.pal.card);
+
+        // The little settings page inside the card: the theme's own ground,
+        // two bars, and a card with a switch in the theme's accent.
+        let preview = m.dp(10.0);
+        let (px, py, pw, ph) = (x + preview, y + preview, card_w - preview * 2.0, m.dp(64.0));
+        c.fill_round_rect(px, py, pw, ph, m.dp(12.0), lt.pal.bg);
+        let line = m.dp(3.0);
+        c.fill_round_rect(
+            px + m.dp(10.0),
+            py + m.dp(10.0),
+            pw * 0.42,
+            line,
+            line / 2.0,
+            lt.pal.text.with_alpha(220),
+        );
+        c.fill_round_rect(
+            px + m.dp(10.0),
+            py + m.dp(17.0),
+            pw * 0.28,
+            line,
+            line / 2.0,
+            lt.pal.subtitle.with_alpha(190),
+        );
+        let chip = Rect::new(
+            px + m.dp(8.0),
+            py + m.dp(28.0),
+            pw - m.dp(16.0),
+            ph - m.dp(38.0),
+        );
+        c.fill_round_rect(chip.x, chip.y, chip.w, chip.h, m.dp(10.0), lt.pal.card);
+        let inner = m.dp(8.0);
+        c.fill_round_rect(
+            chip.x + inner,
+            chip.y + chip.h * 0.30,
+            chip.w * 0.42,
+            line,
+            line / 2.0,
+            lt.pal.text.with_alpha(220),
+        );
+        c.fill_round_rect(
+            chip.x + inner,
+            chip.y + chip.h * 0.55,
+            chip.w * 0.28,
+            line,
+            line / 2.0,
+            lt.pal.subtitle.with_alpha(190),
+        );
+        let (sw, sh) = (m.dp(24.0), m.dp(14.0));
+        let sx = chip.x + chip.w - inner - sw;
+        let sy = chip.y + (chip.h - sh) / 2.0;
+        c.fill_round_rect(sx, sy, sw, sh, sh / 2.0, lt.pal.accent);
+        c.fill_circle(
+            sx + sw - sh / 2.0,
+            sy + sh / 2.0,
+            sh / 2.0 - m.dp(2.0),
+            Rgba::rgb(255, 255, 255),
+        );
+
+        // The name and the one line that tells its ground and accent.
+        let (name, desc) = match kind {
+            ThemeKind::Obsidian => (
+                l.among("曜石", "曜石", "Obsidian"),
+                l.among(
+                    "黑底 · 绿强调",
+                    "黑底 · 綠強調",
+                    "Black ground, green accent",
+                ),
+            ),
+            ThemeKind::Graphite => (
+                l.among("石墨", "石墨", "Graphite"),
+                l.among(
+                    "深灰底 · 蓝强调",
+                    "深灰底 · 藍強調",
+                    "Deep grey, blue accent",
+                ),
+            ),
+            ThemeKind::Midnight => (
+                l.among("极夜", "極夜", "Midnight"),
+                l.among(
+                    "纯黑底 · 橙强调",
+                    "純黑底 · 橙強調",
+                    "Pure black, orange accent",
+                ),
+            ),
+            ThemeKind::Dawn => (
+                l.among("晨雾", "晨霧", "Dawn"),
+                l.among(
+                    "浅色底 · 靛蓝强调",
+                    "淺色底 · 靛藍強調",
+                    "Light ground, indigo accent",
+                ),
+            ),
+        };
+        let room = card_w - m.dp(26.0);
+        c.text_top(
+            &f.heading,
+            name,
+            x + m.dp(13.0),
+            y + m.dp(81.0),
+            m.dp(16.0),
+            lt.pal.text,
+            Some(room),
+        );
+        c.text_top(
+            &f.body,
+            desc,
+            x + m.dp(13.0),
+            y + m.dp(102.0),
+            m.dp(12.0),
+            lt.pal.subtitle,
+            Some(room),
+        );
+
+        if active == kind {
+            c.stroke_round_rect(
+                x + ring / 2.0,
+                y + ring / 2.0,
+                card_w - ring,
+                card_h - ring,
+                radius,
+                ring,
+                accent,
+            );
+        }
+        rows.push(Rect::new(x, y, card_w, card_h));
+    }
+    Block {
+        bottom: top + card_h * 2.0 + gap,
+        rows,
     }
 }
 
