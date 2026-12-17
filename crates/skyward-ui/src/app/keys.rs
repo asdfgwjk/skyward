@@ -500,6 +500,7 @@ mod tests {
     fn the_volume_keys_light_the_controls_down_the_page_and_up_it() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        open_home_groups(&mut app);
         app.frame(&f, &i);
         assert!(!app.keys, "a page opens to the touch");
         press(&mut app, Key::VolumeDown, 0);

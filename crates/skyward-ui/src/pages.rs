@@ -416,6 +416,27 @@ fn home_quick_color(entry: Entry) -> Rgba {
     }
 }
 
+/// One of the home page's section headings, with its count and whether its
+/// group is open. Returns where the group's card starts and adds its hit.
+fn home_group_header(c: &mut Canvas, t: &Theme, f: &Fonts, after: f32, label: &str, note: &str, open: bool) -> f32 {
+    let m = &t.m;
+    let top = widgets::section(c, t, f, after, label);
+    let cy = after + (top - after) / 2.0;
+    let right = m.w as f32 - m.margin - m.inner;
+    let sw = m.chevron_stroke;
+    let count_w = c.text_width(&f.body, note, m.sub_px);
+    c.text_vc(&f.body, note, right - m.chevron_w - m.dp(12.0) - count_w, cy, m.sub_px, t.pal.section, None);
+    if open {
+        let cx = right - m.chevron_w / 2.0;
+        c.line(cx - m.chevron_w / 2.0 + sw / 2.0, cy - m.chevron_h / 2.0 + sw / 2.0, cx, cy + m.chevron_h / 2.0 - sw / 2.0, sw, t.pal.chevron);
+        c.line(cx, cy + m.chevron_h / 2.0 - sw / 2.0, cx + m.chevron_w / 2.0 - sw / 2.0, cy - m.chevron_h / 2.0 + sw / 2.0, sw, t.pal.chevron);
+    } else {
+        c.line(right - m.chevron_w + sw / 2.0, cy - m.chevron_h / 2.0 + sw / 2.0, right - sw / 2.0, cy, sw, t.pal.chevron);
+        c.line(right - sw / 2.0, cy, right - m.chevron_w + sw / 2.0, cy + m.chevron_h / 2.0 - sw / 2.0, sw, t.pal.chevron);
+    }
+    top
+}
+
 /// The entries the new home page lays out itself, rather than leaving them
 /// to the sections below.
 fn home_fixed(entry: Entry) -> bool {
@@ -984,7 +1005,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     out.extend(hits(&list.rows, &acts));
     after = list.bottom;
 
-    for section in &cx.state.home_sections {
+    for (index, section) in cx.state.home_sections.iter().enumerate() {
         let entries: Vec<Entry> = section
             .entries
             .iter()
@@ -999,7 +1020,14 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         } else {
             crate::app::section_name(l, &section.name)
         };
-        let top = widgets::section(&mut c, t, f, after, heading);
+        let open = cx.state.home_open.iter().any(|name| name == &section.name);
+        let note = l.among(format!("{} 项", entries.len()), format!("{} 項", entries.len()), format!("{} items", entries.len()));
+        let top = home_group_header(&mut c, t, f, after, heading, &note, open);
+        out.push(Hit { rect: Rect::new(0.0, after, m.w as f32, top - after), action: Action::HomeFold(index) });
+        if !open {
+            after = top;
+            continue;
+        }
         let rows: Vec<Row> = entries
             .iter()
             .map(|entry| Row::new(entry.name(l)).icon(entry.color(), entry.icon()))

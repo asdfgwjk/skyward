@@ -763,6 +763,7 @@ mod tests {
     fn search_in_sidebar_opens_in_detail_and_close_restores_previous_section() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, TW, TH, TPPD);
+        open_home_groups(&mut app);
         let mut out = Canvas::new(TW, TH);
         app.compose(&mut out, &f, &i, "12:00", 0);
         let wipe = app
@@ -994,6 +995,7 @@ mod tests {
     fn tablet_volume_and_power_keys_navigate_sidebar_and_enter_detail() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, TW, TH, TPPD);
+        open_home_groups(&mut app);
         let mut out = Canvas::new(TW, TH);
         app.compose(&mut out, &f, &i, "12:00", 0);
         assert!(!app.keys);
@@ -1106,6 +1108,7 @@ mod tests {
         // On a shorter landscape panel where Root falls below the viewport,
         // stepping down Sidebar scrolls Wipe into view.
         let mut short = App::new(Screen::Home, TW, 1400, TPPD);
+        open_home_groups(&mut short);
         let mut short_out = Canvas::new(TW, 1400);
         short.compose(&mut short_out, &f, &i, "12:00", 0);
         for ms in 1..=60u64 {

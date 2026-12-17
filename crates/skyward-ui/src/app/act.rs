@@ -567,9 +567,20 @@ impl App {
                 self.state.accent = rgb;
                 self.refresh();
             }
+            Action::HomeFold(at) => {
+                if let Some(name) = self.state.home_sections.get(at).map(|section| section.name.clone()) {
+                    if let Some(pos) = self.state.home_open.iter().position(|open| open == &name) {
+                        self.state.home_open.remove(pos);
+                    } else {
+                        self.state.home_open.push(name);
+                    }
+                    self.refresh();
+                }
+            }
             Action::HomeReset => {
                 self.state.home_sections = crate::app::default_sections();
                 self.state.home_pick = None;
+                self.state.home_open.clear();
                 self.refresh();
             }
             Action::ExportLayout => return vec![Effect::SaveLayout(self.layout_text())],

@@ -201,12 +201,14 @@ mod tests {
         let f = fonts();
         let plain = info();
         let mut app = App::new(Screen::Home, W, SNUG, PPD);
+        open_home_groups(&mut app);
         let fr = app.frame(&f, &plain);
         let last = fr.hits.iter().find(|h| h.action == Action::Open(Screen::Root)).expect("the last row").rect;
         assert!(last.y + last.h > SNUG as f32, "the home page's last row is below the fold");
         let plain_y = last.y;
         let i = DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info() };
         let mut app = App::new(Screen::Home, W, SNUG, PPD);
+        open_home_groups(&mut app);
         let fr = app.frame(&f, &i);
         let last = fr.hits.iter().find(|h| h.action == Action::Open(Screen::Root)).expect("the last row").rect;
         assert!(last.y > plain_y, "the notice pushes the rows down");

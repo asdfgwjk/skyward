@@ -131,6 +131,9 @@ pub struct Settings {
     /// The home page's sections, and the entries in them.
     #[serde(default)]
     pub home_sections: Vec<HomeSection>,
+    /// The names of the home page's groups that are open.
+    #[serde(default)]
+    pub home_open: Vec<String>,
     /// Whether the home layout has been brought up to the entries this
     /// version knows: an older file's layout gets the app pages put in.
     #[serde(default)]
@@ -315,6 +318,7 @@ impl Settings {
                     entries: section.entries.iter().map(|entry| entry.id().to_string()).collect(),
                 })
                 .collect(),
+            home_open: state.home_open.clone(),
             home_title: state.home_title.clone(),
         }
     }
@@ -459,6 +463,12 @@ impl Settings {
             }
         }
         state.home_sections = sections;
+        state.home_open = self
+            .home_open
+            .iter()
+            .filter(|name| state.home_sections.iter().any(|section| &section.name == *name))
+            .cloned()
+            .collect();
         state.home_title = self.home_title.trim().to_string();
         if tiles.is_empty() {
             // A list this version does not know, such as one kept before the

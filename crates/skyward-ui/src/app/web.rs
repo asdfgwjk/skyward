@@ -503,6 +503,7 @@ mod tests {
     fn the_home_page_offers_the_browser() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        open_home_groups(&mut app);
         let frame = app.frame(&f, &i);
         assert!(
             frame.hits.iter().any(|h| h.action == Action::Open(Screen::Web)),

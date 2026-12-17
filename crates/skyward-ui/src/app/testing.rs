@@ -39,33 +39,57 @@ pub(super) fn info() -> DeviceInfo {
     }
 }
 
-/// Where on screen the first control doing `action` sits.
 /// Where on screen the control doing `action` is: among the page's
 /// controls, on its pinned strip, or a row of its long list.
-pub(super) fn spot(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> (f32, f32) {
+fn locate(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> Option<(f32, f32)> {
     let (t, scroll) = (app.theme(), app.top().1);
     let fr = app.frame(f, i);
     if let Some(h) = fr.hits.iter().find(|h| h.action == action) {
         let (x, y) = h.rect.centre();
-        return (x, y - scroll);
+        return Some((x, y - scroll));
     }
     if let Some(p) = &fr.pinned
         && let Some(h) = p.hits.iter().find(|h| h.action == action)
     {
         let (x, y) = h.rect.centre();
-        return (x, y + pinned_top(&t, p, scroll));
+        return Some((x, y + pinned_top(&t, p, scroll)));
     }
     if let Some(d) = &fr.dock
         && let Some(h) = d.hits.iter().find(|h| h.action == action)
     {
         let (x, y) = h.rect.centre();
-        return (x, y + H as f32 - d.canvas.h as f32);
+        return Some((x, y + H as f32 - d.canvas.h as f32));
     }
-    let rows = fr.rows.as_ref().expect("control on the page");
-    let answer = rows.action.expect("control on the page");
-    let k = (0..rows.count()).find(|&k| answer(k) == action).expect("control on the page");
+    let rows = fr.rows.as_ref()?;
+    let answer = rows.action?;
+    let k = (0..rows.count()).find(|&k| answer(k) == action)?;
     let (x, y) = rows.rect(k, fr.canvas.w as f32).centre();
-    (x, y - scroll)
+    Some((x, y - scroll))
+}
+
+/// Open every folded home group so a test can navigate to any entry. The
+/// folding itself is checked by the home group tests.
+pub(super) fn open_home_groups(app: &mut App) {
+    let names: Vec<String> = app.state.home_sections.iter().map(|section| section.name.clone()).collect();
+    if app.state.home_open != names {
+        app.state.home_open = names;
+        app.refresh();
+    }
+}
+
+/// Where on screen the first control doing `action` sits. Home groups start
+/// folded; a test that asks for a hidden entry opens the groups first.
+pub(super) fn spot(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> (f32, f32) {
+    if let Some(p) = locate(app, f, i, action) {
+        return p;
+    }
+    if app.screen() == Screen::Home {
+        open_home_groups(app);
+        if let Some(p) = locate(app, f, i, action) {
+            return p;
+        }
+    }
+    panic!("control on the page");
 }
 
 pub(super) fn tap(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> Vec<Effect> {

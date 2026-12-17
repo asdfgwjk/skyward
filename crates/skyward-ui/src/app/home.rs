@@ -332,6 +332,31 @@ mod tests {
         assert_eq!(app.frame(&f, &i).title.as_ref(), "recovery", "the home page's title is the one typed");
     }
     #[test]
+    fn home_groups_start_folded_and_remember_being_opened() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().all(|h| h.action != Action::Open(Screen::Root)), "a home group starts folded");
+        assert!(frame.hits.iter().any(|h| h.action == Action::HomeFold(2)), "the system group's heading is on the page");
+        app.act(Action::HomeFold(2), 0);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::Open(Screen::Root)), "opening the group shows its entries");
+        assert!(app.state.home_open.iter().any(|name| name == "@system"));
+        let settings = crate::settings::Settings::of(&app.state);
+        assert!(settings.home_open.iter().any(|name| name == "@system"));
+        let text = serde_json::to_string(&settings).unwrap();
+        let back = crate::settings::Settings::read(&text).unwrap();
+        let mut state = crate::app::State::default();
+        back.apply(&mut state);
+        assert!(state.home_open.iter().any(|name| name == "@system"), "the open group comes back with the settings");
+        app.act(Action::HomeFold(2), 0);
+        assert!(app.frame(&f, &i).hits.iter().all(|h| h.action != Action::Open(Screen::Root)));
+        app.act(Action::HomeFold(2), 0);
+        app.act(Action::HomeReset, 0);
+        assert!(app.state.home_open.is_empty(), "a reset home starts folded again");
+    }
+
+    #[test]
     fn system_apps_is_not_a_home_entry() {
         assert!(Entry::from_id("system_apps").is_none(), "system apps are reached from the app page");
         assert!(default_sections().iter().flat_map(|s| &s.entries).all(|e| e.id() != "system_apps"));

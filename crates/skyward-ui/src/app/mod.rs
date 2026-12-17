@@ -412,6 +412,8 @@ pub enum Action {
     /// picked before it.
     HomePick(Entry),
     HomePlace(Entry),
+    /// Open or close one of the home page's groups.
+    HomeFold(usize),
     /// Put the home page's sections back as they start.
     HomeReset,
     /// Take this accent colour, or the theme's own where none is given.
