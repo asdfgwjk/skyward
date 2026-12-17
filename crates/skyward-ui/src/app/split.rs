@@ -774,13 +774,13 @@ mod tests {
             .unwrap()
             .hits
             .iter()
-            .find(|h| h.action == Action::Open(Screen::Wipe))
+            .find(|h| h.action == Action::Open(Screen::Root))
             .unwrap()
             .rect
             .centre();
         app.touch(Touch::Down(wipe.0, wipe.1), &f, 50);
         app.touch(Touch::Up, &f, 70);
-        assert_eq!(app.screen(), Screen::Wipe);
+        assert_eq!(app.screen(), Screen::Root);
         app.compose(&mut out, &f, &i, "12:00", 80);
 
         let search = app
@@ -805,7 +805,7 @@ mod tests {
         let close = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::CloseSearch).unwrap().rect.centre();
         app.touch(Touch::Down(sw + close.0, close.1), &f, 300);
         app.touch(Touch::Up, &f, 320);
-        assert_eq!(app.screen(), Screen::Wipe);
+        assert_eq!(app.screen(), Screen::Root);
     }
 
     #[test]
@@ -1007,14 +1007,14 @@ mod tests {
         assert!(app.light(0.0).is_none(), "detail pane stays unlit while focus is on sidebar");
         app.compose(&mut out, &f, &i, "12:00", 120);
 
-        // Step down Sidebar to its last item (Home order); verify off-screen scroll behavior as well.
+        // Step down Sidebar to its last item (Root); verify off-screen scroll behavior as well.
         for ms in 1..=30u64 {
             press(&mut app, Key::VolumeDown, 120 + ms * 10);
-            if app.focus_pane() == Pane::Sidebar && app.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::HomeOrder))) {
+            if app.focus_pane() == Pane::Sidebar && app.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Root))) {
                 break;
             }
         }
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::HomeOrder))));
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Root))));
         app.tick(3000);
         let tb_scroll = app.split.as_ref().unwrap().scroll;
 
@@ -1033,7 +1033,7 @@ mod tests {
 
         press(&mut app, Key::VolumeUp, 3200);
         assert_eq!(app.focus_pane(), Pane::Sidebar);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::HomeOrder))));
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Root))));
 
         // Navigate back up to Settings in Sidebar and activate it with Power.
         for ms in 1..=20u64 {
@@ -1103,15 +1103,15 @@ mod tests {
         app.compose(&mut out, &f, &i, "12:00", 8750);
         assert!(app.light_on(Pane::Sidebar, 0.0).is_some());
 
-        // On a shorter landscape panel where Home order falls below the viewport,
-        // stepping down Sidebar scrolls Home order into view.
+        // On a shorter landscape panel where Root falls below the viewport,
+        // stepping down Sidebar scrolls Wipe into view.
         let mut short = App::new(Screen::Home, TW, 1400, TPPD);
         let mut short_out = Canvas::new(TW, 1400);
         short.compose(&mut short_out, &f, &i, "12:00", 0);
         for ms in 1..=60u64 {
             press(&mut short, Key::VolumeDown, ms * 10);
             if short.focus_pane() == Pane::Sidebar
-                && short.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::HomeOrder)))
+                && short.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Root)))
             {
                 break;
             }
@@ -1120,7 +1120,7 @@ mod tests {
         short.compose(&mut short_out, &f, &i, "12:00", 3000);
         assert_eq!(
             lit(&mut short, &f, &i),
-            Some(Stop::Hit(Action::Open(Screen::HomeOrder)))
+            Some(Stop::Hit(Action::Open(Screen::Root)))
         );
         let reboot = short.lit().unwrap();
         let scroll = short.split.as_ref().unwrap().scroll;
@@ -1131,11 +1131,11 @@ mod tests {
         );
         assert!(
             scroll > 0.0,
-            "short split sidebar scrolled to reveal Home order"
+            "short split sidebar scrolled to reveal Root"
         );
         assert!(
             short.shows_on(Pane::Sidebar, &reboot, scroll),
-            "Home order shown in sidebar viewport"
+            "Root shown in sidebar viewport"
         );
     }
 

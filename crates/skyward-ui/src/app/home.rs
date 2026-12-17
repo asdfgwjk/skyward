@@ -34,7 +34,6 @@ pub enum Entry {
     Reboot,
     Wipe,
     SkywardUpdate,
-    HomeOrder,
 }
 
 impl Entry {
@@ -66,7 +65,6 @@ impl Entry {
             Entry::Reboot => "reboot",
             Entry::Wipe => "wipe",
             Entry::SkywardUpdate => "skyward_update",
-            Entry::HomeOrder => "home_order",
         }
     }
 
@@ -98,7 +96,6 @@ impl Entry {
             "reboot" => Entry::Reboot,
             "wipe" => Entry::Wipe,
             "skyward_update" => Entry::SkywardUpdate,
-            "home_order" => Entry::HomeOrder,
             _ => return None,
         })
     }
@@ -133,7 +130,6 @@ impl Entry {
             Entry::Reboot => Screen::Reboot,
             Entry::Wipe => Screen::Wipe,
             Entry::SkywardUpdate => Screen::SkywardUpdate,
-            Entry::HomeOrder => Screen::HomeOrder,
         }
     }
 
@@ -170,7 +166,6 @@ impl Entry {
             Entry::Reboot => l.pick(texts::page::REBOOT),
             Entry::Wipe => l.pick(texts::page::WIPE),
             Entry::SkywardUpdate => l.pick(texts::page::SKYWARD_UPDATE),
-            Entry::HomeOrder => l.among("首页排序", "首頁排序", "Home order"),
         }
     }
 
@@ -202,7 +197,6 @@ impl Entry {
             Entry::Reboot => Icon::Power,
             Entry::Wipe => Icon::Wipe,
             Entry::SkywardUpdate => Icon::Install,
-            Entry::HomeOrder => Icon::More,
         }
     }
 
@@ -211,7 +205,7 @@ impl Entry {
             Entry::Install | Entry::Update | Entry::SkywardUpdate => GREEN,
             Entry::Backup | Entry::Files | Entry::Decrypt => BLUE,
             Entry::Restore | Entry::Modules => PURPLE,
-            Entry::Mount | Entry::Logs | Entry::Advanced | Entry::HomeOrder => SLATE,
+            Entry::Mount | Entry::Logs | Entry::Advanced => SLATE,
             Entry::Partitions | Entry::Wipe => RED,
             Entry::Usb | Entry::Serve => SLATE,
             Entry::DataApps => BLUE,
@@ -255,7 +249,7 @@ pub fn default_sections() -> Vec<Section> {
         Section::of("@install", &[Entry::Install, Entry::Backup, Entry::Restore, Entry::Mount, Entry::Decrypt]),
         Section::of("@tools", &[Entry::Tasks, Entry::Files, Entry::Modules, Entry::Partitions, Entry::Usb, Entry::Logs, Entry::Serve, Entry::Fetch, Entry::Browser, Entry::DataApps, Entry::SystemApps, Entry::ImageBackup, Entry::Record]),
         Section::of("@system", &[Entry::Update, Entry::Avb, Entry::Root, Entry::Advanced]),
-        Section::of("@settings", &[Entry::Settings, Entry::Reboot, Entry::Wipe, Entry::SkywardUpdate, Entry::HomeOrder]),
+        Section::of("@settings", &[Entry::Settings, Entry::Reboot, Entry::Wipe, Entry::SkywardUpdate]),
     ]
 }
 
@@ -301,8 +295,11 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         let fr = app.frame(&f, &i);
         assert!(fr.hits.iter().any(|h| h.action == Action::Open(Screen::Install)), "the install section is on the page");
-        assert!(fr.hits.iter().any(|h| h.action == Action::Open(Screen::HomeOrder)), "and the way to arrange it");
-        tap(&mut app, &f, &i, Action::Open(Screen::HomeOrder));
+        assert!(
+            fr.hits.iter().all(|h| h.action != Action::Open(Screen::HomeOrder)),
+            "home order lives on the home layout page, not the home page"
+        );
+        app.act(Action::Open(Screen::HomeOrder), 0);
         assert_eq!(app.screen(), Screen::HomeOrder);
         tap(&mut app, &f, &i, Action::HomePick(Entry::Install));
         tap(&mut app, &f, &i, Action::HomePlace(Entry::Settings));
@@ -314,10 +311,21 @@ mod tests {
     }
 
     #[test]
+    fn the_home_layout_page_offers_home_order() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Layout, W, H, PPD);
+        let frame = app.frame(&f, &i);
+        assert!(
+            frame.hits.iter().any(|h| h.action == Action::Open(Screen::HomeOrder)),
+            "home order is on the home layout page"
+        );
+    }
+
+    #[test]
     fn the_home_title_is_typed_and_shown() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
-        tap(&mut app, &f, &i, Action::Open(Screen::HomeOrder));
+        app.act(Action::Open(Screen::HomeOrder), 0);
         tap(&mut app, &f, &i, Action::Open(Screen::HomeTitle));
         assert_eq!(app.screen(), Screen::HomeTitle);
         tap(&mut app, &f, &i, Action::TypeInto(Field::HomeTitle));

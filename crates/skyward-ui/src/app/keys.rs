@@ -472,16 +472,16 @@ mod tests {
             ..info()
         };
         let mut app = App::new(Screen::Home, W, SNUG, PPD);
-        let (_, y) = spot(&mut app, &f, &i, Action::Open(Screen::HomeOrder));
+        let (_, y) = spot(&mut app, &f, &i, Action::Open(Screen::Root));
         assert!(y > SNUG as f32, "below the screen to start with");
-        light_on(&mut app, &f, &i, Stop::Hit(Action::Open(Screen::HomeOrder)));
+        light_on(&mut app, &f, &i, Stop::Hit(Action::Open(Screen::Root)));
         for ms in (0..3000).step_by(8) {
             app.tick(ms);
         }
-        let (_, y) = spot(&mut app, &f, &i, Action::Open(Screen::HomeOrder));
+        let (_, y) = spot(&mut app, &f, &i, Action::Open(Screen::Root));
         assert!(y < SNUG as f32, "the page scrolled the lit row into view");
         press(&mut app, Key::Power, 3000);
-        assert_eq!(app.screen(), Screen::HomeOrder);
+        assert_eq!(app.screen(), Screen::Root);
     }
 
     #[test]
@@ -527,7 +527,7 @@ mod tests {
         press(&mut app, Key::VolumeUp, 0);
         assert_eq!(
             lit(&mut app, &f, &i),
-            Some(Stop::Hit(Action::Open(Screen::HomeOrder))),
+            Some(Stop::Hit(Action::Open(Screen::Root))),
             "up from the first goes round to the last"
         );
         app.tick(5000);

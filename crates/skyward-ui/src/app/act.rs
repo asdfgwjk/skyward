@@ -960,6 +960,7 @@ impl App {
                     self.insert_typed(word);
                     self.state.composing.clear();
                     self.edits += 1;
+                    self.refresh_above_keyboard();
                 }
                 return Vec::new();
             }
@@ -1440,6 +1441,13 @@ impl App {
         }
     }
 
+    /// Redraw the part of the page above the keyboard: the pinyin being
+    /// typed, its candidates and the text field they fill.
+    fn refresh_above_keyboard(&mut self) {
+        let t = self.theme();
+        self.refresh_rows(0, (t.m.h as f32 - widgets::keyboard_height(&t)).floor() as u32);
+    }
+
     /// A key while the browser page's own field has the keys: letters make
     /// the Chinese input's pinyin, and every other key goes to the engine.
     fn web_page_type(&mut self, cap: Cap) -> Vec<Effect> {
@@ -1531,11 +1539,13 @@ impl App {
                 Cap::Char(ch) if ch.is_ascii_alphabetic() => {
                     self.state.composing.push(ch.to_ascii_lowercase());
                     self.edits += 1;
+                    self.refresh_above_keyboard();
                     return Vec::new();
                 }
                 Cap::Backspace if !self.state.composing.is_empty() => {
                     self.state.composing.pop();
                     self.edits += 1;
+                    self.refresh_above_keyboard();
                     return Vec::new();
                 }
                 Cap::Space | Cap::Enter if !self.state.composing.is_empty() => {
@@ -1544,6 +1554,7 @@ impl App {
                     }
                     self.state.composing.clear();
                     self.edits += 1;
+                    self.refresh_above_keyboard();
                     return Vec::new();
                 }
                 _ => {}
@@ -1973,6 +1984,33 @@ mod tests {
         assert_eq!(app.screen(), Screen::ScreenOff, "return opens the first result");
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Search);
+    }
+
+    #[test]
+    fn pinyin_typing_redraws_the_part_above_the_keyboard() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Search, &f, &i);
+        app.act(Action::ImeToggle, 0);
+        app.frame(&f, &i);
+        app.act(Action::Type(Cap::Char('z')), 0);
+        assert!(
+            !app.stale.is_empty(),
+            "the candidate bar and the field above the keys are drawn again"
+        );
+    }
+
+    #[test]
+    fn pinyin_candidates_show_as_the_keys_are_typed() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Search, &f, &i);
+        app.act(Action::ImeToggle, 0);
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('z')));
+        assert_eq!(app.state.composing, "z");
+        let frame = app.frame(&f, &i);
+        assert!(
+            frame.hits.iter().any(|h| matches!(h.action, Action::ImePick(_))),
+            "the candidate bar is drawn when the pinyin is typed"
+        );
     }
 
     #[test]

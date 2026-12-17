@@ -2558,11 +2558,12 @@ pub fn layout(cx: &Ctx) -> Frame {
     let mut c = page(cx);
     let top = t.m.content_top;
     let rows = [
+        Row::new(l.among("首页排序", "首頁排序", "Home order")).icon(SLATE, Icon::More),
         Row::new(l.pick(texts::layout::EXPORT)).icon(BLUE, Icon::Backup),
         Row::new(l.pick(texts::layout::IMPORT)).icon(GREEN, Icon::Restore),
     ];
     let list = widgets::list(&mut c, t, f, top, &rows);
-    let out = hits(&list.rows, &[Action::ExportLayout, Action::ImportLayout]);
+    let out = hits(&list.rows, &[Action::Open(Screen::HomeOrder), Action::ExportLayout, Action::ImportLayout]);
     let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::layout::NOTE));
     Frame::new(t, c.crop_height(fitted(t, y)), out, l.pick(texts::layout::TITLE), top)
 }

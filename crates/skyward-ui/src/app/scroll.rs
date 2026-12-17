@@ -202,13 +202,13 @@ mod tests {
         let plain = info();
         let mut app = App::new(Screen::Home, W, SNUG, PPD);
         let fr = app.frame(&f, &plain);
-        let last = fr.hits.iter().find(|h| h.action == Action::Open(Screen::HomeOrder)).expect("the last row").rect;
+        let last = fr.hits.iter().find(|h| h.action == Action::Open(Screen::Root)).expect("the last row").rect;
         assert!(last.y + last.h > SNUG as f32, "the home page's last row is below the fold");
         let plain_y = last.y;
         let i = DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info() };
         let mut app = App::new(Screen::Home, W, SNUG, PPD);
         let fr = app.frame(&f, &i);
-        let last = fr.hits.iter().find(|h| h.action == Action::Open(Screen::HomeOrder)).expect("the last row").rect;
+        let last = fr.hits.iter().find(|h| h.action == Action::Open(Screen::Root)).expect("the last row").rect;
         assert!(last.y > plain_y, "the notice pushes the rows down");
         assert!(last.y <= fr.canvas.h as f32, "the page is drawn down to it");
         // A page longer than the screen takes more than one drag.
@@ -223,10 +223,10 @@ mod tests {
                 app.tick(ms);
             }
         }
-        let (_, y) = spot(&mut app, &f, &i, Action::Open(Screen::HomeOrder));
+        let (_, y) = spot(&mut app, &f, &i, Action::Open(Screen::Root));
         assert!(y < SNUG as f32, "scrolled up into view");
-        tap_at(&mut app, &f, &i, Action::Open(Screen::HomeOrder), 3000);
-        assert_eq!(app.screen(), Screen::HomeOrder);
+        tap_at(&mut app, &f, &i, Action::Open(Screen::Root), 3000);
+        assert_eq!(app.screen(), Screen::Root);
     }
 
     #[test]
