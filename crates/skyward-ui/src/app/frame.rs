@@ -58,6 +58,10 @@ pub struct Frame {
     /// The round button at the right end of the bar: what it shows, and
     /// what touching it does.
     pub button: Option<(widgets::Glyph, Action)>,
+    /// A second round button, to the left of that one.
+    pub second: Option<(widgets::Glyph, Action)>,
+    /// Text fields on the page, and the action that puts the caret in each.
+    pub fields: Vec<(Action, widgets::TextBox)>,
 }
 
 /// A list open over the page from a round button of the bar: a card and
@@ -212,6 +216,13 @@ pub struct HeroArt {
 }
 
 impl Frame {
+    /// The round buttons at the right end of the bar: each one's place from
+    /// that end, what it shows, and what touching it does.
+    pub fn buttons(&self) -> impl Iterator<Item = (usize, widgets::Glyph, Action)> {
+        let at = |place: usize, button: Option<(widgets::Glyph, Action)>| button.map(|(glyph, action)| (place, glyph, action));
+        at(0, self.button).into_iter().chain(at(1, self.second))
+    }
+
     /// A page of cards on the grey page colour that opens with its title in
     /// large type and goes back with `<`.
     pub fn new(t: &Theme, canvas: Canvas, hits: Vec<Hit>, title: impl Into<std::borrow::Cow<'static, str>>, content_top: f32) -> Frame {
@@ -236,6 +247,8 @@ impl Frame {
             sheet: None,
             text_field: None,
             button: None,
+            second: None,
+            fields: Vec::new(),
         }
     }
 

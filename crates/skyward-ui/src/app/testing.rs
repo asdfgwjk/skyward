@@ -2,6 +2,7 @@
 //! they describe, and fingers and keys to work the pages with.
 
 use super::*;
+use crate::line::Line;
 use skyward_info::{Boot, Charge, Cpu, Storage};
 use skyward_install::Candidate;
 use skyward_net::reach::Reach;
@@ -49,6 +50,9 @@ fn locate(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> Option<(f
     {
         let (x, y) = h.rect.centre();
         return Some((x, y));
+    }
+    if let Some((place, _, _)) = fr.buttons().find(|(_, _, a)| *a == action) {
+        return Some(widgets::button_rect(&t, place).centre());
     }
     if let Some(h) = fr.hits.iter().find(|h| h.action == action) {
         let (x, y) = h.rect.centre();
@@ -106,6 +110,27 @@ pub(super) fn tap_at(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, n
     fx
 }
 
+/// Where the editor page shows column `col` of the row `row` of its view,
+/// at the row's middle height.
+pub(super) fn text_spot(app: &App, row: usize, col: f32) -> (f32, f32) {
+    let l = app.editor_layout();
+    let ed = app.state.editor.as_ref().expect("the editor page shows a file");
+    (l.text_x(ed) + col * l.cell, l.y0 + (row as f32 + 0.5) * l.pitch)
+}
+
+/// Tap the editor's text at column `col` of the row `row` of its view.
+pub(super) fn tap_text(app: &mut App, f: &Fonts, i: &DeviceInfo, row: usize, col: f32, now: u64) {
+    app.frame(f, i);
+    let (x, y) = text_spot(app, row, col);
+    app.touch(Touch::Down(x, y), f, now);
+    app.touch(Touch::Up, f, now);
+}
+
+/// The file the editor shows, as it stands.
+pub(super) fn ed(app: &App) -> &Editor {
+    app.state.editor.as_ref().expect("the editor page shows a file")
+}
+
 /// Tap the `<`, which stays at the top of the screen.
 pub(super) fn tap_back(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
     app.frame(f, i);
@@ -117,7 +142,7 @@ pub(super) fn tap_back(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
 /// Tap the round button at the right end of the bar.
 pub(super) fn tap_button(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) -> Vec<Effect> {
     app.frame(f, i);
-    let (x, y) = widgets::button_rect(&app.theme()).centre();
+    let (x, y) = widgets::button_rect(&app.theme(), 0).centre();
     let mut fx = app.touch(Touch::Down(x, y), f, now);
     fx.extend(app.touch(Touch::Up, f, now));
     fx
@@ -249,6 +274,38 @@ pub(super) fn swipe(app: &mut App, f: &Fonts, i: &DeviceInfo, which: Confirm) ->
     fx.extend(app.touch(Touch::Move(track.x + track.w / 2.0, y), f, 0));
     fx.extend(app.touch(Touch::Move(track.x + track.w, y), f, 0));
     fx.extend(app.touch(Touch::Up, f, 0));
+    fx
+}
+
+/// The screen shows what the page would draw from nothing: the part
+/// drawn again after a change left nothing stale.
+pub(super) fn check_drawn(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
+    let (mut shown, mut fresh) = (Canvas::new(W, H), Canvas::new(W, H));
+    app.tick(now);
+    app.compose(&mut shown, f, i, "12:00", now);
+    app.refresh();
+    app.compose(&mut fresh, f, i, "12:00", now);
+    let row = (W * 4) as usize;
+    let stale: Vec<usize> = (0..H as usize).filter(|y| shown.data[y * row..(y + 1) * row] != fresh.data[y * row..(y + 1) * row]).collect();
+    assert_eq!((stale.first(), stale.last()), (None, None), "rows of the screen left as they were before the change");
+}
+
+/// Where the field answering `action` shows the place before character
+/// `k` of `line`, the line it holds: how far across the page, and the
+/// field's middle height on the glass.
+pub(super) fn place(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, line: &Line, k: usize) -> (f32, f32) {
+    let scroll = app.top().1;
+    let frame = app.frame(f, i);
+    let (_, field) = frame.fields.iter().find(|(of, _)| *of == action).expect("the field is on the page");
+    (field.at(line, k), field.rect.centre().1 - scroll)
+}
+
+/// Tap the field answering `action` on the place before character `k`
+/// of `line`, the line it holds.
+pub(super) fn tap_place(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, line: &Line, k: usize, now: u64) -> Vec<Effect> {
+    let (x, y) = place(app, f, i, action, line, k);
+    let mut fx = app.touch(Touch::Down(x, y), f, now);
+    fx.extend(app.touch(Touch::Up, f, now));
     fx
 }
 

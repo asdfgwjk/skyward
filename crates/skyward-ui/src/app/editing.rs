@@ -4,6 +4,7 @@
 //! that scrolls the text.
 
 use super::*;
+use crate::line::Line;
 use crate::editor::Bar as EditBar;
 
 /// What the keyboard's part of the editor page is drawn from: what stands
@@ -222,6 +223,29 @@ impl App {
         }
     }
 
+    /// The text of the field a finger on `action` is on, as the page
+    /// drawn shows it.
+    pub(super) fn field_of(&self, action: Action) -> Option<widgets::TextBox> {
+        let fields = &self.frame.as_ref()?.fields;
+        fields.iter().find(|(of, _)| *of == action).map(|(_, field)| field.clone())
+    }
+
+    /// The line the editor's bar field holds, where the field was drawn
+    /// holding a line as long.
+    fn line_of(&mut self, field: &widgets::TextBox) -> Option<&mut Line> {
+        let line = self.state.editor.as_mut()?.bar_field()?;
+        field.holds(line).then_some(line)
+    }
+
+    /// A finger tapped a field of the editor's bar at page width `x`: the
+    /// cursor goes between the characters nearest there.
+    pub(super) fn put_caret(&mut self, field: &widgets::TextBox, x: f32) {
+        if let Some(line) = self.line_of(field) {
+            field.put(line, x);
+            self.refresh();
+        }
+    }
+
     /// The row and column of the text under page point `x`, `y` of the
     /// card: the first row for a point above the rows, the last for one
     /// below.
@@ -398,9 +422,9 @@ mod tests {
     fn hold_text(app: &mut App, f: &Fonts, i: &DeviceInfo, row: usize, col: f32, now: u64) -> Vec<Effect> {
         app.frame(f, i);
         let (x, y) = text_spot(app, row, col);
-        app.touch(Touch::Down(0, x, y), f, now);
+        app.touch(Touch::Down(x, y), f, now);
         let fx = app.tick(now + LONG_PRESS_MS);
-        app.touch(Touch::Up(0), f, now + LONG_PRESS_MS + 50);
+        app.touch(Touch::Up, f, now + LONG_PRESS_MS + 50);
         fx
     }
 
@@ -452,13 +476,13 @@ mod tests {
         let mut app = reading(&f, "echo hello world\n");
         app.frame(&f, &i);
         let (x, y) = text_spot(&app, 0, 12.5);
-        app.touch(Touch::Down(0, x, y), &f, 5000);
+        app.touch(Touch::Down(x, y), &f, 5000);
         assert!(app.deadline(5000).is_some_and(|due| due <= 5000 + LONG_PRESS_MS), "the page wakes to see the finger still there");
         assert!(app.tick(5000 + LONG_PRESS_MS - 1).is_empty());
         assert_eq!(selected(&app), None);
         assert_eq!(app.tick(5000 + LONG_PRESS_MS), vec![Effect::Haptic], "the motor taps as the word is taken");
         assert_eq!((selected(&app).as_deref(), ed(&app).keys), (Some("world"), false));
-        app.touch(Touch::Up(0), &f, 5600);
+        app.touch(Touch::Up, &f, 5600);
         assert_eq!((selected(&app).as_deref(), ed(&app).keys), (Some("world"), false), "lifting leaves it selected and the page as it was");
         assert_eq!(offered(&mut app, &f, &i), [EditAct::Cut, EditAct::Copy, EditAct::SelectAll]);
         check_drawn(&mut app, &f, &i, 5700);
@@ -470,10 +494,10 @@ mod tests {
         let mut app = reading(&f, &long());
         app.frame(&f, &i);
         let (x, y) = text_spot(&app, 20, 2.5);
-        app.touch(Touch::Down(0, x, y), &f, 5000);
-        app.touch(Touch::Move(0, x, y - 300.0), &f, 5100);
+        app.touch(Touch::Down(x, y), &f, 5000);
+        app.touch(Touch::Move(x, y - 300.0), &f, 5100);
         assert!(app.tick(5000 + LONG_PRESS_MS).is_empty());
-        app.touch(Touch::Up(0), &f, 5900);
+        app.touch(Touch::Up, &f, 5900);
         assert_eq!((selected(&app), ed(&app).keys), (None, false));
         assert!(ed(&app).top() > 0);
         // With the motor switched off, the word is taken in silence.
@@ -491,31 +515,31 @@ mod tests {
         assert_eq!(ed(&app).selection(), Some(((2, 0), (2, 4))));
         let l = app.editor_layout();
         let (x, y) = spot(&mut app, &f, &i, Action::Edit(EditPart::Handle(true)));
-        app.touch(Touch::Down(0, x, y), &f, 2000);
+        app.touch(Touch::Down(x, y), &f, 2000);
         assert_eq!(offered(&mut app, &f, &i), [], "a handle held, the choices stand aside");
-        app.touch(Touch::Move(0, x + 3.0 * l.cell, y + 2.0 * l.pitch), &f, 2020);
+        app.touch(Touch::Move(x + 3.0 * l.cell, y + 2.0 * l.pitch), &f, 2020);
         assert_eq!(ed(&app).selection(), Some(((2, 0), (4, 7))), "the end goes where the finger takes it");
         check_drawn(&mut app, &f, &i, 2030);
         assert!(app.tick(2500).is_empty());
         assert_eq!(selected(&app).map(|text| text.len()), Some(19 + 19 + 7), "and held within the card it stays");
-        app.touch(Touch::Up(0), &f, 2600);
+        app.touch(Touch::Up, &f, 2600);
         assert_eq!(offered(&mut app, &f, &i), [EditAct::Cut, EditAct::Copy, EditAct::SelectAll], "let go, the choices come back");
         // The start does not go onto the end: it stops beside it.
         let (x, y) = spot(&mut app, &f, &i, Action::Edit(EditPart::Handle(false)));
-        app.touch(Touch::Down(0, x, y), &f, 3000);
-        app.touch(Touch::Move(0, x + 7.0 * l.cell, y + 2.0 * l.pitch), &f, 3020);
-        app.touch(Touch::Up(0), &f, 3100);
+        app.touch(Touch::Down(x, y), &f, 3000);
+        app.touch(Touch::Move(x + 7.0 * l.cell, y + 2.0 * l.pitch), &f, 3020);
+        app.touch(Touch::Up, &f, 3100);
         assert_eq!(ed(&app).selection(), Some(((2, 0), (4, 7))), "a place that would leave nothing selected is not taken");
-        app.touch(Touch::Down(0, x, y), &f, 3200);
-        app.touch(Touch::Move(0, x + 5.0 * l.cell, y + 2.0 * l.pitch), &f, 3220);
-        app.touch(Touch::Up(0), &f, 3300);
+        app.touch(Touch::Down(x, y), &f, 3200);
+        app.touch(Touch::Move(x + 5.0 * l.cell, y + 2.0 * l.pitch), &f, 3220);
+        app.touch(Touch::Up, &f, 3300);
         assert_eq!(ed(&app).selection(), Some(((4, 5), (4, 7))));
         // Held under the last row, the end takes a row more every so often.
         let (x, y) = spot(&mut app, &f, &i, Action::Edit(EditPart::Handle(true)));
         let under = l.y0 + l.rows as f32 * l.pitch + 4.0;
         assert!(under < H as f32, "the glass reaches under the last row");
-        app.touch(Touch::Down(0, x, y), &f, 4000);
-        app.touch(Touch::Move(0, x, under), &f, 4020);
+        app.touch(Touch::Down(x, y), &f, 4000);
+        app.touch(Touch::Move(x, under), &f, 4020);
         assert_eq!(app.deadline(4020), Some(4000 + HANDLE_SCROLL_MS));
         assert_eq!(ed(&app).top(), 0);
         app.tick(4000 + HANDLE_SCROLL_MS);
@@ -526,7 +550,7 @@ mod tests {
         assert_eq!(from, (4, 5));
         assert!((l.rows + 1..l.rows + 3).contains(&to.0), "and the end stays over the finger, on the last rows in view: line {}", to.0);
         check_drawn(&mut app, &f, &i, 4000 + 3 * HANDLE_SCROLL_MS);
-        app.touch(Touch::Up(0), &f, 5000);
+        app.touch(Touch::Up, &f, 5000);
         assert!(app.tick(6000).is_empty());
         assert_eq!(ed(&app).top(), 3, "let go, it scrolls no further");
     }
@@ -540,20 +564,20 @@ mod tests {
         let l = app.editor_layout();
         let last = ed(&app).total() - ed(&app).view();
         let (x, y) = spot(&mut app, &f, &i, Action::Edit(EditPart::Thumb));
-        app.touch(Touch::Down(0, x, y), &f, 1000);
-        app.touch(Touch::Move(0, x, y + l.card.h / 2.0), &f, 1020);
-        assert_eq!(app.state.held, [Action::Edit(EditPart::Thumb)], "the mark shows held");
+        app.touch(Touch::Down(x, y), &f, 1000);
+        app.touch(Touch::Move(x, y + l.card.h / 2.0), &f, 1020);
+        assert_eq!(app.state.held, Some(Action::Edit(EditPart::Thumb)), "the mark shows held");
         let half = ed(&app).top();
         assert!(half > last / 3 && half < last, "half way down the card is far into the file: {half} of {last}");
         check_drawn(&mut app, &f, &i, 1030);
-        app.touch(Touch::Move(0, x, H as f32 - 1.0), &f, 1040);
+        app.touch(Touch::Move(x, H as f32 - 1.0), &f, 1040);
         assert_eq!(ed(&app).top(), last, "at the bottom, the end of the file");
-        app.touch(Touch::Move(0, x, 0.0), &f, 1060);
+        app.touch(Touch::Move(x, 0.0), &f, 1060);
         assert_eq!(ed(&app).top(), 0, "and at the top its start");
-        app.touch(Touch::Move(0, x, y + l.card.h / 2.0), &f, 1080);
-        app.touch(Touch::Up(0), &f, 1100);
+        app.touch(Touch::Move(x, y + l.card.h / 2.0), &f, 1080);
+        app.touch(Touch::Up, &f, 1100);
         assert_eq!((ed(&app).top(), ed(&app).cursor(), ed(&app).keys), (half, (0, 0), false), "let go, the view stays and no cursor is put down");
-        assert_eq!(app.state.held, []);
+        assert_eq!(app.state.held, None);
         assert!(app.tick(3000).is_empty());
         assert_eq!(ed(&app).top(), half, "the view does not glide on");
     }
@@ -805,5 +829,33 @@ mod tests {
         press(&mut app, Key::Back, 4000);
         press(&mut app, Key::Back, 5000);
         assert_eq!(app.screen(), Screen::Files, "the page it was named on is gone");
+    }
+
+    #[test]
+    fn a_folder_is_named_and_made_in_the_folder_shown() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        tap(&mut app, &f, &i, Action::OpenFolderMenu);
+        assert!(tap(&mut app, &f, &i, Action::NewFolder).is_empty());
+        assert_eq!((app.screen(), app.state.new_name.as_str(), app.state.folder_menu), (Screen::NewFolder, "", false));
+        assert_eq!(&*app.frame(&f, &i).title, "新建文件夹");
+        for (name, why) in [("", "请输入名称"), ("..", "名称不能为\".\"或\"..\""), ("a/b", "名称不能包含\"/\""), ("DCIM", "该文件夹中已有\"DCIM\"")] {
+            app.state.new_name = name.into();
+            app.toast = None;
+            app.refresh();
+            assert!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)).is_empty(), "{name:?} makes nothing");
+            assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some(why), "{name:?}");
+        }
+        app.state.new_name = "newdir".into();
+        app.refresh();
+        let make = Effect::MakeFolder { into: "/sdcard".into(), name: "newdir".into() };
+        assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![make]);
+        app.folder_made(Err(FolderRefused::ReadOnly), 0);
+        assert_eq!((app.screen(), toast(&app)), (Screen::NewFolder, Some("此位置为只读，无法新建文件夹")));
+        app.toast = None;
+        app.set_files("/sdcard".into(), Ok(vec![entry("DCIM", folder(2)), entry("a.zip", FileKind::File), entry("newdir", folder(0))]), LISTED);
+        app.folder_made(Ok("newdir".into()), 1000);
+        assert_eq!((app.screen(), toast(&app)), (Screen::Files, None));
+        assert!(app.frame(&f, &i).rows.is_some(), "the folder is listed again");
     }
 }

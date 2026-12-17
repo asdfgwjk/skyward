@@ -46,7 +46,7 @@ use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FsAction, FsRow, Have,
+    FileRow, FileTask, FolderRefused, FsAction, FsRow, Have,
     Held, Keep, LeftOut, LeftOutWhy, LogSources,
     ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys,
     Missing, MountFailure, Part, PartKind, PartStop,
@@ -705,6 +705,19 @@ fn ownership(into: &Path) -> Result<Ownership> {
     let real = fs::canonicalize(into).with_context(|| format!("find {}", into.display()))?;
     let shared = [data::SHARED_STORAGE, data::SDCARD].iter().any(|s| real.starts_with(s));
     Ok(if shared { Ownership::Shared } else { Ownership::Folder })
+}
+
+/// Why a folder or a file was not made, as its page tells it: its name is
+/// taken, the filesystem it goes on is shown read only, or what the system
+/// says.
+fn folder_refused(e: &anyhow::Error) -> FolderRefused {
+    if e.is::<skyward_files::Taken>() {
+        FolderRefused::Taken
+    } else if skyward_files::read_only(e) {
+        FolderRefused::ReadOnly
+    } else {
+        FolderRefused::Failed(format!("{e:#}"))
+    }
 }
 
 /// The page's name for a part erasing goes through.
@@ -4115,7 +4128,7 @@ impl Pages<'_> {
             }
             // The folder is listed again, for the file's new size
             // and time.
-            Effect::SaveText { path, text } => match skyward_files::replace(Path::new(&path), text.as_bytes()) {
+            Effect::SaveText { path, bytes } => match skyward_files::replace(Path::new(&path), &bytes) {
                 Ok(()) => {
                     self.app.text_saved(Ok(()), now);
                     let folder = self.app.state.files.path.clone();
@@ -4132,6 +4145,30 @@ impl Pages<'_> {
                 Err(e) if e.is::<skyward_files::Taken>() => self.app.renamed(Err(RenameRefused::Taken), now),
                 Err(e) => self.app.renamed(Err(RenameRefused::Failed(format!("{e:#}"))), now),
             },
+            // The new folder is given what the folder it is made in gives
+            // its own, and that folder is listed again before the page is
+            // told, which finds the new one in the list.
+            Effect::MakeFolder { into, name } => {
+                let at = Path::new(&into);
+                match ownership(at).and_then(|ownership| skyward_files::make_folder(at, &name, ownership)) {
+                    Ok(_) => {
+                        list(&mut self.app, into)?;
+                        self.app.folder_made(Ok(name), now);
+                    }
+                    Err(e) => self.app.folder_made(Err(folder_refused(&e)), now),
+                }
+            }
+            // So is a new file, which then opens in the editor.
+            Effect::MakeFile { into, name } => {
+                let at = Path::new(&into);
+                match ownership(at).and_then(|ownership| skyward_files::new_file(at, &name, ownership)) {
+                    Ok(_) => {
+                        list(&mut self.app, into)?;
+                        self.app.file_made(&self.fonts, Ok(name), now);
+                    }
+                    Err(e) => self.app.file_made(&self.fonts, Err(folder_refused(&e)), now),
+                }
+            }
             // A partition that will not mount, or is in use, is the
             // page's to report; the recovery carries on.
             Effect::Mount(base) => {

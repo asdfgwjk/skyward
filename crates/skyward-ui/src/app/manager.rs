@@ -38,6 +38,18 @@ pub enum FileOp {
     Move,
 }
 
+/// Why a folder or a file was not made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FolderRefused {
+    /// An entry of the folder it goes in has the name, as the folder
+    /// compares names: shared storage takes names in any case.
+    Taken,
+    /// The folder it goes in is on a filesystem shown read only.
+    ReadOnly,
+    /// What went wrong, as the system says it.
+    Failed(String),
+}
+
 /// An entry picked to copy or move, while the file manager looks for the
 /// folder it goes to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,11 +257,63 @@ impl App {
         }
     }
 
+    /// Whether a list is open under a round button of the bar.
+    pub(super) fn menu_open(&self) -> bool {
+        self.state.folder_menu || self.state.editor.as_ref().is_some_and(|ed| ed.menu)
+    }
+
+    /// Close the list open under the file manager's or the editor's round
+    /// button, if one is open.
+    pub(super) fn close_menu(&mut self) {
+        if std::mem::take(&mut self.state.folder_menu) {
+            if self.screen() == Screen::Files
+                && let Some(frame) = &mut self.frame
+            {
+                frame.menu = None;
+            }
+        } else if let Some(ed) = self.state.editor.as_mut().filter(|ed| ed.menu) {
+            ed.menu = false;
+            if self.screen() == Screen::Editor
+                && let Some(frame) = &mut self.frame
+            {
+                frame.menu = None;
+            }
+        } else {
+            return;
+        }
+        self.spots = None;
+        self.layer = None;
+        self.dirty = true;
+    }
+
+    /// How making a folder in the folder shown went, told once it is listed
+    /// again.
+    pub fn folder_made(&mut self, outcome: Result<String, FolderRefused>, now: u64) {
+        let l = self.state.lang;
+        let name = match outcome {
+            Ok(name) => name,
+            Err(FolderRefused::Taken) => return self.say_taken(now),
+            Err(FolderRefused::ReadOnly) => return self.say(l.pick(texts::toast::NEW_FOLDER_READ_ONLY), now),
+            Err(FolderRefused::Failed(why)) => return self.report(&texts::toast::new_folder_failed(l, why), now),
+        };
+        self.leave(true);
+        while self.screen() == Screen::NewFolder {
+            self.stack.pop();
+        }
+        self.settle_page();
+        self.refresh();
+        let listed = self.state.files.entries.as_ref().ok().and_then(|entries| entries.iter().position(|e| e.name == name));
+        if let Some(k) = listed.filter(|_| self.screen() == Screen::Files) {
+            let row = Action::OpenEntry(k);
+            self.top_mut().2 = Focus::On(Spot { stop: Stop::Hit(row), group: Group::Page, rect: Rect::new(0.0, 0.0, 0.0, 0.0) });
+            self.bring = Some((row, None));
+        }
+    }
+
     /// Names are taken in `into` where a copy or move of `path` goes: what
     /// to do with them is the user's to choose.
     pub fn file_clash(&mut self, op: FileOp, paths: Vec<String>, into: String, taken: Vec<String>) {
-        self.state.clash = Some((Clip { op, paths }, into, taken));
-        self.open(Screen::Clash);
+        self.state.clash = Some((Clip { op, paths }, into, taken));        self.open(Screen::Clash);
     }
 
     /// Work on files has begun: its page shows how far it comes, in place
@@ -739,8 +803,7 @@ mod tests {
         app.file_job_ended(JobEnd::Stopped, 0);
         assert_eq!(app.screen(), Screen::FileJob, "how it ended stays to be read");
         app.key(Key::Back, 1000);
-        assert_eq!(app.screen(), Screen::Tasks, "back to the page it was opened from");
-    }
+        assert_eq!(app.screen(), Screen::Tasks, "back to the page it was opened from");    }
 
     #[test]
     fn work_that_ends_on_its_page_takes_the_title_of_how_it_ended() {

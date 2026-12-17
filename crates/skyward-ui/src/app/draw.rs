@@ -404,8 +404,7 @@ impl App {
         self.compose_power_menu(out, &t, f, now);
         if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
             out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
-        }
-    }
+        }    }
 
     /// Compose the active content pane onto `out` (width `pane_w()`), including
     /// its scrolling/sliding transitions and edge-swipe back cue.
@@ -704,16 +703,16 @@ impl App {
                 widgets::back_arrow(out, t, t.pal.text);
             }
         }
-        if let Some((glyph, action)) = frame.button {
-            let (_, chip, x, y) = self.button_chip.as_ref().expect("a page's round button is drawn with its chip");
-            out.lay(chip, *x, *y, bar);
+        for (place, glyph, action) in frame.buttons() {
+            let (_, chip, x, y) = self.button_chip.as_ref().expect("a page's round buttons are drawn with their chip");
+            out.lay(chip, *x - widgets::button_pitch(t) as i32 * place as i32, *y, bar);
             if pressing == Some(action) {
-                widgets::button_held(out, t, glyph);
+                widgets::button_held(out, t, place, glyph);
             } else {
-                widgets::button_glyph(out, t, glyph, t.pal.text);
+                widgets::button_glyph(out, t, place, glyph, t.pal.text);
             }
         }
-        if frame.back || frame.button.is_some() {
+        if frame.back || frame.buttons().next().is_some() {
             shine(out, Group::Fixed);
         }
         let level = view.title;

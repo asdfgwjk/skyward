@@ -5,6 +5,7 @@ use crate::font::{Face, Fonts};
 use crate::geom::Rect;
 use crate::icons::{self, Icon};
 use crate::lang::Lang;
+use crate::line::{self, Line};
 use crate::sprite::Sprite;
 use crate::texts;
 use crate::theme::{Theme, ThemeKind};
@@ -58,7 +59,7 @@ pub struct Tone {
     pub caption: Rgba,
     /// The arcs of a WLAN fan its signal does not light.
     pub faint: Rgba,
-    /// The round button at the end of a WLAN network's row, and its arrow.
+/// The round button at the end of a WLAN network's row, and its arrow.
     pub round: Rgba,
     pub round_mark: Rgba,
     /// The arrows after the value of a row that opens a list of choices.
@@ -1052,6 +1053,93 @@ pub struct SearchField {
     pub caret: Caret,
 }
 
+/// Where a field's text stands on the page, for a finger to put the
+/// cursor between the two characters it is nearest to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextBox {
+    /// The field, where a finger counts as on it.
+    pub rect: Rect,
+    /// Where the first character shown starts, and how wide the text may
+    /// run from there.
+    pub x: f32,
+    pub room: f32,
+    /// How far along the line the pen stands before each character the
+    /// field holds and after the last, as the field sets them.
+    stops: Vec<f32>,
+}
+
+impl TextBox {
+    /// The text of a field at `rect` holding `line` as it shows it, set in
+    /// `face` at `px` from page width `x` across `room`.
+    pub fn new(rect: Rect, x: f32, room: f32, face: &Face, line: &Line, px: f32) -> TextBox {
+        TextBox { rect, x, room, stops: face.stops(line, px) }
+    }
+
+    /// Whether the field was drawn holding a line as long as `line`.
+    pub fn holds(&self, line: &Line) -> bool {
+        self.stops.len() == line.count() + 1
+    }
+
+    /// The characters of `line` the field shows: from the first to one
+    /// past the last.
+    fn span(&self, line: &Line) -> (usize, usize) {
+        assert!(self.holds(line), "the field was drawn holding this line");
+        line::window(line.count(), line.caret(), line.first(), |from, to| self.stops[to] - self.stops[from] <= self.room)
+    }
+
+    /// How far across the page the field shows the place before character
+    /// `k` of `line`, which is among those it shows.
+    #[cfg(test)]
+    pub fn at(&self, line: &Line, k: usize) -> f32 {
+        let (from, to) = self.span(line);
+        assert!((from..=to).contains(&k), "character {k} shows in the field, which shows {from}..{to}");
+        self.x + self.stops[k] - self.stops[from]
+    }
+
+    /// Put the cursor of `line` between the characters shown nearest to
+    /// page width `x`, the field staying where it shows the line from.
+    pub fn put(&self, line: &mut Line, x: f32) {
+        let (from, to) = self.span(line);
+        let off = |k: usize| (self.x + self.stops[k] - self.stops[from] - x).abs();
+        let nearest = (from..=to).min_by(|&a, &b| off(a).total_cmp(&off(b))).expect("a field shows its line's start at least");
+        line.place(nearest, from);
+    }
+
+    /// Which way `line` has characters out of sight past the end of the
+    /// field a finger at page width `x` is beyond: true for those before
+    /// the first one shown, false for those after the last.
+    pub fn past(&self, line: &Line, x: f32) -> Option<bool> {
+        let (from, to) = self.span(line);
+        if x < self.x && from > 0 {
+            Some(true)
+        } else if x > self.x + self.room && to < line.count() {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Move the cursor of `line` over the nearest character out of sight
+    /// that way, which the field then shows at that end.
+    pub fn creep(&self, line: &mut Line, back: bool) {
+        let (from, to) = self.span(line);
+        if back {
+            line.place(from - 1, from - 1);
+        } else {
+            line.place(to + 1, from);
+        }
+    }
+}
+
+/// What a field `room` wide shows of `line`, set in `face` at `px`: the
+/// characters, and how far after their start the cursor stands.
+pub fn field_text<'a>(face: &Face, line: &'a Line, px: f32, room: f32) -> (&'a str, f32) {
+    let stops = face.stops(line, px);
+    let (from, to) = line::window(line.count(), line.caret(), line.first(), |from, to| stops[to] - stops[from] <= room);
+    let shown = line.span(from, to);
+    (shown, face.stops(shown, px)[line.caret() - from])
+}
+
 /// A text field's cursor: the stretch of the field it stands in, drawn
 /// again with it, and where that stretch goes. The field itself is drawn
 /// without it, so the cursor blinks as this is laid over the field or not.
@@ -1107,66 +1195,90 @@ pub fn back_held(c: &mut Canvas, t: &Theme) {
     arrow.draw(c, 0.0, 0.0, t.pal.text, BACK_HELD_ALPHA as f32 / 255.0);
 }
 
-/// What the round button at the right end of the bar shows.
+/// What a round button at the right end of the bar shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyph {
     /// A prompt and a cursor: a terminal.
     Terminal,
     /// A tick: keep what was done.
     Done,
+    /// Three dots, one under another: more that can be done here.
+    More,
+    /// Two ticks, one behind the other: tick every entry listed.
+    TickAll,
 }
 
-/// The centre and radius of the round button at the right end of the bar,
-/// the `<` chip mirrored.
-pub fn button_disc(t: &Theme) -> (f32, f32, f32) {
+/// How far the round buttons at the right end of the bar stand apart, in
+/// whole pixels, so that the chip drawn for one serves the next.
+pub fn button_pitch(t: &Theme) -> f32 {
+    t.m.dp(50.0).round()
+}
+
+/// The centre and radius of the round button at `place` from the right end
+/// of the bar, the first there the `<` chip mirrored.
+pub fn button_disc(t: &Theme, place: usize) -> (f32, f32, f32) {
     let (cx, cy, r) = back_disc(t);
-    (t.m.w as f32 - cx, cy, r)
+    (t.m.w as f32 - cx - button_pitch(t) * place as f32, cy, r)
 }
 
-/// The area that answers a tap on that button, the `<` control's mirrored.
-pub fn button_rect(t: &Theme) -> Rect {
+/// The area that answers a tap on that button: the `<` control's mirrored
+/// for the first, and as wide as the buttons stand apart for the rest.
+pub fn button_rect(t: &Theme, place: usize) -> Rect {
     let b = back_rect(t);
-    Rect::new(t.m.w as f32 - b.x - b.w, b.y, b.w, b.h)
-}
-
-/// The chip behind that button, as the one behind `<`.
-pub fn button_chip(t: &Theme) -> (Canvas, i32, i32) {
-    chip(t, button_disc(t))
-}
-
-/// The button's glyph, in strokes as heavy as the `<`'s.
-pub fn button_glyph(c: &mut Canvas, t: &Theme, glyph: Glyph, color: Rgba) {
-    glyph_at(c, t, glyph, 0.0, 0.0, color);
-}
-
-/// The glyph moved by (`dx`, `dy`), its strokes spanning the same box about
-/// the disc's centre either way.
-fn glyph_at(c: &mut Canvas, t: &Theme, glyph: Glyph, dx: f32, dy: f32, color: Rgba) {
-    let m = &t.m;
-    let (cx, cy, _) = button_disc(t);
-    let (cx, cy, sw) = (cx + dx, cy + dy, m.back_stroke);
-    let at = |x: f32, y: f32| (cx + m.dp(x), cy + m.dp(y));
-    let mut stroke = |(x0, y0): (f32, f32), (x1, y1): (f32, f32)| c.line(x0, y0, x1, y1, sw, color);
-    match glyph {
-        Glyph::Terminal => {
-            stroke(at(-8.0, -6.0), at(-2.0, 0.0));
-            stroke(at(-2.0, 0.0), at(-8.0, 6.0));
-            stroke(at(1.0, 6.0), at(8.0, 6.0));
-        }
-        Glyph::Done => {
-            stroke(at(-8.0, 0.0), at(-2.5, 5.5));
-            stroke(at(-2.5, 5.5), at(8.0, -5.5));
-        }
+    let first = Rect::new(t.m.w as f32 - b.x - b.w, b.y, b.w, b.h);
+    match place {
+        0 => first,
+        _ => Rect::new(first.x - button_pitch(t) * place as f32, b.y, button_pitch(t), b.h),
     }
 }
 
-/// That button held down, as `<` is: its disc darkening what is behind it,
-/// and its glyph lighter on it, inked once where its strokes meet.
-pub fn button_held(c: &mut Canvas, t: &Theme, glyph: Glyph) {
-    let (cx, cy, r) = button_disc(t);
+/// The chip behind the first of those buttons, as the one behind `<`.
+pub fn button_chip(t: &Theme) -> (Canvas, i32, i32) {
+    chip(t, button_disc(t, 0))
+}
+
+/// The glyph of the button at `place`, in strokes as heavy as the `<`'s.
+pub fn button_glyph(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph, color: Rgba) {
+    glyph_at(c, t, place, glyph, 0.0, 0.0, color);
+}
+
+/// The radius of each dot of [`Glyph::More`] and how far apart their
+/// centres are, in dp.
+const MORE_DOT: f32 = 1.7;
+const MORE_PITCH: f32 = 6.5;
+
+/// The glyph moved by (`dx`, `dy`), its ink spanning the same box about
+/// the disc's centre either way.
+fn glyph_at(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph, dx: f32, dy: f32, color: Rgba) {
+    let m = &t.m;
+    let (cx, cy, _) = button_disc(t, place);
+    let (cx, cy, sw) = (cx + dx, cy + dy, m.back_stroke);
+    // Each stroke from its first two numbers to its last two, in dp from
+    // the disc's centre.
+    let strokes: &[[f32; 4]] = match glyph {
+        Glyph::Terminal => &[[-8.0, -6.0, -2.0, 0.0], [-2.0, 0.0, -8.0, 6.0], [1.0, 6.0, 8.0, 6.0]],
+        Glyph::Done => &[[-8.0, 0.0, -2.5, 5.5], [-2.5, 5.5, 8.0, -5.5]],
+        Glyph::TickAll => &[[-9.5, 0.25, -5.0, 4.75], [-5.0, 4.75, 3.5, -4.75], [0.5, 4.25, 1.0, 4.75], [1.0, 4.75, 9.5, -4.75]],
+        Glyph::More => {
+            for dy in [-MORE_PITCH, 0.0, MORE_PITCH] {
+                c.fill_circle(cx, cy + m.dp(dy), m.dp(MORE_DOT), color);
+            }
+            &[]
+        }
+    };
+    for &[x0, y0, x1, y1] in strokes {
+        c.line(cx + m.dp(x0), cy + m.dp(y0), cx + m.dp(x1), cy + m.dp(y1), sw, color);
+    }
+}
+
+/// The button at `place` held down, as `<` is: its disc darkening what is
+/// behind it, and its glyph lighter on it, inked once where its strokes
+/// meet.
+pub fn button_held(c: &mut Canvas, t: &Theme, place: usize, glyph: Glyph) {
+    let (cx, cy, r) = button_disc(t, place);
     c.fill_circle(cx, cy, r, t.pal.button_press);
     let side = (r * 2.0).ceil() as u32 + 2;
-    let art = Sprite::capture(cx - r - 1.0, cy - r - 1.0, side, side, |c, dx, dy| glyph_at(c, t, glyph, dx, dy, Rgba::rgb(0, 0, 0)));
+    let art = Sprite::capture(cx - r - 1.0, cy - r - 1.0, side, side, |c, dx, dy| glyph_at(c, t, place, glyph, dx, dy, Rgba::rgb(0, 0, 0)));
     art.draw(c, 0.0, 0.0, t.pal.text, BACK_HELD_ALPHA as f32 / 255.0);
 }
 
@@ -1828,8 +1940,7 @@ pub fn choices(c: &mut Canvas, t: &Theme, f: &Fonts, row: Rect, names: &[&str], 
     let m = &t.m;
     let (w, item, pad, r) = (m.dp(CHOICES_W), m.dp(CHOICE_H), m.dp(CHOICES_PAD), m.dp(CHOICES_RADIUS));
     let (x, y) = (row.x + row.w - m.dp(CHOICES_RIGHT) - w, row.y + m.dp(CHOICES_DROP));
-    let h = pad * 2.0 + item * names.len() as f32;
-    let rects: Vec<Rect> = (0..names.len()).map(|i| Rect::new(x, y + pad + item * i as f32, w, item)).collect();
+    let h = pad * 2.0 + item * names.len() as f32;    let rects: Vec<Rect> = (0..names.len()).map(|i| Rect::new(x, y + pad + item * i as f32, w, item)).collect();
     c.shadow_round_rect(x, y, w, h, r, m.dp(CHOICES_SHADOW), t.pal.shadow);
     let (popup, darker) = (t.pal.popup, over(t.pal.row_press, t.pal.popup));
     let held = held.map(|i| rects[i]);
@@ -1857,6 +1968,64 @@ fn tick(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, color: Rgba) {
     c.line(a.0, a.1, b.0, b.1, sw, color);
     c.line(b.0, b.1, z.0, z.1, sw, color);
 }
+
+// A list open under a round button of the bar, in dp: how far under the
+// button's disc it opens, and the narrowest it is.
+const MENU_DROP: f32 = 6.0;
+const MENU_MIN_W: f32 = 168.0;
+
+/// A list of what can be done, open under the bar's round button at
+/// `place` as the stock one opens from a bar's button: a card as wide as
+/// its longest words take, its right edge at the page's margin, the choice
+/// `held` darkened while a finger holds it. Returns the card and its shadow
+/// on a canvas see-through round them, where that canvas's top-left corner
+/// goes on screen, and each choice's rect there.
+pub fn button_menu(t: &Theme, f: &Fonts, place: usize, names: &[&str], held: Option<usize>) -> (Canvas, (i32, i32), Vec<Rect>) {
+    let m = &t.m;
+    let (_, cy, r) = button_disc(t, place);
+    let measure = Canvas::new(0, 0);
+    let widest = names.iter().map(|name| measure.text_width(&f.heading, name, m.dp(CHOICE_PX))).fold(0.0, f32::max);
+    let w = (widest + m.dp(CHOICE_TEXT_X) * 2.0).max(m.dp(MENU_MIN_W)).min(m.w as f32 - m.margin * 2.0).ceil();
+    let h = choices_height(t, names.len()).round();
+    let (x, y) = ((m.w as f32 - m.margin - w).round(), (cy + r + m.dp(MENU_DROP)).round());
+    let reach = (m.dp(CHOICES_SHADOW) * crate::canvas::SHADOW_REACH).ceil();
+    let mut c = Canvas::new((w + reach * 2.0) as u32, (h + reach * 2.0) as u32);
+    let rects = choice_card(&mut c, t, f, Rect::new(reach, reach, w, h), names, None, held);
+    let (x0, y0) = (x - reach, y - reach);
+    (c, (x0 as i32, y0 as i32), rects.into_iter().map(|at| Rect::new(at.x + x0, at.y + y0, at.w, at.h)).collect())
+}
+
+/// How tall a list of `n` choices is.
+fn choices_height(t: &Theme, n: usize) -> f32 {
+    t.m.dp(CHOICES_PAD) * 2.0 + t.m.dp(CHOICE_H) * n as f32
+}
+
+/// The card of a list of choices in `at`, lifted off what is under it by
+/// its shadow: its choices one under another, the one `chosen` in the
+/// accent with a tick, the one `held` darkened, and words too long for the
+/// card cut short. Returns each choice's rect.
+fn choice_card(c: &mut Canvas, t: &Theme, f: &Fonts, at: Rect, names: &[&str], chosen: Option<usize>, held: Option<usize>) -> Vec<Rect> {
+    let m = &t.m;
+    let (Rect { x, y, w, h }, item, pad, r) = (at, m.dp(CHOICE_H), m.dp(CHOICES_PAD), m.dp(CHOICES_RADIUS));
+    let rects: Vec<Rect> = (0..names.len()).map(|i| Rect::new(x, y + pad + item * i as f32, w, item)).collect();
+    c.shadow_round_rect(x, y, w, h, r, m.dp(CHOICES_SHADOW), t.pal.shadow);
+    let (popup, darker) = (t.pal.popup, over(t.pal.row_press, t.pal.popup));
+    let held = held.map(|i| rects[i]);
+    c.fill_round_rect_graded(x, y, w, h, r, &|fy| match held {
+        Some(b) if fy >= b.y && fy < b.y + b.h => darker,
+        _ => popup,
+    });
+    for (i, (name, at)) in names.iter().zip(&rects).enumerate() {
+        let cy = at.y + at.h / 2.0;
+        let ink = if chosen == Some(i) { t.pal.accent } else { t.pal.text };
+        c.text_vc(&f.heading, name, x + m.dp(CHOICE_TEXT_X), cy, m.dp(CHOICE_PX), ink, Some(w - m.dp(CHOICE_TEXT_X) * 2.0));
+        if chosen == Some(i) {
+            tick(c, t, x + w - m.dp(TICK_RIGHT), cy, t.pal.accent);
+        }
+    }
+    rects
+}
+
 
 /// The round button at the end of a WLAN network's row `row`, which opens
 /// the network's details apart from the row.
@@ -3629,13 +3798,13 @@ mod tests {
     #[test]
     fn the_bars_round_button_mirrors_the_back_control_and_centres_its_glyph() {
         let t = Theme::light(1440, 3200, 3.5);
-        let (back, button) = (back_rect(&t), button_rect(&t));
+        let (back, button) = (back_rect(&t), button_rect(&t, 0));
         assert_eq!((button.x + button.w, button.y, button.w, button.h), (1440.0 - back.x, back.y, back.w, back.h));
-        let (cx, cy, r) = button_disc(&t);
+        let (cx, cy, r) = button_disc(&t, 0);
         let disc = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
         for glyph in [Glyph::Terminal, Glyph::Done] {
             let mut c = Canvas::new(1440, 400);
-            button_glyph(&mut c, &t, glyph, Rgba::rgb(0, 0, 0));
+            button_glyph(&mut c, &t, 0, glyph, Rgba::rgb(0, 0, 0));
             let (l, top, right, bottom) = ink_box(&c, disc, |p| p[3] > 0);
             let ((x, y), size) = (((l + right) / 2.0, (top + bottom) / 2.0), (right - l, bottom - top));
             assert!((x - cx).abs() <= 1.0 && (y - cy).abs() <= 1.0, "{glyph:?} centred on the disc: ({x}, {y}) for ({cx}, {cy})");

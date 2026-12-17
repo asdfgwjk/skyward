@@ -80,8 +80,7 @@ impl App {
                         sp.key_pane = Pane::Sidebar;
                         return self.touch_sidebar(Touch::Down(x, y), now);
                     }
-                    Touch::Down(x, y) => {
-                        sp.touch_sidebar = false;
+                    Touch::Down(x, y) => {                        sp.touch_sidebar = false;
                         sp.key_pane = Pane::Detail;
                         ev = Touch::Down(x - sw, y);
                     }
@@ -107,11 +106,15 @@ impl App {
                     if let Some(action) = hit {
                         self.drag = Drag::Press { x, y, action: Some(action), edge: None, at: now };
                     } else if menu.outside_closes {
-                        if let Some(fr) = &mut self.frame {
-                            fr.menu = None;
+                        if self.menu_open() {
+                            self.close_menu();
+                        } else {
+                            if let Some(fr) = &mut self.frame {
+                                fr.menu = None;
+                            }
+                            self.state.home_group = None;
+                            self.dirty = true;
                         }
-                        self.state.home_group = None;
-                        self.dirty = true;
                     }
                     return Vec::new();
                 }
@@ -222,7 +225,10 @@ impl App {
                 let on_strip = strip.filter(|&(p, top)| y >= top && y < top + p.canvas.h as f32);
                 let dock = self.frame.as_ref().and_then(|fr| fr.dock.as_ref()).map(|d| (d, self.h as f32 - d.canvas.h as f32));
                 let on_dock = dock.filter(|&(_, top)| y >= top);
-                let button = self.frame.as_ref().and_then(|fr| fr.button).map(|(_, a)| (a, widgets::button_rect(&t)));
+                let button = self
+                    .frame
+                    .as_ref()
+                    .and_then(|fr| fr.buttons().map(|(place, _, a)| (a, widgets::button_rect(&t, place))).find(|(_, r)| r.contains(x, y)));
                 let hit = if self.frame.as_ref().is_some_and(|fr| fr.back) && back.contains(x, y) {
                     Some((Action::Back, back))
                 } else if let Some(button) = button.filter(|(_, r)| r.contains(x, y)) {
@@ -256,11 +262,16 @@ impl App {
                     return fx;
                 }
                 let action = hit.map(|h| h.0);
+                // A finger on a field of the editor's bar puts its cursor
+                // where it lifts or slides.
+                self.field = action.and_then(|action| self.field_of(action));
                 // A row of the page darkens behind its words a moment after
                 // the finger lands on it, if the finger stays.
                 let row = hit
                     .filter(|&(a, r)| self.frame.as_ref().is_some_and(|fr| fr.hits.contains(&Hit { rect: r, action: a })))
-                    .filter(|&(a, r)| row_wide(&t, r) && !matches!(a, Action::Open(Screen::Search) | Action::Confirm(_) | Action::TypeInto(_)))
+                    .filter(|&(a, r)| {
+                        row_wide(&t, r) && !matches!(a, Action::Open(Screen::Search) | Action::Confirm(_) | Action::TypeInto(_) | Action::Edit(_))
+                    })
                     .map(|(_, r)| r);
                 // A finger held on a control center tile turns the panel
                 // into its editing, the way the phone's own is held.
@@ -273,6 +284,8 @@ impl App {
                     self.tile_hold = Some((now, x, y));
                 }
                 self.drag = match hit {
+                    // A handle of the editor's selection is held at once.
+                    Some((Action::Edit(EditPart::Handle(end)), _)) => self.grab_handle(end, x, y + scroll, now),
                     Some((Action::Slider(which), track)) => {
                         self.set_slider(&t, which, track, x);
                         Drag::Slider(which, track)
@@ -304,9 +317,16 @@ impl App {
                         // cursor under the finger, while a drag up and down
                         // still scrolls.
                         None if self.screen() == Screen::Editor && action.is_none() && dx.abs() > slop && dx.abs() > dy.abs() => {
-                            self.place_caret(f, x, y + scroll);
+                            self.text_tapped(x, y + scroll, now);
                             self.dirty = true;
                             Drag::Press { x: x0, y: y0, action, edge: at_edge, at }
+                        }
+                        // The mark at the editor's edge is dragged from
+                        // where the finger took it.
+                        _ if dy.abs() > slop && action == Some(Action::Edit(EditPart::Thumb)) => {
+                            let grab = self.thumb_grab(y0);
+                            self.drag_thumb(grab, y);
+                            Drag::Thumb { grab }
                         }
                         Some(from_left) if dx.abs() > slop && dx.abs() > dy.abs() => {
                             self.dirty = true;
@@ -355,8 +375,7 @@ impl App {
                         // With a keypad up the page stays put: the keypad
                         // is drawn at the foot of the screen, and a page
                         // sliding under it would take the keypad with it.
-                        _ if self.state.typing => Drag::Press { x: x0, y: y0, action, edge: at_edge, at },
-                        _ if dy.abs() > slop => {
+                        _ if self.state.typing => Drag::Press { x: x0, y: y0, action, edge: at_edge, at },                        _ if dy.abs() > slop => {
                             let history = self.frame.as_ref().and_then(|fr| fr.scrollback).filter(|(r, _)| r.contains(x0, y0 + scroll));
                             if let Some((_, pitch)) = history {
                                 self.scroll_history(y0, y, 0.0, pitch)
@@ -421,6 +440,14 @@ impl App {
                     self.tracker.add(now, y);
                     self.drag = self.scroll_history(last, y, carry, pitch);
                 }
+                Drag::Handle { off, next, .. } => {
+                    self.move_handle(off, (x, y));
+                    self.drag = Drag::Handle { off, at: (x, y), next };
+                }
+                Drag::Thumb { grab } => {
+                    self.drag_thumb(grab, y);
+                    self.drag = Drag::Thumb { grab };
+                }
                 Drag::Waking => self.drag = Drag::Waking,
                 Drag::Held => self.drag = Drag::Held,
                 Drag::ControlPanel { y0 } => {
@@ -451,13 +478,22 @@ impl App {
                     self.tile_held = false;
                     self.dirty = true;
                 }
-                Drag::Press { action: Some(a), .. } => {
+                // A tap on the editor's text, the mark that scrolls it
+                // included, puts the cursor there.
+                Drag::Press { x, y, action: None | Some(Action::Edit(EditPart::Thumb)), .. } if self.screen() == Screen::Editor => {
+                    self.text_tapped(x, y + scroll, now)
+                }
+                Drag::Press { x, action: Some(a), .. } => {
                     if let Some(p) = &mut self.row_press {
                         p.lift(now);
                     }
+                    let field = self.field.take();
                     fx.extend(self.act(a, now));
+                    if let Some(field) = field {
+                        self.put_caret(&field, x);
+                    }
                 }
-                Drag::Press { x, y, action: None, .. } if self.screen() == Screen::Editor => self.place_caret(f, x, y + scroll),
+                Drag::Handle { .. } => self.drop_handle(),
                 Drag::History { pitch, .. } => {
                     // A finger lifted while still moving sends the rows
                     // gliding on.
@@ -534,7 +570,8 @@ impl App {
         // A key of the on-screen keyboard, or a choice of a list open over
         // the page, shows held down while the finger rests on it.
         let held = match self.drag {
-            Drag::Press { action: Some(a @ (Action::Type(_) | Action::PickSecurity(_))), .. } => Some(a),
+            Drag::Press { action: Some(a @ (Action::Type(_) | Action::PickSecurity(_) | Action::Edit(_) | Action::NewFolder | Action::NewFile)), .. } => Some(a),
+            Drag::Thumb { .. } => Some(Action::Edit(EditPart::Thumb)),
             _ => None,
         };
         if held != self.state.held {
@@ -555,10 +592,10 @@ impl App {
     /// The button a finger holds down, which shows held at once: `<`, the
     /// search page's round button, or the home page's search bar.
     pub(super) fn pressing(&self) -> Option<Action> {
-        let button = self.frame.as_ref().and_then(|fr| fr.button).map(|(_, a)| a);
+        let button = |a: Action| self.frame.iter().flat_map(|fr| fr.buttons()).any(|(_, _, of)| of == a);
         match self.drag {
             Drag::Press { action: Some(a @ (Action::Back | Action::CloseSearch | Action::Open(Screen::Search))), .. } => Some(a),
-            Drag::Press { action: Some(a), .. } if Some(a) == button => Some(a),
+            Drag::Press { action: Some(a), .. } if button(a) => Some(a),
             _ => None,
         }
     }

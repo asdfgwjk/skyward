@@ -28,7 +28,10 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::FileInfo
         | Screen::Permissions
         | Screen::Editor
+        | Screen::Unsaved
         | Screen::Rename
+        | Screen::NewFolder
+        | Screen::NewFile
         | Screen::Clash
         | Screen::FileJob
         | Screen::Terminal

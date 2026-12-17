@@ -1,4 +1,5 @@
 use crate::app::{Action, Frame, Screen};
+use crate::editor::EditPart;
 use crate::geom::Rect;
 use crate::theme::Theme;
 use crate::widgets;
@@ -48,9 +49,12 @@ pub fn spots(t: &Theme, frame: &Frame) -> Vec<Spot> {
     if frame.back {
         out.push(Spot { stop: Stop::Back, group: Group::Fixed, rect: widgets::back_rect(t) });
     }
-    if let Some((_, action)) = frame.button {
-        out.push(Spot { stop: Stop::Button(action), group: Group::Fixed, rect: widgets::button_rect(t) });
-    }
+    let mut buttons: Vec<Spot> = frame
+        .buttons()
+        .map(|(place, _, action)| Spot { stop: Stop::Button(action), group: Group::Fixed, rect: widgets::button_rect(t, place) })
+        .collect();
+    buttons.reverse();
+    out.extend(buttons);
     let across = |a: &Spot, b: &Spot| a.rect.x.total_cmp(&b.rect.x);
     if let Some(p) = &frame.pinned {
         let mut strip: Vec<Spot> = p.hits.iter().map(|h| Spot { stop: Stop::Hit(h.action), group: Group::Strip, rect: h.rect }).collect();
@@ -59,11 +63,12 @@ pub fn spots(t: &Theme, frame: &Frame) -> Vec<Spot> {
     }
     // The pattern grid is drawn on with a finger; the keys join its dots
     // one by one. Off a list open over the page a touch closes it, which
-    // the keys do going back.
+    // the keys do going back. The handles of the editor's selection and
+    // the mark that scrolls its text are dragged, which the keys cannot.
     let mut page: Vec<Spot> = frame
         .hits
         .iter()
-        .filter(|h| !matches!(h.action, Action::Pattern | Action::CloseChoices | Action::FileStorage(_) | Action::FileSort | Action::FileOrder | Action::FileDirs | Action::FileMulti))
+        .filter(|h| !matches!(h.action, Action::Pattern | Action::CloseChoices | Action::FileStorage(_) | Action::FileSort | Action::FileOrder | Action::FileDirs | Action::FileMulti | Action::Edit(EditPart::Handle(_) | EditPart::Thumb)))
         .map(|h| Spot { stop: Stop::Hit(h.action), group: Group::Page, rect: h.rect })
         .collect();
     if let Some((cx, cy, span)) = frame.pattern {
@@ -112,7 +117,8 @@ pub fn lit(t: &Theme, stop: Stop, r: Rect, keypad: bool) -> (Rect, f32) {
             (Rect::new(cx - radius, cy - radius, radius * 2.0, radius * 2.0), radius)
         }
         Stop::Button(_) => {
-            let (cx, cy, radius) = widgets::button_disc(t);
+            let place = ((widgets::button_rect(t, 0).x - r.x) / widgets::button_pitch(t)).round().max(0.0) as usize;
+            let (cx, cy, radius) = widgets::button_disc(t, place);
             (Rect::new(cx - radius, cy - radius, radius * 2.0, radius * 2.0), radius)
         }
         Stop::Dot(_) => {
@@ -122,6 +128,7 @@ pub fn lit(t: &Theme, stop: Stop, r: Rect, keypad: bool) -> (Rect, f32) {
         Stop::Hit(Action::Type(_)) if keypad => (r, r.w.min(r.h) / 2.0),
         Stop::Hit(Action::Type(_)) => (r, m.dp(widgets::KEY_RADIUS_DP)),
         Stop::Hit(Action::TermKey(_)) => (r, m.dp(crate::term::KEY_RADIUS_DP)),
+        Stop::Hit(Action::Edit(_)) => (r, m.dp(crate::editor::KEY_RADIUS_DP)),
         // The swipe and slider tracks and the buttons are tinted already,
         // and lit as a halo round them.
         Stop::Hit(
@@ -231,8 +238,8 @@ mod tests {
         let (cx, cy, rr) = widgets::back_disc(&t);
         let (disc, round) = lit(&t, Stop::Back, widgets::back_rect(&t), false);
         assert_eq!((disc.centre(), round), ((cx, cy), rr), "the `<` lit as the disc it sits on");
-        let (bx, by, br) = widgets::button_disc(&t);
-        let (disc, round) = lit(&t, Stop::Button(Action::TerminalHere), widgets::button_rect(&t), false);
+        let (bx, by, br) = widgets::button_disc(&t, 0);
+        let (disc, round) = lit(&t, Stop::Button(Action::TerminalHere), widgets::button_rect(&t, 0), false);
         assert_eq!((disc.centre(), round), ((bx, by), br), "the bar's round button too");
         assert_eq!((bx + cx, by), (1440.0, cy), "across the screen from the `<`");
     }
