@@ -2297,9 +2297,9 @@ pub fn module_info(cx: &Ctx) -> Frame {
 pub fn lock(cx: &Ctx) -> Frame {
     let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
     let m = &t.m;
-    // The wallpaper the installed system keeps, blurred as the settings page
-    // asks, under the clock; without one the page is painted plain.
-    let photo = crate::wallpaper::backdrop(s.wallpaper_file.as_deref(), m.w, m.h, s.lock_blur, s.wallpaper_dim, s.wallpaper_zoom, s.wallpaper_pan_x, s.wallpaper_pan_y, t.pal.bg);
+    // The wallpaper the installed system keeps, under the clock; without one
+    // the page is painted plain. Its backdrop is never blurred.
+    let photo = crate::wallpaper::backdrop(s.wallpaper_file.as_deref(), m.w, m.h, 0.0, s.wallpaper_dim, s.wallpaper_zoom, s.wallpaper_pan_x, s.wallpaper_pan_y, t.pal.bg);
     let on_photo = photo.is_some();
     let mut c = match photo {
         Some(mut bg) => {
@@ -2610,12 +2610,11 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
     }
     // How the chosen picture is shown.
     let section = widgets::section(&mut c, t, f, y + m.card_gap, l.among("调整", "調整", "Adjust"));
-    let sliders: [(Slider, &'static str); 6] = [
+    let sliders: [(Slider, &'static str); 5] = [
         (Slider::WallpaperDim, l.among("压暗", "壓暗", "Dim")),
         (Slider::WallpaperZoom, l.among("缩放", "縮放", "Zoom")),
         (Slider::WallpaperPanX, l.among("左右", "左右", "Left / right")),
         (Slider::WallpaperPanY, l.among("上下", "上下", "Up / down")),
-        (Slider::LockBlur, l.among("模糊", "模糊", "Blur")),
         (Slider::CardOpacity, l.among("卡片不透明度", "卡片不透明度", "Card opacity")),
     ];
     let mut at = section;
@@ -2625,7 +2624,6 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
             Slider::WallpaperZoom => (s.wallpaper_zoom - 1.0) / 3.0,
             Slider::WallpaperPanX => s.wallpaper_pan_x,
             Slider::WallpaperPanY => s.wallpaper_pan_y,
-            Slider::LockBlur => s.lock_blur,
             Slider::CardOpacity => (s.card_opacity - 0.2) / 0.8,
             _ => 0.0,
         };
@@ -2646,7 +2644,7 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
     if typing {
         keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::APPLY), &mut out);
     } else {
-        widgets::footnote(
+        y = widgets::footnote(
             &mut c,
             t,
             f,
@@ -2748,32 +2746,19 @@ pub fn settings(cx: &Ctx) -> Frame {
         slider.bottom,
         l.pick(texts::settings::LOCK_SCREEN),
     );
-    let below = Row::new(l.pick(texts::page::DOUBLE_TAP)).trail(Trail::Switch(s.double_tap));
-    let blur = widgets::slider_card(
+    let lock = widgets::list(
         &mut c,
         t,
         f,
         y,
-        Caption::Sun,
-        l.pick(texts::settings::LOCK_BLUR),
-        s.lock_blur,
-        Some(below),
+        &[Row::new(l.pick(texts::page::DOUBLE_TAP)).trail(Trail::Switch(s.double_tap))],
     );
-    out.push(Hit {
-        rect: blur.track,
-        action: Action::Slider(Slider::LockBlur),
-    });
-    if let Some(row) = blur.below {
-        out.push(Hit {
-            rect: row,
-            action: Action::Toggle(Switch::DoubleTap),
-        });
-    }
+    out.extend(hits(&lock.rows, &[Action::Toggle(Switch::DoubleTap)]));
     y = widgets::section(
         &mut c,
         t,
         f,
-        blur.bottom,
+        lock.bottom,
         l.pick(texts::settings::VIBRATION),
     );
 

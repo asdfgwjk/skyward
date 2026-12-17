@@ -167,8 +167,6 @@ pub struct State {
     pub static_ip: crate::settings::StaticV4,
     /// Which of the address page's four fields the keyboard types into.
     pub static_field: Field,
-    /// How blurred the lock screen's backdrop is, from 0 to 1.
-    pub lock_blur: f32,
     /// How opaque the cards are, from 0 to 1.
     pub card_opacity: f32,
     /// The pinyin typed but not yet taken as a word.
@@ -471,7 +469,6 @@ impl Default for State {
             static_field: Field::Address,
             composing: String::new(),
             chinese: false,
-            lock_blur: 0.35,
             card_opacity: 1.0,
             auto_root: 0,
             kernel_su: None,

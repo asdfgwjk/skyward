@@ -178,6 +178,27 @@ mod tests {
     }
 
     #[test]
+    fn the_wallpaper_notes_keep_the_bottom_margin() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Wallpaper, W, H, PPD);
+        app.state.data = Data::Open;
+        app.set_wallpaper_files(vec!["/sdcard/Skyward/one.jpg".into(), "/sdcard/Skyward/two.jpg".into()], None);
+        let t = app.theme();
+        let frame = app.whole_frame(&f, &i);
+        assert!(frame.canvas.h > H, "the test page scrolls");
+        let bg = [t.pal.bg.r, t.pal.bg.g, t.pal.bg.b, t.pal.bg.a];
+        let w = frame.canvas.w as usize;
+        let last = frame
+            .canvas
+            .data
+            .chunks_exact(w * 4)
+            .rposition(|row| row.as_chunks::<4>().0.iter().any(|px| px != &bg))
+            .expect("the wallpaper notes have ink");
+        let gap = frame.canvas.h as usize - last - 1;
+        assert!(gap as f32 >= t.m.dp(16.0), "the notes stand clear of the bottom: {gap} px");
+    }
+
+    #[test]
     fn every_keypad_fits_the_screen_it_is_drawn_on() {
         let (f, i) = (fonts(), info());
         for screen in [Screen::Wallpaper, Screen::Serve, Screen::Fetch, Screen::DataApps, Screen::Modules, Screen::HomeTitle] {

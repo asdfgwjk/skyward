@@ -686,7 +686,6 @@ impl App {
                 self.sleep(now);
                 return vec![Effect::Ticks];
             }
-            Action::Slider(Slider::LockBlur) => {}
             Action::MountToggle(i) => {
                 if self.state.mount_failure.take().is_some() {
                     self.refresh();

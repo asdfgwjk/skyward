@@ -8,8 +8,6 @@ use jiff::tz::TimeZone;
 /// The settings' sliders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slider {
-    /// The lock screen's backdrop's blur.
-    LockBlur,
     /// The chosen wallpaper's dimming, its zoom, and which part of it.
     WallpaperDim,
     WallpaperZoom,
@@ -442,7 +440,6 @@ impl App {
         match which {
             Slider::Brightness => self.state.brightness,
             Slider::Vibration => self.state.vibration,
-            Slider::LockBlur => self.state.lock_blur,
             Slider::WallpaperDim => self.state.wallpaper_dim,
             Slider::WallpaperZoom => (self.state.wallpaper_zoom - 1.0) / 3.0,
             Slider::WallpaperPanX => self.state.wallpaper_pan_x,
@@ -458,7 +455,6 @@ impl App {
         match which {
             Slider::Brightness => self.state.brightness = level,
             Slider::Vibration => self.state.vibration = level,
-            Slider::LockBlur => self.state.lock_blur = level,
             Slider::WallpaperDim => self.state.wallpaper_dim = level,
             Slider::WallpaperPanX => self.state.wallpaper_pan_x = level,
             Slider::WallpaperPanY => self.state.wallpaper_pan_y = level,

@@ -273,11 +273,18 @@ mod tests {
     fn scrolling_back_down_past_the_top_pulls_from_the_top() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
-        app.frame(&f, &i);
-        app.touch(Touch::Down(700.0, 2000.0), &f, 0);
-        app.touch(Touch::Move(700.0, 1700.0), &f, 100);
+        let (x, y) = {
+            let frame = app.frame(&f, &i);
+            let x = W as f32 / 2.0;
+            let y = (1000..H as i32 - 200)
+                .find(|&y| !frame.hits.iter().any(|hit| hit.rect.contains(x, y as f32)))
+                .expect("a blank part of the settings page");
+            (x, y as f32)
+        };
+        app.touch(Touch::Down(x, y), &f, 0);
+        app.touch(Touch::Move(x, y - 300.0), &f, 100);
         assert_eq!(app.top().1, 300.0);
-        app.touch(Touch::Move(700.0, 2100.0), &f, 500);
+        app.touch(Touch::Move(x, y + 100.0), &f, 500);
         assert_eq!(app.top().1, 0.0);
         assert!(app.overscroll(500) < 0.0, "the last 100 px pull the page down");
     }
