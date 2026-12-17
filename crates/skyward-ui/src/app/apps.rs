@@ -78,3 +78,42 @@ impl App {
         self.refresh();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::testing::*;
+
+    #[test]
+    fn the_application_list_can_scroll_to_its_last_app() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::DataApps, W, H, PPD);
+        let rows: Vec<AppRow> = (0..24)
+            .map(|k| AppRow {
+                package: format!("com.example.long.package.name.{k}"),
+                dir: format!("/data/app/~~{}==/com.example.long.package.name.{k}-{}==/base.apk", "a".repeat(64), "b".repeat(64)),
+                size: 1_000_000,
+                installed: 0,
+                updated: 0,
+                system: false,
+                disabled: false,
+            })
+            .collect();
+        app.set_apps(false, Ok(rows));
+        let t = app.theme();
+        let fr = app.frame(&f, &i);
+        let height = fr.height(&t);
+        let last = fr
+            .hits
+            .iter()
+            .rev()
+            .find(|h| matches!(h.action, Action::OpenDataApp(_)))
+            .expect("the app rows");
+        assert!(last.rect.y > t.m.h as f32, "the list is taller than a screen");
+        assert!(
+            last.rect.y + last.rect.h <= height,
+            "the page reaches the last app: last at {}, page {height}",
+            last.rect.y + last.rect.h
+        );
+    }
+}

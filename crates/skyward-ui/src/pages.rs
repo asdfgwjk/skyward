@@ -1136,7 +1136,51 @@ pub fn system_apps(cx: &Ctx) -> Frame {
 fn apps_page(cx: &Ctx, system: bool) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
-    let mut c = long_page(cx);
+    let query = s.apps_search.trim().to_lowercase();
+    let listed = if system { &s.system_apps } else { &s.data_apps };
+
+    // The rows the query leaves are known before the canvas is made.  The
+    // page is a long one: its canvas holds one screen's worth of header and
+    // footer above whatever the applications themselves take, instead of
+    // the fixed three screens a long_page has, so the last application is
+    // on the page and can be scrolled to.
+    let mut shown: Vec<usize> = Vec::new();
+    let mut details: Vec<String> = Vec::new();
+    if let Some(Ok(rows)) = listed {
+        shown = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, app)| {
+                query.is_empty() || app.label().to_lowercase().contains(&query) || app.package.to_lowercase().contains(&query)
+            })
+            .map(|(at, _)| at)
+            .collect();
+        details = shown.iter().map(|&at| format!("{} · {}", fmt::bytes(rows[at].size), rows[at].dir)).collect();
+    }
+    let widgets_rows: Vec<Row> = match listed {
+        Some(Ok(rows)) if !shown.is_empty() => shown
+            .iter()
+            .zip(&details)
+            .map(|(&at, detail)| {
+                let app = &rows[at];
+                let mut row = Row::new(app.label()).icon(if app.disabled { SLATE } else { BLUE }, Icon::Layers).subtitle(detail);
+                if app.disabled {
+                    row = row.trail(Trail::Value(l.among("已停用", "已停用", "Off")));
+                }
+                row
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let actions: Vec<Action> =
+        shown.iter().map(|&at| if system { Action::OpenSystemApp(at) } else { Action::OpenDataApp(at) }).collect();
+    let list_h = if widgets_rows.is_empty() {
+        0.0
+    } else {
+        let measure = page(cx);
+        widgets::list_height(&measure, t, f, &widgets_rows)
+    };
+    let mut c = sheet(cx, m.h * 3 + list_h.ceil() as u32, t.pal.bg);
     let mut out = Vec::new();
     let top = m.content_top;
     // The search narrows the list while it is typed: a name or a package.
@@ -1145,8 +1189,6 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
     let field_top = field_y;
     out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::AppsSearch) });
     let mut list_top = below + m.card_gap;
-    let query = s.apps_search.trim().to_lowercase();
-    let listed = if system { &s.system_apps } else { &s.data_apps };
     // How many there are, and how to narrow them.
     if let Some(Ok(rows)) = listed {
         let n = rows.len();
@@ -1167,31 +1209,11 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
             list_top,
             if system { l.among("这里没有应用", "這裡沒有應用", "No applications here") } else { l.among("数据分区里没有应用", "資料分區裡沒有應用程式", "No apps in the data partition") },
         ),
-        Some(Ok(rows)) => {
-            let shown: Vec<usize> = rows
-                .iter()
-                .enumerate()
-                .filter(|(_, app)| query.is_empty() || app.label().to_lowercase().contains(&query) || app.package.to_lowercase().contains(&query))
-                .map(|(at, _)| at)
-                .collect();
-            if shown.is_empty() {
+        Some(Ok(_)) => {
+            if widgets_rows.is_empty() {
                 widgets::footnote(&mut c, t, f, list_top, l.among("没有匹配的应用", "沒有符合的應用", "No application matches"))
             } else {
-                let details: Vec<String> = shown.iter().map(|&at| format!("{} · {}", fmt::bytes(rows[at].size), rows[at].dir)).collect();
-                let widgets_rows: Vec<Row> = shown
-                    .iter()
-                    .zip(&details)
-                    .map(|(&at, detail)| {
-                        let app = &rows[at];
-                        let mut row = Row::new(app.label()).icon(if app.disabled { SLATE } else { BLUE }, Icon::Layers).subtitle(detail);
-                        if app.disabled {
-                            row = row.trail(Trail::Value(l.among("已停用", "已停用", "Off")));
-                        }
-                        row
-                    })
-                    .collect();
                 let list = widgets::list(&mut c, t, f, list_top, &widgets_rows);
-                let actions: Vec<Action> = shown.iter().map(|&at| if system { Action::OpenSystemApp(at) } else { Action::OpenDataApp(at) }).collect();
                 out.extend(hits(&list.rows, &actions));
                 list.bottom
             }

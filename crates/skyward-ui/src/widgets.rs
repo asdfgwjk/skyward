@@ -1889,6 +1889,12 @@ fn draw_active_pill(c: &mut Canvas, t: &Theme, card_x: f32, row_y: f32, card_w: 
     c.fill_round_rect(card_x + m.dp(4.0), row_y + m.dp(3.0), card_w - m.dp(8.0), row_h - m.dp(6.0), r, active_tint(t));
 }
 
+/// How tall the card [`list`] draws would be, so that a page can make
+/// room for all its rows before drawing them.
+pub fn list_height(c: &Canvas, t: &Theme, f: &Fonts, rows: &[Row]) -> f32 {
+    rows.iter().map(|r| layout(c, t, f, r).h).sum()
+}
+
 /// A flat settings card holding `rows`.
 pub fn list(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[Row]) -> Block {
     list_toned(c, t, f, top, rows, &Tone::page(t))
