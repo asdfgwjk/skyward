@@ -75,6 +75,8 @@ pub struct Settings {
     pub wlan_remember: bool,
     /// The address given by hand, where one is: taken instead of DHCP's.
     pub wlan_static: Option<StaticV4>,
+    /// How blurred the lock screen's backdrop is, from 0 to 1.
+    pub lock_blur: f32,
     /// How opaque the cards are, from 0 to 1.
     #[serde(default = "one")]
     pub card_opacity: f32,
@@ -273,6 +275,7 @@ impl Settings {
             wlan_auto: state.wlan_auto,
             wlan_remember: state.wlan_remember,
             wlan_static: state.static_on.then(|| state.static_ip.clone()),
+            lock_blur: state.lock_blur,
             card_opacity: state.card_opacity,
             auto_root: ["off", "kernelsu", "magisk"].get(state.auto_root).copied().unwrap_or("off").to_string(),
             vibration: state.vibration,
@@ -379,6 +382,9 @@ impl Settings {
         state.static_on = self.wlan_static.is_some();
         if let Some(st) = &self.wlan_static {
             state.static_ip = st.clone();
+        }
+        if (0.0..=1.0).contains(&self.lock_blur) {
+            state.lock_blur = self.lock_blur;
         }
         if (0.2..=1.0).contains(&self.card_opacity) {
             state.card_opacity = self.card_opacity;

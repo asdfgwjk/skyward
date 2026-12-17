@@ -119,7 +119,8 @@ impl App {
                     let said = match which {
                         Slider::Brightness => Some(texts::toast::BRIGHTNESS_KEYS),
                         Slider::Vibration => Some(texts::toast::VIBRATION_KEYS),
-                        Slider::WallpaperDim
+                        Slider::LockBlur
+                        | Slider::WallpaperDim
                         | Slider::WallpaperZoom
                         | Slider::WallpaperPanX
                         | Slider::WallpaperPanY

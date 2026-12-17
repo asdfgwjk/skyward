@@ -178,6 +178,32 @@ mod tests {
     }
 
     #[test]
+    fn the_blur_slider_stays_on_the_wallpaper_page_only() {
+        let (f, i) = (fonts(), info());
+        let mut wallpaper = App::new(Screen::Wallpaper, W, H, PPD);
+        let track = {
+            let frame = wallpaper.frame(&f, &i);
+            frame
+                .hits
+                .iter()
+                .find(|hit| hit.action == Action::Slider(crate::app::Slider::LockBlur))
+                .expect("the wallpaper page has its blur slider")
+                .rect
+        };
+        let t = wallpaper.theme();
+        let travel = (track.w - track.h).max(1.0);
+        let x = track.x + track.h / 2.0 + travel * 0.25;
+        wallpaper.set_slider(&t, crate::app::Slider::LockBlur, track, x);
+        assert!((wallpaper.state.lock_blur - 0.25).abs() < 0.02, "the slider still sets the lock screen blur");
+        let mut settings = App::new(Screen::Settings, W, H, PPD);
+        let frame = settings.frame(&f, &i);
+        assert!(
+            frame.hits.iter().all(|hit| hit.action != Action::Slider(crate::app::Slider::LockBlur)),
+            "the lock blur row is gone from the settings page"
+        );
+    }
+
+    #[test]
     fn the_wallpaper_notes_keep_the_bottom_margin() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Wallpaper, W, H, PPD);
