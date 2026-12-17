@@ -387,6 +387,17 @@ fn hits(rects: &[Rect], actions: &[Action]) -> Vec<Hit> {
 
 /// How a tile's ink reads on `color`: black on a bright fill, white on a
 /// dark one.
+/// What a field shows while pinyin is being typed into it: the letters at
+/// the caret, until a candidate replaces them.
+fn typing_text<'a>(s: &'a State, text: &'a str, active: bool) -> std::borrow::Cow<'a, str> {
+    if !active || !s.chinese || s.composing.is_empty() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let at = s.caret.min(text.chars().count());
+    let start = text.char_indices().nth(at).map_or(text.len(), |(at, _)| at);
+    std::borrow::Cow::Owned(format!("{}{}{}", &text[..start], s.composing, &text[start..]))
+}
+
 fn home_ink_on(color: Rgba) -> Rgba {
     let lum = 0.2126 * color.r as f32 + 0.7152 * color.g as f32 + 0.0722 * color.b as f32;
     if lum > 150.0 {
@@ -1022,7 +1033,9 @@ pub fn serve(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.among("文件夹", "資料夾", "Folder"));
-    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &s.serve_dir, if s.typing { s.caret } else { s.serve_dir.chars().count() });
+    let typed = typing_text(s, &s.serve_dir, s.typing);
+    let at = if s.typing { s.caret + s.composing.chars().count() } else { s.serve_dir.chars().count() };
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &typed, at);
     let field_top = y;
     out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::ServeDir) });
     let pick = widgets::list(&mut c, t, f, below + m.card_gap, &[
@@ -1073,7 +1086,9 @@ pub fn fetch(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.among("网址", "網址", "Address"));
-    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &s.fetch_url, if s.typing { s.caret } else { s.fetch_url.chars().count() });
+    let typed = typing_text(s, &s.fetch_url, s.typing);
+    let at = if s.typing { s.caret + s.composing.chars().count() } else { s.fetch_url.chars().count() };
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &typed, at);
     let field_top = y;
     out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::FetchUrl) });
     let running = matches!(s.fetch, Fetch::Running { .. });
@@ -1128,6 +1143,44 @@ pub fn fetch(cx: &Ctx) -> Frame {
 }
 
 /// The applications the data partition holds.
+/// The applications the query leaves, in the order the page lists them.
+fn apps_shown(s: &State, system: bool) -> Vec<usize> {
+    let query = s.apps_search.trim().to_lowercase();
+    let listed = if system { &s.system_apps } else { &s.data_apps };
+    match listed {
+        Some(Ok(rows)) => rows
+            .iter()
+            .enumerate()
+            .filter(|(_, app)| {
+                query.is_empty() || app.label().to_lowercase().contains(&query) || app.package.to_lowercase().contains(&query)
+            })
+            .map(|(at, _)| at)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// One application row as the page lists it.
+fn app_widget_row<'a>(app: &'a crate::app::AppRow, detail: &'a str, l: Lang) -> Row<'a> {
+    let mut row = Row::new(app.label()).icon(if app.disabled { SLATE } else { BLUE }, Icon::Layers).subtitle(detail);
+    if let Some(icon) = &app.icon {
+        row = row.app_icon(icon);
+    }
+    if app.disabled {
+        row = row.trail(Trail::Value(l.among("已停用", "已停用", "Off")));
+    }
+    row
+}
+
+/// The row that switches between the user's applications and the system's.
+fn apps_switch_row<'a>(l: Lang, system: bool) -> Row<'a> {
+    if system {
+        Row::new(l.among("用户应用", "使用者應用", "Installed by you")).icon(BLUE, Icon::Layers)
+    } else {
+        Row::new(l.among("系统应用", "系統應用", "System applications")).icon(SLATE, Icon::Gear)
+    }
+}
+
 pub fn data_apps(cx: &Ctx) -> Frame {
     apps_page(cx, false)
 }
@@ -1165,34 +1218,27 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
         Some(Ok(rows)) if !shown.is_empty() => shown
             .iter()
             .zip(&details)
-            .map(|(&at, detail)| {
-                let app = &rows[at];
-                let mut row = Row::new(app.label()).icon(if app.disabled { SLATE } else { BLUE }, Icon::Layers).subtitle(detail);
-                if let Some(icon) = &app.icon {
-                    row = row.app_icon(icon);
-                }
-                if app.disabled {
-                    row = row.trail(Trail::Value(l.among("已停用", "已停用", "Off")));
-                }
-                row
-            })
+            .map(|(&at, detail)| app_widget_row(&rows[at], detail, l))
             .collect(),
         _ => Vec::new(),
     };
+    if !s.typing && !widgets_rows.is_empty() {
+        return apps_rows_page(cx, system, &shown, &widgets_rows, listed);
+    }
     let actions: Vec<Action> =
         shown.iter().map(|&at| if system { Action::OpenSystemApp(at) } else { Action::OpenDataApp(at) }).collect();
-    let list_h = if widgets_rows.is_empty() {
-        0.0
-    } else {
-        let measure = page(cx);
-        widgets::list_height(&measure, t, f, &widgets_rows)
-    };
-    let mut c = sheet(cx, m.h * 3 + list_h.ceil() as u32, t.pal.bg);
+    // A page tall enough for a very long list; it is trimmed to the
+    // content at the end. Measuring the list first would lay every long row
+    // out twice on every band, which the application page cannot afford.
+    let roomy = m.h * 3 + (widgets_rows.len() as u32).saturating_mul(m.h * 2);
+    let mut c = sheet(cx, roomy, t.pal.bg);
     let mut out = Vec::new();
     let top = m.content_top;
     // The search narrows the list while it is typed: a name or a package.
     let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索应用", "搜尋應用程式", "Search apps"));
-    let (below, caret) = widgets::text_field_at(&mut c, t, f, field_y, &s.apps_search, if s.typing { s.caret } else { s.apps_search.chars().count() });
+    let typed = typing_text(s, &s.apps_search, s.typing);
+    let at = if s.typing { s.caret + s.composing.chars().count() } else { s.apps_search.chars().count() };
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, field_y, &typed, at);
     let field_top = field_y;
     out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::AppsSearch) });
     let mut list_top = below + m.card_gap;
@@ -1238,6 +1284,59 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
         keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
     }
     Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, fit(c, t, y), out, if system { l.among("系统应用", "系統應用", "System applications") } else { l.among("应用管理", "應用管理", "Applications") }, top) }
+}
+
+/// The application page with its long list drawn a row at a time. The
+/// header (search and count) stays a small canvas; each application row is
+/// made only when it scrolls into view, so the page does not lay every
+/// application's words and icon out again on every band.
+fn apps_rows_page(cx: &Ctx, system: bool, shown: &[usize], widgets_rows: &[Row], listed: &Option<Result<Vec<crate::app::AppRow>, String>>) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索应用", "搜尋應用程式", "Search apps"));
+    let (below, _) = widgets::text_field_at(&mut c, t, f, field_y, &s.apps_search, s.apps_search.chars().count());
+    out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::AppsSearch) });
+    let mut list_top = below + m.card_gap;
+    if let Some(Ok(rows)) = listed {
+        let n = rows.len();
+        let hint = l.among(
+            format!("共 {n} 个应用，输入名称或包名筛选"),
+            format!("共 {n} 個應用程式，輸入名稱或包名篩選"),
+            format!("{n} apps in all; type a name or a package to filter"),
+        );
+        list_top = widgets::footnote(&mut c, t, f, list_top, &hint) + m.card_gap;
+    }
+    list_top = list_top.ceil();
+    let mut edges = vec![list_top];
+    for row in widgets_rows {
+        let h = widgets::row_height(&c, t, f, row);
+        let y = *edges.last().expect("a list has a top edge");
+        edges.push(y + h);
+    }
+    let switch = apps_switch_row(l, system);
+    let switch_h = widgets::row_height(&c, t, f, &switch);
+    let app_bottom = *edges.last().expect("a list has a top edge");
+    let switch_top = app_bottom + m.card_gap;
+    edges.push(switch_top + switch_h);
+    let card_w = m.w as f32 - m.margin * 2.0;
+    for (i, &at) in shown.iter().enumerate() {
+        out.push(Hit {
+            rect: Rect::new(m.margin, edges[i], card_w, edges[i + 1] - edges[i]),
+            action: if system { Action::OpenSystemApp(at) } else { Action::OpenDataApp(at) },
+        });
+    }
+    out.push(Hit {
+        rect: Rect::new(m.margin, switch_top, card_w, switch_h),
+        action: Action::Open(if system { Screen::DataApps } else { Screen::SystemApps }),
+    });
+    let header_h = edges[0] as u32;
+    let header = c.crop_height(header_h);
+    let mut frame = Frame::new(t, header, out, if system { l.among("系统应用", "系統應用", "System applications") } else { l.among("应用管理", "應用管理", "Applications") }, top);
+    frame.rows = Some(Rows { edges, action: None });
+    frame
 }
 
 /// One application's own page: what it is, and what can be done with it.
@@ -1615,7 +1714,9 @@ pub fn home_title(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.among("标题", "標題", "Title"));
-    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &s.home_title, if s.typing { s.caret } else { s.home_title.chars().count() });
+    let typed = typing_text(s, &s.home_title, s.typing);
+    let at = if s.typing { s.caret + s.composing.chars().count() } else { s.home_title.chars().count() };
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &typed, at);
     let field_top = y;
     out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::HomeTitle) });
     let note = widgets::footnote(
@@ -2067,7 +2168,9 @@ pub fn modules(cx: &Ctx) -> Frame {
     // The search narrows the modules while it is typed: a name, or what a
     // module says of itself.
     let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索", "搜尋", "Search"));
-    let (below, caret) = widgets::text_field_at(&mut c, t, f, field_y, &s.modules_search, if s.typing { s.caret } else { s.modules_search.chars().count() });
+    let typed = typing_text(s, &s.modules_search, s.typing);
+    let at = if s.typing { s.caret + s.composing.chars().count() } else { s.modules_search.chars().count() };
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, field_y, &typed, at);
     let field_top = field_y;
     out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::ModulesSearch) });
     let list_top = below + m.card_gap;
@@ -2439,7 +2542,9 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let top = m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::wallpaper::FOLDER));
-    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &s.wallpaper_dir, if s.typing { s.caret } else { s.wallpaper_dir.chars().count() });
+    let typed = typing_text(s, &s.wallpaper_dir, s.typing);
+    let at = if s.typing { s.caret + s.composing.chars().count() } else { s.wallpaper_dir.chars().count() };
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &typed, at);
     let field_top = y;
     out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::WallpaperDir) });
     let pick = widgets::list(&mut c, t, f, below + m.card_gap, &[
@@ -3959,8 +4064,18 @@ fn keyboard_hits(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, enter: &str, o
     let chip = rect_centred(bar.x + bar.w - m.dp(30.0), bar.y + bar.h / 2.0, m.dp(50.0), bar.h);
     c.text_center(&f.value, if s.chinese { "中" } else { "EN" }, chip.centre().0, chip.centre().1, m.sub_px, t.pal.text);
     out.push(Hit { rect: chip, action: Action::ImeToggle });
+    // The pinyin itself is shown first: a word the small dictionary does not
+    // know still leaves the letters typed visible.
+    let mut x = bar.x + m.dp(14.0);
     if s.chinese && !s.composing.is_empty() {
-        let mut x = bar.x + m.dp(14.0);
+        let room = (chip.x - m.dp(8.0) - x).max(0.0);
+        let pinyin_w = c.text_width(&f.heading, &s.composing, m.sub_px).min(room);
+        if pinyin_w > 0.0 {
+            c.text_vc(&f.heading, &s.composing, x, bar.y + bar.h / 2.0, m.sub_px, t.pal.accent, Some(pinyin_w));
+            x += pinyin_w + m.dp(12.0);
+        }
+    }
+    if s.chinese && !s.composing.is_empty() {
         for (k, word) in crate::ime::candidates(&s.composing, 6).iter().enumerate() {
             let wide = c.text_width(&f.body, word, m.sub_px) + m.dp(22.0);
             if x + wide > chip.x {
@@ -3985,7 +4100,8 @@ pub fn search(cx: &Ctx) -> Frame {
     let mut c = page(cx);
     let mut out = Vec::new();
     let (at, cancel) = widgets::search_layout(t);
-    let field = widgets::search_field(&mut c, t, f, at.x, at.w, at.y + at.h / 2.0, &s.search, l.pick(texts::search::HINT));
+    let typed = typing_text(s, &s.search, true);
+    let field = widgets::search_field(&mut c, t, f, at.x, at.w, at.y + at.h / 2.0, &typed, l.pick(texts::search::HINT));
     widgets::cancel_button(&mut c, t, cancel);
     out.push(Hit { rect: cancel, action: Action::CloseSearch });
     let top = field.field.y + field.field.h + m.dp(12.0);
@@ -4010,7 +4126,7 @@ pub fn search(cx: &Ctx) -> Frame {
     if let Some(rect) = field.clear {
         out.push(Hit { rect, action: Action::ClearSearch });
     }
-    Frame { back: false, header: false, caret: Some(field.caret), ..Frame::new(t, c, out, find, 0.0) }
+    Frame { back: false, header: false, caret: Some(field.caret), text_field: Some(field.field), ..Frame::new(t, c, out, find, 0.0) }
 }
 
 /// Backing up: what to take, where it goes, and how.
@@ -5497,13 +5613,14 @@ pub fn wlan_password(cx: &Ctx) -> Frame {
     let mut c = page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
-    let y = widgets::section_first(&mut c, t, f, top, &network.name);
+    let field_top = widgets::section_first(&mut c, t, f, top, &network.name);
     let shown = if s.show_password { s.password.clone() } else { "•".repeat(s.password.chars().count()) };
-    let (y, caret) = widgets::text_field(&mut c, t, f, y, &shown);
+    let typed = typing_text(s, &shown, s.typing);
+    let (y, caret) = widgets::text_field(&mut c, t, f, field_top, &typed);
     let show = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::wlan::SHOW_PASSWORD)).trail(Trail::Switch(s.show_password))]);
     out.extend(hits(&show.rows, &[Action::Toggle(Switch::ShowPassword)]));
     keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::CONNECT), &mut out);
-    Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::wlan::ENTER_PASSWORD), top) }
+    Frame { caret: Some(caret), text_field: Some(Rect::new(t.m.margin, field_top, t.m.w as f32 - t.m.margin * 2.0, t.m.dp(56.0))), ..Frame::new(t, c, out, l.pick(texts::wlan::ENTER_PASSWORD), top) }
 }
 
 /// A network added by hand: its name, how it is protected, its password
@@ -5519,7 +5636,10 @@ pub fn wlan_add(cx: &Ctx) -> Frame {
     let top = m.content_top;
     let field = |y: f32| Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0));
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::wlan::NETWORK_NAME));
-    let (below, mut caret) = widgets::text_field(&mut c, t, f, y, &a.name);
+    let name_active = s.typing && a.field == Field::Name;
+    let name_typed = typing_text(s, &a.name, name_active);
+    let (below, mut caret) = widgets::text_field(&mut c, t, f, y, &name_typed);
+    let mut text_field = name_active.then(|| field(y));
     out.push(Hit { rect: field(y), action: Action::TypeInto(Field::Name) });
     // Held down while its list is open, as the stock row stays.
     let tone = if a.choosing { Tone::page(&t.pressed()) } else { Tone::page(t) };
@@ -5529,17 +5649,22 @@ pub fn wlan_add(cx: &Ctx) -> Frame {
     if a.security.password() {
         let y = widgets::section(&mut c, t, f, security.bottom, l.pick(texts::wlan::PASSWORD));
         let shown = if s.show_password { s.password.clone() } else { "•".repeat(s.password.chars().count()) };
-        let (below, typed) = widgets::text_field(&mut c, t, f, y, &shown);
+        let pass_active = s.typing && a.field == Field::Password;
+        let pass_typed = typing_text(s, &shown, pass_active);
+        let (below, typed) = widgets::text_field(&mut c, t, f, y, &pass_typed);
         out.push(Hit { rect: field(y), action: Action::TypeInto(Field::Password) });
         if a.field == Field::Password {
             caret = typed;
+        }
+        if pass_active {
+            text_field = Some(field(y));
         }
         let show = widgets::list(&mut c, t, f, below + m.card_gap, &[Row::new(l.pick(texts::wlan::SHOW_PASSWORD)).trail(Trail::Switch(s.show_password))]);
         out.extend(hits(&show.rows, &[Action::Toggle(Switch::ShowPassword)]));
     }
     keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::CONNECT), &mut out);
     if !a.choosing {
-        return Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::wlan::ADD_NETWORK), top) };
+        return Frame { caret: Some(caret), text_field, ..Frame::new(t, c, out, l.pick(texts::wlan::ADD_NETWORK), top) };
     }
     // A touch anywhere off the list closes it.
     out.clear();
@@ -5564,6 +5689,7 @@ pub fn wlan_static(cx: &Ctx) -> Frame {
     let cw = (m.w as f32 - m.margin * 2.0 - gap) / 2.0;
     let label_h = m.dp(20.0);
     let mut caret = None;
+    let mut text_field = None;
     let cells: [(Field, &'static str, &str); 4] = [
         (Field::Address, l.pick(texts::wlan::ADDRESS), &s.static_ip.address),
         (Field::Mask, l.pick(texts::wlan::MASK), &s.static_ip.mask),
@@ -5576,9 +5702,14 @@ pub fn wlan_static(cx: &Ctx) -> Frame {
         for (k, (kind, label, value)) in pair.iter().enumerate() {
             let x = m.margin + k as f32 * (cw + gap);
             c.text_top(&f.label, label, x + m.inner, rows_bottom, m.label_px, t.pal.section, None);
-            let (_, typed) = widgets::text_field_in(&mut c, t, f, x, y, cw, value);
+            let active = s.typing && s.static_field == *kind;
+            let typed_text = typing_text(s, value, active);
+            let (_, typed) = widgets::text_field_in(&mut c, t, f, x, y, cw, &typed_text);
             if s.static_field == *kind {
                 caret = Some(typed);
+            }
+            if active {
+                text_field = Some(Rect::new(x, y, cw, m.dp(56.0)));
             }
             out.push(Hit { rect: Rect::new(x, y, cw, m.dp(56.0)), action: Action::TypeInto(*kind) });
         }
@@ -5594,7 +5725,7 @@ pub fn wlan_static(cx: &Ctx) -> Frame {
     out.extend(hits(&list.rows, &[Action::ApplyStatic, Action::UseDhcp]));
     widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::wlan::MANUAL_IP_NOTE));
     keyboard_hits(&mut c, t, f, s, l.pick(texts::wlan::APPLY), &mut out);
-    Frame { caret, ..Frame::new(t, c, out, l.pick(texts::wlan::MANUAL_IP), top) }
+    Frame { caret, text_field, ..Frame::new(t, c, out, l.pick(texts::wlan::MANUAL_IP), top) }
 }
 
 /// A network's details, in the stock page's grid: for the one chosen, how
@@ -5810,6 +5941,24 @@ fn listing(
 /// drawn as the row comes into view.
 pub fn row(screen: Screen, cx: &Ctx, i: usize, c: &mut Canvas) {
     match screen {
+        Screen::DataApps | Screen::SystemApps => {
+            let system = screen == Screen::SystemApps;
+            let s = cx.state;
+            let shown = apps_shown(s, system);
+            let listed = if system { &s.system_apps } else { &s.data_apps };
+            if i < shown.len() {
+                if let Some(Ok(rows)) = listed {
+                    let app = &rows[shown[i]];
+                    let detail = format!("{} · {}", fmt::bytes(app.size), app.dir);
+                    let row = app_widget_row(app, &detail, s.lang);
+                    widgets::card_row(c, cx.t, cx.f, &row, i == 0, i + 1 == shown.len());
+                }
+            } else if i == shown.len() {
+                let other = apps_switch_row(s.lang, system);
+                c.clear(cx.t.pal.bg);
+                widgets::list(c, cx.t, cx.f, cx.t.m.card_gap, &[other]);
+            }
+        }
         Screen::Files | Screen::Choose(_) | Screen::ChooseKo(_) => {
             let folder = cx.state.folder(screen);
             let entries = folder.entries.as_ref().expect("a folder listed draws its rows");
@@ -6760,17 +6909,18 @@ pub fn web(cx: &Ctx) -> Frame {
     // otherwise, as the browser this page copies does.
     let site = web_site(&s.web.uri);
     let empty = if typing {
-        s.web.url.trim().is_empty() && site.is_empty()
+        s.web.url.trim().is_empty() && site.is_empty() && s.composing.is_empty()
     } else {
         site.is_empty()
     };
-    let mut text = if empty {
-        l.pick3(["输入网址", "輸入網址", "Enter an address"])
+    let shown = if empty {
+        l.pick3(["输入网址", "輸入網址", "Enter an address"]).to_string()
     } else if typing {
-        s.web.url.as_str()
+        typing_text(s, &s.web.url, true).into_owned()
     } else {
-        site.as_str()
+        site.clone()
     };
+    let mut text = shown.as_str();
     let px = m.dp(14.0);
     let room = field.w - m.dp(24.0);
     while !text.is_empty() && c.text_width(&f.body, text, px) > room {
@@ -6798,6 +6948,9 @@ pub fn web(cx: &Ctx) -> Frame {
     done.header = false;
     done.back = false;
     done.web_view = Some(view);
+    if typing {
+        done.text_field = Some(field);
+    }
     done
 }
 

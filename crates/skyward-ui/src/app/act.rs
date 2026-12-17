@@ -991,6 +991,7 @@ impl App {
             }
             Action::ClearSearch => {
                 self.state.search.clear();
+                self.state.composing.clear();
                 self.edits += 1;
                 self.refresh();
             }
@@ -1449,6 +1450,28 @@ impl App {
         self.refresh_rows(0, (t.m.h as f32 - widgets::keyboard_height(&t)).floor() as u32);
     }
 
+    /// Redraw just the pinyin bar above the keys.
+    fn refresh_pinyin_bar(&mut self) {
+        let t = self.theme();
+        let top = (t.m.h as f32 - widgets::keyboard_height(&t)).floor() as u32;
+        let from = top.saturating_sub(t.m.dp(56.0).ceil() as u32);
+        self.refresh_rows(from, top);
+    }
+
+    /// Redraw the pinyin bar and the active field while pinyin is typed.
+    fn refresh_ime(&mut self) {
+        self.refresh_pinyin_bar();
+        if let Some(field) = self.frame.as_ref().and_then(|frame| frame.text_field) {
+            let from = field.y.max(0.0).floor() as u32;
+            let to = (field.y + field.h).ceil() as u32;
+            self.refresh_rows(from, to);
+        } else {
+            self.refresh_above_keyboard();
+        }
+    }
+
+    /// A key while the browser page's own field has the keys: letters make
+    /// the Chinese input's pinyin, and every other key goes to the engine.
     /// A key while the browser page's own field has the keys: letters make
     /// the Chinese input's pinyin, and every other key goes to the engine.
     fn web_page_type(&mut self, cap: Cap) -> Vec<Effect> {
@@ -1457,13 +1480,13 @@ impl App {
                 Cap::Char(ch) if ch.is_ascii_alphabetic() => {
                     if self.state.composing.len() < 24 {
                         self.state.composing.push(ch.to_ascii_lowercase());
-                        self.refresh();
+                        self.refresh_pinyin_bar();
                     }
                     return Vec::new();
                 }
                 Cap::Backspace if !self.state.composing.is_empty() => {
                     self.state.composing.pop();
-                    self.refresh();
+                    self.refresh_pinyin_bar();
                     return Vec::new();
                 }
                 Cap::Space | Cap::Enter if !self.state.composing.is_empty() => {
@@ -1540,13 +1563,13 @@ impl App {
                 Cap::Char(ch) if ch.is_ascii_alphabetic() => {
                     self.state.composing.push(ch.to_ascii_lowercase());
                     self.edits += 1;
-                    self.refresh_above_keyboard();
+                    self.refresh_ime();
                     return Vec::new();
                 }
                 Cap::Backspace if !self.state.composing.is_empty() => {
                     self.state.composing.pop();
                     self.edits += 1;
-                    self.refresh_above_keyboard();
+                    self.refresh_ime();
                     return Vec::new();
                 }
                 Cap::Space | Cap::Enter if !self.state.composing.is_empty() => {
@@ -1988,6 +2011,24 @@ mod tests {
     }
 
     #[test]
+    fn pinyin_is_shown_in_the_field_before_a_candidate_is_taken() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Search, &f, &i);
+        app.act(Action::ImeToggle, 0);
+        let frame = app.frame(&f, &i);
+        let w = frame.canvas.w;
+        let field = frame.text_field.expect("the search field is a text field");
+        let y = field.y.floor() as u32;
+        let h = field.h.ceil() as u32;
+        let before = frame.canvas.crop(0, y, w, h);
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('z')));
+        let frame = app.frame(&f, &i);
+        let after = frame.canvas.crop(0, y, w, h);
+        assert_ne!(before.data, after.data, "the field shows the pinyin being typed");
+        assert_eq!(app.state.search, "", "a candidate has not replaced the pinyin yet");
+    }
+
+    #[test]
     fn pinyin_typing_redraws_the_part_above_the_keyboard() {
         let (f, i) = (fonts(), info());
         let mut app = opened(Screen::Search, &f, &i);
@@ -1998,6 +2039,20 @@ mod tests {
             !app.stale.is_empty(),
             "the candidate bar and the field above the keys are drawn again"
         );
+    }
+
+    #[test]
+    fn pinyin_candidate_bar_is_drawn_again() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Search, &f, &i);
+        app.act(Action::ImeToggle, 0);
+        let t = app.theme();
+        let top = t.m.h as f32 - widgets::keyboard_height(&t);
+        let (y, h) = ((top - t.m.dp(52.0)).floor() as u32, t.m.dp(44.0).ceil() as u32);
+        let before = app.frame(&f, &i).canvas.crop(0, y, t.m.w, h);
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('z')));
+        let after = app.frame(&f, &i).canvas.crop(0, y, t.m.w, h);
+        assert_ne!(before.data, after.data, "the typed pinyin and its candidates are drawn");
     }
 
     #[test]

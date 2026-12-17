@@ -35,6 +35,17 @@ const WORDS: &[(&str, &str)] = &[
     ("yingpan", "硬盘"), ("pan", "盘"), ("chuliqi", "处理器"), ("li", "理"),
 ];
 
+const INITIALS: &[&str] = &[
+    "n", "nh", "w", "d", "s", "z", "w", "zw", "sz", "s", "z", "az", "a", "z", "bf", "b", "f", "hf", "h", "f",
+        "gz", "g", "z", "jm", "j", "m", "qc", "q", "c", "gj", "g", "j", "cq", "c", "q", "gy", "g", "y", "fq",
+        "q", "gl", "l", "wj", "j", "zd", "d", "yy", "y", "sj", "s", "j", "gx", "g", "x", "xt", "x", "t", "sxt",
+        "s", "rz", "r", "z", "dc", "d", "c", "sp", "s", "p", "mm", "kzzx", "jt", "j", "t", "xp", "p", "lp", "l",
+        "mk", "m", "k", "wx", "w", "x", "wl", "w", "l", "ly", "l", "y", "dc", "d", "c", "wd", "w", "d", "cw",
+        "c", "w", "gsh", "g", "s", "h", "sx", "s", "hd", "h", "d", "qr", "q", "r", "qx", "x", "bz", "b", "z",
+        "xy", "x", "y", "y", "m", "ks", "k", "s", "js", "s", "z", "b", "jd", "d", "sj", "j", "nc", "c", "yp",
+        "p", "clq", "l"
+];
+
 /// What the pinyin `typed` may become, the exact word first and then those
 /// that start with it, each once, at most `most`.
 pub fn candidates(typed: &str, most: usize) -> Vec<&'static str> {
@@ -56,6 +67,20 @@ pub fn candidates(typed: &str, most: usize) -> Vec<&'static str> {
             break;
         }
     }
+    // The initials of the pinyin, as the recovery's search also knows them.
+    for (&(_, word), initials) in WORDS.iter().zip(INITIALS) {
+        if *initials == typed && !out.contains(&word) {
+            out.push(word);
+        }
+    }
+    for (&(_, word), initials) in WORDS.iter().zip(INITIALS) {
+        if initials.starts_with(&typed) && !out.contains(&word) {
+            out.push(word);
+        }
+        if out.len() >= most {
+            break;
+        }
+    }
     out.truncate(most);
     out
 }
@@ -71,5 +96,8 @@ mod tests {
         assert!(candidates("", 8).is_empty());
         assert!(candidates("zzz", 8).is_empty());
         assert!(candidates("shi", 8).len() <= 8);
+        assert!(candidates("sz", 8).contains(&"设置"), "initials find 设置");
+        assert!(candidates("xt", 8).contains(&"系统"), "initials find 系统");
+        assert_eq!(INITIALS.len(), WORDS.len(), "one set of initials for each word");
     }
 }

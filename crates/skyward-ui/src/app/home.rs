@@ -19,7 +19,6 @@ pub enum Entry {
     Usb,
     Logs,
     DataApps,
-    SystemApps,
     ImageBackup,
     Record,
     Tasks,
@@ -51,7 +50,6 @@ impl Entry {
             Entry::Logs => "logs",
             Entry::Serve => "serve",
             Entry::DataApps => "apps",
-            Entry::SystemApps => "system_apps",
             Entry::ImageBackup => "images",
             Entry::Record => "record",
             Entry::Tasks => "tasks",
@@ -82,7 +80,6 @@ impl Entry {
             "logs" => Entry::Logs,
             "serve" => Entry::Serve,
             "apps" => Entry::DataApps,
-            "system_apps" => Entry::SystemApps,
             "images" => Entry::ImageBackup,
             "record" => Entry::Record,
             "tasks" => Entry::Tasks,
@@ -116,7 +113,6 @@ impl Entry {
             Entry::Logs => Screen::Logs,
             Entry::Serve => Screen::Serve,
             Entry::DataApps => Screen::DataApps,
-            Entry::SystemApps => Screen::SystemApps,
             Entry::ImageBackup => Screen::ImageBackup,
             Entry::Record => Screen::Record,
             Entry::Tasks => Screen::Tasks,
@@ -154,7 +150,6 @@ impl Entry {
             Entry::Fetch => l.among("网络下载", "網路下載", "Download"),
             Entry::Browser => l.among("浏览器", "瀏覽器", "Browser"),
             Entry::DataApps => l.among("应用管理", "應用管理", "Applications"),
-            Entry::SystemApps => l.among("系统应用", "系統應用", "System applications"),
             Entry::ImageBackup => l.among("镜像备份", "映像備份", "Image backup"),
             Entry::Record => l.among("录屏", "錄影", "Screen recording"),
             Entry::Tasks => l.among("任务", "任務", "Tasks"),
@@ -185,7 +180,6 @@ impl Entry {
             Entry::Fetch => Icon::Install,
             Entry::Browser => Icon::Globe,
             Entry::DataApps => Icon::Layers,
-            Entry::SystemApps => Icon::Gear,
             Entry::ImageBackup => Icon::Backup,
             Entry::Record => Icon::Phone,
             Entry::Tasks => Icon::Clock,
@@ -209,7 +203,6 @@ impl Entry {
             Entry::Partitions | Entry::Wipe => RED,
             Entry::Usb | Entry::Serve => SLATE,
             Entry::DataApps => BLUE,
-            Entry::SystemApps => PURPLE,
             Entry::ImageBackup => BLUE,
             Entry::Record => GREEN,
             Entry::Tasks => GREEN,
@@ -247,7 +240,7 @@ impl Section {
 pub fn default_sections() -> Vec<Section> {
     vec![
         Section::of("@install", &[Entry::Install, Entry::Backup, Entry::Restore, Entry::Mount, Entry::Decrypt]),
-        Section::of("@tools", &[Entry::Tasks, Entry::Files, Entry::Modules, Entry::Partitions, Entry::Usb, Entry::Logs, Entry::Serve, Entry::Fetch, Entry::Browser, Entry::DataApps, Entry::SystemApps, Entry::ImageBackup, Entry::Record]),
+        Section::of("@tools", &[Entry::Tasks, Entry::Files, Entry::Modules, Entry::Partitions, Entry::Usb, Entry::Logs, Entry::Serve, Entry::Fetch, Entry::Browser, Entry::DataApps, Entry::ImageBackup, Entry::Record]),
         Section::of("@system", &[Entry::Update, Entry::Avb, Entry::Root, Entry::Advanced]),
         Section::of("@settings", &[Entry::Settings, Entry::Reboot, Entry::Wipe, Entry::SkywardUpdate]),
     ]
@@ -338,4 +331,10 @@ mod tests {
         app.act(Action::Back, 0);
         assert_eq!(app.frame(&f, &i).title.as_ref(), "recovery", "the home page's title is the one typed");
     }
+    #[test]
+    fn system_apps_is_not_a_home_entry() {
+        assert!(Entry::from_id("system_apps").is_none(), "system apps are reached from the app page");
+        assert!(default_sections().iter().flat_map(|s| &s.entries).all(|e| e.id() != "system_apps"));
+    }
+
 }

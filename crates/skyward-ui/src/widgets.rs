@@ -1903,6 +1903,30 @@ pub fn list_height(c: &Canvas, t: &Theme, f: &Fonts, rows: &[Row]) -> f32 {
     rows.iter().map(|r| layout(c, t, f, r).h).sum()
 }
 
+/// The height a row takes at the page's width.
+pub fn row_height(c: &Canvas, t: &Theme, f: &Fonts, row: &Row) -> f32 {
+    layout(c, t, f, row).h.ceil()
+}
+
+/// Draw one row as part of a card that is drawn a row at a time: the
+/// page's background, the card's segment, its top and bottom rounded only
+/// at the ends, and the row itself.
+pub fn card_row(c: &mut Canvas, t: &Theme, f: &Fonts, row: &Row, first: bool, last: bool) {
+    let m = &t.m;
+    let w = m.w as f32 - m.margin * 2.0;
+    let h = c.h as f32;
+    let r = m.card_radius;
+    c.clear(t.pal.bg);
+    match (first, last) {
+        (true, true) => c.fill_round_rect(m.margin, 0.0, w, h, r, t.pal.card),
+        (true, false) => c.fill_round_rect(m.margin, 0.0, w, h + r, r, t.pal.card),
+        (false, true) => c.fill_round_rect(m.margin, -r, w, h + r, r, t.pal.card),
+        (false, false) => c.fill_rect(m.margin, 0.0, w, h, t.pal.card),
+    }
+    let lay = layout(c, t, f, row);
+    draw_row(c, t, f, row, &lay, 0.0, &Tone::page(t));
+}
+
 /// A flat settings card holding `rows`.
 pub fn list(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[Row]) -> Block {
     list_toned(c, t, f, top, rows, &Tone::page(t))

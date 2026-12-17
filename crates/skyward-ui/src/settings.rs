@@ -446,10 +446,11 @@ impl Settings {
         if sections.is_empty() {
             sections = crate::app::default_sections();
         } else if !self.home_apps {
-            // The layout was saved before the app pages were on the home
-            // page: both are put in the tools section now.
+            // The layout was saved before the app page was on the home
+            // page: it is put in the tools section now. The system apps
+            // page is reached from the app page, not from home.
             let has = |e: crate::app::Entry| sections.iter().any(|s| s.entries.contains(&e));
-            let missing: Vec<crate::app::Entry> = [crate::app::Entry::DataApps, crate::app::Entry::SystemApps].into_iter().filter(|e| !has(*e)).collect();
+            let missing: Vec<crate::app::Entry> = [crate::app::Entry::DataApps].into_iter().filter(|e| !has(*e)).collect();
             if !missing.is_empty() {
                 let at = sections.iter().position(|s| s.name == "@tools").or(if sections.is_empty() { None } else { Some(sections.len() - 1) });
                 if let Some(at) = at {
@@ -695,12 +696,21 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_system_apps_home_entry_is_dropped() {
+        let kept = Settings::read(r#"{ "home_sections": [ { "name": "@tools", "entries": ["apps", "system_apps", "files"] } ], "home_apps": true }"#).unwrap();
+        let mut state = State::default();
+        kept.apply(&mut state);
+        assert!(state.home_sections.iter().any(|s| s.entries.contains(&crate::app::Entry::DataApps)));
+        assert!(state.home_sections.iter().all(|s| s.entries.iter().all(|e| e.id() != "system_apps")));
+    }
+
+    #[test]
     fn an_older_home_layout_gets_the_app_pages() {
         let kept = Settings::read(r#"{ "home_sections": [ { "name": "@tools", "entries": ["install", "files"] } ] }"#).unwrap();
         let mut state = State::default();
         kept.apply(&mut state);
         let has = |e: crate::app::Entry| state.home_sections.iter().any(|s| s.entries.contains(&e));
-        assert!(has(crate::app::Entry::DataApps) && has(crate::app::Entry::SystemApps), "the app pages are put in the tools section");
+        assert!(has(crate::app::Entry::DataApps), "the app page is put in the tools section");
         // A layout saved by this version is left as the user arranged it.
         let mut arranged = state.clone();
         arranged.home_sections = vec![crate::app::Section { name: "@tools".into(), entries: vec![crate::app::Entry::Files] }];

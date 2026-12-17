@@ -104,6 +104,8 @@ mod tests {
         app.set_apps(false, Ok(rows));
         let t = app.theme();
         let fr = app.frame(&f, &i);
+        assert!(fr.rows.is_some(), "the app rows are drawn a row at a time");
+        assert!(fr.hits.iter().any(|h| h.action == Action::Open(Screen::SystemApps)), "the system apps switch is on the page");
         let height = fr.height(&t);
         let last = fr
             .hits
