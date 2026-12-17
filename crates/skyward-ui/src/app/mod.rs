@@ -412,6 +412,12 @@ pub enum Action {
     /// picked before it.
     HomePick(Entry),
     HomePlace(Entry),
+    /// Open one of the home page's groups as a pop-up.
+    HomeGroup(usize),
+    /// Take one entry out of the open pop-up.
+    HomeGroupPick(Entry),
+    /// Close the home page's open pop-up.
+    HomeGroupClose,
     /// Put the home page's sections back as they start.
     HomeReset,
     /// Take this accent colour, or the theme's own where none is given.

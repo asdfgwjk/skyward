@@ -503,10 +503,12 @@ mod tests {
     fn the_home_page_offers_the_browser() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(1), 0);
         let frame = app.frame(&f, &i);
+        let menu = frame.menu.as_ref().expect("the tools group opens as a pop-up");
         assert!(
-            frame.hits.iter().any(|h| h.action == Action::Open(Screen::Web)),
-            "the browser entry is on the home page"
+            menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(Entry::Browser)),
+            "the browser entry is in the tools pop-up"
         );
     }
 

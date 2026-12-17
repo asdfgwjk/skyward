@@ -123,6 +123,8 @@ pub struct State {
     /// picked to be moved.
     pub home_sections: Vec<Section>,
     pub home_pick: Option<Entry>,
+    /// The home group whose pop-up is open.
+    pub home_group: Option<usize>,
     /// The title the home page shows, where one was written.
     pub home_title: String,
     /// The language was chosen on the language page, now or at an earlier
@@ -449,6 +451,7 @@ impl Default for State {
             image_restore: None,
             home_sections: default_sections(),
             home_pick: None,
+            home_group: None,
             home_title: String::new(),
             language_chosen: false,
             dark: false,

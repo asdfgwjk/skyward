@@ -39,33 +39,58 @@ pub(super) fn info() -> DeviceInfo {
     }
 }
 
-/// Where on screen the first control doing `action` sits.
-/// Where on screen the control doing `action` is: among the page's
-/// controls, on its pinned strip, or a row of its long list.
-pub(super) fn spot(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> (f32, f32) {
+fn locate(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> Option<(f32, f32)> {
     let (t, scroll) = (app.theme(), app.top().1);
     let fr = app.frame(f, i);
+    if let Some(menu) = &fr.menu
+        && let Some(h) = menu.hits.iter().find(|h| {
+            h.action == action || matches!(h.action, Action::HomeGroupPick(entry) if entry.action() == action)
+        })
+    {
+        let (x, y) = h.rect.centre();
+        return Some((x, y));
+    }
     if let Some(h) = fr.hits.iter().find(|h| h.action == action) {
         let (x, y) = h.rect.centre();
-        return (x, y - scroll);
+        return Some((x, y - scroll));
     }
     if let Some(p) = &fr.pinned
         && let Some(h) = p.hits.iter().find(|h| h.action == action)
     {
         let (x, y) = h.rect.centre();
-        return (x, y + pinned_top(&t, p, scroll));
+        return Some((x, y + pinned_top(&t, p, scroll)));
     }
     if let Some(d) = &fr.dock
         && let Some(h) = d.hits.iter().find(|h| h.action == action)
     {
         let (x, y) = h.rect.centre();
-        return (x, y + H as f32 - d.canvas.h as f32);
+        return Some((x, y + H as f32 - d.canvas.h as f32));
     }
-    let rows = fr.rows.as_ref().expect("control on the page");
-    let answer = rows.action.expect("control on the page");
-    let k = (0..rows.count()).find(|&k| answer(k) == action).expect("control on the page");
+    let rows = fr.rows.as_ref()?;
+    let answer = rows.action?;
+    let k = (0..rows.count()).find(|&k| answer(k) == action)?;
     let (x, y) = rows.rect(k, fr.canvas.w as f32).centre();
-    (x, y - scroll)
+    Some((x, y - scroll))
+}
+
+/// Where on screen the first control doing `action` sits. Home groups open
+/// as pop-ups; a test that asks for a hidden entry opens the group first.
+pub(super) fn spot(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> (f32, f32) {
+    if let Some(p) = locate(app, f, i, action) {
+        return p;
+    }
+    if app.screen() == Screen::Home {
+        for at in 0..app.state.home_sections.len() {
+            app.state.home_group = Some(at);
+            app.refresh();
+            if let Some(p) = locate(app, f, i, action) {
+                return p;
+            }
+            app.state.home_group = None;
+            app.refresh();
+        }
+    }
+    panic!("control on the page");
 }
 
 pub(super) fn tap(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> Vec<Effect> {
@@ -178,9 +203,6 @@ pub(super) fn scroll_to(app: &mut App, f: &Fonts, to: f32, now: u64) {
     app.tick(now + 800);
     assert!((app.top().1 - to).abs() < 0.01, "{} {to}", app.top().1);
 }
-
-/// A screen the home page's rows fit on with a little room to spare.
-pub(super) const SNUG: u32 = 3000;
 
 /// The installing page, opened from the install page, with the
 /// installer started and waiting for the computer.

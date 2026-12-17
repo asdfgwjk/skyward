@@ -280,7 +280,7 @@ pub fn flattened(sections: &[Section]) -> Vec<Entry> {
 mod tests {
     use super::*;
     use crate::app::testing::*;
-    use crate::app::{Action, App, Cap, Field, Screen};
+    use crate::app::{Action, App, Cap, Field, Screen, Touch};
 
     #[test]
     fn the_home_page_lists_its_sections_and_arranges_them() {
@@ -331,6 +331,41 @@ mod tests {
         app.act(Action::Back, 0);
         assert_eq!(app.frame(&f, &i).title.as_ref(), "recovery", "the home page's title is the one typed");
     }
+    #[test]
+    fn home_groups_open_as_a_popup_and_pick_an_entry() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().all(|h| h.action != Action::Open(Screen::Root)), "a home group starts closed");
+        assert!(frame.hits.iter().any(|h| h.action == Action::HomeGroup(2)), "the system group's heading is on the page");
+        app.act(Action::HomeGroup(2), 0);
+        let frame = app.frame(&f, &i);
+        let menu = frame.menu.as_ref().expect("the group opens as a pop-up");
+        assert!(menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(Entry::Root)), "the pop-up lists the group's entries");
+        let mut out = crate::canvas::Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        tap(&mut app, &f, &i, Action::Open(Screen::Root));
+        assert_eq!(app.screen(), Screen::Root);
+        assert!(app.state.home_group.is_none(), "picking an entry puts the pop-up away");
+    }
+
+    #[test]
+    fn touching_beside_the_home_popup_or_going_back_closes_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(2), 0);
+        assert!(app.frame(&f, &i).menu.is_some());
+        app.touch(Touch::Down(5.0, 5.0), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        assert!(app.frame(&f, &i).menu.is_none(), "a touch beside the card puts the pop-up away");
+        assert!(app.state.home_group.is_none());
+        app.act(Action::HomeGroup(2), 0);
+        app.act(Action::Back, 0);
+        assert_eq!(app.screen(), Screen::Home, "Back closes the pop-up, not the home page");
+        assert!(app.state.home_group.is_none());
+        assert!(app.frame(&f, &i).menu.is_none());
+    }
+
     #[test]
     fn system_apps_is_not_a_home_entry() {
         assert!(Entry::from_id("system_apps").is_none(), "system apps are reached from the app page");

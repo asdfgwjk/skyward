@@ -567,9 +567,25 @@ impl App {
                 self.state.accent = rgb;
                 self.refresh();
             }
+            Action::HomeGroup(at) => {
+                if self.state.home_sections.get(at).is_some() {
+                    self.state.home_group = Some(at);
+                    self.refresh();
+                }
+            }
+            Action::HomeGroupClose => {
+                if self.state.home_group.take().is_some() {
+                    self.refresh();
+                }
+            }
+            Action::HomeGroupPick(entry) => {
+                self.state.home_group = None;
+                return self.act(entry.action(), now);
+            }
             Action::HomeReset => {
                 self.state.home_sections = crate::app::default_sections();
                 self.state.home_pick = None;
+                self.state.home_group = None;
                 self.refresh();
             }
             Action::ExportLayout => return vec![Effect::SaveLayout(self.layout_text())],

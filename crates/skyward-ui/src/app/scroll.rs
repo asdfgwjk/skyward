@@ -197,39 +197,6 @@ mod tests {
     use skyward_info::Charge;
 
     #[test]
-    fn a_home_page_grown_by_an_update_notice_scrolls_down_to_its_last_row() {
-        let f = fonts();
-        let plain = info();
-        let mut app = App::new(Screen::Home, W, SNUG, PPD);
-        let fr = app.frame(&f, &plain);
-        let last = fr.hits.iter().find(|h| h.action == Action::Open(Screen::Root)).expect("the last row").rect;
-        assert!(last.y + last.h > SNUG as f32, "the home page's last row is below the fold");
-        let plain_y = last.y;
-        let i = DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info() };
-        let mut app = App::new(Screen::Home, W, SNUG, PPD);
-        let fr = app.frame(&f, &i);
-        let last = fr.hits.iter().find(|h| h.action == Action::Open(Screen::Root)).expect("the last row").rect;
-        assert!(last.y > plain_y, "the notice pushes the rows down");
-        assert!(last.y <= fr.canvas.h as f32, "the page is drawn down to it");
-        // A page longer than the screen takes more than one drag.
-        for round in 0..3u64 {
-            let at = round * 4000;
-            app.touch(Touch::Down(700.0, 2800.0), &f, at);
-            app.touch(Touch::Move(700.0, 1800.0), &f, at + 100);
-            app.touch(Touch::Move(700.0, 800.0), &f, at + 200);
-            app.touch(Touch::Move(700.0, 200.0), &f, at + 300);
-            app.touch(Touch::Up, &f, at + 400);
-            for ms in (at..at + 3000).step_by(8).take(350) {
-                app.tick(ms);
-            }
-        }
-        let (_, y) = spot(&mut app, &f, &i, Action::Open(Screen::Root));
-        assert!(y < SNUG as f32, "scrolled up into view");
-        tap_at(&mut app, &f, &i, Action::Open(Screen::Root), 3000);
-        assert_eq!(app.screen(), Screen::Root);
-    }
-
-    #[test]
     fn pulling_past_the_top_resists_and_springs_back() {
         let f = fonts();
         let mut app = App::new(Screen::Reboot, W, H, PPD);
