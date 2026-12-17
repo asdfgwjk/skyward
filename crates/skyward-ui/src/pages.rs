@@ -2579,7 +2579,7 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
                 let x = m.margin + column as f32 * (cell_w + gap);
                 c.fill_round_rect(x, row_top, cell_w, cell_h, m.card_radius, t.pal.card);
                 if let Some(thumb) = crate::wallpaper::thumbnail(path.as_str(), cell_w.round() as u32, cell_h.round() as u32, t.pal.card) {
-                    c.paint_picture_in(&thumb, x, row_top, cell_w, cell_h);
+                    c.paint_picture_round_in(&thumb, x, row_top, cell_w, cell_h, m.card_radius);
                 }
                 let name = path.rsplit('/').next().unwrap_or(path);
                 c.text_top(&f.body, name, x + m.inner, row_top + cell_h + m.dp(4.0), m.dp(11.0), t.pal.subtitle, Some(cell_w - m.inner * 2.0));

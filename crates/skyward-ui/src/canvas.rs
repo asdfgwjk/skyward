@@ -360,6 +360,52 @@ impl Canvas {
         }
     }
 
+    /// Paint `src` into the rounded rectangle at (`x`, `top`) `w` × `h`,
+    /// scaled to it. Its corners are cut to the shape, so a thumbnail stays
+    /// inside the same rounded card and selection outline.
+    pub fn paint_picture_round_in(&mut self, src: &Canvas, x: f32, top: f32, w: f32, h: f32, radius: f32) {
+        if w <= 0.0 || h <= 0.0 || src.w == 0 || src.h == 0 {
+            return;
+        }
+        let x0 = x.round().max(0.0) as i32;
+        let y0 = top.round().max(0.0) as i32;
+        let cw = w.round().max(1.0) as u32;
+        let ch = h.round().max(1.0) as u32;
+        let (cx, cy) = (x + w / 2.0, top + h / 2.0);
+        let (hx, hy) = (w / 2.0, h / 2.0);
+        let r = radius.min(hx).min(hy);
+        for dy in 0..ch {
+            let py = y0 + dy as i32;
+            if py < self.top as i32 || py >= self.bottom as i32 {
+                continue;
+            }
+            let sy = (dy as f32 / ch as f32 * src.h as f32) as u32;
+            let sy = sy.min(src.h - 1);
+            for dx in 0..cw {
+                let px = x0 + dx as i32;
+                if px < self.left as i32 || px >= (self.left + self.span) as i32 || px >= self.w as i32 {
+                    continue;
+                }
+                let cover = (0.5 - rr_sdf(px as f32 + 0.5, py as f32 + 0.5, cx, cy, hx, hy, r)).clamp(0.0, 1.0);
+                if cover <= 0.0 {
+                    continue;
+                }
+                let sx = (dx as f32 / cw as f32 * src.w as f32) as u32;
+                let sx = sx.min(src.w - 1);
+                let from = ((sy * src.w + sx) * 4) as usize;
+                let color = Rgba::rgb(src.data[from], src.data[from + 1], src.data[from + 2]);
+                if cover >= 1.0 {
+                    let to = self.at(px, py);
+                    self.data[to..to + 4].copy_from_slice(&src.data[from..from + 4]);
+                } else {
+                    self.blend(px, py, color, cover);
+                }
+            }
+        }
+    }
+
+    /// Copy what `src` holds, a band of whole rows, into this canvas with
+    /// its first row at `dst_y`: the band a page is drawn a strip at a time.
     /// Copy what `src` holds, a band of whole rows, into this canvas with
     /// its first row at `dst_y`: the band a page is drawn a strip at a time.
     pub fn blit_band(&mut self, src: &Canvas, dst_y: u32) {
@@ -1713,6 +1759,20 @@ mod tests {
             assert_eq!(at(5 + 6, y), 50 + 60, "past the corner the page is whole");
         }
         assert!(at(6, 2) > 0 && at(6, 2) < 60, "the curve is smoothed: {}", at(6, 2));
+    }
+
+    #[test]
+    fn a_rounded_picture_stays_inside_its_corner() {
+        let mut src = Canvas::new(4, 4);
+        src.clear(Rgba::rgb(255, 0, 0));
+        let mut dst = Canvas::new(10, 10);
+        dst.clear(Rgba::rgb(255, 255, 255));
+        dst.paint_picture_round_in(&src, 0.0, 0.0, 10.0, 10.0, 5.0);
+        let out = dst.crop(0, 0, 10, 10);
+        let at = |x: usize, y: usize| &out.data[(y * 10 + x) * 4..(y * 10 + x) * 4 + 4];
+        assert_eq!(at(5, 5), &[255, 0, 0, 255], "the middle is the picture");
+        assert_eq!(at(0, 0), &[255, 255, 255, 255], "the corner is cut away");
+        assert_eq!(at(9, 9), &[255, 255, 255, 255], "the other corner is cut away");
     }
 
     #[test]
