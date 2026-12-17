@@ -119,7 +119,7 @@ impl App {
             // whole screen, black under the sheet while the panel is
             // dragged open. It shows the page as it stood, at the scroll it
             // had: pulling the panel down does not carry the page with it.
-            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
+            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None, web: self.web_frame.as_ref() };
             let frame = pages::render(under, &cx);
             // The page's own colour under its drawing: a page whose field the
             // compose draws (the hero glow) leaves its canvas clear, and
@@ -158,6 +158,7 @@ impl App {
             state: &self.state,
             term: self.term.as_ref(),
             band: None,
+            web: self.web_frame.as_ref(),
         };
         let frame = pages::render(Screen::Control, &cx);
         // The sheet is drawn over the page it is raised on: the clock and

@@ -3268,6 +3268,74 @@ fn theme_tile(c: &mut Canvas, t: &Theme, x: f32, y: f32, w: f32, h: f32, dark: b
     }
 }
 
+/// The marks the browser's own bar draws, none of them from a font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebMark {
+    Close,
+    Back,
+    Forward,
+    Reload,
+    Download,
+    Keyboard,
+}
+
+/// `mark` centred on `(cx, cy)`, half its size `r`, its lines `t` wide.
+#[allow(clippy::too_many_arguments)]
+pub fn web_mark(c: &mut Canvas, mark: WebMark, cx: f32, cy: f32, r: f32, t: f32, ink: Rgba) {
+    match mark {
+        WebMark::Close => {
+            let k = r * 0.62;
+            c.line(cx - k, cy - k, cx + k, cy + k, t, ink);
+            c.line(cx - k, cy + k, cx + k, cy - k, t, ink);
+        }
+        WebMark::Back | WebMark::Forward => {
+            let (k, lean) = (r * 0.5, r * 0.36);
+            let dir = if mark == WebMark::Back { 1.0 } else { -1.0 };
+            c.line(cx + dir * lean, cy - k, cx - dir * lean, cy, t, ink);
+            c.line(cx - dir * lean, cy, cx + dir * lean, cy + k, t, ink);
+        }
+        WebMark::Reload => {
+            let start = -2.25f32;
+            let sweep = 4.71f32;
+            c.stroke_arc(cx, cy, r * 0.62, start, sweep, t, ink);
+            let end = start + sweep;
+            let (ex, ey) = (cx + r * 0.62 * end.cos(), cy + r * 0.62 * end.sin());
+            let (tx, ty) = (-end.sin(), end.cos());
+            let (px, py) = (end.cos(), end.sin());
+            let head = r * 0.34;
+            c.fill_convex(
+                &[
+                    (ex + tx * head, ey + ty * head),
+                    (ex + px * head * 0.8, ey + py * head * 0.8),
+                    (ex - px * head * 0.8, ey - py * head * 0.8),
+                ],
+                ink,
+            );
+        }
+        WebMark::Download => {
+            let (top, foot) = (cy - r * 0.62, cy + r * 0.2);
+            c.line(cx, top, cx, foot, t, ink);
+            c.line(cx - r * 0.34, foot - r * 0.3, cx, foot, t, ink);
+            c.line(cx + r * 0.34, foot - r * 0.3, cx, foot, t, ink);
+            let tray = cy + r * 0.56;
+            c.line(cx - r * 0.6, tray, cx + r * 0.6, tray, t, ink);
+            c.line(cx - r * 0.6, tray, cx - r * 0.6, tray - r * 0.24, t, ink);
+            c.line(cx + r * 0.6, tray, cx + r * 0.6, tray - r * 0.24, t, ink);
+        }
+        WebMark::Keyboard => {
+            c.stroke_round_rect(cx - r * 0.78, cy - r * 0.44, r * 1.56, r * 0.88, r * 0.18, t, ink);
+            let dot = (t * 0.62).max(1.0);
+            for row in 0..2 {
+                for k in -2..=2 {
+                    let ox = if row == 0 { 0.0 } else { r * 0.13 };
+                    c.fill_circle(cx + k as f32 * r * 0.26 + ox, cy - r * 0.16 + row as f32 * r * 0.26, dot, ink);
+                }
+            }
+            c.fill_rect(cx - r * 0.3, cy + r * 0.24, r * 0.6, t * 0.9, ink);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

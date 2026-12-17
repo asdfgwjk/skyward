@@ -946,6 +946,14 @@ impl App {
                 return Vec::new();
             }
             Action::ImePick(k) => {
+                if self.screen() == Screen::Web && self.state.web.focus == WebFocus::Page {
+                    if let Some(word) = crate::ime::candidates(&self.state.composing, 8).get(k).copied() {
+                        self.state.composing.clear();
+                        self.refresh();
+                        return word.chars().map(|ch| Effect::WebSend(WebOut::Key(ch))).collect();
+                    }
+                    return Vec::new();
+                }
                 if (self.screen() == Screen::Search || self.state.typing)
                     && let Some(word) = crate::ime::candidates(&self.state.composing, 8).get(k).copied()
                 {
@@ -1290,6 +1298,30 @@ impl App {
                 }
                 return vec![Effect::NameBackup { folder, name, note }];
             }
+            // The browser page: the engine is asked for what the controls
+            // say, and the address bar is typed on below.
+            Action::WebOpen => self.web_address(),
+            Action::WebKeysOff => self.web_keys_off(),
+            Action::WebDownloads => {
+                self.state.web.downloads_open = !self.state.web.downloads_open;
+                self.refresh();
+            }
+            Action::WebBack => return vec![Effect::WebSend(WebOut::Back)],
+            Action::WebForward => return vec![Effect::WebSend(WebOut::Forward)],
+            Action::WebReload => return vec![Effect::WebSend(WebOut::Reload)],
+            Action::WebStop => return vec![Effect::WebSend(WebOut::Stop)],
+            Action::WebDownloadCancel(id) => return vec![Effect::WebSend(WebOut::CancelDownload(id))],
+            Action::WebClose => {
+                let mut effects = self.back(now);
+                effects.push(Effect::WebClose);
+                return effects;
+            }
+            Action::WebTouch => {
+                if matches!(self.state.web.stage, WebStanding::Idle | WebStanding::Stopped(_) | WebStanding::Failed(_)) {
+                    return vec![Effect::WebStart { url: self.state.web.uri.clone() }];
+                }
+            }
+            Action::WebBar => self.state.web.bar = true,
             Action::Unavailable(text) => self.say(text, now),
         }
         Vec::new()
@@ -1326,6 +1358,12 @@ impl App {
     /// The text the keyboard types into on this page.
     /// Put `text` at the caret and step past it.
     fn insert_typed(&mut self, text: &str) {
+        if self.screen() == Screen::Web && self.state.web.focus == WebFocus::Address && self.state.web.fresh {
+            self.state.web.url.clear();
+            self.state.caret = 0;
+            self.state.web.fresh = false;
+            self.state.composing.clear();
+        }
         let added = text.chars().count();
         let at = self.state.caret;
         let mut chars: Vec<char> = self.typing().chars().collect();
@@ -1337,6 +1375,13 @@ impl App {
 
     /// Take the character before the caret out, and step back over it.
     fn erase_typed(&mut self) {
+        if self.screen() == Screen::Web && self.state.web.focus == WebFocus::Address && self.state.web.fresh {
+            self.state.web.url.clear();
+            self.state.caret = 0;
+            self.state.web.fresh = false;
+            self.state.composing.clear();
+            return;
+        }
         let at = self.state.caret;
         if at == 0 {
             return;
@@ -1381,6 +1426,7 @@ impl App {
             Screen::Fetch => &mut self.state.fetch_url,
             Screen::DataApps | Screen::SystemApps => &mut self.state.apps_search,
             Screen::Modules => &mut self.state.modules_search,
+            Screen::Web => &mut self.state.web.url,
             Screen::WlanStatic => match self.state.static_field {
                 Field::Address => &mut self.state.static_ip.address,
                 Field::Mask => &mut self.state.static_ip.mask,
@@ -1391,6 +1437,55 @@ impl App {
                 }
             },
             s => panic!("{s:?} has no text field"),
+        }
+    }
+
+    /// A key while the browser page's own field has the keys: letters make
+    /// the Chinese input's pinyin, and every other key goes to the engine.
+    fn web_page_type(&mut self, cap: Cap) -> Vec<Effect> {
+        if self.state.chinese {
+            match cap {
+                Cap::Char(ch) if ch.is_ascii_alphabetic() => {
+                    if self.state.composing.len() < 24 {
+                        self.state.composing.push(ch.to_ascii_lowercase());
+                        self.refresh();
+                    }
+                    return Vec::new();
+                }
+                Cap::Backspace if !self.state.composing.is_empty() => {
+                    self.state.composing.pop();
+                    self.refresh();
+                    return Vec::new();
+                }
+                Cap::Space | Cap::Enter if !self.state.composing.is_empty() => {
+                    if let Some(word) = crate::ime::candidates(&self.state.composing, 1).first().copied() {
+                        self.state.composing.clear();
+                        self.refresh();
+                        return word.chars().map(|ch| Effect::WebSend(WebOut::Key(ch))).collect();
+                    }
+                }
+                _ => {}
+            }
+        }
+        match cap {
+            Cap::Char(ch) => {
+                let shifted = self.state.layer == Layer::Shifted;
+                if shifted {
+                    self.state.layer = Layer::Letters;
+                }
+                vec![Effect::WebSend(WebOut::Key(if shifted { ch.to_ascii_uppercase() } else { ch }))]
+            }
+            Cap::Space => vec![Effect::WebSend(WebOut::Key(' '))],
+            Cap::Backspace => vec![Effect::WebSend(WebOut::Key('\u{8}'))],
+            Cap::Enter => vec![Effect::WebSend(WebOut::Key('\r'))],
+            Cap::Shift => {
+                self.state.layer = if self.state.layer == Layer::Shifted { Layer::Letters } else { Layer::Shifted };
+                Vec::new()
+            }
+            Cap::Show(layer) => {
+                self.state.layer = layer;
+                Vec::new()
+            }
         }
     }
 
@@ -1425,6 +1520,9 @@ impl App {
             }
             self.refresh();
             return Vec::new();
+        }
+        if self.screen() == Screen::Web && self.state.web.focus == WebFocus::Page {
+            return self.web_page_type(cap);
         }
         // Typing in Chinese: the letters make pinyin, offered as words above
         // the keyboard, and the one chosen is what the field takes.
@@ -1517,6 +1615,7 @@ impl App {
                 }
                 // So is a name no network can have; the keyboard then types
                 // into the field turned down.
+                Screen::Web => return self.web_go(now),
                 Screen::WlanAdd => {
                     let a = self.state.adding.as_mut().expect("the page adds a network");
                     let (field, why) = match a.name.len() {

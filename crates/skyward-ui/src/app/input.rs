@@ -238,6 +238,21 @@ impl App {
                     fr.and_then(|fr| fr.hit(x, y + scroll).filter(|h| fr.shown(h.rect, scroll).is_some_and(|r| r.contains(x, y))))
                         .map(|h| (h.action, h.rect))
                 };
+                // The browser's picture takes the finger itself: the
+                // engine wants the press, every move and the lift, at the
+                // point of its own 360 by 700 page the finger is over, so
+                // nothing scrolls under it.
+                if let Some((Action::WebTouch, _)) = hit
+                    && let Some((lx, ly)) = self.frame.as_ref().and_then(|fr| web_point(fr, x, y + scroll))
+                {
+                    if matches!(self.state.web.stage, WebStanding::Idle | WebStanding::Stopped(_) | WebStanding::Failed(_)) {
+                        fx.extend(self.act(Action::WebTouch, now));
+                    }
+                    self.drag = Drag::Web { id: WEB_TOUCH };
+                    self.web_fingers[usize::from(WEB_TOUCH)] = Some((lx, ly));
+                    fx.push(Effect::WebSend(WebOut::TouchDown { x: lx, y: ly, id: WEB_TOUCH }));
+                    return fx;
+                }
                 let action = hit.map(|h| h.0);
                 // A row of the page darkens behind its words a moment after
                 // the finger lands on it, if the finger stays.
@@ -365,6 +380,16 @@ impl App {
                     self.drag_by(last - y);
                     self.drag = Drag::Scroll { last: y };
                 }
+                Drag::Web { id, .. } => {
+                    if let Some((lx, ly)) = self.frame.as_ref().and_then(|fr| web_point(fr, x, y + scroll)) {
+                        let slot = usize::from(id);
+                        if slot < self.web_fingers.len() {
+                            self.web_fingers[slot] = Some((lx, ly));
+                        }
+                        self.drag = Drag::Web { id };
+                        fx.push(Effect::WebSend(WebOut::TouchMove { x: lx, y: ly, id }));
+                    }
+                }
                 Drag::Edge { start, from_left, armed, cy, .. } => {
                     let travel = if from_left { x - start } else { start - x };
                     let ready = travel > m.dp(BACK_SWIPE_DP);
@@ -480,6 +505,11 @@ impl App {
                     }
                 }
                 Drag::Pattern => fx.extend(self.drawn(now)),
+                Drag::Web { id, .. } => {
+                    if let Some((lx, ly)) = self.web_fingers[usize::from(id)].take() {
+                        fx.push(Effect::WebSend(WebOut::TouchUp { x: lx, y: ly, id }));
+                    }
+                }
                 Drag::RecordPill { moved: false, start, .. } => {
                     if let Some((_, dot, stop)) = self.record_hits {
                         if dot.contains(start.0, start.1) {
@@ -748,6 +778,16 @@ impl App {
         }
         self.layer = None;
     }
+}
+
+/// The point on the engine's 360 by 700 logical page a screen point maps to.
+fn web_point(fr: &Frame, x: f32, y: f32) -> Option<(i16, i16)> {
+    let view = fr.web_view?;
+    let at = |v: f32, start: f32, size: f32, last: i16| {
+        let share = ((v - start) / size.max(1.0)).clamp(0.0, 1.0);
+        (share * (last as f32 - 0.5)).round() as i16
+    };
+    Some((at(x, view.x, view.w, PAGE_WIDTH), at(y, view.y, view.h, PAGE_HEIGHT)))
 }
 
 #[cfg(test)]

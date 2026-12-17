@@ -200,6 +200,9 @@ pub struct State {
     pub magisk: Option<Result<MagiskStatus, String>>,
     /// Writing Magisk, or how it last ended.
     pub magisk_job: Option<KernelSuJob>,
+    /// The browser page: its address, what the engine draws, and how far it
+    /// has come.
+    pub web: Web,
     /// The modules the phone's root manager keeps, read when the page
     /// opens, or why they could not be read.
     pub modules: Option<Result<Vec<ModuleRow>, String>>,
@@ -479,6 +482,7 @@ impl Default for State {
             kernel_su_job: None,
             magisk: None,
             magisk_job: None,
+            web: Web::default(),
             modules: None,
             module_at: None,
             lsp: Vec::new(),

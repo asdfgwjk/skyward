@@ -121,7 +121,7 @@ impl App {
             && let Some((under, scroll)) = self.lock_under
         {
             let band = Band { rows: (scroll.max(0.0) as u32, (scroll.max(0.0) as u32).saturating_add(self.h)), cols: (0, m.w) };
-            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
+            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band), web: self.web_frame.as_ref() };
             let frame = pages::render(under, &cx);
             let mut canvas = Canvas::new(m.w, self.h);
             canvas.blit_band(&frame.canvas, 0);
@@ -130,7 +130,7 @@ impl App {
         if let Some(canvas) = &self.lock_under_canvas {
             out.blit_at(canvas, 0, 0);
         }
-        let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
+        let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None, web: self.web_frame.as_ref() };
         let frame = pages::render(Screen::Lock, &cx);
         out.put(&frame.canvas, -(self.lock_away.round() as i32));
         self.height = m.h as f32;

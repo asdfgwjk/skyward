@@ -69,6 +69,7 @@ mod state;
 mod systems;
 mod split;
 mod terminal;
+mod web;
 #[cfg(test)]
 mod testing;
 mod update;
@@ -106,6 +107,7 @@ pub use relabel::*;
 pub use tasks::*;
 pub use skyward::*;
 pub use state::*;
+pub use web::*;
 pub use systems::*;
 pub use terminal::*;
 pub use update::*;
@@ -138,6 +140,8 @@ pub enum Screen {
     SystemApps,
     /// One application's own page.
     AppInfo,
+    /// The browser page: the engine's picture and its controls.
+    Web,
     /// The images kept of the partitions, to write back or delete.
     ImageBackup,
     /// The USB drive's files, browsed as the OTG page.
@@ -655,6 +659,28 @@ pub enum Action {
     PowerChoose(usize),
     /// Take the power menu's confirmation row at this place.
     PowerAnswer(usize),
+    /// Put the keys up for the browser's address bar.
+    WebOpen,
+    /// Put the keys away, whichever field asked for them.
+    WebKeysOff,
+    /// Show the engine's downloads over the page, or put them away.
+    WebDownloads,
+    /// Call off the browser's download of this id.
+    WebDownloadCancel(u32),
+    /// Go back one page in the browser.
+    WebBack,
+    /// Go forward one page in the browser.
+    WebForward,
+    /// Load the browser's address again.
+    WebReload,
+    /// Stop the browser loading.
+    WebStop,
+    /// Close the browser and leave its page.
+    WebClose,
+    /// A finger on the browser's picture.
+    WebTouch,
+    /// Bring the compact bar back over the page.
+    WebBar,
     /// A control whose work is not wired up yet; touching it says so.
     Unavailable(&'static str),
 }
@@ -842,6 +868,15 @@ pub enum Effect {
     /// reset does, telling how it goes with [`App::erase_at`],
     /// [`App::erase_progress`] and [`App::erase_ended`].
     Wipe(Vec<Wipe>),
+    /// Show the browser: fetch and unpack its runtime if needed, then start
+    /// the engine on `url`.
+    WebStart { url: String },
+    /// Tell the browser's engine what the page asks of it.
+    WebSend(WebOut),
+    /// Stop the browser loading, but keep the engine running.
+    WebStop,
+    /// Close the browser's engine.
+    WebClose,
     /// Install the update held for the user to agree to.
     Install,
     /// Forget what the system asked of the recovery, so that the next start
@@ -989,6 +1024,8 @@ enum Drag {
     /// The control center's panel dragged up by a finger that came down at
     /// `y0`: it follows the finger and goes or comes back when let go.
     ControlPanel { y0: f32 },
+    /// A finger on the browser's picture, by the finger's id.
+    Web { id: u8 },
 }
 
 /// Where the keys are on a page.
@@ -1531,6 +1568,10 @@ pub struct App {
     dither: Option<glow::Dither>,
     toast: Option<(String, u64)>,
     drag: Drag,
+    /// The newest frame the browser engine drew, for the browser page.
+    pub web_frame: Option<WebFrame>,
+    /// Where each finger on the browser's picture was last sent.
+    web_fingers: [Option<(i16, i16)>; 2],
     tracker: Tracker,
     /// The page gliding on after a flick.
     fling: Option<Fling>,
@@ -1678,6 +1719,8 @@ impl App {
             dither: None,
             toast: None,
             drag: Drag::Idle,
+            web_frame: None,
+            web_fingers: [None; 2],
             tracker: Tracker::default(),
             fling: None,
             glide: None,

@@ -4,7 +4,7 @@ use crate::app::{
     FileTask, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, ItemState, JobEnd, Keep, KernelSuEnd, Keys,
     LOGS, LeftOutWhy, Log, MEDIA_PART, Pick, Place, RecordSetting, Region, Rows, SCREEN_OFF, Screen, Serving, SkywardCheck, SkywardEnd,
     SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, TARGETS, TIME_ZONES, Target, Task, UTC, UsbDrive, UsbLink,
-    WIPES, Wipe, installs, listed, starting,
+    WIPES, Wipe, Web, WebFocus, WebFrame, WebStanding, FRAME_HEIGHT, FRAME_WIDTH, installs, listed, starting,
 };
 use crate::canvas::Canvas;
 use crate::color::Rgba;
@@ -184,6 +184,8 @@ pub struct Ctx<'a> {
     /// The part of the page to draw; all of it if none is given. The page
     /// is laid out whole either way.
     pub band: Option<Band>,
+    /// The browser's picture as the engine last drew it, for the browser page.
+    pub web: Option<&'a WebFrame>,
 }
 
 /// Rows `rows` of a page, and of them the columns `cols`, each from the
@@ -211,6 +213,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::DataApps => data_apps(cx),
         Screen::SystemApps => system_apps(cx),
         Screen::AppInfo => app_info(cx),
+        Screen::Web => web(cx),
         Screen::ImageBackup => image_backup(cx),
         Screen::ImageRestore => image_restore(cx),
         Screen::FilesOtg => files_otg(cx),
@@ -4451,6 +4454,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Row::new(l.among("网络下载", "網路下載", "Download")).icon(GREEN, Icon::Globe),
         Row::new(l.among("录屏", "錄影", "Screen recording")).icon(ORANGE, Icon::Record),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
+        Row::new(l.among("浏览器", "瀏覽器", "Browser")).icon(BLUE, Icon::Globe),
     ]);
     let out = hits(&tools.rows, &[
         Action::Open(Screen::Tasks),
@@ -4459,6 +4463,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Action::Open(Screen::Fetch),
         Action::Open(Screen::Record),
         Action::Open(Screen::Relabel),
+        Action::Open(Screen::Web),
     ]);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
 }
@@ -6584,6 +6589,265 @@ pub fn unhandled(cx: &Ctx) -> Frame {
     let y = widgets::section(&mut c, t, f, y, l.pick(texts::common::ACTIONS));
     afterwards(&mut c, t, f, l, y, true, &mut out);
     Frame { back: false, ..Frame::new(t, c, out, l.pick(texts::unhandled::TITLE), top) }
+}
+
+pub fn web(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let w = m.w as f32;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    // The bar the browser this page copies puts over its page: a row of
+    // controls at the foot of the screen, over the blank the picture leaves
+    // where it fits. It stays there: a resident strip, so that going back,
+    // reloading and opening another address never need a gesture first.
+    let top = m.dp(44.0);
+    let bar_h = m.dp(52.0);
+    // The picture: the engine's page across the whole width, from under
+    // the bar, a card that says how the engine stands until it has one.
+    let full = w * FRAME_HEIGHT as f32 / FRAME_WIDTH as f32;
+    let room = (m.h as f32 - top).max(m.dp(64.0));
+    let view = if full <= room {
+        Rect::new(0.0, top, w, full)
+    } else {
+        let dw = room * FRAME_WIDTH as f32 / FRAME_HEIGHT as f32;
+        Rect::new((w - dw) / 2.0, top, dw, room)
+    };
+    // The bar sits in the blank the picture leaves under it, and over the
+    // picture where it leaves none. While the keys are up it moves with
+    // them: a resident strip may not be covered by anything.
+    // The recovery keyboard draws its own pinyin strip above the keys;
+    // the browser's bar sits above that, so neither covers the other.
+    let keys = if s.web.keyboard { widgets::keyboard_height(t) + m.dp(52.0) } else { 0.0 };
+    let bar_top = m.h as f32 - keys - bar_h;
+    // The picture takes every touch the bar, the downloads and the keys do
+    // not: the page maps it back to the engine's own points. It is laid
+    // first, so what is drawn over it answers before it does.
+    out.push(Hit { rect: view, action: Action::WebTouch });
+    match cx.web {
+        Some(frame) if frame.pixels.len() == (FRAME_WIDTH * FRAME_HEIGHT * 4) as usize => {
+            c.blit_argb_scaled(
+                &frame.pixels,
+                FRAME_WIDTH,
+                FRAME_HEIGHT,
+                view.x as i32,
+                view.y as i32,
+                view.w as i32,
+                view.h as i32,
+            );
+        }
+        _ => {
+            c.fill_round_rect(view.x, view.y, view.w, view.h, m.card_radius, t.pal.card);
+            let (title, detail) = web_standing(&s.web, l);
+            let cy = view.y + view.h / 2.0 - m.dp(6.0);
+            c.text_center(&f.heading, title, view.x + view.w / 2.0, cy, m.dp(17.0), t.pal.text);
+            if !detail.is_empty() {
+                widgets::footnote(&mut c, t, f, cy + m.dp(12.0), &detail);
+            }
+        }
+    }
+    // A load under way draws its bar across the top of the picture.
+    if let WebStanding::Running { progress } = s.web.stage
+        && progress < 100
+    {
+        widgets::progress_bar(&mut c, t, view.x, view.y, view.w, progress as f32 / 100.0);
+    }
+    // A page the engine turned away says so under the picture.
+    if let Some(why) = &s.web.error {
+        widgets::footnote(&mut c, t, f, view.y + view.h + m.dp(2.0), why);
+    }
+    // The engine's downloads, over the foot of the page: the newest two as
+    // the browser this page copies lists them, or every one of them with
+    // the bar's own button.
+    let listed = s.web.downloads_open;
+    if !s.web.downloads.is_empty() && (!s.web.keyboard || listed) {
+        let most = if listed { s.web.downloads.len().min(4) } else { s.web.downloads.len().min(2) };
+        let row_h = m.dp(52.0);
+        let card = Rect::new(
+            m.margin,
+            (bar_top - row_h * most as f32 - m.dp(12.0)).max(top + m.dp(8.0)),
+            w - m.margin * 2.0,
+            row_h * most as f32 + m.dp(8.0),
+        );
+        if listed {
+            // A touch beside the list puts it away, and the list itself
+            // takes what is on it.
+            out.push(Hit { rect: Rect::new(0.0, top, w, m.h as f32 - top), action: Action::WebDownloads });
+        }
+        c.fill_round_rect(card.x, card.y, card.w, card.h, m.card_radius, t.pal.card);
+        for (k, download) in s.web.downloads.iter().rev().take(most).enumerate() {
+            let y = card.y + m.dp(4.0) + k as f32 * row_h;
+            let mut name = download.name.as_str();
+            while !name.is_empty() && c.text_width(&f.body, name, m.sub_px) > card.w - m.dp(96.0) {
+                let mut rest = name.chars();
+                rest.next();
+                name = rest.as_str();
+            }
+            c.text_vc(&f.body, name, card.x + m.dp(12.0), y + m.dp(16.0), m.sub_px, t.pal.text, None);
+            let said = match (download.running, download.percent) {
+                (true, pct) => format!("{pct}% · {} / {}", fmt::file_size(download.got_kib * 1024), fmt::file_size(download.total_kib * 1024)),
+                (false, 100) => l.pick3(["已下载", "已下載", "Downloaded"]).to_string(),
+                (false, _) => l.pick3(["已停止", "已停止", "Stopped"]).to_string(),
+            };
+            c.text_vc(&f.body, &said, card.x + m.dp(12.0), y + m.dp(35.0), m.sub_px * 0.85, t.pal.placeholder, None);
+            if download.running {
+                let cancel = Rect::new(card.x + card.w - m.dp(76.0), y, m.dp(76.0), row_h);
+                c.text_center(&f.body, l.pick3(["取消", "取消", "Cancel"]), cancel.x + cancel.w / 2.0, y + row_h / 2.0, m.sub_px, t.pal.accent);
+                out.push(Hit { rect: cancel, action: Action::WebDownloadCancel(download.id) });
+            }
+        }
+    }
+    // The bar: a white square of each control on a soft grey ground, the
+    // address between them, at the foot of the space above the keys.
+    let mut bar_hits = Vec::new();
+    c.fill_rect(0.0, bar_top, w, bar_h, t.pal.track);
+    let side = m.dp(5.0);
+    let gap = m.dp(4.0);
+    let btn = m.dp(32.0);
+    let by = bar_top + (bar_h - btn) / 2.0;
+    let radius = m.dp(9.0);
+    let ink = t.pal.text;
+    let dim = t.pal.placeholder;
+    let mark = m.dp(8.0);
+    let stroke = m.dp(1.6);
+    let mut x = side;
+    {
+        let action = Action::WebClose;
+        c.fill_round_rect(x, by, btn, btn, radius, t.pal.card);
+        widgets::web_mark(&mut c, widgets::WebMark::Close, x + btn / 2.0, by + btn / 2.0, mark, stroke, ink);
+        bar_hits.push(Hit { rect: Rect::new(x, by, btn, btn), action });
+        x += btn + gap;
+    }
+    for (kind, action, live) in [
+        (widgets::WebMark::Back, Action::WebBack, s.web.can_back),
+        (widgets::WebMark::Forward, Action::WebForward, s.web.can_forward),
+    ] {
+        c.fill_round_rect(x, by, btn, btn, radius, t.pal.card);
+        widgets::web_mark(&mut c, kind, x + btn / 2.0, by + btn / 2.0, mark, stroke, if live { ink } else { dim });
+        if live {
+            bar_hits.push(Hit { rect: Rect::new(x, by, btn, btn), action });
+        }
+        x += btn + gap;
+    }
+    let field_x = x + m.dp(2.0);
+    let mut rx = w - side;
+    for (kind, action) in [
+        (widgets::WebMark::Keyboard, Action::WebOpen),
+        (widgets::WebMark::Download, Action::WebDownloads),
+        (widgets::WebMark::Reload, Action::WebReload),
+    ] {
+        rx -= btn;
+        c.fill_round_rect(rx, by, btn, btn, radius, t.pal.card);
+        widgets::web_mark(&mut c, kind, rx + btn / 2.0, by + btn / 2.0, mark, stroke, ink);
+        bar_hits.push(Hit { rect: Rect::new(rx, by, btn, btn), action });
+        rx -= gap;
+    }
+    let field = Rect::new(field_x, by, (rx + gap - m.dp(2.0)) - field_x, btn);
+    c.fill_round_rect(field.x, field.y, field.w, field.h, radius, t.pal.search);
+    let typing = s.web.keyboard && s.web.focus == WebFocus::Address;
+    // Told what is typed while the keys are up, and the page's own name
+    // otherwise, as the browser this page copies does.
+    let site = web_site(&s.web.uri);
+    let empty = if typing {
+        s.web.url.trim().is_empty() && site.is_empty()
+    } else {
+        site.is_empty()
+    };
+    let mut text = if empty {
+        l.pick3(["输入网址", "輸入網址", "Enter an address"])
+    } else if typing {
+        s.web.url.as_str()
+    } else {
+        site.as_str()
+    };
+    let px = m.dp(14.0);
+    let room = field.w - m.dp(24.0);
+    while !text.is_empty() && c.text_width(&f.body, text, px) > room {
+        let mut rest = text.chars();
+        rest.next();
+        text = rest.as_str();
+    }
+    let ink = if empty { dim } else { t.pal.text };
+    c.text_vc(&f.body, text, field.x + m.dp(12.0), field.y + field.h / 2.0, px, ink, None);
+    if typing {
+        let caret = field.x + m.dp(12.0) + c.text_width(&f.body, text, px) + m.dp(1.0);
+        c.fill_round_rect(caret, field.y + m.dp(8.0), m.dp(1.5), field.h - m.dp(16.0), m.dp(0.75), t.pal.accent);
+    }
+    bar_hits.push(Hit { rect: field, action: Action::WebOpen });
+    out.extend(bar_hits);
+    if s.web.keyboard {
+        // The keys carry the only way to put them away while they cover the bar.
+        let close = Rect::new(w - m.margin - m.dp(44.0), bar_top - m.dp(48.0), m.dp(44.0), m.dp(44.0));
+        c.fill_round_rect(close.x, close.y, close.w, close.h, m.dp(22.0), t.pal.card);
+        widgets::web_mark(&mut c, widgets::WebMark::Close, close.x + close.w / 2.0, close.y + close.h / 2.0, m.dp(8.0), m.dp(1.6), t.pal.text);
+        out.push(Hit { rect: close, action: Action::WebKeysOff });
+        keyboard_hits(&mut c, t, f, s, l.pick3(["打开", "開啟", "Open"]), &mut out);
+    }
+    let mut done = Frame::new(t, c, out, l.pick3(["浏览器", "瀏覽器", "Browser"]), top);
+    done.header = false;
+    done.back = false;
+    done.web_view = Some(view);
+    done
+}
+
+/// The name of the site an address leads to, without the scheme or the
+/// path, as the bar shows it while nothing is typed: `cn.bing.com`.
+fn web_site(uri: &str) -> String {
+    let rest = uri.split_once("://").map_or(uri, |(_, rest)| rest);
+    let host = rest.split('/').next().unwrap_or(rest);
+    host.trim().to_string()
+}
+
+/// What the browser page says of the engine while it has no picture to
+/// show: how far it has come, or what stopped it.
+fn web_standing(web: &Web, l: Lang) -> (&'static str, String) {
+    let share = |done: u64, total: Option<u64>| match total {
+        Some(total) if total > 0 => {
+            let percent = (done.min(total) * 100 / total).min(100);
+            format!("{percent}% · {}", fmt::file_size(done))
+        }
+        _ => fmt::file_size(done),
+    };
+    match &web.stage {
+        WebStanding::Idle => (
+            l.pick3(["浏览器尚未启动", "瀏覽器尚未啟動", "The browser is not running"]),
+            l.pick3([
+                "打开这个页面会取回浏览器运行时，第一次需要下载约 62 MB。",
+                "開啟這個頁面會取回瀏覽器執行環境，第一次需要下載約 62 MB。",
+                "Opening this page fetches the browser runtime; the first time is a download of about 62 MB.",
+            ])
+            .to_string(),
+        ),
+        WebStanding::Fetching { done, total } => (
+            l.pick3(["正在下载浏览器运行时", "正在下載瀏覽器執行環境", "Fetching the browser runtime"]),
+            share(*done, *total),
+        ),
+        WebStanding::Unpacking => (
+            l.pick3(["正在展开浏览器运行时", "正在展開瀏覽器執行環境", "Unpacking the browser runtime"]),
+            l.pick3([
+                "约 241 MB，会校验后展开到存放目录。",
+                "約 241 MB，會校驗後展開到存放目錄。",
+                "About 241 MB, checked and expanded into its directory.",
+            ])
+            .to_string(),
+        ),
+        WebStanding::Prepared => (
+            l.pick3(["正在启动浏览器", "正在啟動瀏覽器", "Starting the browser"]),
+            String::new(),
+        ),
+        WebStanding::Running { progress } => (
+            l.pick3(["正在载入网页", "正在載入網頁", "Loading the page"]),
+            format!("{progress}%"),
+        ),
+        WebStanding::Stopped(why) => (
+            l.pick3(["浏览器已停止", "瀏覽器已停止", "The browser stopped"]),
+            why.clone(),
+        ),
+        WebStanding::Failed(why) => (
+            l.pick3(["浏览器无法启动", "瀏覽器無法啟動", "The browser could not start"]),
+            why.clone(),
+        ),
+    }
 }
 
 #[cfg(test)]

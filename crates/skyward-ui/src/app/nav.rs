@@ -343,6 +343,10 @@ impl App {
                 vec![Effect::ReadModules]
             }
             Screen::Lsp => vec![Effect::ReadLsp],
+            Screen::Web => {
+                self.state.typing = false;
+                vec![Effect::WebStart { url: self.state.web.uri.clone() }]
+            }
             Screen::ChooseKo(place) if self.state.place_open(place) => {
                 vec![Effect::ReadKoPlace(place, self.state.folder(s).path.clone())]
             }
@@ -568,7 +572,7 @@ mod tests {
     #[test]
     fn every_unfinished_entry_now_opens_its_page() {
         let (f, i) = (fonts(), DeviceInfo { slot: Some(Slot::B), ..info() });
-        let routes: [(Screen, Screen); 16] = [
+        let routes: [(Screen, Screen); 17] = [
             (Screen::Home, Screen::Search),
             (Screen::Home, Screen::Backup),
             (Screen::Home, Screen::Restore),
@@ -577,6 +581,7 @@ mod tests {
             (Screen::Advanced, Screen::Terminal),
             (Screen::Advanced, Screen::Serve),
             (Screen::Advanced, Screen::Fetch),
+            (Screen::Advanced, Screen::Web),
             (Screen::Advanced, Screen::Record),
             (Screen::Advanced, Screen::Relabel),
             (Screen::Settings, Screen::Language),
