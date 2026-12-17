@@ -1453,6 +1453,10 @@ install = "Tulis Magisk"
 note = "Magisk menambal image boot slot saat ini. APK-nya tidak disertakan; letakkan Magisk.apk di /sdcard/Skyward. Hanya slot saat ini yang ditulis."
 
 [modules]
+on = "Aktif"
+off = "Mati"
+none = "Tidak ada modul terpasang"
+
 title = "Modul"
 reading = "Membaca…"
 not_read = "Tidak terbaca"

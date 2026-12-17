@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "android")]
 mod backup;
+#[allow(dead_code, clippy::all)]
+mod browser;
 #[cfg(target_os = "android")]
 mod decrypt;
 #[cfg(target_os = "android")]
@@ -60,6 +62,9 @@ mod waveform;
 mod wipe;
 #[cfg(target_os = "android")]
 mod wlan;
+
+#[allow(dead_code, clippy::all)]
+mod wpe;
 
 #[derive(Parser)]
 #[command(name = "skyward", version, about = "Skyward recovery")]

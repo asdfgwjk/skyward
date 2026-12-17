@@ -223,6 +223,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Magisk => magisk(cx),
         Screen::Modules => modules(cx),
         Screen::ModuleInfo => module_info(cx),
+        Screen::Lsp => lsp(cx),
         Screen::ChooseKo(place) => choose_ko(cx, place),
         Screen::Reboot => reboot(cx),
         Screen::Wipe => wipe(cx),
@@ -1996,13 +1997,70 @@ pub fn magisk(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, y), out, l.pick(texts::magisk::TITLE), top)
 }
 
+/// The name LSPosed and its modules go under, which is the same in every
+/// language.
+const LSPOSED: &str = "LSPosed";
+
+/// The modules LSPosed loads, as its own configuration names them.
+pub fn lsp(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let mut y = top;
+    // A write that did not go is said over the list, which stays as it was.
+    if let Some(note) = &s.lsp_note
+        && !s.lsp.is_empty()
+    {
+        y = widgets::footnote(&mut c, t, f, y, note);
+    }
+    // The rows borrow their words, so those are built first: a module whose
+    // APK gave no label is known by its package, and says it once.
+    let lines: Vec<(String, String, bool)> = s
+        .lsp
+        .iter()
+        .map(|m| {
+            let said = l.pick(match m.enabled {
+                true => texts::modules::ON,
+                false => texts::modules::OFF,
+            });
+            let (name, sub) = match &m.label {
+                Some(name) => (name.clone(), format!("{} · {said}", m.package)),
+                None => (m.package.clone(), said.to_string()),
+            };
+            (name, sub, m.enabled)
+        })
+        .collect();
+    let rows: Vec<Row> = match (&s.lsp_note, s.lsp.is_empty()) {
+        (Some(note), true) => vec![Row::new(note).trail(Trail::None)],
+        (_, true) => vec![Row::new(l.pick(texts::modules::NONE)).trail(Trail::None)],
+        _ => lines
+            .iter()
+            .map(|(name, sub, enabled)| Row::new(name).subtitle(sub).trail(Trail::Switch(*enabled)))
+            .collect(),
+    };
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    // The list draws the switch; what is under it turns the module over, and
+    // every module of the list has one to turn.
+    if !s.lsp.is_empty() {
+        for (k, &rect) in list.rows.iter().enumerate() {
+            let switch = Rect::new(rect.x + rect.w - t.m.dp(72.0), rect.y, t.m.dp(72.0), rect.h);
+            out.push(Hit { rect: switch, action: Action::LspToggle(k) });
+        }
+    }
+    Frame::new(t, fit(c, t, list.bottom), out, LSPOSED, top)
+}
+
 /// The modules the phone's own system loads, each with its switch.
 pub fn modules(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
     let mut c = long_page(cx);
-    let top = m.content_top;
+    let page_top = m.content_top;
     let mut out = Vec::new();
+    let lsp = widgets::list(&mut c, t, f, page_top, &[Row::new(LSPOSED).icon(PURPLE, Icon::Shield)]);
+    out.extend(hits(&lsp.rows, &[Action::Open(Screen::Lsp)]));
+    let top = lsp.bottom + m.card_gap;
     // The search narrows the modules while it is typed: a name, or what a
     // module says of itself.
     let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索", "搜尋", "Search"));
@@ -2079,7 +2137,7 @@ pub fn modules(cx: &Ctx) -> Frame {
     if s.typing {
         keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
     }
-    Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, fit(c, t, y), out, l.pick(texts::modules::TITLE), top) }
+    Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, fit(c, t, y), out, l.pick(texts::modules::TITLE), page_top) }
 }
 
 /// One module: what it says of itself, its switch, and its removal mark.

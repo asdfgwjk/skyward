@@ -178,6 +178,25 @@ pub fn soften(c: &mut Canvas, reach: usize) {
     c.data = a;
 }
 
+/// Resize straight-alpha RGBA pixels to `w` × `h`, nearest neighbour: a
+/// picture read for a page is kept at the width that page gives it.
+pub fn scaled(src: &[u8], sw: u32, sh: u32, w: u32, h: u32) -> Vec<u8> {
+    let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
+    if sw == 0 || sh == 0 || w == 0 || h == 0 || src.len() < (sw as usize) * (sh as usize) * 4 {
+        return out;
+    }
+    for y in 0..h as usize {
+        let sy = (y as u64 * sh as u64 / h as u64).min(sh as u64 - 1) as usize;
+        for x in 0..w as usize {
+            let sx = (x as u64 * sw as u64 / w as u64).min(sw as u64 - 1) as usize;
+            let from = (sy * sw as usize + sx) * 4;
+            let to = (y * w as usize + x) * 4;
+            out[to..to + 4].copy_from_slice(&src[from..from + 4]);
+        }
+    }
+    out
+}
+
 // Drawing primitives take geometry plus style as plain arguments.
 #[allow(clippy::too_many_arguments)]
 impl Canvas {

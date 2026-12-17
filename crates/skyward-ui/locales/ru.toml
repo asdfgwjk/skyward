@@ -1474,6 +1474,10 @@ install = "Записать Magisk"
 note = "Magisk патчит boot-образ текущего слота. APK не входит в образ; положите Magisk.apk в /sdcard/Skyward. Записывается только текущий слот."
 
 [modules]
+on = "Включён"
+off = "Отключён"
+none = "Модули не установлены"
+
 title = "Модули"
 reading = "Чтение…"
 not_read = "Не прочитано"

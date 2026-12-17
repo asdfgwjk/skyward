@@ -1453,6 +1453,10 @@ install = "写入 Magisk"
 note = "Magisk 会修补当前槽位的 boot 镜像。Magisk APK 不随镜像携带，请把 Magisk.apk 放到 /sdcard/Skyward。只写入当前槽位。"
 
 [modules]
+on = "已启用"
+off = "已停用"
+none = "没有已安装的模块"
+
 title = "模块管理"
 reading = "正在读取…"
 not_read = "读取失败"

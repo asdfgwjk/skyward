@@ -2663,6 +2663,20 @@ impl Pages<'_> {
         Ok(())
     }
 
+/// The modules LSPosed loads, as its own configuration names them.
+fn read_lsp() -> Result<Vec<skyward_ui::app::LspModule>> {
+    let modules = skyward_lsp::read(Path::new(skyward_lsp::DB))?;
+    Ok(modules
+        .into_iter()
+        .map(|m| skyward_ui::app::LspModule { package: m.package, label: m.label, enabled: m.enabled.unwrap_or(false) })
+        .collect())
+}
+
+/// Turn a module on or off in LSPosed's own configuration.
+fn write_lsp(package: &str, enabled: bool) -> Result<()> {
+    skyward_lsp::set_enabled(Path::new(skyward_lsp::DB), package, enabled)
+}
+
     /// A module zip installed through the phone's root manager; the page is
     /// read again so it shows where the module waits.
     fn modules_told(&mut self, now: u64) {
@@ -3669,6 +3683,23 @@ impl Pages<'_> {
                 skyward_sys::kmsg("restoring the stock boot image Magisk replaced")?;
                 self.magisk_worker = Some(root::Worker::start(root::Task::RestoreMagisk)?);
             }
+            Effect::ReadLsp => match Self::read_lsp() {
+                Ok(modules) => self.app.lsp_read(modules),
+                Err(e) => {
+                    skyward_sys::kmsg(&format!("the modules LSPosed loads were not read: {e:#}"))?;
+                    self.app.lsp_failed(format!("{e:#}"));
+                }
+            },
+            Effect::LspEnable { package, enabled } => match Self::write_lsp(&package, enabled) {
+                Ok(()) => {
+                    skyward_sys::kmsg(&format!("the LSPosed module {package} was turned over"))?;
+                    self.app.lsp_turned(package, enabled);
+                }
+                Err(e) => {
+                    skyward_sys::kmsg(&format!("the LSPosed module {package} was not turned over: {e:#}"))?;
+                    self.app.lsp_toggle_failed(format!("{e:#}"));
+                }
+            },
             Effect::ReadModules => self.app.set_modules(modules::read()),
             Effect::ModuleSwitch { id, on } => {
                 ensure!(self.modules_worker.is_none(), "a module is being installed already");

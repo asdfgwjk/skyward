@@ -342,6 +342,7 @@ impl App {
                 self.state.typing = false;
                 vec![Effect::ReadModules]
             }
+            Screen::Lsp => vec![Effect::ReadLsp],
             Screen::ChooseKo(place) if self.state.place_open(place) => {
                 vec![Effect::ReadKoPlace(place, self.state.folder(s).path.clone())]
             }

@@ -1460,6 +1460,10 @@ install = "Magisk yaz"
 note = "Magisk geçerli slotun boot imajını yamalar. APK pakete dahil değil; Magisk.apk dosyasını /sdcard/Skyward içine koyun. Yalnızca geçerli slot yazılır."
 
 [modules]
+on = "Açık"
+off = "Kapalı"
+none = "Kurulu modül yok"
+
 title = "Modüller"
 reading = "Okunuyor…"
 not_read = "Okunamadı"

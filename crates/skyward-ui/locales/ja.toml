@@ -1453,6 +1453,10 @@ install = "Magisk を書き込む"
 note = "Magisk は現在のスロットの boot イメージをパッチします。APK は同梱されません。Magisk.apk を /sdcard/Skyward に置いてください。書き込みは現在のスロットのみです。"
 
 [modules]
+on = "有効"
+off = "無効"
+none = "インストールされたモジュールはありません"
+
 title = "モジュール"
 reading = "読み込み中…"
 not_read = "読み込めません"

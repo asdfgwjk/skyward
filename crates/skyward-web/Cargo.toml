@@ -1,0 +1,16 @@
+[package]
+name = "skyward-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+brotli-decompressor = "6.1.1"
+# Most Chinese pages are GB18030 or GBK, and plenty of others are Big5 or
+# Latin-1: the character set a page declares is what its bytes are read in.
+encoding_rs = "0.8.35"
+flate2 = "1.1.10"

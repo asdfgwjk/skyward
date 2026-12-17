@@ -1467,6 +1467,10 @@ install = "Écrire Magisk"
 note = "Magisk patche l'image boot du slot actuel. Son APK n'est pas embarqué ; placez Magisk.apk dans /sdcard/Skyward. Seul le slot actuel est écrit."
 
 [modules]
+on = "Activé"
+off = "Désactivé"
+none = "Aucun module installé"
+
 title = "Modules"
 reading = "Lecture…"
 not_read = "Non lu"

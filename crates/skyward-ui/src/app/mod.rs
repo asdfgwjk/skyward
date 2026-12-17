@@ -51,6 +51,7 @@ mod install;
 mod kernel_su;
 mod keys;
 mod lock_slide;
+mod lsp;
 mod magisk;
 mod manager;
 mod modules;
@@ -169,6 +170,8 @@ pub enum Screen {
     Modules,
     /// One module, and what to do with it.
     ModuleInfo,
+    /// The modules LSPosed loads, as its own configuration names them.
+    Lsp,
     /// A place's folders and the files in them that can be a kernel
     /// module, to choose one.
     ChooseKo(Place),
@@ -635,6 +638,8 @@ pub enum Action {
     ModuleToggle(usize),
     /// Switch every module that can be switched off, as a rescue.
     ModuleDisableAll,
+    /// Turn the LSPosed module at this place in the list on or off.
+    LspToggle(usize),
     /// Take the online KernelSU release from this channel.
     PickKernelSuChannel(usize),
     /// Mark the module at this place to be removed at the next start, or
@@ -771,6 +776,11 @@ pub enum Effect {
     /// Read the modules the phone's root manager keeps, telling them with
     /// [`App::set_modules`].
     ReadModules,
+    /// Read the modules LSPosed loads, telling them with [`App::lsp_read`]
+    /// or why they could not be read with [`App::lsp_failed`].
+    ReadLsp,
+    /// Turn the LSPosed module `package` on or off in its own configuration.
+    LspEnable { package: String, enabled: bool },
     /// Turn the module with this id on or off.
     ModuleSwitch { id: String, on: bool },
     /// Mark the module with this id to be removed, or keep it.

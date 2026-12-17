@@ -1460,6 +1460,10 @@ install = "Ghi Magisk"
 note = "Magisk vá bản vá ảnh boot của slot hiện tại. APK không được đóng gói; hãy đặt Magisk.apk vào /sdcard/Skyward. Chỉ slot hiện tại được ghi."
 
 [modules]
+on = "Bật"
+off = "Tắt"
+none = "Chưa cài mô-đun nào"
+
 title = "Mô-đun"
 reading = "Đang đọc…"
 not_read = "Không đọc được"

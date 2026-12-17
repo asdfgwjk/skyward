@@ -16,6 +16,16 @@ pub enum Missing {
     Details,
 }
 
+/// One of the modules LSPosed loads: the package it is installed from, what
+/// its own APK calls itself where that could be read, and whether the next
+/// start loads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LspModule {
+    pub package: String,
+    pub label: Option<String>,
+    pub enabled: bool,
+}
+
 /// Choices the pages show and the user changes, and where installing
 /// stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -195,6 +205,10 @@ pub struct State {
     pub modules: Option<Result<Vec<ModuleRow>, String>>,
     /// The module whose page is open, by its place in the list.
     pub module_at: Option<usize>,
+    /// The modules LSPosed loads, as its own configuration names them.
+    pub lsp: Vec<LspModule>,
+    /// Why they could not be read, or why the last one turned over was not.
+    pub lsp_note: Option<String>,
     /// The folder of internal storage a kernel module to write is chosen
     /// in, its path from the top of the storage.
     pub ko_storage: Folder,
@@ -467,6 +481,8 @@ impl Default for State {
             magisk_job: None,
             modules: None,
             module_at: None,
+            lsp: Vec::new(),
+            lsp_note: None,
             ko_storage: Folder::new(""),
             ko_drive: Folder::new(""),
             vibration: SLIDER_START,

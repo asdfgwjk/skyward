@@ -620,6 +620,7 @@ impl App {
                     return vec![Effect::ModuleSwitch { id: module.id.clone(), on: !module.enabled }];
                 }
             }
+            Action::LspToggle(at) => return self.lsp_toggle(at),
             Action::ModuleDisableAll => {
                 if let Some(Ok(list)) = &self.state.modules {
                     return list

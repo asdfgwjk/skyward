@@ -1,0 +1,408 @@
+//! The browser engine, and the runtime package it runs from.
+//!
+//! The engine is a WPE WebKit built for the recovery's own libraries, and it
+//! is not in the ramdisk: it is a runtime package of about 62 MB that is
+//! fetched the first time the browser page is opened, checked against the
+//! digest this build was made with, and expanded to about 240 MB under
+//! [`base`]. This module owns the package on the phone and the engine running
+//! from it.
+
+use anyhow::{bail, ensure, Context, Result};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+use skyward_browser::runtime::{self, Expectations};
+use skyward_browser::{Browser, Config};
+use skyward_net::download::{self, Progress, Sum};
+use skyward_net::http::Servers;
+
+pub use skyward_browser::{Event, Out};
+
+/// The hook the runtime does not carry: the mobile user agent and the
+/// navigation-to-download policy of the browser this port follows.
+pub const HOOK: &str = "/skyward/libskyward_wpe_hook.so";
+
+/// Where the runtime package is fetched from when the phone has no copy.
+///
+/// The asset is published beside the recovery build it was repacked for,
+/// under a tag of its own (`runtime-v1.5.8`): the official `runtime.xz` uses
+/// an xz filter the recovery's own liblzma predates, so it is repacked to
+/// zstd on a host first.
+pub const RUNTIME_URL: &str =
+    "https://github.com/Remoparrot/skyward-vermeer/releases/download/runtime-v1.5.8/runtime.zst";
+
+/// Mirrors in front of [`RUNTIME_URL`], tried in order when the phone cannot
+/// reach GitHub itself.
+const RUNTIME_MIRRORS: [&str; 3] = ["https://gh-proxy.com/", "https://ghproxy.net/", "https://gh-proxy.org/"];
+
+/// Every URL the package is fetched from, the release itself first.
+fn runtime_urls() -> Vec<String> {
+    let mut urls = vec![RUNTIME_URL.to_string()];
+    urls.extend(RUNTIME_MIRRORS.iter().map(|base| format!("{base}{RUNTIME_URL}")));
+    urls
+}
+
+/// The package this build was made against.
+pub const RUNTIME_BYTES: u64 = 61_915_813;
+/// The package's own digest, which the download is checked against.
+const RUNTIME_SHA256: &str = "36bb30c218de082fe3c49dfdd34e8ce48524790a0a1d1a7a076668f38ac82a3a";
+
+/// The runtime version the expectations were taken from.
+const RUNTIME_VERSION: &str = "1.5.8";
+/// sha256 of the 240,725,909 bytes the package expands to.
+const EXPANDED_SHA256: &str = "70c26a234b0e74d2da397e64718022e675987345caceeb80ca4393da571215be";
+/// The expanded size those bytes make.
+const EXPANDED_BYTES: u64 = 240_725_909;
+/// How many members the package holds: directories are not members.
+const ENTRIES: u32 = 464;
+
+/// The package's name inside [`base`].
+const PACKAGE: &str = "runtime.zst";
+/// Where the browser writes what it did and what went wrong, on the phone's
+/// own storage so that it can be read after the recovery has gone.
+const LOG: &str = "/sdcard/Skyward/browser.log";
+
+/// Add a line to [`LOG`], and to the kernel log, best effort: a phone whose
+/// storage is not mounted still gets the kernel's copy.
+pub fn note(line: &str) {
+    let _ = skyward_sys::kmsg(&format!("browser: {line}"));
+    let path = Path::new(LOG);
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    use std::io::Write;
+    if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// Where the runtime and the engine's own files live once the data partition
+/// is open.
+const DATA: &str = "/data/skyward/browser";
+/// Where they live before it is: the cache partition has room, and the
+/// package is fetched again another start.
+const CACHE: &str = "/cache/skyward/browser";
+
+/// How long one poll waits for the engine to have something to say.
+pub const POLL: Duration = Duration::ZERO;
+
+/// The runtime the engine must be started from, as this build expects it.
+pub fn expectations() -> Expectations {
+    Expectations {
+        version: RUNTIME_VERSION.into(),
+        expanded_sha256: EXPANDED_SHA256.into(),
+        expanded_size: EXPANDED_BYTES,
+        entries: ENTRIES,
+    }
+}
+
+/// Where the runtime is kept: the data partition when it is open, since a
+/// package there survives restarts, and the cache partition until it is.
+pub fn base(data_open: bool) -> PathBuf {
+    PathBuf::from(if data_open { DATA } else { CACHE })
+}
+
+/// How far fetching and unpacking the runtime has come, told to the page as
+/// it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// The package is being downloaded: `done` of `total` bytes.
+    Fetching { done: u64, total: Option<u64> },
+    /// The package is whole, and is being checked and expanded.
+    Unpacking,
+    /// The runtime is in place and the engine can be started.
+    Ready,
+}
+
+/// Make sure the runtime is in `base`: download the package when it is not
+/// there or not whole, check it and expand it. `stop` ends the download
+/// early.
+pub fn prepare(base: &Path, servers: Servers, stop: &AtomicBool, told: &mut dyn FnMut(Step)) -> Result<()> {
+    let expect = expectations();
+    if runtime::installed(base, &expect) {
+        note(&format!("runtime already under {}", base.display()));
+        told(Step::Ready);
+        return Ok(());
+    }
+    fs::create_dir_all(base).with_context(|| format!("creating {}", base.display()))?;
+    let package = base.join(PACKAGE);
+    if !whole(&package) {
+        if package.exists() {
+            fs::remove_file(&package).with_context(|| format!("removing {}", package.display()))?;
+        }
+        fetch(&package, servers, stop, told)?;
+    }
+    note(&format!("unpacking {} into {}", package.display(), base.display()));
+    told(Step::Unpacking);
+    let durable = base.starts_with(DATA);
+    runtime::install(&package, base, Some(&expect), durable)
+        .with_context(|| format!("expanding the browser runtime {} (sha256 {EXPANDED_SHA256})", package.display()))?;
+    note(&format!("runtime ready under {}", base.display()));
+    told(Step::Ready);
+    Ok(())
+}
+
+/// Whether `package` is all of the runtime's bytes, as far as its length
+/// says: the digest itself is checked while it is downloaded and expanded.
+fn whole(package: &Path) -> bool {
+    fs::metadata(package).is_ok_and(|meta| meta.len() == RUNTIME_BYTES)
+}
+
+/// Download the runtime package to `package`, telling how far it is. The
+/// release is tried first and each mirror in turn after it.
+fn fetch(package: &Path, servers: Servers, stop: &AtomicBool, told: &mut dyn FnMut(Step)) -> Result<()> {
+    let mut last: Option<anyhow::Error> = None;
+    for url in runtime_urls() {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            bail!("the browser was closed before its runtime arrived");
+        }
+        told(Step::Fetching { done: 0, total: Some(RUNTIME_BYTES) });
+        match fetch_from(&url, package, servers.clone(), stop, told) {
+            Ok(()) => return Ok(()),
+            Err(failure) => {
+                last = Some(failure);
+                let _ = fs::remove_file(package);
+                let _ = fs::remove_file(download::partial(package));
+            }
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("no place to fetch the browser runtime from")))
+}
+
+/// Fetch the package from one URL, telling how far it is.
+fn fetch_from(url: &str, package: &Path, servers: Servers, stop: &AtomicBool, told: &mut dyn FnMut(Step)) -> Result<()> {
+    let agent = skyward_net::http::agent(servers);
+    let mut progress = |step: Progress| match step {
+        Progress::Checking { done, total } | Progress::Downloading { done, total } => {
+            told(Step::Fetching { done, total: Some(total) });
+        }
+    };
+    download::fetch(&agent, url, package, &Sum::Sha256(RUNTIME_SHA256.to_string()), Some(RUNTIME_BYTES), stop, &mut progress)
+        .with_context(|| format!("downloading the browser runtime from {url}"))?;
+    if !whole(package) {
+        let len = fs::metadata(package).map_or(0, |meta| meta.len());
+        bail!("the browser runtime downloaded from {url} is {len} bytes, not the {RUNTIME_BYTES} this build expects");
+    }
+    Ok(())
+}
+
+/// The engine, running from the runtime in a base folder.
+pub struct Host {
+    browser: Browser,
+}
+
+impl Host {
+    /// Start the engine from the runtime under `base`, in its jail, with its
+    /// own profile beside it.
+    pub fn open(base: &Path, data_open: bool) -> Result<Host> {
+        ensure_gpu();
+        let mut config = Config::new(base.join(runtime::ROOTFS));
+        let downloads = if data_open {
+            PathBuf::from("/sdcard/Download/Skyward")
+        } else {
+            base.join("downloads")
+        };
+        fs::create_dir_all(&downloads).with_context(|| format!("creating {}", downloads.display()))?;
+        config.downloads = downloads;
+        // The font the ramdisk already carries makes the pages' text
+        // readable whatever it embeds.
+        let font = Path::new("/skyward/MiSansVF.ttf");
+        if font.is_file() {
+            config = config.with_font(font);
+        }
+        let hook = Path::new(HOOK);
+        if hook.is_file() {
+            config = config.with_hook(hook);
+        }
+        note(&format!("starting the engine from {}", base.display()));
+        let browser = Browser::open(&config).map_err(|e| {
+            note(&format!("the engine did not start: {e}"));
+            anyhow::anyhow!("{e}")
+        })?;
+        note(&format!(
+            "engine started, {} bytes a frame",
+            browser.frame_size().0 * browser.frame_size().1 * 4
+        ));
+        Ok(Host { browser })
+    }
+
+    /// What the engine has to say, waiting at most [`POLL`] for it.
+    pub fn poll(&mut self) -> Result<Vec<Event>> {
+        self.browser.poll(POLL).map_err(|e| anyhow::anyhow!("{e}"))
+    }
+
+    /// The socket the engine answers on, readable when it has news.
+    pub fn fd(&self) -> i32 {
+        self.browser.fd()
+    }
+
+    /// Tell the engine what the page asks of it.
+    pub fn send(&mut self, out: Out) -> Result<()> {
+        self.browser.send(out).map_err(|e| anyhow::anyhow!("{e}"))
+    }
+
+    /// The frame with this sequence, as `B, G, R, A` pixels.
+    pub fn frame(&self, sequence: u32) -> &[u8] {
+        self.browser.frame(sequence)
+    }
+
+    /// How big a frame is.
+    pub fn frame_size(&self) -> (u32, u32) {
+        self.browser.frame_size()
+    }
+
+    /// Stop the engine, waiting for it to go.
+    pub fn close(self) -> Result<()> {
+        self.browser.close().map_err(|e| anyhow::anyhow!("{e}"))
+    }
+}
+
+/// Make the GPU usable before the engine starts.
+///
+/// The recovery kernel does not bring the GPU up on its own: the driver is a
+/// `vendor_dlkm` module, and its firmware lives in the vendor image's
+/// `firmware` directory, which the vfat `firmware_mnt` mount hides from the
+/// kernel's search path. Turnip opens `/dev/kgsl-3d0`, so copy the GPU's
+/// firmware out of the vendor image into `/lib/firmware` and load the module
+/// before the jail is built.
+fn ensure_gpu() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let node = Path::new("/dev/kgsl-3d0");
+    if opens(node) {
+        let _ = fs::set_permissions(node, fs::Permissions::from_mode(0o666));
+        return;
+    }
+    if let Err(e) = prepare_gpu() {
+        let _ = skyward_sys::kmsg(&format!("browser: the GPU is not ready: {e:#}"));
+        return;
+    }
+    // devtmpfs makes the node while the driver probes; give it a moment.
+    for _ in 0..20 {
+        if opens(node) {
+            let _ = fs::set_permissions(node, fs::Permissions::from_mode(0o666));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = skyward_sys::kmsg("browser: /dev/kgsl-3d0 still does not open; the page will say so");
+}
+
+/// Copy the GPU's firmware out of the vendor image and load `msm_kgsl`.
+fn prepare_gpu() -> Result<()> {
+    let firmware = Path::new("/lib/firmware");
+    fs::create_dir_all(firmware).with_context(|| format!("make {}", firmware.display()))?;
+
+    // The vendor image is mounted at /vendor, but its `firmware` directory is
+    // covered by the firmware_mnt vfat mount; mount the image once more at a
+    // private point and copy what the GPU driver asks for.
+    if let Some(source) = block_source_of("/vendor") {
+        let mount_point = Path::new("/skyward/run/vendor");
+        fs::create_dir_all(mount_point).with_context(|| format!("make {}", mount_point.display()))?;
+        let _ = Command::new("/system/bin/umount").arg(mount_point).status();
+        let mounted = Command::new("/system/bin/mount")
+            .arg("-o")
+            .arg("ro")
+            .arg(&source)
+            .arg(mount_point)
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if mounted {
+            if let Err(e) = copy_gpu_firmware(&mount_point.join("firmware"), firmware) {
+                let _ = skyward_sys::kmsg(&format!("browser: copying the GPU firmware: {e:#}"));
+            }
+            let _ = Command::new("/system/bin/umount").arg(mount_point).status();
+        } else {
+            let _ = skyward_sys::kmsg(&format!("browser: could not mount {source} at {}", mount_point.display()));
+        }
+    }
+    // Some devices expose the files directly; take them when they are there.
+    if !has_gpu_firmware(firmware) {
+        let _ = copy_gpu_firmware(Path::new("/vendor/firmware"), firmware);
+    }
+    // The kernel's compiled-in search path does not always include
+    // /lib/firmware; the loader's own path parameter does.
+    let _ = fs::write("/sys/module/firmware_class/parameters/path", firmware.to_string_lossy().as_bytes());
+
+    if !module_loaded("msm_kgsl") {
+        let module = ["/vendor_dlkm/lib/modules/msm_kgsl.ko", "/vendor/lib/modules/msm_kgsl.ko"]
+            .into_iter()
+            .map(Path::new)
+            .find(|path| path.is_file())
+            .context("no msm_kgsl.ko under /vendor_dlkm/lib/modules or /vendor/lib/modules")?;
+        let status = Command::new("/system/bin/insmod")
+            .arg(module)
+            .status()
+            .with_context(|| format!("run insmod {}", module.display()))?;
+        ensure!(status.success(), "insmod {} failed ({status})", module.display());
+    }
+    Ok(())
+}
+
+/// Whether a device node can be opened for reading and writing.
+fn opens(path: &Path) -> bool {
+    fs::OpenOptions::new().read(true).write(true).open(path).is_ok()
+}
+
+/// Whether `/proc/modules` lists a module.
+fn module_loaded(name: &str) -> bool {
+    fs::read_to_string("/proc/modules")
+        .map(|modules| modules.lines().any(|line| line.split(' ').next() == Some(name)))
+        .unwrap_or(false)
+}
+
+/// The block device behind a mount point, from `/proc/mounts`.
+fn block_source_of(target: &str) -> Option<String> {
+    let mounts = fs::read_to_string("/proc/mounts").ok()?;
+    for line in mounts.lines() {
+        let mut fields = line.split_whitespace();
+        let source = fields.next()?;
+        let point = fields.next()?;
+        if point == target && source.starts_with("/dev/block/") {
+            return Some(source.to_string());
+        }
+    }
+    None
+}
+
+/// Whether the directory holds at least one file the GPU driver asks for.
+fn has_gpu_firmware(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .map(|entries| entries.flatten().any(|entry| is_gpu_firmware(&entry.file_name().to_string_lossy())))
+        .unwrap_or(false)
+}
+
+/// Copy the files the GPU driver asks for; returns how many were new.
+fn copy_gpu_firmware(from: &Path, to: &Path) -> Result<usize> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut copied = 0;
+    let entries = fs::read_dir(from).with_context(|| format!("read {}", from.display()))?;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !is_gpu_firmware(&name.to_string_lossy()) {
+            continue;
+        }
+        let dest = to.join(&name);
+        if dest.is_file() {
+            continue;
+        }
+        fs::copy(entry.path(), &dest).with_context(|| format!("copy {} to {}", entry.path().display(), dest.display()))?;
+        let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o644));
+        copied += 1;
+    }
+    Ok(copied)
+}
+
+/// The names the Adreno driver asks the firmware loader for.
+fn is_gpu_firmware(name: &str) -> bool {
+    name.ends_with("_sqe.fw")
+        || name.ends_with("_aqe.fw")
+        || name.starts_with("gmu_gen")
+        || name.ends_with("_gmu.bin")
+        || name.contains("_zap.")
+}

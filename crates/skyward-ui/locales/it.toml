@@ -1467,6 +1467,10 @@ install = "Scrivi Magisk"
 note = "Magisk applica la patch all'immagine boot dello slot corrente. Il suo APK non è incluso; metti Magisk.apk in /sdcard/Skyward. Viene scritto solo lo slot corrente."
 
 [modules]
+on = "Attivo"
+off = "Disattivo"
+none = "Nessun modulo installato"
+
 title = "Moduli"
 reading = "Lettura…"
 not_read = "Non letto"
