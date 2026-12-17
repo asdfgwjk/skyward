@@ -3,7 +3,7 @@
 ## 主线
 
 - **`main`** —— 本线（Ace 6，`*-ossi`），当前 `theme-home 0.6.2` 所在
-- `origin` = `https://github.com/liuyimeng1024-ui/skyward-for-oneplusace6.git`，`main` 跟踪 `origin/main`
+- `origin` = `https://github.com/asdfgwjk/skyward.git`，`main` 跟踪 `origin/main`
 - **只有 `main` 推送到 GitHub**；本地 pre-push 钩子拒绝推其他分支（标签允许）
 
 ## 本地支线（不推送到 GitHub）
