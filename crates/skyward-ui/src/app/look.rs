@@ -384,6 +384,7 @@ mod tests {
             updated: 0,
             system: false,
             disabled: false,
+            icon: None,
         };
         let mut app = App::new(Screen::DataApps, W, H, PPD);
         app.set_apps(false, Ok(vec![row("com.alpha.one"), row("com.beta.two")]));
@@ -544,6 +545,20 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_frame_leaves_the_pill_out_and_the_panel_puts_it_back() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let mut out = Canvas::new(W, H);
+        app.record_started("a.avi".into(), "spec".into(), 0);
+        app.compose_for_recording(&mut out, &f, &i, "12:00", 0);
+        assert!(app.record_hits.is_none(), "the saved frame has no pill to touch");
+        app.paint_record_pill(&mut out, &f);
+        let (body, _, _) = app.record_hits.expect("the panel gets the pill after the frame is recorded");
+        let t = app.theme();
+        assert_eq!(body.y, t.m.status_cy + t.m.dp(14.0), "and it is in its usual place");
+    }
+
+    #[test]
     fn the_recording_pill_lies_at_the_top_under_the_camera() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
@@ -621,7 +636,7 @@ mod tests {
     fn the_app_pages_list_what_is_installed_and_work_on_one() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::DataApps, W, H, PPD);
-        let row = |package: &str, dir: &str, size: u64, disabled: bool| AppRow { package: package.into(), dir: dir.into(), size, installed: 0, updated: 0, system: false, disabled };
+        let row = |package: &str, dir: &str, size: u64, disabled: bool| AppRow { package: package.into(), dir: dir.into(), size, installed: 0, updated: 0, system: false, disabled, icon: None };
         app.set_apps(false, Ok(vec![row("com.example.one", "/data/app/com.example.one-1", 1000, false), row("com.example.two", "/data/app/com.example.two-2", 2000, true)]));
         tap(&mut app, &f, &i, Action::OpenDataApp(1));
         assert_eq!(app.screen(), Screen::AppInfo);
@@ -643,7 +658,7 @@ mod tests {
         app.act(Action::Back, 0);
         app.act(Action::Open(Screen::SystemApps), 0);
         // Entering the page asks the runtime to read the system's apps.
-        app.set_apps(true, Ok(vec![AppRow { package: "com.android.settings".into(), dir: "/system/app/Settings".into(), size: 3000, installed: 0, updated: 0, system: true, disabled: false }]));
+        app.set_apps(true, Ok(vec![AppRow { package: "com.android.settings".into(), dir: "/system/app/Settings".into(), size: 3000, installed: 0, updated: 0, system: true, disabled: false, icon: None }]));
         tap(&mut app, &f, &i, Action::OpenSystemApp(0));
         assert_eq!(app.screen(), Screen::AppInfo);
         let page = app.frame(&f, &i);

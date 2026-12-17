@@ -2227,9 +2227,16 @@ impl<'a> Pages<'a> {
             // A display turned off comes on again with a frame drawn for it.
             if self.app.take_dirty() || !self.surface.is_on() {
                 let t0 = Instant::now();
-                self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
-                if let Some(rec) = &self.recorder {
-                    rec.push(&self.screen);
+                if self.recorder.is_some() {
+                    // The take gets the page without the pill; the panel gets
+                    // the pill over that same frame afterwards.
+                    self.app.compose_for_recording(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
+                    if let Some(rec) = &self.recorder {
+                        rec.push(&self.screen);
+                    }
+                    self.app.paint_record_pill(&mut self.screen, &self.fonts);
+                } else {
+                    self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
                 }
                 self.surface.present(&self.screen)?;
                 eprintln!("frame {:?} in {} ms", self.app.screen(), t0.elapsed().as_millis());
@@ -3478,6 +3485,7 @@ impl Pages<'_> {
                                 updated: app.updated,
                                 system: app.system,
                                 disabled: app.disabled,
+                                icon: app.icon,
                             })
                             .collect()
                     })

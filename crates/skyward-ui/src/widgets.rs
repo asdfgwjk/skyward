@@ -1511,11 +1511,13 @@ pub struct Row<'a> {
     pub sub: Option<&'a str>,
     pub trail: Trail<'a>,
     pub tint: Option<Rgba>,
+    /// An application's own icon, which stands in place of the glyph.
+    pub image: Option<&'a crate::appicon::AppIcon>,
 }
 
 impl<'a> Row<'a> {
     pub fn new(title: &'a str) -> Self {
-        Row { icon: None, fan: None, title, tag: None, sub: None, trail: Trail::Arrow, tint: None }
+        Row { icon: None, fan: None, title, tag: None, sub: None, trail: Trail::Arrow, tint: None, image: None }
     }
     pub fn icon(mut self, color: Rgba, icon: Icon) -> Self {
         self.icon = Some((color, icon));
@@ -1531,6 +1533,10 @@ impl<'a> Row<'a> {
     }
     pub fn subtitle(mut self, sub: &'a str) -> Self {
         self.sub = Some(sub);
+        self
+    }
+    pub fn app_icon(mut self, image: &'a crate::appicon::AppIcon) -> Self {
+        self.image = Some(image);
         self
     }
     pub fn trail(mut self, trail: Trail<'a>) -> Self {
@@ -1601,10 +1607,10 @@ fn fitted(c: &Canvas, face: &Face, text: &str, px: f32, max_w: f32) -> Vec<Strin
 fn layout(c: &Canvas, t: &Theme, f: &Fonts, r: &Row) -> Layout {
     let m = &t.m;
     let card_w = m.w as f32 - m.margin * 2.0;
-    let text_x = match (r.fan, r.icon) {
+    let text_x = match (r.fan, r.icon.is_some() || r.image.is_some()) {
         (Some(_), _) => m.dp(FAN_TEXT_X),
-        (None, Some(_)) => m.inner + m.icon + m.icon_gap,
-        (None, None) => m.inner,
+        (None, true) => m.inner + m.icon + m.icon_gap,
+        (None, false) => m.inner,
     };
     // What the row's end takes beside its value.
     let end = match r.trail {
@@ -1681,7 +1687,9 @@ fn draw_row(c: &mut Canvas, t: &Theme, f: &Fonts, r: &Row, lay: &Layout, top: f3
     let card_x = m.margin;
     let right = m.w as f32 - m.margin;
     let cy = top + lay.h / 2.0;
-    if let Some((color, icon)) = r.icon {
+    if let Some(image) = r.image {
+        image.paint(c, t, card_x + m.inner, cy - m.icon / 2.0);
+    } else if let Some((color, icon)) = r.icon {
         icons::tile(c, t, card_x + m.inner, cy - m.icon / 2.0, color, icon);
     }
     if let Some(level) = r.fan {

@@ -2,6 +2,7 @@
 //! system came with, read for the app pages.
 
 use anyhow::{Context, Result};
+use skyward_ui::appicon::AppIcon;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -15,20 +16,18 @@ pub struct AppEntry {
     pub updated: i64,
     pub system: bool,
     pub disabled: bool,
+    pub icon: Option<AppIcon>,
 }
 
 /// Where the system keeps the applications it came with.
 const SYSTEM_DIRS: [&str; 6] = ["/system/app", "/system/priv-app", "/product/app", "/product/priv-app", "/system_ext/app", "/vendor/app"];
 
 
-/// The package name the APK under `dir` declares: the folder's name often
-/// does not say it (`Backup.apk` is `com.miui.backup`), and a package the
-/// package manager does not know cannot be disabled or enabled.
-fn apk_package(dir: &Path) -> Option<String> {
+/// The APK under `dir` with the most bytes in it.
+fn apk_file(dir: &Path) -> Option<PathBuf> {
     let mut best = None;
     find_apk(dir, &mut best);
-    let (_, apk) = best?;
-    manifest_package(&apk)
+    best.map(|(_, path)| path)
 }
 
 /// The `package` of the APK's `AndroidManifest.xml`, read from the binary
@@ -136,8 +135,13 @@ pub fn read(system: bool) -> Result<Vec<AppEntry>> {
                 if name.starts_with('.') {
                     continue;
                 }
-                let package = apk_package(&path).unwrap_or_else(|| name.split('.').next().unwrap_or(&name).to_string());
-                out.push(entry_of(package, &path, true, &times, &states));
+                let apk = apk_file(&path);
+                let package = apk
+                    .as_deref()
+                    .and_then(manifest_package)
+                    .unwrap_or_else(|| name.split('.').next().unwrap_or(&name).to_string());
+                let icon = apk.as_deref().and_then(AppIcon::from_apk);
+                out.push(entry_of(package, &path, true, &times, &states, icon));
             }
         }
     } else {
@@ -151,8 +155,13 @@ pub fn read(system: bool) -> Result<Vec<AppEntry>> {
                 if name.starts_with('.') {
                     continue;
                 }
-                let package = apk_package(&path).unwrap_or_else(|| name.split('-').next().unwrap_or(&name).to_string());
-                out.push(entry_of(package, &path, false, &times, &states));
+                let apk = apk_file(&path);
+                let package = apk
+                    .as_deref()
+                    .and_then(manifest_package)
+                    .unwrap_or_else(|| name.split('-').next().unwrap_or(&name).to_string());
+                let icon = apk.as_deref().and_then(AppIcon::from_apk);
+                out.push(entry_of(package, &path, false, &times, &states, icon));
             }
         }
     }
@@ -160,7 +169,14 @@ pub fn read(system: bool) -> Result<Vec<AppEntry>> {
     Ok(out)
 }
 
-fn entry_of(package: String, path: &Path, system: bool, times: &BTreeMap<String, (i64, i64)>, states: &BTreeMap<String, bool>) -> AppEntry {
+fn entry_of(
+    package: String,
+    path: &Path,
+    system: bool,
+    times: &BTreeMap<String, (i64, i64)>,
+    states: &BTreeMap<String, bool>,
+    icon: Option<AppIcon>,
+) -> AppEntry {
     let (installed, updated) = times.get(&package).copied().unwrap_or((0, 0));
     AppEntry {
         disabled: states.get(&package).copied().unwrap_or(false),
@@ -170,6 +186,7 @@ fn entry_of(package: String, path: &Path, system: bool, times: &BTreeMap<String,
         installed,
         updated,
         system,
+        icon,
     }
 }
 

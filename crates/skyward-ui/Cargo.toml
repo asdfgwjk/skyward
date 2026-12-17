@@ -26,7 +26,9 @@ jiff = { version = "0.2.38", default-features = false, features = ["std", "tzdb-
 # Screenshots are saved as PNG.
 png = "0.17.16"
 jpeg-decoder = "0.3.2"
-image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+# Application icons are read from the APK archives the app pages list.
+zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 # The settings are kept between starts as a JSON file.
 serde = { workspace = true }
 serde_json = "1.0.154"

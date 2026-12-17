@@ -1164,6 +1164,9 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
             .map(|(&at, detail)| {
                 let app = &rows[at];
                 let mut row = Row::new(app.label()).icon(if app.disabled { SLATE } else { BLUE }, Icon::Layers).subtitle(detail);
+                if let Some(icon) = &app.icon {
+                    row = row.app_icon(icon);
+                }
                 if app.disabled {
                     row = row.trail(Trail::Value(l.among("已停用", "已停用", "Off")));
                 }

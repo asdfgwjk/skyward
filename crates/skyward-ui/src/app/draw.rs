@@ -189,6 +189,32 @@ impl App {
         clock: &str,
         now: u64,
     ) {
+        self.compose_frame(out, f, info, clock, now, true);
+    }
+
+    /// Compose the panel for the recorder, leaving the recording pill off
+    /// it.  The panel draws the pill after this frame has gone to the take,
+    /// so the saved video shows the page instead of its own controls.
+    pub fn compose_for_recording(
+        &mut self,
+        out: &mut Canvas,
+        f: &Fonts,
+        info: &DeviceInfo,
+        clock: &str,
+        now: u64,
+    ) {
+        self.compose_frame(out, f, info, clock, now, false);
+    }
+
+    fn compose_frame(
+        &mut self,
+        out: &mut Canvas,
+        f: &Fonts,
+        info: &DeviceInfo,
+        clock: &str,
+        now: u64,
+        record_pill: bool,
+    ) {
         self.state.anim = now;
         self.settle_theme();
         let charge = self.charging.as_ref().map_or(0.0, |c| c.shown.level(now));
@@ -198,8 +224,18 @@ impl App {
         if charge > 0.0 {
             self.compose_charging(out, f, info, charge, now);
         }
-        self.compose_record_pill(out, f);
+        if record_pill {
+            self.compose_record_pill(out, f);
+        } else {
+            self.record_hits = None;
+        }
         out.dim(self.curtain.level(now));
+    }
+
+    /// Draw the recording pill over what the panel now shows.  The recorder
+    /// has already been given the frame without it.
+    pub fn paint_record_pill(&mut self, out: &mut Canvas, f: &Fonts) {
+        self.compose_record_pill(out, f);
     }
 
     /// The recording pill over whatever is drawn: a red dot that pauses or

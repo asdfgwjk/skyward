@@ -13,6 +13,7 @@ pub struct AppRow {
     pub updated: i64,
     pub system: bool,
     pub disabled: bool,
+    pub icon: Option<crate::appicon::AppIcon>,
 }
 
 impl AppRow {
@@ -97,6 +98,7 @@ mod tests {
                 updated: 0,
                 system: false,
                 disabled: false,
+                icon: None,
             })
             .collect();
         app.set_apps(false, Ok(rows));
