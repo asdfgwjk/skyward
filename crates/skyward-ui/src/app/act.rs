@@ -146,6 +146,7 @@ impl App {
                     Switch::Vibrate => &mut self.state.vibrate,
                     Switch::FileTransfer => &mut self.state.file_transfer,
                     Switch::FastCharge => &mut self.state.fast_charge,
+                    Switch::Adb => &mut self.state.adb,
                     Switch::Compress => &mut self.state.compress,
                     Switch::Verify => &mut self.state.verify,
                     Switch::Signature => &mut self.state.check_signature,
@@ -166,8 +167,10 @@ impl App {
                 *on = !*on;
                 let now_on = *on;
                 self.refresh();
-                if switch == Switch::FileTransfer {
-                    return vec![Effect::FileTransfer(now_on)];
+                match switch {
+                    Switch::FileTransfer => return vec![Effect::FileTransfer(now_on)],
+                    Switch::Adb => return vec![Effect::Adb(now_on)],
+                    _ => {}
                 }
                 if switch == Switch::FastCharge {
                     return vec![Effect::FastCharge(now_on)];

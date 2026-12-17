@@ -780,6 +780,8 @@ pub enum Effect {
     FileTransfer(bool),
     /// Raise the charger's current limit, or put it back as it was.
     FastCharge(bool),
+    /// Give a computer connected over USB a root shell over adb, or stop.
+    Adb(bool),
     /// Start receiving a package over USB.
     Sideload,
     /// Take the password the lock screen kept away.

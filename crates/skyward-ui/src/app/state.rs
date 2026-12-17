@@ -226,6 +226,8 @@ pub struct State {
     pub file_transfer: bool,
     /// The charger's current limit is raised while the recovery runs.
     pub fast_charge: bool,
+    /// A computer connected over USB gets a root shell over adb.
+    pub adb: bool,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
@@ -495,6 +497,7 @@ impl Default for State {
             vibration: SLIDER_START,
             file_transfer: true,
             fast_charge: true,
+            adb: true,
             reboot: 0,
             wipe: [false; WIPES.len()],
             cache_partition: false,

@@ -494,7 +494,9 @@ fn main() -> Result<()> {
             // and `services::pin()` has to know them, or a partition they run
             // from stays busy while an install writes it.
             programs.extend(ourselves(&cfg));
-            ui::run(&cfg, &programs, &font, &mono, bcb::Request::default(), start, dump.as_deref())
+            let kept = settings::read()?;
+            skyward_sys::usb::set_adb(kept.adb());
+            ui::run(&cfg, &programs, &font, &mono, kept, bcb::Request::default(), start, dump.as_deref())
         }
     }
 }
@@ -954,10 +956,10 @@ fn pipeline() -> String {
 }
 
 /// The recovery service. Its own folder is made and its log kept there from
-/// the start, and adb comes up first so a failure later on can be
-/// inspected, file transfer joining it
-/// once the screen starts; then the boot request in misc is read. A
-/// request whose work
+/// the start. The settings kept are read next, for whether adb is on, and
+/// where it is adb comes up before anything else, so a failure later on
+/// can be inspected; file transfer joins the port once the screen starts.
+/// Then the boot request in misc is read. A request whose work
 /// goes on stays in misc until the work is done; any other is cleared at
 /// once, so that any reboot from here boots the system. Failures go to the
 /// kernel log and still end the process, which init then starts again.
@@ -975,17 +977,31 @@ fn recovery() -> Result<()> {
         std::fs::set_permissions(skyward_sys::RUN, std::fs::Permissions::from_mode(0o755))
             .with_context(|| format!("open {} to the recovery's other users", skyward_sys::RUN))?;
         skyward_sys::keep_log(Path::new(skyward_sys::LOG))?;
-        // Ask for adb without taking the port down first: this phone's USB
-        // setup does not come back from "none" inside a recovery, and the
-        // rules that take the second function off the gadget when the port
-        // is "none" leave adbd's link gone, so the computer sees the phone
-        // enumerate again every time the recovery touches the port. A port
-        // that does not take adb at once is left as init set it up, and the
-        // recovery still runs.
-        // adb is what a failure later on is inspected through; a port that
-        // will not come up as adb still leaves the screen and the keys.
-        if let Err(e) = skyward_sys::usb::set("adb", std::time::Duration::from_secs(5)) {
-            let _ = skyward_sys::kmsg(&format!("the port did not take adb at once: {e:#}"));
+        // The ADB switch is kept between starts, so read it before the port
+        // is brought up: with adb off adbd must not be started at all.
+        let kept = settings::read()?;
+        skyward_sys::usb::set_adb(kept.adb());
+        if kept.adb() {
+            // Ask for adb without taking the port down first: this phone's
+            // USB setup does not come back from "none" inside a recovery, and
+            // the rules that take the second function off the gadget when the
+            // port is "none" leave adbd's link gone, so the computer sees the
+            // phone enumerate again every time the recovery touches the port.
+            // A port that does not take adb at once is left as init set it
+            // up, and the recovery still runs.
+            // adb is what a failure later on is inspected through; a port
+            // that will not come up as adb still leaves the screen and the
+            // keys.
+            if let Err(e) = skyward_sys::usb::set("adb", std::time::Duration::from_secs(5)) {
+                let _ = skyward_sys::kmsg(&format!("the port did not take adb at once: {e:#}"));
+            }
+        } else {
+            // adb is off: withdraw it from the port before anything else,
+            // so init does not start adbd. File transfer and sideload take
+            // the port later as their pages ask.
+            if let Err(e) = skyward_sys::usb::switch("none", std::time::Duration::from_secs(5)) {
+                let _ = skyward_sys::kmsg(&format!("the port did not take adb turned off: {e:#}"));
+            }
         }
         // What the port came to, and what is missing where it did not, so
         // the log read from the phone's own system shows where the chain
@@ -1084,7 +1100,7 @@ fn recovery() -> Result<()> {
                 let _ = skyward_sys::kmsg(&format!("usb after the modules: {}", skyward_sys::usb::status()));
             }
             let root = Path::new("/");
-            ui::run(&cfg, &programs, &root.join(ramdisk::FONT), &root.join(ramdisk::MONO), request, Screen::Home, None)
+            ui::run(&cfg, &programs, &root.join(ramdisk::FONT), &root.join(ramdisk::MONO), kept, request, Screen::Home, None)
         }
         #[cfg(not(target_os = "android"))]
         {

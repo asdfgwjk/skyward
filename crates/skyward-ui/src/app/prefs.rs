@@ -29,6 +29,8 @@ pub enum Switch {
     FileTransfer,
     /// Raise the charger's current limit while the recovery runs.
     FastCharge,
+    /// Give a computer a root shell over adb.
+    Adb,
     /// Compress a backup.
     Compress,
     /// Read a backup back once it is written.
@@ -497,8 +499,25 @@ mod tests {
     }
 
     #[test]
-    fn the_fast_charge_switch_has_the_runtime_follow_it() {
+    fn the_adb_switch_has_the_runtime_follow_it_and_leaves_file_transfer_alone() {
         let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        assert!(app.state.adb, "on until turned off");
+        let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Adb));
+        if y > H as f32 * 0.9 {
+            scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
+        }
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 2000), [Effect::Adb(false)]);
+        assert!(!app.state.adb && app.state.file_transfer, "file transfer stays as it was");
+        assert!(!app.settings().adb && app.settings().file_transfer, "which is what is kept");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 3000), [Effect::FileTransfer(false)]);
+        assert!(!app.state.adb, "and adb stays off as file transfer is turned off");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 4000), [Effect::Adb(true)]);
+        assert!(app.state.adb && !app.state.file_transfer);
+    }
+
+    #[test]
+    fn the_fast_charge_switch_has_the_runtime_follow_it() {        let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
         assert!(app.state.fast_charge, "on until turned off");
         let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::FastCharge));

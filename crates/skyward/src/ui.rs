@@ -51,7 +51,7 @@ use skyward_ui::app::{
     DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
 };
 use skyward_ui::fmt::TimeZone;
-use skyward_ui::settings::Keeper;
+use skyward_ui::settings::{Kept, Keeper};
 use skyward_ui::surface::kms::KmsSurface;
 use skyward_ui::{Canvas, Fonts, Lang, Surface};
 use skyward_vab::{Merge, Standing};
@@ -240,10 +240,11 @@ impl Transfer {
         Ok(())
     }
 
-    /// Stop serving: a port at rest goes back to adb alone first.
+    /// Stop serving: a port at rest goes to what it offers without file
+    /// transfer first.
     fn stop(self, rests: bool) -> Result<()> {
         skyward_sys::usb::set_mtp(false);
-        let switched = if rests { skyward_sys::usb::switch("adb", USB_TIMEOUT) } else { Ok(()) };
+        let switched = if rests { skyward_sys::usb::switch(skyward_sys::usb::resting(), USB_TIMEOUT) } else { Ok(()) };
         let stopped = self.service.stop();
         switched.and(stopped)
     }
@@ -1450,8 +1451,10 @@ fn job_end(end: filework::End) -> JobEnd {
 /// first of them; asking for nothing, they start at `start`. `programs`
 /// are the phone's own that the recovery keeps running: the
 /// configuration's, and those the phone's partitions name for its keys.
-pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, request: bcb::Request, start: Screen, dump: Option<&Path>) -> Result<()> {
-    let mut pages = Pages::open(cfg, programs, font, mono, request, start, dump)?;
+/// `kept` is what the settings file held as the recovery started.
+#[allow(clippy::too_many_arguments)]
+pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, kept: Kept, request: bcb::Request, start: Screen, dump: Option<&Path>) -> Result<()> {
+    let mut pages = Pages::open(cfg, programs, font, mono, kept, request, start, dump)?;
     pages.begin()?;
     // The phone sleeps while its screen is off and nothing needs it awake.
     let sleeper = Sleeper::start()?;
@@ -1642,9 +1645,10 @@ struct Pages<'a> {
 
 impl<'a> Pages<'a> {
     /// Bring up the panel, the touchscreen and the pages, as the settings
-    /// kept from the starts before leave them, with none of the work the
+    /// `kept` from the starts before leave them, with none of the work the
     /// request asks for started yet.
-    fn open(cfg: &'a DeviceConfig, programs: &'a [Service], font: &Path, mono: &Path, request: bcb::Request, start: Screen, dump: Option<&'a Path>) -> Result<Pages<'a>> {
+    #[allow(clippy::too_many_arguments)]
+    fn open(cfg: &'a DeviceConfig, programs: &'a [Service], font: &Path, mono: &Path, kept: Kept, request: bcb::Request, start: Screen, dump: Option<&'a Path>) -> Result<Pages<'a>> {
         if cfg.display.density == 0 {
             return Err(anyhow!("{}: [display] density is required to lay out the UI", cfg.device.codename));
         }
@@ -1701,12 +1705,13 @@ impl<'a> Pages<'a> {
             app.show_lock();
         }
         app.set_screen_corners(cfg.display.corner_radius as f32);
-        // The settings kept from the starts before are back before the first
-        // frame, and before file transfer starts with its switch and the time
-        // zone. The pages speak the language chosen then, or else the one the
-        // system named with the work it asks for, or the one the installed
-        // system is built to start in, or else the one they last spoke.
-        let kept = settings::read()?;
+        // The settings kept from the starts before, read before the port came
+        // up, are back before the first frame, and before file transfer
+        // starts with its switch and the time zone. The pages speak the
+        // language chosen then, or else the one the system named with the
+        // work it asks for, or the one the installed system is built to
+        // start in, or else the one they last spoke.
+        // A locale that does not read as one names no language.
         let locale = request.locale.as_deref().or(info.locale.as_deref());
         let named = locale.map(Lang::for_locale).transpose()?;
         app.take_settings(kept.settings(), named);
@@ -2005,8 +2010,7 @@ impl<'a> Pages<'a> {
         if let (Some(worker), false, false) = (self.systems_worker.as_mut(), self.switch_asked, self.fastboot) {
             worker.send(systems::Task::Resume);
         }
-        // The port came up with adb alone; at rest it offers file transfer
-        // beside it.
+        // The port came up without file transfer, which it offers at rest.
         if self.transfer.is_some()
             && !self.fastboot
             && !self.sideloading
@@ -4076,6 +4080,7 @@ impl Pages<'_> {
                     self.app.report(&format!("{said}{e:#}"), now);
                 }
             }
+            Effect::Adb(on) => self.adb(on, now)?,
         }
         Ok(Vec::new())
     }
@@ -4439,6 +4444,24 @@ impl Pages<'_> {
                 }
             }
             (on, t) => unreachable!("the switch turned file transfer {on} while it was {}", t.is_some()),
+        }
+        Ok(())
+    }
+
+    /// Turn adb on or off. A port at rest goes over at once, through
+    /// "none", which ends adbd and every program a computer started through
+    /// it; file transfer comes back by itself where it is on. A port that
+    /// something else has takes adb on, or leaves it, when it comes back
+    /// to rest.
+    fn adb(&mut self, on: bool, now: u64) -> Result<()> {
+        skyward_sys::usb::set_adb(on);
+        skyward_sys::kmsg(if on { "adb is turned on" } else { "adb is turned off" })?;
+        if !self.fastboot
+            && !self.sideloading
+            && let Err(e) = skyward_sys::usb::switch(skyward_sys::usb::resting(), USB_TIMEOUT)
+        {
+            skyward_sys::kmsg(&format!("the port did not go over to adb turned {}: {e:#}", if on { "on" } else { "off" }))?;
+            self.app.report(&format!("{e:#}"), now);
         }
         Ok(())
     }
