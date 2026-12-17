@@ -15,6 +15,8 @@ pub enum Slider {
     WallpaperZoom,
     WallpaperPanX,
     WallpaperPanY,
+    /// How opaque the cards are.
+    CardOpacity,
     Brightness,
     /// How strongly the motor taps.
     Vibration,
@@ -25,6 +27,8 @@ pub enum Switch {
     Vibrate,
     /// Offer internal storage to a computer over USB.
     FileTransfer,
+    /// Raise the charger's current limit while the recovery runs.
+    FastCharge,
     /// Compress a backup.
     Compress,
     /// Read a backup back once it is written.
@@ -443,6 +447,7 @@ impl App {
             Slider::WallpaperZoom => (self.state.wallpaper_zoom - 1.0) / 3.0,
             Slider::WallpaperPanX => self.state.wallpaper_pan_x,
             Slider::WallpaperPanY => self.state.wallpaper_pan_y,
+            Slider::CardOpacity => (self.state.card_opacity - 0.2) / 0.8,
         }
     }
 
@@ -458,6 +463,7 @@ impl App {
             Slider::WallpaperPanX => self.state.wallpaper_pan_x = level,
             Slider::WallpaperPanY => self.state.wallpaper_pan_y = level,
             Slider::WallpaperZoom => self.state.wallpaper_zoom = 1.0 + level * 3.0,
+            Slider::CardOpacity => self.state.card_opacity = 0.2 + level * 0.8,
         }
         let value = level;
         if let Some(fr) = self.frame.as_mut() {
@@ -488,6 +494,26 @@ mod tests {
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 3000), [Effect::FileTransfer(true)]);
         app.file_transfer_failed(false, "无法开启文件传输", 4000);
         assert!(!app.state.file_transfer, "the switch shows how it stands");
+    }
+
+    #[test]
+    fn the_fast_charge_switch_has_the_runtime_follow_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        assert!(app.state.fast_charge, "on until turned off");
+        let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::FastCharge));
+        if y > H as f32 * 0.9 {
+            scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
+        }
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FastCharge), 2000), [Effect::FastCharge(false)]);
+        assert!(!app.state.fast_charge);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FastCharge), 3000), [Effect::FastCharge(true)]);
+        let kept = skyward_ui_json_check(&app);
+        assert!(kept.contains("\"fast_charge\": true"), "the switch is kept between starts: {kept}");
+    }
+
+    fn skyward_ui_json_check(app: &App) -> String {
+        crate::settings::Settings::of(&app.state).text()
     }
 
     #[test]

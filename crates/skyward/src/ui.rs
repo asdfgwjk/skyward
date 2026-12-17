@@ -37,6 +37,7 @@ use skyward_net::release::{Installed, Release, Unanswered};
 use skyward_net::wlan::{Power as WlanPower, Stage as Joining, Wlan};
 use crate::apps;
 use crate::fetch;
+use crate::fast_charge;
 use crate::fileserve;
 use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
@@ -353,22 +354,32 @@ fn list(app: &mut App, folder: String) -> Result<()> {
 /// Read a folder of `place` to choose a file to install in, as it is now;
 /// `folder` is its path from the place's top.
 fn list_place(app: &mut App, place: Place, folder: String) -> Result<()> {
-    let files = read_folder(&in_place(place, &folder)).map_err(|e| format!("{e:#}"));
-    app.set_place(place, folder, files, unix_now()?);
+    let at = in_place(place, &folder);
+    let files = read_folder(&at).map_err(|e| format!("{e:#}"));
+    // The folder is kept by its full path: the chips move a chooser to a
+    // storage outside the place it started in, and every step under it
+    // stays on the same storage.
+    app.set_place(place, at.to_string_lossy().into_owned(), files, unix_now()?);
     Ok(())
 }
 
 /// List a folder of `place` for choosing a kernel module, as [`list_place`]
 /// lists one for choosing a package.
 fn list_ko_place(app: &mut App, place: Place, folder: String) -> Result<()> {
-    let files = read_folder(&in_place(place, &folder)).map_err(|e| format!("{e:#}"));
-    app.set_ko_place(place, folder, files, unix_now()?);
+    let at = in_place(place, &folder);
+    let files = read_folder(&at).map_err(|e| format!("{e:#}"));
+    app.set_ko_place(place, at.to_string_lossy().into_owned(), files, unix_now()?);
     Ok(())
 }
 
 /// Where `path`, from the top of `place`, is: internal storage is the
 /// owner's shared storage, where the data partition shows it.
 fn in_place(place: Place, path: &str) -> PathBuf {
+    // A path from the top of the phone is taken as it is: a chooser that
+    // moved to another storage keeps the full path of the folder shown.
+    if path.starts_with('/') {
+        return PathBuf::from(path);
+    }
     let top = match place {
         Place::Storage => Path::new(skyward_crypto::data::SDCARD),
         Place::UsbDrive => Path::new(USB_DRIVE),
@@ -1523,9 +1534,6 @@ struct Pages<'a> {
     /// The control center pulled down from the status bar, while the finger
     /// holds it.
     sheet: Option<Sheet>,
-    /// The page the control center opened from, drawn under it while the
-    /// panel is pushed back up.
-    under: Option<Canvas>,
     /// The frames the screen is being written out as, while it records.
     /// The password typed on the unlock page, to be kept once it opens what
     /// it was typed for, where the user asked it to be.
@@ -1731,6 +1739,11 @@ impl<'a> Pages<'a> {
                 }
             }
         }
+        if app.state.fast_charge
+            && let Err(e) = fast_charge::apply(true)
+        {
+            skyward_sys::kmsg(&format!("charging stayed as the maker set it: {e:#}"))?;
+        }
         if fastboot {
             if let Err(e) = skyward_sys::usb::switch("fastboot", USB_TIMEOUT) {
                 skyward_sys::kmsg(&format!("fastbootd has not taken the port: {e:#}"))?;
@@ -1811,7 +1824,6 @@ impl<'a> Pages<'a> {
             blanked: false,
             last_tap: None,
             sheet: None,
-            under: None,
             pending_code: None,
             remember_tried: false,
             fastboot,
@@ -2216,31 +2228,6 @@ impl<'a> Pages<'a> {
             if self.app.take_dirty() || !self.surface.is_on() {
                 let t0 = Instant::now();
                 self.app.compose(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
-                if let Some(sheet) = &self.sheet {
-                    let theme = self.app.theme();
-                    let shown = if sheet.closing {
-                        let rows = (theme.m.h as f32 - sheet.offset).max(0.0) as u32;
-                        if let Some(under) = &self.under {
-                            self.screen.blit_at(under, 0, 0);
-                        }
-                        rows
-                    } else {
-                        (sheet.offset.round() as u32).min(theme.m.h)
-                    };
-                    if shown > 0 {
-                        let band = skyward_ui::pages::Band { rows: (0, shown), cols: (0, theme.m.w) };
-                        let cx = skyward_ui::pages::Ctx {
-                            t: &theme,
-                            f: &self.fonts,
-                            info: &self.info,
-                            state: &self.app.state,
-                            term: None,
-                            band: Some(band),
-                        };
-                        let frame = skyward_ui::pages::render(Screen::Control, &cx);
-                        self.screen.blit_band(&frame.canvas, 0);
-                    }
-                }
                 if let Some(rec) = &self.recorder {
                     rec.push(&self.screen);
                 }
@@ -3013,7 +3000,7 @@ impl Pages<'_> {
         let mut fetched = false;
         for ev in told {
             match ev {
-                updates::Event::Progress(progress, rate) => self.app.download_progress(progress, rate),
+                updates::Event::Progress(progress, rate, _from) => self.app.download_progress(progress, rate),
                 updates::Event::Ended(end) => {
                     let release = self.app.state.newest().context("a download is of the newest system")?.clone();
                     let end = match end {
@@ -3058,8 +3045,8 @@ impl Pages<'_> {
         let mut updated = false;
         for ev in told {
             match ev {
-                updates::Event::Progress(progress, rate) => self.app.skyward_progress(SkywardStage::Download(progress), rate),
-                updates::Event::Writing { done, total } => self.app.skyward_progress(SkywardStage::Write { done, total }, 0),
+                updates::Event::Progress(progress, rate, from) => self.app.skyward_progress(SkywardStage::Download(progress), rate, &from),
+                updates::Event::Writing { done, total } => self.app.skyward_progress(SkywardStage::Write { done, total }, 0, ""),
                 updates::Event::Ended(end) => {
                     let end = match end {
                         updates::End::Updated(slots) => SkywardEnd::Updated(slots),
@@ -3263,15 +3250,27 @@ impl Pages<'_> {
         let m = self.app.theme().m;
         match ev {
             Event::Touch(Touch::Down(_, y), _) if self.sheet.is_none() && *y < m.dp(48.0) => {
-                self.sheet = Some(Sheet { start_y: *y, offset: 0.0, closing: self.app.screen() == Screen::Control });
+                let closing = self.app.screen() == Screen::Control;
+                self.sheet = Some(Sheet { start_y: *y, offset: 0.0, closing });
+                if !closing {
+                    // The panel comes down with the finger, the app's own
+                    // compose drawing it; the app is on the control center
+                    // from the first frame, over the page it hides.
+                    self.app.open_over(Screen::Control);
+                    self.app.reveal_control(0.0);
+                }
                 self.app.refresh();
                 true
             }
             Event::Touch(Touch::Move(_, y), _) => match &mut self.sheet {
                 Some(sheet) => {
-                    let travel = if sheet.closing { sheet.start_y - y } else { y - sheet.start_y };
+                    let closing = sheet.closing;
+                    let travel = if closing { sheet.start_y - y } else { y - sheet.start_y };
                     sheet.offset = travel.clamp(0.0, m.h as f32);
-                    self.app.refresh();
+                    // The panel's foot is at the finger, not a touch's travel
+                    // into the status bar: the page shows below the finger
+                    // and not a row higher.
+                    self.app.reveal_control(*y);
                     true
                 }
                 None => false,
@@ -3282,11 +3281,13 @@ impl Pages<'_> {
                     if sheet.closing {
                         if offset > m.h as f32 * 0.2 {
                             self.app.close_over();
+                        } else {
+                            self.app.reveal_control(m.h as f32);
                         }
                     } else if offset > m.h as f32 * 0.15 {
-                        // The page under the panel is what it goes back to.
-                        self.under = Some(self.screen.clone());
-                        self.app.open_over(Screen::Control);
+                        self.app.reveal_control(m.h as f32);
+                    } else {
+                        self.app.close_over();
                     }
                     self.app.refresh();
                     true
@@ -3626,14 +3627,14 @@ impl Pages<'_> {
                 skyward_sys::kmsg(&format!("writing KernelSU {kmi} into the current slot"))?;
                 self.root_worker = Some(root::Worker::start(root::Task::InstallKernelSu { kmi, slot: None, module })?);
             }
-            Effect::InstallKernelSuLatest { kmi, module } => {
+            Effect::InstallKernelSuLatest { kmi, module, channel } => {
                 ensure!(self.root_worker.is_none(), "KernelSU is being written already");
                 ensure!(self.magisk_worker.is_none(), "Magisk is being written already");
                 ensure!(self.installer.is_none(), "an installer is running already");
                 ensure!(self.systems_worker.as_ref().is_none_or(|w| !systems::Worker::busy(w)), "the second system is being written");
                 skyward_sys::kmsg(&format!("fetching and writing the latest KernelSU {kmi} into the current slot"))?;
                 let servers = self.servers.clone();
-                self.root_worker = Some(root::Worker::start(root::Task::InstallKernelSuLatest { kmi, slot: None, servers, module })?);
+                self.root_worker = Some(root::Worker::start(root::Task::InstallKernelSuLatest { kmi, slot: None, servers, module, channel })?);
             }
             Effect::RestoreKernelSu => {
                 ensure!(self.root_worker.is_none(), "KernelSU is being written already");
@@ -3846,6 +3847,13 @@ impl Pages<'_> {
             }
             Effect::EnterRecovery => self.enter_recovery()?,
             Effect::FileTransfer(on) => self.file_transfer(on, now)?,
+            Effect::FastCharge(on) => {
+                if let Err(e) = fast_charge::apply(on) {
+                    skyward_sys::kmsg(&format!("charging stayed as the maker set it: {e:#}"))?;
+                    let said = self.app.state.lang.among("充电电流没有提高：", "充電電流沒有提高：", "Could not raise the charge current: ");
+                    self.app.report(&format!("{said}{e:#}"), now);
+                }
+            }
         }
         Ok(Vec::new())
     }

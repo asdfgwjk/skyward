@@ -45,12 +45,36 @@ pub struct Build {
     pub sha256: String,
 }
 
+/// Mirror prefixes that hand a github.com file over themselves. A build's zip
+/// is a release asset, so these pass the whole link through; a mirror that
+/// cannot reach it is passed over by the download when it is too slow.
+///
+/// 2026-12-02 实测（同一时段，256 KB / 3 秒）：直连 github.com 0 字节、
+/// ghfast.top 满额、cdn.crashmc.com 195 KB，其余多数 0。gh-proxy.com 与
+/// ghproxy.net 长期为 0 已换掉；ghproxy.cn 与 gh-proxy.net 当天有量补进来。
+/// 这类站在不同时段活的不一样，所以留八个做多样性，靠下载中测速挑快的。
+const MIRRORS: [&str; 8] = [
+    "https://ghfast.top/",
+    "https://cdn.crashmc.com/",
+    "https://ghproxy.cn/",
+    "https://gh-proxy.net/",
+    "https://gh.llkk.cc/",
+    "https://gh.zwy.one/",
+    "https://github.moeyy.xyz/",
+    "https://ghproxy.homeboyc.cn/",
+];
+
 impl Build {
     /// Where to download the zip from, in the order to try: the file's own
     /// short-lived address, where GitHub's API gave one, then the release's
-    /// link on github.com, which some networks do not reach.
+    /// link on github.com, which some networks do not reach, and then the
+    /// same link handed over by the mirrors.
     pub fn sources(&self, located: Option<String>) -> Vec<String> {
-        located.into_iter().chain([self.link.clone()]).collect()
+        located
+            .into_iter()
+            .chain([self.link.clone()])
+            .chain(MIRRORS.iter().map(|m| format!("{m}{}", self.link)))
+            .collect()
     }
 }
 
@@ -197,8 +221,12 @@ mod tests {
     fn a_zip_is_downloaded_from_where_github_sends_it_then_from_its_link() {
         let build = newest(ANSWERED_013, "ishtar", "0.1.2").unwrap().build.unwrap();
         let link = "https://github.com/kirklin/skyward/releases/download/v0.1.3/skyward-v0.1.3-ishtar-OS3.0.308.0.WMACNXM.zip";
-        assert_eq!(build.sources(Some("https://release-assets.githubusercontent.com/a?sig=1".into())), ["https://release-assets.githubusercontent.com/a?sig=1", link]);
-        assert_eq!(build.sources(None), [link], "where GitHub's API gave no address");
+        let sources = build.sources(Some("https://release-assets.githubusercontent.com/a?sig=1".into()));
+        assert_eq!(sources[0], "https://release-assets.githubusercontent.com/a?sig=1");
+        assert_eq!(sources[1], link);
+        assert_eq!(sources.len(), 2 + MIRRORS.len(), "the mirrors hand the link over after it");
+        assert_eq!(sources[2], format!("{}{link}", MIRRORS[0]));
+        assert_eq!(build.sources(None)[0], link, "where GitHub's API gave no address");
     }
 
     /// A server on this computer that answers one request with `answer`,

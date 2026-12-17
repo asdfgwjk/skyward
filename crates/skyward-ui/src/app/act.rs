@@ -139,6 +139,7 @@ impl App {
                 let on = match switch {
                     Switch::Vibrate => &mut self.state.vibrate,
                     Switch::FileTransfer => &mut self.state.file_transfer,
+                    Switch::FastCharge => &mut self.state.fast_charge,
                     Switch::Compress => &mut self.state.compress,
                     Switch::Verify => &mut self.state.verify,
                     Switch::Signature => &mut self.state.check_signature,
@@ -161,6 +162,9 @@ impl App {
                 self.refresh();
                 if switch == Switch::FileTransfer {
                     return vec![Effect::FileTransfer(now_on)];
+                }
+                if switch == Switch::FastCharge {
+                    return vec![Effect::FastCharge(now_on)];
                 }
                 if matches!(switch, Switch::WlanAuto | Switch::WlanRemember) {
                     return vec![Effect::WlanSettings { auto_join: self.state.wlan_auto, remember: self.state.wlan_remember }];
@@ -235,6 +239,10 @@ impl App {
                     self.refresh();
                 }
             }
+            Action::WallpaperPage(page) => {
+                self.state.wallpaper_page = page;
+                self.refresh();
+            }
             Action::ServeToggle => {
                 let root = self.state.serve_dir.trim().to_string();
                 return match &self.state.serve {
@@ -282,23 +290,6 @@ impl App {
                 }
                 None => {}
             },
-            Action::ControlEdit => {
-                self.state.control_edit = true;
-                self.state.control_pick = None;
-                self.refresh();
-            }
-            Action::ControlDone => {
-                self.state.control_edit = false;
-                self.state.control_pick = None;
-                self.refresh();
-            }
-            Action::ControlPick(at) => {
-                self.state.control_pick = Some(at);
-                self.refresh();
-            }
-            Action::ControlPlace(at) => self.tile_place(at),
-            Action::ControlRemove(at) => self.tile_remove(at),
-            Action::ControlAdd(at) => self.tile_add(at),
             Action::RecordToggle => {
                 return if self.state.record.on { vec![Effect::RecordStop] } else { vec![Effect::RecordStart] };
             }
@@ -336,13 +327,29 @@ impl App {
                 let root = match k {
                     0 => "/",
                     1 => "/sdcard",
-                    2 => "/mnt/media_rw",
+                    2 => crate::files::SD_CARD,
                     _ => "/mnt/usb",
                 };
                 self.state.file_multi = false;
                 self.state.file_selected.clear();
-                self.state.files = Folder::new(root);
-                return vec![Effect::ReadDir(root.into())];
+                // The list on the page shown moves to the storage named: the
+                // chooser's own folder, not the file manager's behind it.
+                let screen = self.screen();
+                match screen {
+                    Screen::Files => {
+                        self.state.files = Folder::new(root);
+                        return vec![Effect::ReadDir(root.into())];
+                    }
+                    Screen::Choose(place) => {
+                        self.state.folder_mut(screen).reset(root);
+                        return vec![Effect::ReadPlace(place, root.into())];
+                    }
+                    Screen::ChooseKo(place) => {
+                        self.state.folder_mut(screen).reset(root);
+                        return vec![Effect::ReadKoPlace(place, root.into())];
+                    }
+                    other => unreachable!("{other:?} lists no storage"),
+                }
             }
             Action::FileSort => {
                 self.state.file_sort_set = true;
@@ -605,6 +612,21 @@ impl App {
                     && let Some(module) = list.get(at).filter(|module| module.editable)
                 {
                     return vec![Effect::ModuleSwitch { id: module.id.clone(), on: !module.enabled }];
+                }
+            }
+            Action::ModuleDisableAll => {
+                if let Some(Ok(list)) = &self.state.modules {
+                    return list
+                        .iter()
+                        .filter(|module| module.editable && module.enabled)
+                        .map(|module| Effect::ModuleSwitch { id: module.id.clone(), on: false })
+                        .collect();
+                }
+            }
+            Action::PickKernelSuChannel(at) => {
+                if at < 4 {
+                    self.state.kernel_su_channel = at;
+                    self.refresh();
                 }
             }
             Action::ModuleRemove(at) => {
@@ -1222,7 +1244,7 @@ impl App {
                     return Vec::new();
                 }
                 if !self.state.updating_skyward() {
-                    self.state.skyward_job = Some(SkywardJob { stage: None, rate: 0, outcome: None, stopping: false });
+                    self.state.skyward_job = Some(SkywardJob { stage: None, rate: 0, from: String::new(), outcome: None, stopping: false });
                     self.refresh();
                     return vec![Effect::UpdateSkyward(build)];
                 }
@@ -1598,6 +1620,14 @@ impl App {
         let (l, mut fx) = (self.state.lang, Vec::new());
         match which {
             Confirm::Record => return self.act(Action::RecordToggle, now),
+            Confirm::AppRemove => match &self.state.app_open {
+                Some(app) if app.system => self.say(l.among("系统应用，不能这样卸载", "系統應用程式，不能這樣卸載", "A system app: not removed here"), now),
+                Some(app) => {
+                    let (dir, package) = (app.dir.clone(), app.package.clone());
+                    return vec![Effect::RemoveApp { dir, package }];
+                }
+                None => {}
+            },
             Confirm::DeleteEntries => {
                 let paths = std::mem::take(&mut self.state.file_selected);
                 self.state.file_multi = false;
@@ -1784,7 +1814,7 @@ impl App {
                     self.kernel_su_started();
                     let module = self.state.kernel_su_ko.clone();
                     let effect = if self.state.kernel_su_online {
-                        Effect::InstallKernelSuLatest { kmi, module }
+                        Effect::InstallKernelSuLatest { kmi, module, channel: self.state.kernel_su_channel }
                     } else {
                         Effect::InstallKernelSu { kmi, module }
                     };

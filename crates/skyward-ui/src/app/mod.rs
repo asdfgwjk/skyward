@@ -73,7 +73,6 @@ mod testing;
 mod update;
 mod wipe;
 mod apps;
-mod control;
 mod fetch;
 mod images;
 mod record;
@@ -353,6 +352,8 @@ pub enum Confirm {
     KernelSu,
     /// Write Magisk into the current slot.
     Magisk,
+    /// Take the application the app page shows away.
+    AppRemove,
 }
 
 /// What a control does when touched.
@@ -398,6 +399,8 @@ pub enum Action {
     WallpaperSystem,
     /// Take the wallpaper at that place in the folder's list.
     WallpaperPick(usize),
+    /// Turn the wallpaper page to another page of the pictures.
+    WallpaperPage(usize),
     /// Pick the entry at this place of the home page, or place the one
     /// picked before it.
     HomePick(Entry),
@@ -450,14 +453,6 @@ pub enum Action {
     RecordStopTake,
     /// Step one of the recording's settings.
     RecordSetting(RecordSetting),
-    /// Enter or leave the control center's tile editing.
-    ControlEdit,
-    ControlDone,
-    /// Pick a tile to move, put it before another, take one out, or add one.
-    ControlPick(usize),
-    ControlPlace(usize),
-    ControlRemove(usize),
-    ControlAdd(usize),
     /// Write the home layout to its file.
     ExportLayout,
     /// Read the home layout back from its file.
@@ -638,6 +633,10 @@ pub enum Action {
     ModuleOpen(usize),
     /// Turn the module at this place on or off.
     ModuleToggle(usize),
+    /// Switch every module that can be switched off, as a rescue.
+    ModuleDisableAll,
+    /// Take the online KernelSU release from this channel.
+    PickKernelSuChannel(usize),
     /// Mark the module at this place to be removed at the next start, or
     /// keep it.
     ModuleRemove(usize),
@@ -737,6 +736,8 @@ pub enum Effect {
     Screenshot { storage: bool },
     /// Offer internal storage to a computer over USB, or stop.
     FileTransfer(bool),
+    /// Raise the charger's current limit, or put it back as it was.
+    FastCharge(bool),
     /// Start receiving a package over USB.
     Sideload,
     /// Take the password the lock screen kept away.
@@ -757,7 +758,7 @@ pub enum Effect {
     InstallKernelSu { kmi: String, module: Option<String> },
     /// Fetch KernelSU's latest release and write its module of this KMI
     /// into the current slot.
-    InstallKernelSuLatest { kmi: String, module: Option<String> },
+    InstallKernelSuLatest { kmi: String, module: Option<String>, channel: usize },
     /// Write the stock boot image KernelSU replaced back.
     RestoreKernelSu,
     /// Read what the phone runs and Magisk's payloads say, as its page
@@ -1109,7 +1110,7 @@ const DIM_MS: u64 = 7000;
 /// the ceiling, and never under the slider's floor unless the brightness
 /// set is.
 const DIM_DROP: f32 = 0.04;
-const DIM_CEILING: f32 = 0.05;
+const DIM_CEILING: f32 = 0.2;
 /// The lowest brightness the slider sets.
 const MIN_BRIGHTNESS: f32 = 0.02;
 /// How much of a slider's span a volume key moves it.
@@ -1213,6 +1214,13 @@ impl Fade {
     fn level(&self, now: u64) -> f32 {
         let (target, ease) = if self.on { (1.0, self.show) } else { (0.0, self.hide) };
         self.from + (target - self.from) * ease.progress(now.saturating_sub(self.since))
+    }
+
+    /// Show or hide it at once, with no fade.
+    fn snap(&mut self, on: bool) {
+        self.on = on;
+        self.from = if on { 1.0 } else { 0.0 };
+        self.since = 0;
     }
 
     fn set(&mut self, on: bool, now: u64) {
@@ -1459,9 +1467,14 @@ pub struct App {
     /// drawn canvas.
     control_under: Option<(Screen, f32)>,
     control_under_canvas: Option<Canvas>,
+    /// The page under the control center, blurred once for its glass.
+    control_under_blurred: Option<Canvas>,
     /// How far up the panel has been dragged, the finger that last moved it,
     /// and the slide carrying it once the finger lets go.
     control_away: f32,
+    /// How many rows of the panel the pull from the status bar has brought
+    /// down: the screen's height once it is fully down.
+    control_reveal: f32,
     control_last: Option<(u64, f32)>,
     control_slide: Option<control_panel::PanelSlide>,
     lock_away: f32,
@@ -1631,7 +1644,9 @@ impl App {
             lock_under_canvas: None,
             control_under: None,
             control_under_canvas: None,
+            control_under_blurred: None,
             control_away: 0.0,
+            control_reveal: 0.0,
             control_last: None,
             control_slide: None,
             lock_away: 0.0,
@@ -1756,6 +1771,7 @@ impl App {
     pub fn close_over(&mut self) {
         if self.screen() == Screen::Control && self.stack.len() > 1 {
             self.stack.pop();
+            self.clear_control();
             self.settle_page();
             self.refresh();
         }
@@ -1878,6 +1894,11 @@ impl App {
         let mut t = Theme::of(self.resolved_theme(), w, h, px_per_dp);
         if let Some((r, g, b)) = self.state.accent {
             t.pal.accent = crate::color::Rgba::rgb(r, g, b);
+        }
+        let opacity = self.state.card_opacity.clamp(0.0, 1.0);
+        if opacity < 1.0 {
+            t.pal.card = t.pal.card.with_alpha((t.pal.card.a as f32 * opacity).round() as u8);
+            t.hero.card = t.hero.card.with_alpha((t.hero.card.a as f32 * opacity).round() as u8);
         }
         t
     }
@@ -2008,22 +2029,40 @@ impl App {
         Some(if self.bright.on { active + after - dim_span(after) } else { active + after })
     }
 
+    /// The page the tile under the point stands for, where it has one: a
+    /// toggle's page too, as a phone's own long press opens it.
+    fn tile_page_at(&self, x: f32, y: f32) -> Option<Screen> {
+        let frame = self.frame.as_ref()?;
+        let hit = frame.hits.iter().find(|hit| hit.rect.contains(x, y))?;
+        match hit.action {
+            Action::Open(screen) => Some(screen),
+            Action::Toggle(Switch::Wlan) => Some(Screen::Wlan),
+            Action::Toggle(Switch::FileTransfer) => Some(Screen::Serve),
+            Action::Sleep => Some(Screen::ScreenOff),
+            Action::RecordToggle => Some(Screen::Record),
+            _ => None,
+        }
+    }
+
     /// Let time pass: the panel dims and goes off once left alone long
     /// enough, a gliding page moves on, a page past its end springs back,
     /// the bar and its title follow the scroll, and a message past its
     /// deadline goes away.
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
-        if let Some((at, _, _)) = self.tile_hold
+        if let Some((at, x, y)) = self.tile_hold
             && now >= at + 550
             && self.screen() == Screen::Control
-            && !self.state.control_edit
         {
             self.tile_hold = None;
             self.tile_held = true;
             self.dirty = true;
-            fx.push(Effect::Haptic);
-            fx.extend(self.act(Action::ControlEdit, now));
+            // Held, a tile opens the page it stands for; one with no page
+            // of its own stays as it is.
+            if let Some(page) = self.tile_page_at(x, y) {
+                fx.push(Effect::Haptic);
+                fx.extend(self.act(Action::Open(page), now));
+            }
         }
         if self.record_tick(now) {
             self.dirty = true;

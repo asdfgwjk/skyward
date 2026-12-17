@@ -635,15 +635,41 @@ fn is_mountpoint(path: &Path) -> Result<bool> {
 }
 
 /// The battery as it is now.
+/// The fuel gauge's last real answer, so that a tick that cannot read it
+/// keeps showing what it last said instead of another source's estimate.
+static LAST_GAUGE: Mutex<Option<Battery>> = Mutex::new(None);
+
 pub fn battery_now() -> Result<Option<Battery>> {
-    // The fuel gauge's own answer first, then the converter's. A gauge that
-    // answers with an error is treated as no gauge at all, so that a phone
-    // whose charge driver half-came-up still gets a level to show. A gauge
-    // that answers zero although the phone has been running is one whose
-    // authentication did not happen, and its zero is not believed either.
-    let gauge = battery(Path::new(POWER_SUPPLY)).ok().flatten();
+    // The fuel gauge's own answer first, then the converter's. The gauge is
+    // asked a few times before it is given up on, as the phone's own health
+    // service does while the charger's fuel gauge is still coming up. A
+    // gauge that answers with an error is treated as no gauge at all, so
+    // that a phone whose charge driver half-came-up still gets a level to
+    // show. A gauge that answers zero although the phone has been running
+    // is one whose authentication did not happen, and its zero is not
+    // believed either.
+    let mut gauge = battery(Path::new(POWER_SUPPLY)).ok().flatten();
+    for _ in 0..3 {
+        if gauge.as_ref().is_some_and(|b| b.level > 0) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        if let Ok(Some(b)) = battery(Path::new(POWER_SUPPLY)) {
+            gauge = Some(b);
+        }
+    }
     if let Some(b) = &gauge
         && b.level > 0
+    {
+        if let Ok(mut last) = LAST_GAUGE.lock() {
+            *last = Some(b.clone());
+        }
+        return Ok(Some(b.clone()));
+    }
+    // The gauge answered before and does not now: its last answer stands, so
+    // the level does not swing to another source's idea of it and back.
+    if let Ok(last) = LAST_GAUGE.lock()
+        && let Some(b) = last.as_ref()
     {
         return Ok(Some(b.clone()));
     }
@@ -933,18 +959,22 @@ fn battery(root: &Path) -> Result<Option<Battery>> {
             Some("Battery") => {
                 first.get_or_insert(dir);
             }
-            Some(_) => plugged |= online(&dir)?,
+            // A supply whose cable state cannot be read yet does not take
+            // the battery's own reading with it: it says nothing of a
+            // charger it cannot tell about.
+            Some(_) => plugged |= online(&dir).unwrap_or(false),
             None => {}
         }
     }
     let Some(dir) = first else { return Ok(None) };
-    let charge = match read(dir.join("status"))?.as_str() {
-        "Charging" => Charge::Charging,
-        "Discharging" => Charge::Discharging,
-        "Not charging" => Charge::NotCharging,
-        "Full" => Charge::Full,
-        "Unknown" => Charge::Unknown,
-        other => bail!("{}: status {other:?}", dir.display()),
+    // A status this recovery does not name is left as unknown and filled in
+    // from the cable below; the gauge's level is still worth showing.
+    let charge = match read_opt(dir.join("status"))?.as_deref() {
+        Some("Charging") => Charge::Charging,
+        Some("Discharging") => Charge::Discharging,
+        Some("Not charging") => Charge::NotCharging,
+        Some("Full") => Charge::Full,
+        _ => Charge::Unknown,
     };
     Ok(Some(Battery {
         // Only the level and what the battery is doing must read: one odd
@@ -1136,6 +1166,38 @@ mod tests {
         supply("ucsi-source-psy-soc:qcom,pmic_glink:qcom,ucsi1", &[("online", "0")]);
         supply("wireless", &[("online", "1")]);
         assert!(battery(&supplies).unwrap().expect("a battery").plugged, "on a wireless charger");
+    }
+
+    #[test]
+    fn a_supply_that_cannot_say_online_does_not_lose_the_gauge() {
+        let class = tempfile::tempdir().unwrap();
+        let supplies = class.path().join("power_supply");
+        let bat = supplies.join("battery");
+        fs::create_dir_all(&bat).unwrap();
+        for (name, value) in [("type", "Battery"), ("status", "Charging"), ("capacity", "77")] {
+            fs::write(bat.join(name), format!("{value}\n")).unwrap();
+        }
+        // A supply whose online file answers with an error (here it is a
+        // directory, so reading it fails the way the driver's would).
+        let odd = supplies.join("bms");
+        fs::create_dir_all(odd.join("online")).unwrap();
+        fs::write(odd.join("type"), "BMS\n").unwrap();
+        let b = battery(&supplies).unwrap().expect("the gauge is still read");
+        assert_eq!(b.level, 77, "the level is the gauge's own");
+        assert_eq!(b.charge, Charge::Charging);
+    }
+
+    #[test]
+    fn a_status_the_recovery_does_not_name_leaves_the_gauge_read() {
+        let class = tempfile::tempdir().unwrap();
+        let supplies = class.path().join("power_supply");
+        let bat = supplies.join("battery");
+        fs::create_dir_all(&bat).unwrap();
+        for (name, value) in [("type", "Battery"), ("status", "Trickle"), ("capacity", "64")] {
+            fs::write(bat.join(name), format!("{value}\n")).unwrap();
+        }
+        let b = battery(&supplies).unwrap().expect("the gauge is still read");
+        assert_eq!((b.level, b.charge), (64, Charge::Unknown), "its level shows, its state is not invented");
     }
 
     #[test]

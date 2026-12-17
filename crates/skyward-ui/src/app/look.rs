@@ -423,45 +423,96 @@ mod tests {
     }
 
     #[test]
-    fn holding_a_tile_turns_the_control_center_into_its_editing() {
+    fn holding_a_tile_opens_the_page_it_stands_for() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
         let mut out = Canvas::new(W, H);
         app.compose(&mut out, &f, &i, "12:00", 0);
         let frame = app.frame(&f, &i);
-        let tile = frame
+        let (action, tile) = frame
             .hits
             .iter()
-            .find(|h| !matches!(h.action, Action::Slider(_) | Action::ControlEdit | Action::ControlDone))
-            .expect("a tile")
-            .rect
-            .centre();
+            .find_map(|h| match h.action {
+                Action::Open(screen) if screen != Screen::Tiles => Some((screen, h.rect.centre())),
+                _ => None,
+            })
+            .expect("a tile that opens a page");
         app.touch(Touch::Down(tile.0, tile.1), &f, 0);
         app.tick(600);
-        assert!(app.state.control_edit, "a hold turns editing on");
+        assert_eq!(app.screen(), action, "a hold opens the page the tile stands for");
         app.touch(Touch::Up, &f, 700);
-        assert_eq!(app.screen(), Screen::Control, "letting go does not take the tile as well");
+        assert_eq!(app.screen(), action, "letting go does not take the tile as well");
     }
 
     #[test]
-    fn the_control_center_edits_its_tiles_in_place() {
+    fn a_hold_on_a_toggle_tile_opens_its_page() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
-        app.state.tiles = vec!["wlan".into(), "shot".into(), "reboot".into(), "settings".into()];
-        tap(&mut app, &f, &i, Action::ControlEdit);
-        assert!(app.state.control_edit, "the chip turns editing on");
-        app.act(Action::ControlRemove(1), 0);
-        assert_eq!(app.state.tiles, ["wlan", "reboot", "settings"], "a tile is taken out");
-        let missing = crate::pages::TILES.iter().position(|tile| !app.state.tiles.iter().any(|id| id == tile.id)).expect("a tile is left out");
-        app.act(Action::ControlAdd(missing), 0);
-        assert_eq!(app.state.tiles.len(), 4, "a left-out tile is added");
-        let last = app.state.tiles.len() - 1;
-        let moved = app.state.tiles[last].clone();
-        app.act(Action::ControlPick(last), 0);
-        app.act(Action::ControlPlace(0), 0);
-        assert_eq!(app.state.tiles[0], moved, "a picked tile moves before the one tapped");
-        tap(&mut app, &f, &i, Action::ControlDone);
-        assert!(!app.state.control_edit, "done leaves the editing");
+        app.state.wlan = Some(Wlan { power: Power::On, ..Default::default() });
+        let mut out = Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        let frame = app.frame(&f, &i);
+        let wlan = frame
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Toggle(Switch::Wlan))
+            .expect("the WLAN tile")
+            .rect
+            .centre();
+        app.touch(Touch::Down(wlan.0, wlan.1), &f, 0);
+        app.tick(600);
+        assert_eq!(app.screen(), Screen::Wlan, "a held toggle opens its page, it does not switch");
+        assert!(app.state.wlan.as_ref().is_some_and(|w| w.power == Power::On), "the hold leaves the switch alone");
+    }
+
+    #[test]
+    fn the_ksu_page_takes_a_channel() {
+        let mut app = App::new(Screen::KernelSu, W, H, PPD);
+        app.act(Action::PickKernelSuChannel(2), 0);
+        assert_eq!(app.state.kernel_su_channel, 2, "the page keeps the channel chosen");
+        app.act(Action::PickKernelSuChannel(3), 0);
+        assert_eq!(app.state.kernel_su_channel, 3, "FinaSU is the fourth channel");
+        app.act(Action::PickKernelSuChannel(9), 0);
+        assert_eq!(app.state.kernel_su_channel, 3, "a channel that is not there is left alone");
+    }
+
+    #[test]
+    fn the_recording_tile_starts_and_stops_the_take() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        tap(&mut app, &f, &i, Action::RecordToggle);
+        let started = app.act(Action::RecordToggle, 0);
+        assert!(started.iter().any(|e| matches!(e, Effect::RecordStart | Effect::RecordStop)), "the tile answers with the take");
+    }
+
+    #[test]
+    fn the_pencil_opens_the_page_that_chooses_the_tiles() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::Tiles));
+        assert_eq!(app.screen(), Screen::Tiles, "the pencil opens the tile chooser");
+    }
+
+    #[test]
+    fn a_prompt_is_a_capsule_at_the_top() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.say("已卸载", 0);
+        let mut out = Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        let t = app.theme();
+        let m = &t.m;
+        let px = |c: &Canvas, x: usize, y: usize| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec();
+        let top = px(&out, W as usize / 2, (m.status_cy + m.dp(28.0) + m.dp(10.0)) as usize);
+        assert!(top.iter().all(|&c| c < 60), "the prompt is the dark card at the top: {top:?}");
+        let row = (m.status_cy + m.dp(28.0) + m.dp(10.0)) as usize;
+        for x in [(m.margin + m.dp(6.0)) as usize, (m.w as f32 - m.margin - m.dp(6.0)) as usize] {
+            let edge = px(&out, x, row);
+            assert!(edge.iter().all(|&c| c < 60), "it goes across the screen: {edge:?}");
+        }
+        let bottom = px(&out, W as usize / 2, (m.h as f32 - m.dp(100.0)) as usize);
+        assert!(bottom.iter().any(|&c| c > 150), "the bottom is the page, not the prompt: {bottom:?}");
     }
 
     #[test]
@@ -490,6 +541,20 @@ mod tests {
         app.touch(Touch::Down(stop.0, stop.1), &f, 300);
         let fx = app.touch(Touch::Up, &f, 320);
         assert!(fx.iter().any(|e| matches!(e, Effect::RecordStop)), "the square ends the take");
+    }
+
+    #[test]
+    fn the_recording_pill_lies_at_the_top_under_the_camera() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.record_started("a.avi".into(), "spec".into(), 0);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let (body, _, _) = app.record_hits.expect("the pill is drawn");
+        let t = app.theme();
+        let m = &t.m;
+        assert_eq!(body.y, m.status_cy + m.dp(14.0), "the pill sits at the top, under the status bar");
+        assert!(body.y + body.h <= crate::widgets::bar_bottom(&t), "and above the page below");
+        assert_eq!((body.w, body.h), (m.dp(100.0), m.dp(27.0)), "small, as the glass build's is");
     }
 
     #[test]
@@ -561,26 +626,30 @@ mod tests {
         tap(&mut app, &f, &i, Action::OpenDataApp(1));
         assert_eq!(app.screen(), Screen::AppInfo);
         assert_eq!(app.state.app_open.as_ref().expect("one app is open").package, "com.example.two");
+        // The page names its package, its room and when it last changed,
+        // and a slide takes it away.
+        let page = app.frame(&f, &i);
+        assert!(page.hits.iter().any(|h| h.action == Action::Confirm(Confirm::AppRemove)), "a slide takes it away");
+        // A slide to uninstall, not a touch: the application is not taken by a tap.
+        assert!(tap(&mut app, &f, &i, Action::Confirm(Confirm::AppRemove)).is_empty(), "the slide is not done by a tap");
         assert_eq!(
-            tap(&mut app, &f, &i, Action::AppExport),
-            vec![Effect::ExportApk { dir: "/data/app/com.example.two-2".into(), package: "com.example.two".into() }]
-        );
-        assert_eq!(
-            tap(&mut app, &f, &i, Action::AppToggle),
-            vec![Effect::ToggleApp { package: "com.example.two".into(), disable: false }],
-            "a disabled app is queued to be enabled"
-        );
-        assert!(tap(&mut app, &f, &i, Action::AppRemove).is_empty(), "removal is armed first");
-        assert!(app.state.app_armed);
-        assert_eq!(
-            tap(&mut app, &f, &i, Action::AppRemove),
+            app.confirmed(Confirm::AppRemove, 0),
             vec![Effect::RemoveApp { dir: "/data/app/com.example.two-2".into(), package: "com.example.two".into() }],
-            "the second tap removes it"
+            "sliding takes the application away"
         );
         app.app_removed(Ok(()), 0);
         assert_eq!(app.screen(), Screen::AppInfo);
+        // A system application has no slide, and says why.
         app.act(Action::Back, 0);
-        assert_eq!(app.screen(), Screen::DataApps, "back goes to the list");
+        app.act(Action::Open(Screen::SystemApps), 0);
+        // Entering the page asks the runtime to read the system's apps.
+        app.set_apps(true, Ok(vec![AppRow { package: "com.android.settings".into(), dir: "/system/app/Settings".into(), size: 3000, installed: 0, updated: 0, system: true, disabled: false }]));
+        tap(&mut app, &f, &i, Action::OpenSystemApp(0));
+        assert_eq!(app.screen(), Screen::AppInfo);
+        let page = app.frame(&f, &i);
+        assert!(!page.hits.iter().any(|h| h.action == Action::Confirm(Confirm::AppRemove)), "a system app is not slid away");
+        assert!(app.confirmed(Confirm::AppRemove, 0).is_empty(), "nothing is removed");
+        assert!(app.toast.as_ref().is_some_and(|(text, _)| text.contains("系统应用")), "the page says a system app cannot go this way");
     }
 
     #[test]

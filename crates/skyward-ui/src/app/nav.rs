@@ -190,13 +190,15 @@ impl App {
             }
             Screen::ModuleInfo => self.state.module_at = None,
             Screen::ChooseKo(place) => {
-                if climb && let Some(up) = self.state.folder(Screen::ChooseKo(place)).up() {
+                let folder = self.state.folder(Screen::ChooseKo(place));
+                if climb && let Some(up) = folder.up().filter(|up| crate::files::climbs(&folder.path, up)) {
                     fx.push(Effect::ReadKoPlace(place, up));
                     return false;
                 }
             }
             Screen::Files => {
-                if climb && let Some(up) = self.state.files.up() {
+                let folder = &self.state.files;
+                if climb && let Some(up) = folder.up().filter(|up| crate::files::climbs(&folder.path, up)) {
                     fx.push(Effect::ReadDir(up));
                     return false;
                 }
@@ -204,7 +206,8 @@ impl App {
                 self.state.clip = None;
             }
             Screen::Choose(place) => {
-                if climb && let Some(up) = self.state.folder(Screen::Choose(place)).up() {
+                let folder = self.state.folder(Screen::Choose(place));
+                if climb && let Some(up) = folder.up().filter(|up| crate::files::climbs(&folder.path, up)) {
                     fx.push(Effect::ReadPlace(place, up));
                     return false;
                 }
@@ -435,6 +438,28 @@ mod tests {
         assert_eq!(app.screen(), Screen::Home);
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Home, "back on the first page stays there");
+    }
+
+    #[test]
+    fn going_back_climbs_inside_a_storage_and_leaves_the_page_at_its_root() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::Files));
+        app.set_files("/sdcard/Download".into(), Ok(Vec::new()), LISTED);
+        assert_eq!(press(&mut app, Key::Back, 0), vec![Effect::ReadDir("/sdcard".into())], "back climbs inside the storage");
+        app.set_files("/sdcard".into(), Ok(Vec::new()), LISTED);
+        app.key(Key::Back, 0);
+        assert_eq!(app.screen(), Screen::Home, "back at the storage's own root leaves the page");
+    }
+
+    #[test]
+    fn going_back_from_a_storage_a_chooser_was_moved_to_leaves_it() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.act(Action::Open(Screen::Choose(Place::Storage)), 0);
+        app.set_place(Place::Storage, "/SD卡".into(), Ok(Vec::new()), LISTED);
+        app.key(Key::Back, 0);
+        assert_eq!(app.screen(), Screen::Home, "back at the card's root leaves the chooser, not into internal storage");
     }
 
     #[test]

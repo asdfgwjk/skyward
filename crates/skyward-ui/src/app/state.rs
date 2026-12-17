@@ -36,6 +36,8 @@ pub struct State {
     /// says where there are none.
     pub wallpaper_files: Vec<String>,
     pub wallpaper_note: Option<String>,
+    /// Which page of the pictures the wallpaper page shows.
+    pub wallpaper_page: usize,
     /// How the chosen wallpaper is shown: dimmed from 0 to 1, zoomed from
     /// 1 to 4, and which part of it, 0.5 centred.
     pub wallpaper_dim: f32,
@@ -102,10 +104,6 @@ pub struct State {
     pub files_before_usb: Option<String>,
     /// The screen recording and its settings.
     pub record: Record,
-    /// Whether the control center's tiles are being edited, and the one
-    /// picked to be moved.
-    pub control_edit: bool,
-    pub control_pick: Option<usize>,
     /// The images kept of the partitions, the one chosen, and the one being
     /// written back.
     pub image_copies: Option<Result<Vec<ImageCopy>, String>>,
@@ -161,6 +159,8 @@ pub struct State {
     pub static_field: Field,
     /// How blurred the lock screen's backdrop is, from 0 to 1.
     pub lock_blur: f32,
+    /// How opaque the cards are, from 0 to 1.
+    pub card_opacity: f32,
     /// The pinyin typed but not yet taken as a word.
     pub composing: String,
     /// Whether the keyboard writes Chinese: the pinyin typed is offered as
@@ -180,6 +180,9 @@ pub struct State {
     /// Whether the latest KernelSU release is fetched for the next write
     /// instead of the built-in payloads.
     pub kernel_su_online: bool,
+    /// Which upstream KernelSU channel the online fetch takes its release
+    /// from: 0 KernelSU, 1 SukiSU-Ultra, 2 KernelSU-Next.
+    pub kernel_su_channel: usize,
     /// Writing KernelSU, or how it last ended.
     pub kernel_su_job: Option<KernelSuJob>,
     /// What the phone runs and Magisk's payloads say, as its page last read
@@ -202,6 +205,8 @@ pub struct State {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// The charger's current limit is raised while the recovery runs.
+    pub fast_charge: bool,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
@@ -386,6 +391,7 @@ impl Default for State {
             wallpaper_file: None,
             wallpaper_files: Vec::new(),
             wallpaper_note: None,
+            wallpaper_page: 0,
             wallpaper_dim: 0.35,
             wallpaper_zoom: 1.0,
             wallpaper_pan_x: 0.5,
@@ -421,8 +427,6 @@ impl Default for State {
             modules_search: String::new(),
             files_before_usb: None,
             record: Record::default(),
-            control_edit: false,
-            control_pick: None,
             image_copies: None,
             image_pick: None,
             image_restore: None,
@@ -451,11 +455,13 @@ impl Default for State {
             composing: String::new(),
             chinese: false,
             lock_blur: 0.35,
+            card_opacity: 1.0,
             auto_root: 0,
             kernel_su: None,
             kernel_su_kmi: None,
             kernel_su_ko: None,
             kernel_su_online: false,
+            kernel_su_channel: 0,
             kernel_su_job: None,
             magisk: None,
             magisk_job: None,
@@ -465,6 +471,7 @@ impl Default for State {
             ko_drive: Folder::new(""),
             vibration: SLIDER_START,
             file_transfer: true,
+            fast_charge: true,
             reboot: 0,
             wipe: [false; WIPES.len()],
             cache_partition: false,

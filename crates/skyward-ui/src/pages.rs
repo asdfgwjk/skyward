@@ -1,12 +1,10 @@
 use crate::app::{
-    ADDABLE, Action, BACKUP_PARTS, BackupAt, BackupEnd, BackupField, BackupJob, Check, ClashChoice,
-    Confirm, DATA_PART, DATA_PARTITION, DOWNLOADS, Damage, Data, Dock, DownloadEnd, Entry,
-    EraseStop, FASTBOOT_CHOICES, Fetch, Field, FileKind, FileOp, FileTask, Folder, Frame, FsAction,
-    FsChoice, FsRow, Have, HeroArt, Hit, Install, ItemState, JobEnd, Keep, KernelSuEnd, Keys, LOGS,
-    LeftOutWhy, Log, MEDIA_PART, Pick, Place, RecordSetting, Region, Rows, SCREEN_OFF, Screen,
-    Serving, SkywardCheck, SkywardEnd, SkywardJob, SkywardStage, Slider, Source, State, Switch,
-    SystemsWork, TARGETS, TIME_ZONES, Target, Task, UTC, UsbDrive, UsbLink, WIPES, Wipe, installs,
-    listed, starting,
+    ADDABLE, Action, BACKUP_PARTS, BackupAt, BackupEnd, BackupField, BackupJob, BootKind, Check, ClashChoice, Confirm, DATA_PART,
+    DATA_PARTITION, DOWNLOADS, Damage, Data, Dock, DownloadEnd, Entry, EraseStop, FASTBOOT_CHOICES, Fetch, Field, FileKind, FileOp,
+    FileTask, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, ItemState, JobEnd, Keep, KernelSuEnd, Keys,
+    LOGS, LeftOutWhy, Log, MEDIA_PART, Pick, Place, RecordSetting, Region, Rows, SCREEN_OFF, Screen, Serving, SkywardCheck, SkywardEnd,
+    SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, TARGETS, TIME_ZONES, Target, Task, UTC, UsbDrive, UsbLink,
+    WIPES, Wipe, installs, listed, starting,
 };
 use crate::canvas::Canvas;
 use crate::color::Rgba;
@@ -32,6 +30,10 @@ use skyward_net::wlan::{Bands, Known, Network, Power, Stage as Joining};
 use skyward_systems::{Held, Who};
 use skyward_vab::{Slot, Standing};
 use std::path::Path;
+
+/// The glass baseline's field behind the home page: a light lavender, a
+/// little darker than the pages' own grey, as the 0.5.32-glass build has it.
+const HOME_FIELD: Rgba = Rgba::rgb(0xcd, 0xc6, 0xda);
 
 // The colours the stock Settings fills its icons' tiles with, the same in
 // light and dark mode.
@@ -87,6 +89,8 @@ pub(crate) enum TileAction {
     Toggle(Switch),
     Shot,
     Sleep,
+    /// Start or stop the screen recording.
+    Record,
     /// The power menu, which is laid over the page rather than opened as one.
     Power,
 }
@@ -111,10 +115,10 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "files", icon: Icon::Folder, color: BLUE, action: TileAction::Screen(Screen::Files) },
     Tile { id: "mount", icon: Icon::Mount, color: PURPLE, action: TileAction::Screen(Screen::Mount) },
     Tile { id: "settings", icon: Icon::Gear, color: SLATE, action: TileAction::Screen(Screen::Settings) },
-    Tile { id: "apps", icon: Icon::Layers, color: SLATE, action: TileAction::Screen(Screen::Advanced) },
+    Tile { id: "apps", icon: Icon::Layers, color: SLATE, action: TileAction::Screen(Screen::DataApps) },
     Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
-    Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Screen(Screen::Record) },
+    Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Record },
     Tile { id: "terminal", icon: Icon::Terminal, color: SLATE, action: TileAction::Screen(Screen::Terminal) },
     Tile { id: "backup", icon: Icon::Backup, color: BLUE, action: TileAction::Screen(Screen::Backup) },
     Tile { id: "restore", icon: Icon::Restore, color: PURPLE, action: TileAction::Screen(Screen::Restore) },
@@ -288,6 +292,9 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         };
         return (label, danger);
     }
+    if which == Confirm::AppRemove {
+        return (s.lang.among("滑动以卸载应用", "滑動以卸載應用程式", "Slide to uninstall"), true);
+    }
     let (label, danger) = match which {
         Confirm::Avb => (confirm::AVB, false),
         Confirm::Filesystem => match s.fs_action {
@@ -313,6 +320,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::KernelSu => (texts::kernel_su::INSTALL, true),
         Confirm::Magisk => (texts::magisk::INSTALL, true),
         Confirm::Record => unreachable!("the recording slide is labelled above"),
+        Confirm::AppRemove => unreachable!("the uninstall slide is labelled above"),
     };
     (s.lang.pick(label), danger)
 }
@@ -785,7 +793,10 @@ pub fn home(cx: &Ctx) -> Frame {
 pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
     let m = &t.m;
-    let mut c = sheet(cx, if m.h < 1600 { m.h * 6 } else { m.h * 3 }, t.pal.bg);
+    // A light home keeps the glass baseline's lavender field; a dark theme
+    // or a split sidebar keeps the page's own ground.
+    let field = if t.dark || active.is_some() { t.pal.bg } else { HOME_FIELD };
+    let mut c = sheet(cx, if m.h < 1600 { m.h * 6 } else { m.h * 3 }, field);
     let mut out = Vec::new();
     let title = cx.state.home_title.clone();
     let head = !title.is_empty();
@@ -1129,17 +1140,33 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
     let mut out = Vec::new();
     let top = m.content_top;
     // The search narrows the list while it is typed: a name or a package.
-    let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索", "搜尋", "Search"));
+    let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索应用", "搜尋應用程式", "Search apps"));
     let (below, caret) = widgets::text_field_at(&mut c, t, f, field_y, &s.apps_search, if s.typing { s.caret } else { s.apps_search.chars().count() });
     let field_top = field_y;
     out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::AppsSearch) });
-    let list_top = below + m.card_gap;
+    let mut list_top = below + m.card_gap;
     let query = s.apps_search.trim().to_lowercase();
     let listed = if system { &s.system_apps } else { &s.data_apps };
+    // How many there are, and how to narrow them.
+    if let Some(Ok(rows)) = listed {
+        let n = rows.len();
+        let hint = l.among(
+            format!("共 {n} 个应用，输入名称或包名筛选"),
+            format!("共 {n} 個應用程式，輸入名稱或包名篩選"),
+            format!("{n} apps in all; type a name or a package to filter"),
+        );
+        list_top = widgets::footnote(&mut c, t, f, list_top, &hint) + m.card_gap;
+    }
     let mut y = match listed {
         None => widgets::footnote(&mut c, t, f, list_top, l.among("正在读取应用", "正在讀取應用", "Reading applications")),
         Some(Err(error)) => widgets::footnote(&mut c, t, f, list_top, error),
-        Some(Ok(rows)) if rows.is_empty() => widgets::footnote(&mut c, t, f, list_top, l.among("这里没有应用", "這裡沒有應用", "No applications here")),
+        Some(Ok(rows)) if rows.is_empty() => widgets::footnote(
+            &mut c,
+            t,
+            f,
+            list_top,
+            if system { l.among("这里没有应用", "這裡沒有應用", "No applications here") } else { l.among("数据分区里没有应用", "資料分區裡沒有應用程式", "No apps in the data partition") },
+        ),
         Some(Ok(rows)) => {
             let shown: Vec<usize> = rows
                 .iter()
@@ -1194,21 +1221,28 @@ pub fn app_info(cx: &Ctx) -> Frame {
     let Some(app) = &s.app_open else {
         return Frame::new(t, fit(c, t, top), Vec::new(), l.among("应用", "應用", "Application"), top);
     };
-    let info = format!("{} · {}\n{}\n{}", fmt::bytes(app.size), app.dir, if app.system { l.among("系统应用", "系統應用", "System application") } else { l.among("用户应用", "使用者應用", "Installed by you") }, if app.disabled { l.among("已停用", "已停用", "Disabled") } else { l.among("已启用", "已啟用", "Enabled") });
-    let mut y = widgets::paragraph(&mut c, t, f, top, &info);
-    let mut rows = vec![Row::new(l.among("导出 APK", "匯出 APK", "Export the APK")).icon(GREEN, Icon::Backup)];
-    let mut actions = vec![Action::AppExport];
-    rows.push(Row::new(if app.disabled { l.among("启用", "啟用", "Enable") } else { l.among("停用", "停用", "Disable") }).icon(ORANGE, Icon::Shield));
-    actions.push(Action::AppToggle);
-    if !app.system {
-        rows.push(Row::new(if s.app_armed { l.among("再点一次删除", "再點一次刪除", "Tap again to remove") } else { l.among("删除应用", "刪除應用", "Remove") }).icon(RED, Icon::Wipe));
-        actions.push(Action::AppRemove);
-    }
-    let list = widgets::list(&mut c, t, f, y + m.card_gap, &rows);
-    out.extend(hits(&list.rows, &actions));
-    y = list.bottom;
+    let zone = s.zone();
+    let when = if app.updated > 0 {
+        fmt::date(l, app.updated, zone)
+    } else {
+        l.among("未知", "未知", "Unknown").to_string()
+    };
+    let used = fmt::bytes(app.size);
+    let rows = vec![
+        Row::new(l.among("包名", "包名", "Package")).icon(SLATE, Icon::Layers).subtitle(app.package.as_str()),
+        Row::new(l.among("占用", "佔用", "Space used")).icon(SLATE, Icon::Folder).trail(Trail::Value(&used)),
+        Row::new(l.among("更新", "更新", "Updated")).icon(SLATE, Icon::Clock).trail(Trail::Value(&when)),
+    ];
+    let list = widgets::list(&mut c, t, f, top, &rows);
+    let mut y = list.bottom;
     if app.system {
-        y = widgets::footnote(&mut c, t, f, y, l.among("系统应用只能停用，不能删除。", "系統應用只能停用，不能刪除。", "A system application can be disabled, not removed."));
+        y = widgets::footnote(&mut c, t, f, y + m.card_gap, l.among("系统应用，不能这样卸载", "系統應用程式，不能這樣卸載", "A system app: not removed here"));
+    } else {
+        // A slide, as the page that takes a recording starts with one: the
+        // application is not taken away by a single touch.
+        let track = widgets::confirm(&mut c, t, f, y + m.card_gap + m.dp(18.0), l.among("滑动以卸载应用", "滑動以卸載應用程式", "Slide to uninstall"), true, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::AppRemove) });
+        y = widgets::footnote(&mut c, t, f, track.y + track.h, l.among("卸载后无法恢复", "卸載後無法復原", "Once removed, it can't be brought back"));
     }
     Frame::new(t, fit(c, t, y), out, app.label().to_string(), top)
 }
@@ -1738,17 +1772,49 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
     };
     let chosen = s.kernel_su_kmi.or(status.default).unwrap_or(0);
     let picked = status.kmis.get(chosen);
-    let state = l.pick(if status.installed { texts::kernel_su::INSTALLED } else { texts::kernel_su::NOT_INSTALLED }).to_string();
-    let version = status.version.clone().unwrap_or_else(|| {
-        l.pick(if status.built_in { texts::kernel_su::BUILT_IN } else { texts::kernel_su::NONE }).to_string()
-    });
+    // What runs now: the kernel's KMI, the partition the chosen module goes
+    // into, and the state of the boot image the phone starts from.
+    let magisk_on = s.magisk.as_ref().is_some_and(|m| m.as_ref().is_ok_and(|m| m.installed));
+    let patched = match status.boot {
+        Some(BootKind::KernelSu) => true,
+        Some(BootKind::Magisk) => false,
+        Some(BootKind::Stock) => false,
+        None => status.installed,
+    };
+    let boot = if patched {
+        match status.has_backup {
+            true => l.among("已修补 KernelSU · 已保存原厂备份", "已修補 KernelSU · 已儲存原廠備份", "KernelSU patched · stock backup kept").to_string(),
+            false => l.among("已修补 KernelSU", "已修補 KernelSU", "KernelSU patched").to_string(),
+        }
+    } else if matches!(status.boot, Some(BootKind::Magisk)) || magisk_on {
+        l.among("已检测到 Magisk", "已偵測到 Magisk", "Magisk detected").to_string()
+    } else {
+        l.among("原厂未修补", "原廠未修補", "Stock, unpatched").to_string()
+    };
     let facts = [
-        (l.pick(texts::kernel_su::STATUS), state),
-        (l.pick(texts::fonts::VERSION), version),
+        (l.among("内核 KMI", "核心 KMI", "Kernel KMI"), picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string())),
         (l.pick(texts::kernel_su::TARGET), picked.map(|k| k.target.clone()).unwrap_or_default()),
+        (l.among("启动镜像状态", "啟動映像狀態", "Boot image state"), boot),
     ];
     let mut y = widgets::info_card(&mut c, t, f, top, &facts);
     y += t.m.dp(10.0);
+    // The channel the online fetch takes its release from.
+    let channel_names = ["KernelSU", "SukiSU-Ultra", "KernelSU-Next", "FinaSU"];
+    let channel_repos = ["tiann/KernelSU", "SukiSU-Nova/SukiSU-Nova", "KernelSU-Next/KernelSU-Next", "LyraVoid/FinaSU"];
+    let channel_rows: Vec<Row> = channel_names
+        .iter()
+        .zip(channel_repos)
+        .enumerate()
+        .map(|(at, (name, repo))| Row::new(name).subtitle(repo).trail(Trail::Check(s.kernel_su_channel == at)))
+        .collect();
+    let channel_list = widgets::list(&mut c, t, f, y, &channel_rows);
+    out.extend(hits(&channel_list.rows, &[
+        Action::PickKernelSuChannel(0),
+        Action::PickKernelSuChannel(1),
+        Action::PickKernelSuChannel(2),
+        Action::PickKernelSuChannel(3),
+    ]));
+    y = channel_list.bottom + t.m.card_gap;
     let kmi_value = picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
     let kmi = widgets::list(
         &mut c,
@@ -1820,7 +1886,7 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
     y = online.bottom + t.m.card_gap;
     y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::ONLINE_NOTE));
 
-    if status.has_backup {
+    if status.has_backup || patched {
         let restore_target = status.backup_target.as_deref().or_else(|| picked.map(|k| k.target.as_str())).unwrap_or("boot");
         let restore_label = texts::kernel_su::restore_target(l, restore_target);
         let restore = widgets::list(&mut c, t, f, y, &[Row::new(&restore_label).icon(BLUE, Icon::Restore)]);
@@ -1942,7 +2008,7 @@ pub fn modules(cx: &Ctx) -> Frame {
                     (false, ..) => l.pick(texts::modules::READ_ONLY),
                     (true, _, true, _, _) => l.pick(texts::modules::REMOVING),
                     (true, true, false, true, _) => l.pick(texts::modules::PENDING),
-                    (true, false, false, _, _) => l.pick(texts::local::AVB_OFF),
+                    (true, false, false, _, _) => l.among("未启动", "未啟動", "Not started"),
                     (true, true, false, false, false) => module.note.as_str(),
                     (true, true, false, false, true) => module.about.as_str(),
                 };
@@ -1970,7 +2036,21 @@ pub fn modules(cx: &Ctx) -> Frame {
             out.push(Hit { rect: Rect::new(row.x + row.w - w, row.y, w, row.h), action: Action::ModuleToggle(at) });
         }
     }
-    let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::modules::NOTE));
+    let mut y = list.bottom;
+    if let Some(Ok(rows)) = &s.modules
+        && rows.iter().any(|module| module.editable && module.enabled)
+    {
+        let off = widgets::list(
+            &mut c,
+            t,
+            f,
+            y + t.m.card_gap,
+            &[Row::new(l.among("全部禁用（安全救砖）", "全部停用（安全救磚）", "Switch every module off")).tint(t.pal.danger).trail(Trail::None)],
+        );
+        out.extend(hits(&off.rows, &[Action::ModuleDisableAll]));
+        y = off.bottom;
+    }
+    let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::modules::NOTE));
     if s.typing {
         keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
     }
@@ -1992,8 +2072,8 @@ pub fn module_info(cx: &Ctx) -> Frame {
     };
     let state = match (m.enabled, m.removing) {
         (true, true) => l.pick(texts::modules::REMOVING),
-        (true, false) => l.pick(texts::local::AVB_ON),
-        (false, _) => l.pick(texts::local::AVB_OFF),
+        (true, false) => l.among("已启动", "已啟動", "Started"),
+        (false, _) => l.among("未启动", "未啟動", "Not started"),
     };
     let facts = [
         (l.pick(texts::fonts::VERSION), m.note.clone()),
@@ -2030,7 +2110,7 @@ pub fn lock(cx: &Ctx) -> Frame {
     let m = &t.m;
     // The wallpaper the installed system keeps, blurred as the settings page
     // asks, under the clock; without one the page is painted plain.
-    let photo = crate::wallpaper::backdrop(s.wallpaper_file.as_deref(), m.w, m.h, s.lock_blur, s.wallpaper_dim, s.wallpaper_zoom, s.wallpaper_pan_x, s.wallpaper_pan_y);
+    let photo = crate::wallpaper::backdrop(s.wallpaper_file.as_deref(), m.w, m.h, s.lock_blur, s.wallpaper_dim, s.wallpaper_zoom, s.wallpaper_pan_x, s.wallpaper_pan_y, t.pal.bg);
     let on_photo = photo.is_some();
     let mut c = match photo {
         Some(mut bg) => {
@@ -2079,54 +2159,98 @@ pub fn lock(cx: &Ctx) -> Frame {
 /// that are on or off and the pages they open, four to a row, the brightness
 /// under them and the phone's state below. It opens by dragging down from the
 /// top of the pages, and closes by dragging up.
+/// The control centre's own sheet: a dark layer laid over the page under
+/// it, whatever theme the page below keeps, with the clock at its top and
+/// the phone's state on a card of its own.
+// The sheet is glass, not a card: it lets the page under it through, dark
+// enough that the tiles and words stay legible.
+const CONTROL_SHEET: Rgba = Rgba::rgb(0x28, 0x29, 0x2d).with_alpha(0x80);
+/// A card on that sheet, a step darker than it.
+const CONTROL_CARD: Rgba = Rgba::rgb(0x1e, 0x1e, 0x26).with_alpha(0xd9);
+/// The track a tile or a capsule stands on while it is off.
+const CONTROL_TRACK: Rgba = Rgba::rgb(0x2e, 0x2e, 0x38);
+
 pub fn control(cx: &Ctx) -> Frame {
-    // The control centre's backplate is the pages' own: white cards on the
-    // page, the tiles in one, the sliders in another, the phone's state in
-    // a third.
-    let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
+    // The control centre: the clock, the date beside it and the recovery's
+    // name under it lie on the page the sheet is raised over, and the sheet
+    // — one dark, rounded layer a little narrower than the screen — holds
+    // the tiles, the sliders and the phone's state. It is dark whatever
+    // theme the page below keeps.
+    // The panel is laid out at 480 dpi whatever the pages use: its sheet,
+    // tiles and clock were drawn for it.
+    let mut theme = Theme::dark(cx.t.m.w, cx.t.m.h, 480.0 / 160.0);
+    theme.pal.bg = CONTROL_SHEET;
+    theme.pal.card = CONTROL_CARD;
+    theme.pal.track = CONTROL_TRACK;
+    theme.pal.switch_off = CONTROL_TRACK;
+    theme.pal.accent = cx.t.pal.accent;
+    let t = &theme;
+    let (f, s, i, l) = (cx.f, cx.state, cx.info, cx.state.lang);
     let m = &t.m;
-    let mut c = sheet(cx, m.h * 3, t.pal.bg);
+    // The page is drawn over the one under it, so what it leaves bare stays
+    // clear: the clock and the pencil lie on that page, not on the sheet.
+    let tall = m.h * 3;
+    let Band { rows, cols } = cx.band.unwrap_or(Band { rows: (0, tall), cols: (0, m.w) });
+    let mut c = Canvas::band(m.w, tall, rows.0..rows.1, cols.0..cols.1, Rgba::rgb(0, 0, 0).with_alpha(0));
     let mut out = Vec::new();
     let zone = s.zone();
     let (left, right) = (m.margin, m.w as f32 - m.margin);
-    // The clock, the date and the recovery's name, at the top left.
-    let top = m.status_cy + m.dp(10.0);
-    let mut y = top;
-    c.text_top(&f.title, &fmt::clock(s.now, zone), m.margin, y, m.title_px * 1.25, t.pal.text, None);
-    // The way into the tile editing, at the top right: a pencil, and once
-    // editing, the tick that puts it away.
-    let d = m.dp(44.0);
-    let (bcx, bcy) = (right - d / 2.0, top + d / 2.0 - m.dp(2.0));
-    c.fill_circle(bcx, bcy, d / 2.0, t.pal.accent);
-    let ink = Rgba::rgb(0xff, 0xff, 0xff);
-    if s.control_edit {
-        c.line(bcx - d * 0.20, bcy + d * 0.02, bcx - d * 0.03, bcy + d * 0.18, m.dp(2.4), ink);
-        c.line(bcx - d * 0.03, bcy + d * 0.18, bcx + d * 0.22, bcy - d * 0.18, m.dp(2.4), ink);
-    } else {
-        // A pencil: its shaft, its tip and the band that holds it.
-        c.line(bcx - d * 0.20, bcy + d * 0.22, bcx + d * 0.14, bcy - d * 0.18, m.dp(2.4), ink);
-        c.line(bcx - d * 0.24, bcy + d * 0.26, bcx - d * 0.13, bcy + d * 0.15, m.dp(2.4), ink);
-        c.line(bcx + d * 0.10, bcy - d * 0.24, bcx + d * 0.20, bcy - d * 0.14, m.dp(2.4), ink);
-    }
-    out.push(Hit {
-        rect: Rect::new(bcx - d / 2.0, bcy - d / 2.0, d, d),
-        action: if s.control_edit { Action::ControlDone } else { Action::ControlEdit },
-    });
-    y += m.title_px * 1.25 + m.dp(6.0);
-    c.text_top(&f.body, &fmt::date(l, s.now, zone), m.margin, y, m.sub_px * 1.05, t.pal.subtitle, None);
-    y += m.sub_px * 1.05 + m.dp(5.0);
-    c.text_top(&f.body, "Skyward", m.margin, y, m.sub_px * 1.0, t.pal.subtitle, None);
-    y += m.sub_px * 1.0 + m.dp(26.0);
-    // The tiles, four to a row, round and with their names under them: on
-    // ones in the accent, off ones in the shade's grey.
+    let inner = m.dp(16.0);
+    let content_x = left + inner;
+    let content_right = right - inner;
+    // The clock, the date beside it and the recovery's name under it.
+    let top = m.status_cy + m.dp(22.0);
+    let clock_px = m.title_px * 1.75;
+    let clock = fmt::clock(s.now, zone);
+    let clock_w = c.text_width(&f.title, &clock, clock_px);
+    let date_px = m.sub_px * 1.05;
+    let date_y = top + clock_px - date_px * 1.25;
+    // The way into the tile editing: a pencil over the last tile column.
     let cell = (right - left) / 4.0;
+    let d = m.dp(34.0);
+    let (bcx, bcy) = (left + cell * 3.5, top + clock_px * 0.45);
+    // The sheet's own shape, and what stands on it: the tiles, the two
+    // sliders and the phone's state.
+    let panel_top = top + clock_px + m.dp(4.0) + m.sub_px + m.dp(2.0);
     let side = m.dp(56.0);
-    let label = m.sub_px * 0.95;
-    let pitch = side + label + m.dp(28.0);
-    let grid_top = y;
+    let label = m.sub_px * 1.05;
+    let pitch = side + label + m.dp(14.0);
     let shown = shown_tiles(s);
     let rows = shown.len().div_ceil(4) as f32;
-    c.fill_round_rect(left, grid_top - m.dp(12.0), right - left, rows * pitch + m.dp(24.0), m.card_radius, t.pal.card);
+    let grid_top = panel_top + inner;
+    let capsule_h = m.dp(40.0);
+    let gap = m.dp(28.0);
+    let capsule_w = (content_right - content_x - gap) / 2.0;
+    let capsules_y = grid_top + rows * pitch + m.dp(16.0);
+    // The sheet ends under the sliders, a margin below them, both its ends
+    // rounded; the card of the phone's state stands on the page under it.
+    let sheet_h = capsules_y + capsule_h + m.dp(28.0) - panel_top;
+    let card_h = m.dp(74.0);
+    let card_y = panel_top + sheet_h + m.dp(11.0);
+    let panel_h = card_y + card_h - panel_top;
+    // What lies over the darkened page: the clock, the date, the name and
+    // the pencil, in light ink, as the phone's own shade writes them over a
+    // page it has darkened.
+    let under = t.pal;
+    c.text_top(&f.title, &clock, content_x, top, clock_px, under.text, None);
+    c.text_top(&f.body, &fmt::date(l, s.now, zone), content_x + clock_w + m.dp(12.0), date_y, date_px, under.text, None);
+    c.text_top(&f.body, "Skyward", content_x, top + clock_px + m.dp(4.0), m.sub_px, under.text, None);
+    // The sheet's shadow, then the sheet itself.
+    c.shadow_round_rect(left, panel_top, right - left, sheet_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
+    c.fill_round_rect(left, panel_top, right - left, sheet_h, m.card_radius, CONTROL_SHEET);
+    c.fill_circle(bcx, bcy, d / 2.0, t.pal.accent);
+    let ink = Rgba::rgb(0xff, 0xff, 0xff);
+    // A pencil: its shaft, its tip and the band that holds it. It opens the
+    // page that chooses the tiles, as a hold on the panel does.
+    c.line(bcx - d * 0.20, bcy + d * 0.22, bcx + d * 0.14, bcy - d * 0.18, m.dp(2.4), ink);
+    c.line(bcx - d * 0.24, bcy + d * 0.26, bcx - d * 0.13, bcy + d * 0.15, m.dp(2.4), ink);
+    c.line(bcx + d * 0.10, bcy - d * 0.24, bcx + d * 0.20, bcy - d * 0.14, m.dp(2.4), ink);
+    out.push(Hit {
+        rect: Rect::new(bcx - d / 2.0, bcy - d / 2.0, d, d),
+        action: Action::Open(Screen::Tiles),
+    });
+    // The tiles, four to a row, round and with their names under them: on
+    // ones in the accent, off ones in the sheet's grey.
     let mut at = 0usize;
     let mut place = |c: &mut Canvas, tile: &Tile, on: bool, name: &str, out: &mut Vec<Hit>| {
         let at_now = at;
@@ -2138,74 +2262,36 @@ pub fn control(cx: &Ctx) -> Frame {
         let icon_ink = if on { Rgba::rgb(0xff, 0xff, 0xff) } else { t.pal.text };
         c.fill_circle(cx0, cy0, side / 2.0, fill);
         icons::glyph(c, tile.icon, cx0, cy0, side * 0.5, icon_ink);
-        c.text_center(&f.body, name, cx0, cy0 + side / 2.0 + label * 0.9 + m.dp(2.0), label, t.pal.subtitle);
+        c.text_center_in(&f.body, name, cx0, cy0 + side / 2.0 + label * 0.9 + m.dp(2.0), label, t.pal.text, cell - m.dp(4.0));
         let hit = Rect::new(cx0 - side / 2.0, top0, side, side + label + m.dp(8.0));
-        if s.control_edit {
-            let xr = m.dp(11.0);
-            let xx = cx0 + side * 0.36;
-            let xy = cy0 - side * 0.36;
-            c.fill_circle(xx, xy, xr, t.pal.bg);
-            c.line(xx - xr * 0.4, xy - xr * 0.4, xx + xr * 0.4, xy + xr * 0.4, m.dp(2.0), t.pal.subtitle);
-            c.line(xx - xr * 0.4, xy + xr * 0.4, xx + xr * 0.4, xy - xr * 0.4, m.dp(2.0), t.pal.subtitle);
-            out.push(Hit { rect: Rect::new(xx - xr, xy - xr, xr * 2.0, xr * 2.0), action: Action::ControlRemove(at_now) });
-            let action = if s.control_pick.is_some() { Action::ControlPlace(at_now) } else { Action::ControlPick(at_now) };
-            out.push(Hit { rect: hit, action });
-        } else {
-            let action = match tile.action {
-                TileAction::Screen(screen) => Action::Open(screen),
-                TileAction::Toggle(switch) => Action::Toggle(switch),
-                TileAction::Shot => Action::Shot,
-                TileAction::Sleep => Action::Sleep,
-                TileAction::Power => Action::PowerMenu,
-            };
-            out.push(Hit { rect: hit, action });
-        }
+        let action = match tile.action {
+            TileAction::Screen(screen) => Action::Open(screen),
+            TileAction::Toggle(switch) => Action::Toggle(switch),
+            TileAction::Shot => Action::Shot,
+            TileAction::Sleep => Action::Sleep,
+            TileAction::Record => Action::RecordToggle,
+            TileAction::Power => Action::PowerMenu,
+        };
+        out.push(Hit { rect: hit, action });
     };
     for tile in &shown {
-        let (on, name) = match tile.id {
+        let (on, mut name) = match tile.id {
             "wlan" => (s.wlan.as_ref().is_some_and(|w| w.power == Power::On), tile_name(l, tile.id).to_string()),
             "transfer" => (s.file_transfer, tile_name(l, tile.id).to_string()),
             "record" => (s.record.on, tile_name(l, tile.id).to_string()),
             _ => (false, tile_name(l, tile.id).to_string()),
         };
+        if on {
+            name.push_str(l.among(" · 已开", " · 已開", " · On"));
+        }
         place(&mut c, tile, on, &name, &mut out);
     }
-    y = grid_top + rows * pitch + m.dp(30.0);
-    if s.control_edit {
-        // The tiles left out, as round buttons of their own under the grid.
-        let missing: Vec<usize> = (0..TILES.len()).filter(|k| !shown.iter().any(|tile| tile.id == TILES[*k].id)).collect();
-        let add_y = widgets::section(&mut c, t, f, y, l.among("添加磁贴", "新增磁貼", "Add tiles"));
-        let cell6 = (right - left) / 6.0;
-        let small = m.dp(46.0);
-        let mut row_top = add_y;
-        for (k, chunk) in missing.chunks(6).enumerate() {
-            let _ = k;
-            for (col, idx) in chunk.iter().enumerate() {
-                let tile = &TILES[*idx];
-                let cx0 = left + cell6 * (col as f32 + 0.5);
-                let cy0 = row_top + small / 2.0;
-                c.fill_circle(cx0, cy0, small / 2.0, t.pal.track);
-                icons::glyph(&mut c, tile.icon, cx0, cy0, small * 0.45, t.pal.text);
-                let name = tile_name(l, tile.id);
-                c.text_center(&f.body, name, cx0, cy0 + small / 2.0 + m.dp(16.0), label * 0.82, t.pal.subtitle);
-                out.push(Hit { rect: Rect::new(cx0 - small / 2.0, row_top, small, small + m.dp(24.0)), action: Action::ControlAdd(*idx) });
-            }
-            row_top += small + m.dp(26.0);
-        }
-        y = row_top + m.dp(16.0);
-    }
     // The brightness and the vibration, as two capsules side by side.
-    let inset = m.dp(16.0);
-    let gap = m.dp(28.0);
-    let pad = m.dp(14.0);
-    let capsule_w = (right - left - inset * 2.0 - gap) / 2.0;
-    let capsule_h = m.dp(44.0);
-    // One backplate under the two, as wide as the cards above and below.
-    c.fill_round_rect(left, y - pad, right - left, capsule_h + pad * 2.0, m.card_radius, t.pal.card);
     let capsules = [(Slider::Brightness, s.brightness), (Slider::Vibration, s.vibration)];
     let white = Rgba::rgb(0xff, 0xff, 0xff);
     for (k, (which, level)) in capsules.iter().enumerate() {
-        let x = left + inset + k as f32 * (capsule_w + gap);
+        let x = content_x + k as f32 * (capsule_w + gap);
+        let y = capsules_y;
         c.fill_round_rect(x, y, capsule_w, capsule_h, capsule_h / 2.0, t.pal.switch_off);
         let filled = (capsule_w * level.clamp(0.0, 1.0)).max(capsule_h);
         c.fill_round_rect(x, y, filled, capsule_h, capsule_h / 2.0, t.pal.accent);
@@ -2229,8 +2315,7 @@ pub fn control(cx: &Ctx) -> Frame {
         }
         out.push(Hit { rect: Rect::new(x, y, capsule_w, capsule_h), action: Action::Slider(*which) });
     }
-    y += capsule_h + pad + m.dp(22.0);
-    // What the phone is doing, on a card of its own.
+    // What the phone is doing, on a card of its own inside the sheet.
     let mut parts: Vec<String> = vec![fmt::data(l, &s.data).to_string()];
     if let Some(slot) = i.slot {
         parts.push(format!("{} {}", l.among("槽位", "槽位", "Slot"), slot.letter()));
@@ -2241,20 +2326,21 @@ pub fn control(cx: &Ctx) -> Frame {
             parts.push(format!("{:.1}°C", temp as f32 / 10.0));
         }
     }
-    let card_h = m.dp(90.0);
-    c.fill_round_rect(left, y, right - left, card_h, m.card_radius, t.pal.card);
+    c.shadow_round_rect(left, card_y, right - left, card_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
+    c.fill_round_rect(left, card_y, right - left, card_h, m.card_radius, t.pal.card);
     let icon_side = m.dp(40.0);
-    c.fill_round_rect(left + m.dp(18.0), y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
-    icons::glyph(&mut c, Icon::Phone, left + m.dp(18.0) + icon_side / 2.0, y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
+    c.fill_round_rect(left + m.dp(18.0), card_y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
+    icons::glyph(&mut c, Icon::Phone, left + m.dp(18.0) + icon_side / 2.0, card_y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
     let text_x = left + m.dp(18.0) + icon_side + m.dp(16.0);
-    c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, y + m.dp(18.0), m.row_title_px, t.pal.text, None);
-    c.text_top(&f.body, &parts.join(" · "), text_x, y + m.dp(52.0), m.sub_px, t.pal.subtitle, None);
-    y += card_h;
-    // The panel ends under the phone's state, not at the foot of the screen:
-    // the page under it shows below, and the two bottom corners are rounded
-    // by the panel that draws it.
-    let panel = ((y + m.bottom_margin).ceil() as u32).min(c.h);
-    Frame { back: false, header: false, ..Frame::new(t, c.crop_height(panel), out, l.pick(texts::page::CONTROL_CENTER), top) }
+    c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(14.0), m.dp(19.0), t.pal.text, None);
+    c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(43.0), m.dp(15.0), t.pal.subtitle, None);
+    // The page under the panel shows below it: the frame is cut 10 dp under
+    // the state card, and what lies below that is not drawn at all.
+    let end = ((card_y + card_h + m.dp(10.0)).ceil() as u32).min(c.h);
+    // The shape of the sheet, for the compose to frost what lies under it:
+    // the glass shows the page below blurred, not its words.
+    let sheet = Some(Rect::new(left, panel_top, right - left, panel_h));
+    Frame { back: false, header: false, sheet, ..Frame::new(t, c.crop_height(end), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 
 /// The lock screen's wallpaper: the folder its pictures are read from, the
@@ -2281,7 +2367,15 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
     let mut y = system.bottom + m.card_gap;
     // The pictures, two to a row, each with its own preview.
     if !s.wallpaper_files.is_empty() {
-        let heading = widgets::section(&mut c, t, f, y, l.pick(texts::wallpaper::PICTURES));
+        let total = s.wallpaper_files.len();
+        const SHOWN: usize = 6;
+        let pages = total.div_ceil(SHOWN).max(1);
+        let page = s.wallpaper_page.min(pages - 1);
+        let heading = if pages > 1 {
+            widgets::section(&mut c, t, f, y, &format!("{} · {} / {}", l.pick(texts::wallpaper::PICTURES), page + 1, pages))
+        } else {
+            widgets::section(&mut c, t, f, y, l.pick(texts::wallpaper::PICTURES))
+        };
         let gap = m.dp(12.0);
         let cell_w = (m.w as f32 - m.margin * 2.0 - gap) / 2.0;
         let cell_h = (cell_w * 0.56).round();
@@ -2289,12 +2383,11 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
         let mut row_top = heading;
         // Three rows hold six, which is what a page three screens tall
         // holds with the sliders under them.
-        const SHOWN: usize = 6;
-        for row in s.wallpaper_files.iter().take(SHOWN).collect::<Vec<_>>().chunks(2) {
+        for row in s.wallpaper_files.iter().skip(page * SHOWN).take(SHOWN).collect::<Vec<_>>().chunks(2) {
             for (column, path) in row.iter().enumerate() {
                 let x = m.margin + column as f32 * (cell_w + gap);
                 c.fill_round_rect(x, row_top, cell_w, cell_h, m.card_radius, t.pal.card);
-                if let Some(thumb) = crate::wallpaper::thumbnail(path.as_str(), cell_w.round() as u32, cell_h.round() as u32) {
+                if let Some(thumb) = crate::wallpaper::thumbnail(path.as_str(), cell_w.round() as u32, cell_h.round() as u32, t.pal.card) {
                     c.paint_picture_in(&thumb, x, row_top, cell_w, cell_h);
                 }
                 let name = path.rsplit('/').next().unwrap_or(path);
@@ -2308,14 +2401,31 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
             row_top += cell_h + name_h + gap;
         }
         y = row_top + m.dp(16.0);
+        if pages > 1 {
+            let mut rows: Vec<Row> = Vec::new();
+            let mut acts: Vec<Action> = Vec::new();
+            if page > 0 {
+                rows.push(Row::new(l.among("上一页", "上一頁", "Previous page")));
+                acts.push(Action::WallpaperPage(page - 1));
+            }
+            if page + 1 < pages {
+                rows.push(Row::new(l.among("下一页", "下一頁", "Next page")));
+                acts.push(Action::WallpaperPage(page + 1));
+            }
+            let list = widgets::list(&mut c, t, f, y, &rows);
+            out.extend(hits(&list.rows, &acts));
+            y = list.bottom + m.dp(16.0);
+        }
     }
     // How the chosen picture is shown.
     let section = widgets::section(&mut c, t, f, y + m.card_gap, l.among("调整", "調整", "Adjust"));
-    let sliders: [(Slider, &'static str); 4] = [
+    let sliders: [(Slider, &'static str); 6] = [
         (Slider::WallpaperDim, l.among("压暗", "壓暗", "Dim")),
         (Slider::WallpaperZoom, l.among("缩放", "縮放", "Zoom")),
         (Slider::WallpaperPanX, l.among("左右", "左右", "Left / right")),
         (Slider::WallpaperPanY, l.among("上下", "上下", "Up / down")),
+        (Slider::LockBlur, l.among("模糊", "模糊", "Blur")),
+        (Slider::CardOpacity, l.among("卡片不透明度", "卡片不透明度", "Card opacity")),
     ];
     let mut at = section;
     for (which, label) in sliders {
@@ -2324,6 +2434,8 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
             Slider::WallpaperZoom => (s.wallpaper_zoom - 1.0) / 3.0,
             Slider::WallpaperPanX => s.wallpaper_pan_x,
             Slider::WallpaperPanY => s.wallpaper_pan_y,
+            Slider::LockBlur => s.lock_blur,
+            Slider::CardOpacity => (s.card_opacity - 0.2) / 0.8,
             _ => 0.0,
         };
         let card = widgets::slider_card(&mut c, t, f, at, Caption::Sun, label, level, None);
@@ -2565,13 +2677,15 @@ pub fn settings(cx: &Ctx) -> Frame {
             .trail(Trail::Switch(s.file_transfer))],
     );
     out.extend(hits(&usb.rows, &[Action::Toggle(Switch::FileTransfer)]));
-    y = widgets::footnote(
-        &mut c,
-        t,
-        f,
-        usb.bottom,
-        l.pick(texts::settings::FILE_TRANSFER_NOTE),
-    );
+    y = widgets::footnote(&mut c, t, f, usb.bottom, l.pick(texts::settings::FILE_TRANSFER_NOTE));
+    y = widgets::section(&mut c, t, f, y, l.among("充电", "充電", "Charging"));
+    let charge = widgets::list(&mut c, t, f, y, &[Row::new(l.among("快速充电", "快速充電", "Fast charging")).icon(ORANGE, Icon::Battery).trail(Trail::Switch(s.fast_charge))]);
+    out.extend(hits(&charge.rows, &[Action::Toggle(Switch::FastCharge)]));
+    y = widgets::footnote(&mut c, t, f, charge.bottom, l.among(
+        "开启后提高恢复模式下的充电电流上限，接在充电器上的手机会充得更快；关闭则按厂家的设置充电。",
+        "開啟後提高恢復模式下的充電電流上限，接在充電器上的手機會充得更快；關閉則依原廠設定充電。",
+        "Raises the current limit while the recovery runs, so a phone on a charger fills faster; switched off, it charges as the maker set it.",
+    ));
     y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::DEBUGGING));
     let debug = widgets::list(
         &mut c,
@@ -3097,6 +3211,14 @@ fn install_title(l: Lang, source: Source) -> &'static str {
 }
 
 /// What a place is called at the top of its folders.
+/// Where a place's files start, from the top of the phone.
+fn place_root(place: Place) -> &'static str {
+    match place {
+        Place::Storage => "/sdcard",
+        Place::UsbDrive => "/mnt/usb",
+    }
+}
+
 fn place_name(l: Lang, place: Place) -> &'static str {
     l.pick(match place {
         Place::Storage => texts::place::STORAGE,
@@ -4365,9 +4487,9 @@ fn task_detail(task: Task, s: &State, l: Lang) -> String {
             Some(job) => format!("{} · {}/{}", l.among("文件", "檔案", "Files"), job.checked, job.total),
             None => String::new(),
         },
-        Task::Skyward => match s.skyward_job.as_ref().and_then(|job| Some((job.stage?, job.rate))) {
-            Some((SkywardStage::Download(progress), rate)) => downloaded(l, progress, rate).1,
-            Some((SkywardStage::Write { done, total }, _)) => texts::common::share_done(l, percent(share(done, total))),
+        Task::Skyward => match s.skyward_job.as_ref().and_then(|job| Some((job.stage?, job.rate, job.from.as_str()))) {
+            Some((SkywardStage::Download(progress), rate, from)) => downloaded(l, progress, rate, from).1,
+            Some((SkywardStage::Write { done, total }, _, _)) => texts::common::share_done(l, percent(share(done, total))),
             None => l.among("准备中", "準備中", "Getting ready").to_string(),
         },
     }
@@ -4439,66 +4561,22 @@ fn task_icon(task: Task) -> Icon {
 /// Partition management: ways into flashing a partition image, reading one
 /// out, filesystems and mounts, then the partitions themselves.
 pub fn partitions(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
     let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let rows = [
         Row::new(l.pick(texts::partition::FLASH)).icon(GREEN, Icon::Install).subtitle(l.pick(texts::partition::FLASH_NOTE)),
-        Row::new(l.pick(texts::partition::EXPORT)).icon(BLUE, Icon::Backup).subtitle(l.pick(texts::partition::EXPORT_NOTE)),
         Row::new(l.pick(texts::partition::FILESYSTEM)).icon(RED, Icon::Mount).subtitle(l.pick(texts::partition::FILESYSTEM_NOTE)),
-        Row::new(l.pick(texts::partition::MOUNT)).icon(PURPLE, Icon::Mount).subtitle(l.pick(texts::partition::MOUNT_NOTE)),
         Row::new(l.among("镜像备份", "映像備份", "Image backup")).icon(BLUE, Icon::Backup),
     ];
     let list = widgets::list(&mut c, t, f, top, &rows);
     out.extend(hits(&list.rows, &[
         Action::Open(Screen::Install),
-        Action::ChooseExport,
         Action::Open(Screen::Filesystems),
-        Action::Open(Screen::Mount),
         Action::Open(Screen::ImageBackup),
     ]));
-    let mut y = widgets::section(&mut c, t, f, list.bottom, l.pick(texts::mount::PARTITIONS));
-    let choosing = s.export_choosing;
-    if choosing {
-        y = widgets::footnote(&mut c, t, f, y, l.pick(texts::partition::CHOOSE));
-    }
-    let bottom = match &s.partitions {
-        None => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::filesystems::READING)).trail(Trail::None)]).bottom,
-        Some(Err(why)) => {
-            let y = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::mount::UNREADABLE)).trail(Trail::None)]).bottom;
-            widgets::footnote(&mut c, t, f, y, why)
-        }
-        Some(Ok(rows)) if rows.is_empty() => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::filesystems::NONE)).trail(Trail::None)]).bottom,
-        Some(Ok(rows)) => {
-            let subs: Vec<Option<String>> = rows
-                .iter()
-                .map(|r| match (&r.filesystem, r.size) {
-                    (Some(filesystem), _) => Some(format!("{filesystem} · {}", fmt::bytes(r.size))),
-                    (None, size) if size > 0 => Some(fmt::bytes(size)),
-                    _ => None,
-                })
-                .collect();
-            let shown: Vec<Row> = rows
-                .iter()
-                .zip(&subs)
-                .map(|(r, sub)| {
-                    let row = Row::new(&r.name);
-                    if let Some(sub) = sub {
-                        row.subtitle(sub)
-                    } else {
-                        row
-                    }
-                })
-                .collect();
-            let list = widgets::list(&mut c, t, f, y, &shown);
-            if choosing {
-                let actions: Vec<Action> = (0..rows.len()).map(Action::ExportPartition).collect();
-                out.extend(hits(&list.rows, &actions));
-            }
-            list.bottom
-        }
-    };
+    let bottom = list.bottom;
     Frame::new(t, fit(c, t, bottom), out, l.pick(texts::page::PARTITION_MANAGEMENT), top)
 }
 
@@ -4609,7 +4687,8 @@ pub fn avb(cx: &Ctx) -> Frame {
                 .collect();
             // The row's title is the partition, its subtitle the two checks.
             let names: Vec<String> = slots.iter().map(|s| if s.suffix.is_empty() { "vbmeta".into() } else { format!("vbmeta{}", s.suffix) }).collect();
-            let shown: Vec<Row> = names.iter().zip(&subs).map(|(name, sub)| Row::new(name).subtitle(sub)).collect();
+            // The rows only tell the state: they are not touched, so no arrow.
+            let shown: Vec<Row> = names.iter().zip(&subs).map(|(name, sub)| Row::new(name).subtitle(sub).trail(Trail::None)).collect();
             widgets::list(&mut c, t, f, y, &shown).bottom
         }
     };
@@ -4997,7 +5076,7 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
         (Some(job), _) if job.outcome.is_none() => {
             let (heading, detail, share) = match job.progress {
                 None => (l.pick(texts::installing::GETTING_READY), String::new(), None),
-                Some(p) => downloaded(l, p, job.rate),
+                Some(p) => downloaded(l, p, job.rate, ""),
             };
             y = widgets::progress_card(c, t, f, y + t.m.card_gap, heading, &detail, share);
             let label = l.pick(if job.stopping { texts::update::PAUSING } else { texts::update::PAUSE });
@@ -5052,14 +5131,16 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
 /// What a progress card says of a download, and the share of it done:
 /// what an earlier download left being checked, or the rest coming at
 /// `rate` bytes a second.
-fn downloaded(l: Lang, progress: Progress, rate: u64) -> (&'static str, String, Option<f32>) {
+fn downloaded(l: Lang, progress: Progress, rate: u64, from: &str) -> (&'static str, String, Option<f32>) {
     match progress {
         Progress::Checking { done, total } => (l.pick(texts::update::CHECKING_PART), format!("{} / {}", fmt::file_size(done), fmt::file_size(total)), Some(share(done, total))),
-        Progress::Downloading { done, total } => (
-            l.pick(texts::update::DOWNLOADING),
-            format!("{} / {} · {}/s", fmt::file_size(done), fmt::file_size(total), fmt::file_size(rate)),
-            Some(share(done, total)),
-        ),
+        Progress::Downloading { done, total } => {
+            let detail = match from.is_empty() {
+                true => format!("{} / {} · {}/s", fmt::file_size(done), fmt::file_size(total), fmt::file_size(rate)),
+                false => format!("{} / {} · {}/s · {}", fmt::file_size(done), fmt::file_size(total), fmt::file_size(rate), from),
+            };
+            (l.pick(texts::update::DOWNLOADING), detail, Some(share(done, total)))
+        }
     }
 }
 
@@ -5115,7 +5196,7 @@ fn skyward_online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
         Some(job) if job.outcome.is_none() => {
             let (heading, detail, share) = match job.stage {
                 None => (l.pick(texts::installing::GETTING_READY), String::new(), None),
-                Some(SkywardStage::Download(p)) => downloaded(l, p, job.rate),
+                Some(SkywardStage::Download(p)) => downloaded(l, p, job.rate, &job.from),
                 Some(SkywardStage::Write { done, total }) => {
                     let part = share(done, total);
                     (l.pick(texts::skyward_update::WRITING), texts::common::share_done(l, percent(part)), Some(part))
@@ -5533,7 +5614,7 @@ fn file_page(cx: &Ctx, otg: bool) -> Frame {
         None
     };
     let title = if otg { l.among("U 盘", "USB 隨身碟", "USB drive") } else { l.pick(texts::page::FILES) };
-    Frame { dock, button, ..listing(cx, &s.files, root, absent, l.pick(texts::files::NONE), Action::OpenEntry, title) }
+    Frame { dock, button, ..listing(cx, &s.files, root, "", absent, l.pick(texts::files::NONE), Action::OpenEntry, title) }
 }
 
 /// A place's folders and the files in them that can be installed, to
@@ -5551,7 +5632,7 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
         _ => None,
     };
     let empty = l.pick(texts::choose::NONE);
-    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE))
+    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), place_root(place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE))
 }
 
 /// A place's folders and the `.ko` modules in them, to choose one as
@@ -5572,6 +5653,7 @@ pub fn choose_ko(cx: &Ctx, place: Place) -> Frame {
         cx,
         s.folder(Screen::ChooseKo(place)),
         place_name(l, place),
+        place_root(place),
         absent,
         empty,
         Action::ChooseKoEntry,
@@ -5584,10 +5666,12 @@ pub fn choose_ko(cx: &Ctx, place: Place) -> Frame {
 /// entries in one list on the plain page, each row drawn as it scrolls into
 /// view and touched for `action`. In place of the list, `absent` says why
 /// nothing of the folder can be shown, and `empty` that it holds nothing.
+#[allow(clippy::too_many_arguments)]
 fn listing(
     cx: &Ctx,
     folder: &Folder,
     top: &str,
+    root: &str,
     absent: Option<(&str, &str)>,
     empty: &str,
     action: fn(usize) -> Action,
@@ -5597,7 +5681,14 @@ fn listing(
     let bg = files::page(t);
     let mut c = sheet(cx, t.m.h, bg);
     let mut chips = Vec::new();
-    files::chips(&mut c, t, f, cx.state, &mut chips);
+    // Where the list shown stands, by its full path: a chooser's folder is
+    // kept from the top of the phone, as the chips hold it.
+    let shown = if folder.path.starts_with('/') || root.is_empty() {
+        folder.path.clone()
+    } else {
+        format!("{}/{}", root.trim_end_matches('/'), folder.path)
+    };
+    files::chips(&mut c, t, f, cx.state, &shown, &mut chips);
     let action = if cx.state.file_multi { Action::FileSelect } else { action };
     let rows = match (absent, &folder.entries) {
         (Some((note, why)), _) => {
@@ -5618,7 +5709,11 @@ fn listing(
             Some(files::rows(t, f, &shown, action))
         }
     };
-    let pinned = Some(files::strip(t, f, top, &folder.path));
+    let (strip_top, skip) = match root.is_empty() {
+        true => (top.to_string(), 0),
+        false => files::root_of(cx.state.lang, &shown),
+    };
+    let pinned = Some(files::strip(t, f, &strip_top, &shown, skip));
     Frame { bg, rows, pinned, hits: chips, ..Frame::new(t, c, Vec::new(), title, t.m.dp(files::STRIP_TOP_DP)) }
 }
 

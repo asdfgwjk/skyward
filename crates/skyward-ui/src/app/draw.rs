@@ -213,18 +213,18 @@ impl App {
         }
         let t = self.full_theme();
         let m = &t.m;
-        let ph = m.dp(40.0);
-        let pw = m.dp(126.0);
-        // The pill never sits in the camera's hole at the top of the panel:
-        // the touch panel does not reach it, so a pill there cannot be used.
-        let bar = crate::widgets::bar_bottom(&t);
-        let (mut x, mut y) = self.record_pill.unwrap_or(((m.w as f32 - pw) / 2.0, bar + m.dp(8.0)));
+        let ph = m.dp(27.0);
+        let pw = m.dp(100.0);
+        // The pill sits at the top of the panel, under the status bar and
+        // clear of the camera's hole in its middle.
+        let floor = m.dp(4.0);
+        let (mut x, mut y) = self.record_pill.unwrap_or(((m.w as f32 - pw) / 2.0, m.status_cy + m.dp(14.0)));
         x = x.clamp(m.dp(4.0), (m.w as f32 - pw - m.dp(4.0)).max(m.dp(4.0)));
-        y = y.clamp(bar + m.dp(4.0), (m.h as f32 - ph - m.dp(4.0)).max(bar + m.dp(4.0)));
+        y = y.clamp(floor, (m.h as f32 - ph - m.dp(4.0)).max(floor));
         self.record_pill = Some((x, y));
         out.fill_round_rect(x, y, pw, ph, ph / 2.0, Rgba::rgb(26, 26, 28));
-        let dot = (x + ph / 2.0, y + ph / 2.0);
-        let dot_r = m.dp(9.0);
+        let dot = (x + m.dp(17.0), y + ph / 2.0);
+        let dot_r = m.dp(6.5);
         let dot_color = if self.state.record.paused { Rgba::rgb(255, 255, 255) } else { Rgba::rgb(0xfa, 0x38, 0x2e) };
         out.fill_circle(dot.0, dot.1, dot_r, dot_color);
         if self.state.record.paused {
@@ -233,7 +233,7 @@ impl App {
             out.fill_rect(dot.0 + dot_r * 0.15, dot.1 - dot_r * 0.6, dot_r * 0.3, dot_r * 1.2, Rgba::rgb(26, 26, 28));
         }
         let sq = m.dp(9.0);
-        let stop = (x + pw - ph / 2.0, y + ph / 2.0);
+        let stop = (x + pw - m.dp(16.5), y + ph / 2.0);
         out.fill_round_rect(stop.0 - sq / 2.0, stop.1 - sq / 2.0, sq, sq, m.dp(2.0), Rgba::rgb(255, 255, 255));
         out.text_center(&f.value, &self.state.record.elapsed, x + pw / 2.0, y + ph / 2.0, m.dp(14.0), Rgba::rgb(255, 255, 255));
         let body = Rect::new(x, y, pw, ph);
@@ -313,7 +313,7 @@ impl App {
                 widgets::status_bar(out, &full_t, f, &self.bar(clock, info), full_t.pal.status);
             }
             if let Some((text, _)) = &self.toast {
-                widgets::toast(out, &full_t, f, text);
+                widgets::toast(out, &full_t, f, text, self.state.record.on);
             }
             self.compose_power_menu(out, &full_t, f, now);
             return;
@@ -347,7 +347,7 @@ impl App {
             widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
         }
         if let Some((text, _)) = &self.toast {
-            widgets::toast(out, &t, f, text);
+            widgets::toast(out, &t, f, text, self.state.record.on);
         }
         self.compose_power_menu(out, &t, f, now);
         if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
@@ -767,7 +767,7 @@ impl App {
             widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
         }
         if let Some((text, _)) = &self.toast {
-            widgets::toast(out, &t, f, text);
+            widgets::toast(out, &t, f, text, self.state.record.on);
         }
     }
 

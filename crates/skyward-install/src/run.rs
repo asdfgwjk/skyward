@@ -261,7 +261,7 @@ fn receive(ctx: &mut Context, mut conn: Connection<Endpoints>, offer: Offer, res
         }
     };
     let mount = mounted.serve(conn);
-    let done = install(ctx, &mount, offer.size, None).unwrap_or_else(Done::Error);
+    let done = install(ctx, Some(&mount), offer.size, None).unwrap_or_else(Done::Error);
     let (mut conn, served) = mount.unmount();
     let outcome = conclude(done, served, ctx.origin);
     finish(&mut conn, ending(&outcome));
@@ -275,7 +275,7 @@ fn run_file(ctx: &mut Context, path: &Path) -> Outcome {
         Err(e) => return Outcome::Failed(Failure::Unreadable(format!("{e:#}"))),
     };
     let _ = kmsg(&format!("install: {}, {} bytes", path.display(), offer.size));
-    serve_local(ctx, file, offer, path, path.file_name().and_then(|name| name.to_str()))
+    serve_local(ctx, file, offer, path, path.file_name().and_then(|name| name.to_str()), Some(path))
 }
 
 /// Install the package the system left on a partition, read through the
@@ -286,12 +286,19 @@ fn run_mapped(ctx: &mut Context, map: &Path) -> Outcome {
         Err(e) => return Outcome::Failed(Failure::Unreadable(format!("{e:#}"))),
     };
     let _ = kmsg(&format!("install: the package {} maps, {} bytes", map.display(), offer.size));
-    serve_local(ctx, blocks, offer, map, None)
+    serve_local(ctx, blocks, offer, map, None, None)
 }
 
 /// Serve a package the phone holds, which `path` names, and install it;
 /// `file_name` is the name of its file, where it lies in one of its own.
-fn serve_local<S: fuse::Source + Send + 'static>(ctx: &mut Context, source: S, offer: Offer, path: &Path, file_name: Option<&str>) -> Outcome {
+fn serve_local<S: fuse::Source + Send + 'static>(
+    ctx: &mut Context,
+    source: S,
+    offer: Offer,
+    path: &Path,
+    file_name: Option<&str>,
+    direct: Option<&Path>,
+) -> Outcome {
     if offer.size == 0 {
         return Outcome::Refused(Refusal::Unknown);
     }
@@ -299,14 +306,45 @@ fn serve_local<S: fuse::Source + Send + 'static>(ctx: &mut Context, source: S, o
         return failed(anyhow!(e).context(format!("serve {}", path.display())));
     }
     ctx.send(Event::Checking { size: offer.size });
+    // A package that is a file on the phone is read as the file it is: the
+    // link scripts are handed leads to the file itself, and the file is
+    // read at its own speed, with no filesystem of ours between. An update
+    // is served through one, since its progress is how much of its payload
+    // is read.
+    if let Some(file) = direct
+        && !serves_through_us(file)
+    {
+        if let Err(e) = fuse::link(file) {
+            return failed(e);
+        }
+        let done = install::<S>(ctx, None, offer.size, file_name).unwrap_or_else(Done::Error);
+        fuse::unlink();
+        return conclude(done, Ok(None), ctx.origin);
+    }
     let mounted = match fuse::mount(offer) {
         Ok(mounted) => mounted,
         Err(e) => return failed(e),
     };
     let mount = mounted.serve(source);
-    let done = install(ctx, &mount, offer.size, file_name).unwrap_or_else(Done::Error);
+    let done = install(ctx, Some(&mount), offer.size, file_name).unwrap_or_else(Done::Error);
     let (_, served) = mount.unmount();
     conclude(done, served, ctx.origin)
+}
+
+/// Whether the package at `path` is one served through a filesystem of our
+/// own: an update package, whose progress is how much of its payload is
+/// read. Every other package is read as the file it lies in.
+fn serves_through_us(path: &Path) -> bool {
+    let identified = File::open(path)
+        .map_err(|e| format!("{e:#}"))
+        .and_then(|file| package::identify(BufReader::with_capacity(1 << 16, file)).map_err(|e| format!("{e:#}")));
+    match identified {
+        Ok(Package::Update(_)) => true,
+        Ok(_) => false,
+        // A package that cannot be read through is served through the
+        // filesystem, whose install says what is wrong with it.
+        Err(_) => true,
+    }
 }
 
 /// Tell the computer the package has been read, so `adb sideload` ends; in
@@ -429,12 +467,30 @@ fn conclude(done: Done, served: Result<Option<Fault>>, origin: Origin) -> Outcom
 
 /// Install the package being served, `size` bytes; `file_name` is the name
 /// of its file, where it is one on the phone.
-fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<&str>) -> Result<Done> {
+fn install<S>(ctx: &mut Context, mount: Option<&Mount<S>>, size: u64, file_name: Option<&str>) -> Result<Done> {
+    // The decompression and the writes go at the CPU's top while they run:
+    // a cluster under a load-following governor stays at the frequency the
+    // load asks for, and an install asks for all of it. What was done to
+    // them goes to the log, so a slow step can be told from a slow CPU.
+    let top = skyward_sys::cpu::at_top();
+    match &top {
+        Ok(top) => {
+            let _ = kmsg(&format!("install: the CPUs run at their top: {}", top.raised().join(", ")));
+        }
+        Err(e) => {
+            let _ = kmsg(&format!("install: the CPUs stay as they are: {e:#}"));
+        }
+    }
+    let _top = top.ok();
     let file = File::open(fuse::PACKAGE).context("open the package")?;
     let package = package::identify(BufReader::with_capacity(1 << 16, file))?;
     let _ = kmsg(&format!("install: {}", describe(&package)));
     match package {
-        Package::Update(update) => update_system(ctx, mount, &update),
+        Package::Update(update) => update_system(
+            ctx,
+            mount.context("an update is served, so how much of its payload is read is followed")?,
+            &update,
+        ),
         // The system asks for packages that install themselves, as Android's
         // own recovery takes nothing else; an image needs someone to say
         // where it goes.
@@ -1186,6 +1242,7 @@ fn run_binary(ctx: &Context) -> Result<(i32, bool)> {
             Ok(Said::Request(Request::Print(text))) if text.is_empty() => {}
             Ok(Said::Request(Request::Print(text))) => {
                 writeln!(log, "{text}").context("write the log")?;
+                let _ = kmsg(&format!("install: {text}"));
                 ctx.send(Event::Print(text));
             }
             Ok(Said::Request(Request::WipeCache)) => {

@@ -14,11 +14,11 @@ use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 pub type Servers = Arc<Mutex<Vec<Ipv4Addr>>>;
 
 /// How long reaching a server may take.
-const CONNECT: Duration = Duration::from_secs(15);
+const CONNECT: Duration = Duration::from_secs(6);
 
 /// How long a connection may go without a byte either way before it is
 /// taken as lost: a download read as it comes has no end to wait for.
-const STALL: Duration = Duration::from_secs(30);
+const STALL: Duration = Duration::from_secs(12);
 
 #[derive(Debug)]
 struct Lookup(Servers);

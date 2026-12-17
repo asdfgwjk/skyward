@@ -48,6 +48,9 @@ pub struct Frame {
     pub caret: Option<widgets::Caret>,
     /// A list open over the page from its bar.
     pub menu: Option<Menu>,
+    /// The sheet a page draws over the page under it, where the compose
+    /// blurs that page under it: the control center's glass.
+    pub sheet: Option<Rect>,
     /// A text field's card, where a finger puts the caret.
     pub text_field: Option<Rect>,
     /// The round button at the right end of the bar: what it shows, and
@@ -225,6 +228,7 @@ impl Frame {
             dock: None,
             caret: None,
             menu: None,
+            sheet: None,
             text_field: None,
             button: None,
         }

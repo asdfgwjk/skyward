@@ -68,6 +68,20 @@ mod tests {
     }
 
     #[test]
+    fn every_module_can_be_switched_off_at_once() {
+        let mut app = App::new(Screen::Modules, W, H, PPD);
+        app.set_modules(Ok(vec![row("a", true), row("b", false), row("c", true)]));
+        assert_eq!(
+            app.act(Action::ModuleDisableAll, 0),
+            vec![
+                Effect::ModuleSwitch { id: "a".into(), on: false },
+                Effect::ModuleSwitch { id: "c".into(), on: false },
+            ],
+            "the ones on are switched off, the one already off is left"
+        );
+    }
+
+    #[test]
     fn the_page_lists_the_modules_and_opens_one_by_its_place() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Modules, W, H, PPD);

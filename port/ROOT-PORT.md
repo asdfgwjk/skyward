@@ -1296,3 +1296,221 @@ UI 471 项测试全过。
 重下版镜像：`port/skyward-plq110-0.6.1-ossi-latest.img`，104,857,600 B，
 sha256 `c1a450e11d46cb08fae2b117114943029d346965d3bc41f2cec60d7a23198b4b`，ramdisk 89,894,570 B，
 `recovery` sha256 `f7244d97…`。
+## 控制中心下拉时先去暗
+
+- 现象：屏幕被空闲调暗（curtain 的 DARKEN 淡入）后马上下拉控制中心，面板会跟着暗一下，
+  再按 BRIGHTEN（520 ms）慢慢亮起来，状态栏电量图标尤其明显。
+- 修复：`Fade::snap`（无动画置位）；`control_pull` 一收到下拉就把 curtain 直接置 0，
+  下拉的面板从第一帧就是亮的，不再透出之前的暗层。
+- UI 471 项测试全过，clippy 全绿。
+
+面板版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-panel.img`，104,857,600 B，
+sha256 `919001878a648dd51c679fd6a815d2a4bc29182b49f5dc3ee3c552df86266abd`，ramdisk 89,885,697 B，
+`system/bin/recovery` sha256 `d4a96533…`。
+
+## 控制中心按 480dpi 排版
+
+- 设备配置（PLQ110）是 560dpi；控制中心的圆圈/卡片/字号是按 480dpi 的设计做的，560 下偏大。
+- `compose_control_panel` 单独为控制页建一个 480dpi 的主题（`Theme::{light,dark}(w, h, 3.0)`，沿用当前明暗与强调色），
+  页面下方的底图仍用设备主题；触摸命中随 480 的 Frame 走。
+- 预览（`--device devices/PLQ110.toml`，560 设备）确认：`t4-control-light.png` 的圆圈、卡片、状态卡回到 480 的比例。
+- UI 471 项测试全过，clippy 全绿。
+
+控制中心 480 版镜像：`port/skyward-plq110-0.6.0-ossi-20261213-ctl480.img`，104,857,600 B，
+sha256 `e0569fb68c29115b905c2b232918343262518980c2875b38462dcaf4d283bd6e`，ramdisk 89,886,537 B，
+`system/bin/recovery` sha256 `025c648e…`。
+
+## 玻璃基线的 480dpi 整机移植
+
+- 0.5.32-glass 镜像的 `skyward/device.toml` 是 `density = 480`（1272 px / 424 dp）；
+  现在的 PLQ110 配置是 560（363 dp），整套页面比玻璃设计大一号。
+- 按玻璃基线把 `devices/PLQ110.toml` 改回 480，注释说明这是玻璃设计所用的密度；
+  `skyward-config` 的断言同步改成 480。
+- 控制中心原本已单独按 480 排版，现在整机都是 480，两者一致；预览 `preview-g480/02-home-light.png` 确认首页比例正常。
+- skyward-config 33 项、UI 471 项测试全过，clippy 全绿。
+
+玻璃 480 版镜像：`port/skyward-plq110-0.6.2-ossi-glass480.img`，104,857,600 B，
+sha256 `8123c7ff39196674ed4df6dc3939cc0d312122e230c66bd862dc560b2814782f`，ramdisk 89,886,588 B，
+`recovery` sha256 `025c648e…`（与 ctl480 同二进制，只有 device.toml 的密度/注释不同）。
+
+## 任务页回到首页
+
+- 玻璃基线里的任务页（`Screen::Tasks`）在 0.6.x 首页的 @tools 分组里没有入口，只能从“高级”页进。
+- `home::Entry` 增加 `Tasks`（id `tasks`，名称 任务/任務/Tasks，时钟图标，打开 `Screen::Tasks`），
+  默认放在 @tools 的第一行；首页排序页也能看到并移动它。
+- 预览 `preview-tasks/02-home-light.png` 确认 @tools 第一行是“任务”。
+- UI 471 项测试全过，clippy 全绿。
+
+任务入口版镜像：`port/skyward-plq110-0.6.2-ossi-tasks.img`，104,857,600 B，
+sha256 `586f4f918c6ed45c0730ad5e53d4fd132e6e32ae5b991d10fffa55be289fb32b`，ramdisk 89,886,643 B，
+`recovery` sha256 `9d85f3c3…`。
+
+## 熄灭前的调暗从 5% 提到 20%
+
+日志（kernel.log 的 DSI backlight 记录）显示熄灭流程：满亮 → 365 ms 渐暗到 **5%** → 保持 7 s → 熄屏。
+5% 时整屏几乎全黑，状态栏电量图标（半透明墨色）看着就是“变暗”，控制中心在这段时间下拉也是先暗后亮。
+
+- `DIM_CEILING` 0.05 → 0.2：熄灭前的调暗最多到 20%，仍然能读出内容；`DIM_MS` 7 s 不变。
+- 测试（含 `dim_level` 的断言）全过，clippy 全绿。
+
+20% 调暗版镜像：`port/skyward-plq110-0.6.2-ossi-dim20.img`，104,857,600 B，
+sha256 `5705d008643e5f7fb9602712f2cc14303e7e4ef540a0407f89b2a3ac8834452d`，ramdisk 89,886,644 B，
+`recovery` sha256 `e65e4b4d…`。
+
+## 启动时等 misc 设备就绪
+
+新日志显示一次启动里 recovery 起了两次：3.2 s 第一次读 `/dev/block/by-name/misc` 失败退出
+（`recovery failed: read ... misc: No such file or directory`），init 8.1 s 才重启成功——中间约 5 s 黑屏。
+
+- 原因：by-name 链接随块设备就绪才建立，可能晚于 init 启动 recovery 服务。
+- 修复：`recovery()` 读 BCB 前最多等 10 s（每 50 ms 重试），设备就绪就继续，不再让 init 重启整个进程。
+- clippy 全绿。
+
+启动等待版镜像：`port/skyward-plq110-0.6.2-ossi-bootwait.img`，104,857,600 B，
+sha256 `fd18fc8e691cbd247b27ce7a2a21f4d6cf484ba85593858fb716dba4f90e638d`，ramdisk 89,886,736 B，
+`recovery` sha256 `7601013d…`。
+
+另外 AVI 是录屏功能的产物（1180 帧、65 MB、636×1400 MJPG），中间的黑段是录屏期间屏幕熄灭/锁屏，
+录制的就是黑面板，属正常；`record: started/stopped` 与截图保存的日志都正常。
+
+## 控制中心在锁屏上下拉时的黑屏
+
+录屏 `11244.avi` 的黑段不是熄屏：控制中心在**锁屏**上下拉时，整页变黑（只有控制中心自己的
+时钟/日期和第一行圆钮可见），收起后锁屏壁纸才重新出现。
+
+- 原因：控制中心把“下面的页面”按可视带（Band）渲染并贴回；锁屏的壁纸是整张画出来的，
+  带渲染下没有画出来，于是露出黑底。
+- 修复：`compose_control_panel` 对 `Screen::Lock` 用**整页渲染**（band 为 None），其余页面仍用带渲染；
+  `blit_band` 取屏幕高的一条，锁屏无滚动，正好整屏。
+- UI 471 项测试全过，clippy 全绿。
+
+控制中心黑屏版镜像：`port/skyward-plq110-0.6.2-ossi-ctlblack.img`，104,857,600 B，
+sha256 `df6d28cfbbfd42f660f9eae9ad821ec136375260e303c629e39d5d3175384cc5`，ramdisk 89,886,682 B，
+`recovery` sha256 `553a2f9b…`。
+
+## 控制中心下面的页面改成整页渲染（所有页面）
+
+上一版只把锁屏改成整页；截图显示控制中心在**首页**上下拉后上拉（关闭）会黑屏，
+而 kernel.log 里 backlight 一直是 1055（面板没熄），是软件画面黑，不是熄屏。
+
+- `compose_control_panel` 的“下面的页面”不再按 Band 渲染（首页/锁屏都一样整页渲染再取整屏），
+  避免带渲染下壁纸不画、露出黑底；关闭时下面显示的就是完整的首页/锁屏。
+- UI 471 项测试全过，clippy 全绿。
+
+控制中心整页版镜像：`port/skyward-plq110-0.6.2-ossi-ctlunder.img`，104,857,600 B，
+sha256 `e0e565290805cc4ca773ee6435c2088898bd69366babfbab096a8dc3bfcd18b9`，ramdisk 89,886,720 B，
+`recovery` sha256 `80a949a3…`。
+
+## 控制中心下拉/上拉黑屏的真正原因：curtain 被 snap 反了
+
+前面为了修“下拉先暗后亮”，在 `control_pull` 里写了 `self.curtain.snap(false)`。
+但 curtain 的 level 是**保留亮度**（1 = 亮，0 = 全黑，`Canvas::dim` 用 level 当 keep 乘），
+`snap(false)` 等于每次下拉都把整屏乘成 0 —— 于是下拉变暗、上拉关闭后**完全黑**，背光却仍是 1055。
+
+- 修复：`control_pull` 改成 `self.curtain.snap(true)`（立刻回到亮），下拉的面板本来就该是亮的；
+- 新增测试：面板放走后再次 `compose`，断言画面上有亮像素（回归测试，能复现旧的 0 亮像素黑屏）；
+- 下面是锁屏的整页渲染、其它页面保留带渲染与滚动；UI 471 项测试全过，clippy 全绿。
+
+控制中心黑屏修复镜像：`port/skyward-plq110-0.6.2-ossi-curtain.img`，104,857,600 B，
+sha256 `43af83b427a13274d17ebe1ff7c6501e8aeed015cfe54d2752b6ab1d3b964654`，ramdisk 89,886,676 B，
+`recovery` sha256 `c920d9de…`。
+
+## 控制中心拖开时背景黑：下面的页面又改回整页渲染
+
+“下拉过程中背景黑、放手后才透明”是下面的页面在**拖动期间**按带渲染，壁纸（整张图）没画出来，
+露出黑底；放手后重画一次才正常。控制中心本来就是从顶部拉起、页面通常在顶部，所以直接整页渲染：
+
+- `compose_control_panel` 把 under 页面一律 `band: None` 整页渲染，再 `blit_band` 取整屏；
+- 新增测试 `the_page_under_shows_while_the_panel_is_still_dragged_open`：顶边拖开面板（手指未松）时，
+  面板下方那一行必须与首页原来的那一行一致；UI 现在 472 项全过，clippy 全绿。
+
+拖动整页版镜像：`port/skyward-plq110-0.6.2-ossi-under2.img`，104,857,600 B，
+sha256 `256445a2dc13e7c8872183672bee1497d621cbf1db13067eca91a5635f2983ff`，ramdisk 89,886,700 B，
+`recovery` sha256 `9dcc75b6…`。
+
+## 控制中心面板改成玻璃（半透明）
+
+- `CONTROL_SHEET` 从 `rgb(0x12,0x12,0x17)` 改成带 alpha `0xdd`（87% 不透明）：面板不再是不透明黑卡，
+  下面的页面/壁纸会透上来一点，拖动和放手后都是玻璃感；圆钮/卡片/状态卡仍保持原来的深色以便读字。
+- 预览 `preview-glass/t4-control-light.png` 可见面板透出首页的浅色；边缘测试放宽为“边缘不是黑”；
+  UI 473 项测试全过，clippy 全绿。
+
+玻璃面板版镜像：`port/skyward-plq110-0.6.2-ossi-glass.img`，104,857,600 B，
+sha256 `940322ffb4cb637704c525d90d526751e094c38188cf9be227a698110cf1c3c8`，ramdisk 89,886,722 B，
+`recovery` sha256 `50a33071…`。
+
+## 控制中心玻璃：背后的页面加模糊
+
+录屏里 87% 的半透明面板让下面页面的文字清晰地透上来，看着乱。现在：
+
+- `Frame.sheet` 记下面板的圆角矩形（`pages::control` 填）；
+- `compose_control_panel` 在画半透明面板之前，把该矩形内的下面页面做一次盒式模糊（半径 10 dp），
+  再叠 87% 的面板：下面的页面变成磨砂玻璃的底色，字不再可读；
+- 拖动/关闭时矩形跟着面板的 `shift` 走；UI 473 项测试全过，clippy 全绿。
+
+磨砂玻璃版镜像：`port/skyward-plq110-0.6.2-ossi-frost.img`，104,857,600 B，
+sha256 `b981585c22a253bcd4aab571800dea89f4fa8a3be6ddc3e394cb4fec6307e42e`，ramdisk 89,889,060 B，
+`recovery` sha256 `9b90b1bc…`。
+
+## 磨砂区域裁成面板的圆角，不再露出矩形边
+
+- 上一版模糊按面板的**外接矩形**写回，四角在圆角之外会露出一块磨砂的矩形，截图里红线标的就是这些边。
+- `blur_rect` 增加圆角参数：只写圆角矩形内的像素，四角之外保持原页面；调用传 `m.card_radius`。
+- UI 473 项测试全过，clippy 全绿。
+
+圆角磨砂版镜像：`port/skyward-plq110-0.6.2-ossi-frost2.img`，104,857,600 B，
+sha256 `83e7f2966afcde5fa5908399d00ca8dd9a5e374db03f8edc061c7e83ed1becf1`，ramdisk 89,889,524 B，
+`recovery` sha256 `c8174ece…`。
+
+## 更磨砂 + 面板外阴影收窄
+
+- 玻璃磨砂：模糊半径 10dp → **18dp**，面板 alpha 0xdd → **0xe8**，透上来的字基本不可读；
+- 面板外那圈黑：是面板的投影（26dp 扩散、alpha 46），缩小为 **14dp、alpha 22**，不再像一块黑把面板外面盖住。
+- UI 473 项测试全过，clippy 全绿。
+
+强磨砂版镜像：`port/skyward-plq110-0.6.2-ossi-frost3.img`，104,857,600 B，
+sha256 `8da6186ef384802c04cd35d43707a503763b2cf83c647b6416e78079fac7cbd7`，ramdisk 89,889,524 B，
+`recovery` sha256 `755c6181…`。
+
+## 磨砂改成“一次算好，每帧只贴”
+
+- 之前每帧都在 `blur_rect` 里做 18dp（54px）盒式模糊，一次约 4 亿次乘加，下拉拖动的每一帧都卡住；
+  录屏里“面板外面一黑一黑”就是 UI 卡顿/录制线程拿不到新帧。
+- 现在下面的页面只模糊**一次**（`blur_canvas`，滑窗盒式 O(w·h)），存进 `control_under_blurred`；
+  每帧只按面板圆角矩形从模糊图拷贝一层（`frost_rect`），拖动时随 `shift` 移动。
+- UI 473 项测试全过，clippy 全绿。
+
+顺畅磨砂版镜像：`port/skyward-plq110-0.6.2-ossi-frost4.img`，104,857,600 B，
+sha256 `7f4b8025fffe3cbdeb6d599f848d318864f3daaf1043ec31b1135073253f3113`，ramdisk 89,890,671 B，
+`recovery` sha256 `59eba9cd…`。
+
+## 控制中心拖动时的回归测试
+
+- 新增 `the_page_shows_above_the_panel_while_it_is_dragged_up`：面板被向上拖走（`control_away > 0`）时，
+  面板**上面**那一行、以及面板自己顶部留白处，必须和录屏页原样一致（不是黑）；
+- 测试分别用首页和录屏页做下面页面，均通过：在当前合成逻辑里，拖动中面板外面/顶部留白都画的是下页。
+- UI 474 项测试全过，clippy 全绿。
+
+## 下拉打开时面板外面黑：底页的底色没画
+
+- 参考视频（11232.mp4，实拍）里下拉打开时面板外面是首页；现在黑，是因为控制中心的“下面页面”只做了
+  `pages::render`，首页那种由 compose 画背景场（hero 光晕/底色）的页面，画布本身是透明的，
+  贴到黑底上就是黑的。
+- 修复：建 under 画布时先用该页的 `frame.bg` 铺满，再把页面画上去；面板外面/顶部留白就有页面底色了。
+- UI 474 项测试全过，clippy 全绿。
+
+底页底色版镜像：`port/skyward-plq110-0.6.2-ossi-underbg.img`，104,857,600 B，
+sha256 `325a92e2c2d6324e6415fe396f17debb15d679c0547078425e1eac6fc89a8143`，ramdisk 89,890,591 B，
+`recovery` sha256 `366b3869…`。
+
+## 首页回到玻璃基线的淡紫底（以 0.5.32-glass 为准）
+
+- 从 0.5.32-glass 的首页取样：底色约 `#cdc6da`（淡紫灰），白卡片压在上面；当前 0.6.2 首页是灰白 `#f3f3f3`。
+- `pages::home` 用 `HOME_FIELD = rgb(0xcd,0xc6,0xda)` 作首页底色（暗色主题与分屏侧栏仍用主题底色），
+  `Frame.bg` 也设成该色：控制中心下拉时面板外面的底页、滚动边缘都是这层淡紫。
+- 预览 `preview-field3/02-home-light.png` 确认首页是淡紫底 + 白卡片。
+- 分屏两个测试按“侧栏保持主题底色”通过；UI 474 项全过，clippy 全绿。
+
+玻璃首页版镜像：`port/skyward-plq110-0.6.2-ossi-field.img`，104,857,600 B，
+sha256 `9af344240d1ce73cc3c54b15c565520776f232fd3cedcbd7e80d83bb70175d78`，ramdisk 89,890,575 B，
+`recovery` sha256 `b1c9adc6…`。

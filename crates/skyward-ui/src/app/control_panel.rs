@@ -10,6 +10,10 @@ const KEEP: f32 = 0.2;
 /// How long its slide takes.
 const SLIDE_MS: u64 = 260;
 
+/// How much of the page behind the panel is kept lit, as the phone's own
+/// shade leaves it: the rest is darkened so the glass reads over it.
+const CONTROL_KEEP: f32 = 0.427;
+
 /// A panel let go: where it was, where it goes, and since when.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PanelSlide {
@@ -27,7 +31,9 @@ impl App {
         }
         self.control_under = Some((self.screen(), self.top().1));
         self.control_under_canvas = None;
+        self.control_under_blurred = None;
         self.control_away = 0.0;
+        self.control_reveal = self.h as f32;
         self.control_last = None;
         self.control_slide = None;
     }
@@ -36,13 +42,26 @@ impl App {
     pub(super) fn clear_control(&mut self) {
         self.control_under = None;
         self.control_under_canvas = None;
+        self.control_under_blurred = None;
         self.control_away = 0.0;
+        self.control_reveal = self.h as f32;
         self.control_last = None;
         self.control_slide = None;
     }
 
+    /// The pull from the status bar has brought the panel down `rows` rows:
+    /// the page under shows below them until the finger has carried the
+    /// panel all the way.
+    pub fn reveal_control(&mut self, rows: f32) {
+        self.control_reveal = rows.clamp(0.0, self.h as f32);
+        self.refresh();
+    }
+
     /// A finger drags the panel up one for one; `y0` is where it came down.
     pub(super) fn control_pull(&mut self, y0: f32, y: f32, now: u64) {
+        // The pull is a touch, and a touch brings the screen back at once:
+        // the panel does not show through the dark it was dimmed by.
+        self.curtain.snap(true);
         self.control_away = (y0 - y).clamp(0.0, self.h as f32);
         self.control_last = Some((now, self.control_away));
         self.dirty = true;
@@ -96,14 +115,37 @@ impl App {
         if self.control_under_canvas.is_none()
             && let Some((under, scroll)) = self.control_under
         {
-            let band = Band { rows: (scroll.max(0.0) as u32, (scroll.max(0.0) as u32).saturating_add(self.h)), cols: (0, m.w) };
-            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
+            // Drawn whole: a band leaves the wallpaper, a picture of the
+            // whole screen, black under the sheet while the panel is
+            // dragged open. It shows the page as it stood, at the scroll it
+            // had: pulling the panel down does not carry the page with it.
+            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
             let frame = pages::render(under, &cx);
+            // The page's own colour under its drawing: a page whose field the
+            // compose draws (the hero glow) leaves its canvas clear, and
+            // without this the glass would show black where the page is.
             let mut canvas = Canvas::new(m.w, self.h);
-            canvas.blit_band(&frame.canvas, 0);
+            canvas.fill_rect(0.0, 0.0, m.w as f32, self.h as f32, frame.bg);
+            let row = m.w as usize * 4;
+            let first = scroll.round().max(0.0) as usize;
+            let rows = self.h as usize;
+            for y in 0..rows {
+                let from = (first + y) * row;
+                if from + row > frame.canvas.data.len() {
+                    break;
+                }
+                canvas.data[y * row..y * row + row].copy_from_slice(&frame.canvas.data[from..from + row]);
+            }
+            self.control_under_blurred = Some(blur_canvas(&canvas, m.dp(18.0) as u32));
             self.control_under_canvas = Some(canvas);
         }
-        if let Some(canvas) = &self.control_under_canvas {
+        // The page the panel is raised over is blurred and darkened whole,
+        // as the phone's own shade leaves it: the glass shows through the
+        // dimming and the page does not read under the panel's words.
+        if let Some(blurred) = &self.control_under_blurred {
+            out.blit_at(blurred, 0, 0);
+            out.dim(CONTROL_KEEP);
+        } else if let Some(canvas) = &self.control_under_canvas {
             out.blit_at(canvas, 0, 0);
         }
         // The sheet's own design is laid out at 480 dpi, whatever the panel
@@ -118,32 +160,114 @@ impl App {
             band: None,
         };
         let frame = pages::render(Screen::Control, &cx);
+        // The sheet is drawn over the page it is raised on: the clock and
+        // the pencil lie on that page, the sheet itself a rounded layer a
+        // little narrower than the screen.
+        // A finger carrying the panel up moves it up: the page under it
+        // comes into view below.
+        let shift = -(self.control_away.round() as i32);
         let panel = &frame.canvas;
-        let h = panel.h.min(self.h);
-        let w = panel.w.min(m.w);
-        // The bottom corners are the card's own rounding: the rows above the
-        // curve go across, the rows through it are inset by what the circle
-        // leaves out, and the page under shows at the corners.
-        let r = m.card_radius.min(h as f32 / 2.0) as u32;
-        let shift = self.control_away.round() as i32;
-        for y in 0..h {
-            let dy = y as i32 - shift;
-            if dy < 0 || dy >= out.h as i32 {
-                continue;
-            }
-            let inset = if y + r >= h {
-                let d = (y + r - h) as f32;
-                (r as f32 - (r as f32 * r as f32 - d * d).max(0.0).sqrt()).round() as u32
-            } else {
-                0
-            };
-            let start = (y as usize * panel.w as usize + inset as usize) * 4;
-            let to = (dy as usize * out.w as usize + inset as usize) * 4;
-            let len = (w - inset * 2) as usize * 4;
-            out.data[to..to + len].copy_from_slice(&panel.data[start..start + len]);
+        if panel.h <= self.h && panel.whole() {
+            out.lay(panel, 0, shift, 1.0);
         }
+        // A pull from the status bar shows the panel only as far down as the
+        // finger has brought it, and the panel itself ends under the state
+        // card: below either the page under is as it was, with nothing of
+        // the overlay drawn over it.
+        let reveal = self.control_reveal.round() as usize;
+        let below = (panel.h as i32 + shift).max(0) as usize;
+        let reveal = reveal.min(below);
+        if reveal < out.h as usize
+            && let Some(under) = &self.control_under_canvas
+        {
+            let row = out.w as usize * 4;
+            for y in reveal..out.h as usize {
+                let at = y * row;
+                out.data[at..at + row].copy_from_slice(&under.data[at..at + row]);
+            }
+        }
+        // The overlay's foot is rounded at both ends: what the corners leave
+        // out is the page under, as the rows below the foot are.
+        let corner = (m.dp(20.0).round() as usize).min(reveal);
+        if corner > 0
+            && reveal <= out.h as usize
+            && let Some(under) = &self.control_under_canvas
+        {
+            let row = out.w as usize * 4;
+            let c = corner as f32;
+            for y in (reveal - corner)..reveal {
+                let d = (y - (reveal - corner)) as f32;
+                let s = (c * c - d * d).max(0.0).sqrt();
+                let cut = ((c - s).ceil() as usize).min(out.w as usize);
+                for x in (0..cut).chain((out.w as usize - cut)..out.w as usize) {
+                    let at = y * row + x * 4;
+                    out.data[at..at + 4].copy_from_slice(&under.data[at..at + 4]);
+                }
+            }
+        }
+        let h = panel.h.min(self.h);
         self.height = h as f32;
         self.frame = Some(frame);
+    }
+}
+
+/// The whole canvas blurred, a box blur `radius` pixels wide: the page the
+/// glass shows, made once rather than a frame at a time.
+fn blur_canvas(src: &Canvas, radius: u32) -> Canvas {
+    let mut c = src.clone();
+    if radius > 0 {
+        box_blur(&mut c.data, c.w as usize, c.h as usize, radius as i32);
+    }
+    c
+}
+
+/// A box blur of `data`, `w` by `h`, in place: one pass across and one down,
+/// each a window slid from pixel to pixel.
+fn box_blur(data: &mut [u8], w: usize, h: usize, r: i32) {
+    let n = (2 * r + 1) as u32;
+    let mut tmp = data.to_vec();
+    for y in 0..h {
+        let base = y * w * 4;
+        let mut acc = [0u32; 4];
+        for k in -r..=r {
+            let x = k.clamp(0, w as i32 - 1) as usize;
+            for c in 0..4 {
+                acc[c] += data[base + x * 4 + c] as u32;
+            }
+        }
+        for x in 0..w {
+            let at = base + x * 4;
+            for c in 0..4 {
+                tmp[at + c] = (acc[c] / n) as u8;
+            }
+            let add = (x as i32 + r + 1).clamp(0, w as i32 - 1) as usize;
+            let rem = (x as i32 - r).clamp(0, w as i32 - 1) as usize;
+            for c in 0..4 {
+                acc[c] += data[base + add * 4 + c] as u32;
+                acc[c] -= data[base + rem * 4 + c] as u32;
+            }
+        }
+    }
+    for x in 0..w {
+        let mut acc = [0u32; 4];
+        for k in -r..=r {
+            let y = k.clamp(0, h as i32 - 1) as usize;
+            for c in 0..4 {
+                acc[c] += tmp[(y * w + x) * 4 + c] as u32;
+            }
+        }
+        for y in 0..h {
+            let at = (y * w + x) * 4;
+            for c in 0..4 {
+                data[at + c] = (acc[c] / n) as u8;
+            }
+            let add = (y as i32 + r + 1).clamp(0, h as i32 - 1) as usize;
+            let rem = (y as i32 - r).clamp(0, h as i32 - 1) as usize;
+            for c in 0..4 {
+                acc[c] += tmp[(add * w + x) * 4 + c] as u32;
+                acc[c] -= tmp[(rem * w + x) * 4 + c] as u32;
+            }
+        }
     }
 }
 
@@ -151,6 +275,11 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::testing::*;
+
+    /// Whether `line`, as drawn, is `blurred` darkened by the shade's dim.
+    fn is_dimmed_blurred(line: &[u8], blurred: &[u8]) -> bool {
+        line.chunks(4).zip(blurred.chunks(4)).all(|(got, was)| (0..3).all(|k| (f32::from(got[k]) - f32::from(was[k]) * CONTROL_KEEP).abs() <= 3.0))
+    }
 
     #[test]
     fn the_panel_follows_the_finger_and_goes_when_let_go_far_enough() {
@@ -170,6 +299,168 @@ mod tests {
         app.tick(400);
         assert_eq!(app.screen(), Screen::Home, "let go far enough, it goes");
         assert!(app.control_under.is_none());
+        // The page under is drawn again, lit, not left black.
+        let mut back = Canvas::new(W, H);
+        app.compose(&mut back, &f, &i, "12:00", 400);
+        assert!(
+            back.data.chunks(4).any(|p| p[0] > 24 || p[1] > 24 || p[2] > 24),
+            "the home page shows after the panel goes"
+        );
+    }
+
+    #[test]
+    fn the_page_under_shows_while_the_panel_is_still_dragged_open() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut under = Canvas::new(W, H);
+        app.compose(&mut under, &f, &i, "12:00", 0);
+        app.touch(Touch::Down(W as f32 / 2.0, 10.0), &f, 10);
+        app.touch(Touch::Move(W as f32 / 2.0, 300.0), &f, 50);
+        assert_eq!(app.screen(), Screen::Control, "the drag opens the panel");
+        let mut during = Canvas::new(W, H);
+        app.compose(&mut during, &f, &i, "12:00", 60);
+        // Beside the sheet's edge the page under shows, blurred and dimmed.
+        let beside = 100usize;
+        let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
+        let edge = |c: &Canvas, y: usize| (0..8usize).flat_map(|x| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec()).collect::<Vec<u8>>();
+        assert!(is_dimmed_blurred(&edge(&during, beside), &edge(blurred, beside)), "the page under shows blurred and dimmed while the finger is down");
+    }
+
+    #[test]
+    fn the_clock_lies_on_the_page_under_while_the_panel_is_dragged_open() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Record, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut under = Canvas::new(W, H);
+        app.compose(&mut under, &f, &i, "12:00", 0);
+        app.touch(Touch::Down(W as f32 / 2.0, 10.0), &f, 10);
+        app.touch(Touch::Move(W as f32 / 2.0, 300.0), &f, 50);
+        assert_eq!(app.screen(), Screen::Control);
+        let mut during = Canvas::new(W, H);
+        app.compose(&mut during, &f, &i, "12:00", 60);
+        let row = W as usize * 4;
+        let pixel = |c: &Canvas, x: usize, y: usize| c.data[y * row + x * 4..y * row + x * 4 + 4].to_vec();
+        // The bare edges of the sheet let the page under through, not black.
+        for x in [8, W as usize - 8] {
+            let p = pixel(&during, x, 400);
+            assert!(p[0] > 40 || p[1] > 40 || p[2] > 40, "the page shows at the edge, not black: {p:?}");
+        }
+    }
+
+    #[test]
+    fn the_page_shows_below_the_panel_while_it_is_dragged_up() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Record, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut under = Canvas::new(W, H);
+        app.compose(&mut under, &f, &i, "12:00", 0);
+        app.act(Action::Open(Screen::Control), 0);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let panel = app.height;
+        app.touch(Touch::Down(W as f32 / 2.0, panel * 0.8), &f, 10);
+        app.touch(Touch::Move(W as f32 / 2.0, panel * 0.3), &f, 20);
+        assert!(app.control_away > 0.0);
+        let mut during = Canvas::new(W, H);
+        app.compose(&mut during, &f, &i, "12:00", 30);
+        let row = W as usize * 4;
+        let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
+        // The panel's top is carried up with the finger: the band below the
+        // status bar is the panel itself, not the page left behind by a
+        // panel that moved the other way.
+        let away = app.control_away.round() as usize;
+        let lifted = 40usize.min(H as usize - 1);
+        assert_ne!(line(&during, lifted), line(&under, lifted), "the sheet is carried up with the finger");
+        // Below the lifted panel the page under shows as it was: nothing of
+        // the panel or its overlay is drawn there.
+        let below = ((panel as usize).saturating_sub(away) + 40).min(H as usize - 1);
+        assert_eq!(line(&during, below), line(&under, below), "the page below the panel is the page, not the overlay");
+    }
+
+    #[test]
+    fn the_pull_shows_the_panel_as_far_down_as_the_finger_brings_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut under = Canvas::new(W, H);
+        app.compose(&mut under, &f, &i, "12:00", 0);
+        app.act(Action::Open(Screen::Control), 0);
+        let mut open = Canvas::new(W, H);
+        app.compose(&mut open, &f, &i, "12:00", 0);
+        let mut pulled = Canvas::new(W, H);
+        app.reveal_control(900.0);
+        app.compose(&mut pulled, &f, &i, "12:00", 0);
+        let row = W as usize * 4;
+        let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
+        assert_eq!(line(&pulled, 400), line(&open, 400), "the panel shows above the finger's line");
+        assert_eq!(line(&pulled, 1200), line(&under, 1200), "the page under shows below it");
+        assert_ne!(line(&pulled, 1200), line(&open, 1200), "where the panel would have been");
+    }
+
+    #[test]
+    fn closing_the_panel_puts_away_the_page_it_was_raised_over() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.act(Action::Open(Screen::Control), 0);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        assert!(app.control_under.is_some());
+        app.close_over();
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.control_under.is_none(), "the page under is the page again");
+    }
+
+    #[test]
+    fn the_sheet_lies_on_the_page_it_was_raised_over() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut under = Canvas::new(W, H);
+        app.compose(&mut under, &f, &i, "12:00", 0);
+        app.act(Action::Open(Screen::Control), 0);
+        let mut over = Canvas::new(W, H);
+        app.compose(&mut over, &f, &i, "12:00", 0);
+        let row = W as usize * 4;
+        let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
+        // The sheet runs to the foot of the screen: the page it was raised
+        // over shows only beside it and above it, blurred and darkened, and
+        // where the sheet is, it does not show itself.
+        let beside = 100usize;
+        let edge = |c: &Canvas, y: usize| (0..8usize).flat_map(|x| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec()).collect::<Vec<u8>>();
+        let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
+        assert!(is_dimmed_blurred(&edge(&over, beside), &edge(blurred, beside)), "the page beside the sheet shows blurred and dimmed");
+        let inside = app.height as usize - 200;
+        assert!(inside < H as usize, "the sheet reaches the foot of the screen");
+        assert_ne!(line(&over, inside), line(&under, inside), "the sheet covers the page there");
+    }
+
+    #[test]
+    fn the_page_behind_the_panel_is_blurred_and_dimmed() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut plain = Canvas::new(W, H);
+        app.compose(&mut plain, &f, &i, "12:00", 0);
+        let _ = plain;
+        app.act(Action::Open(Screen::Control), 0);
+        let mut over = Canvas::new(W, H);
+        app.compose(&mut over, &f, &i, "12:00", 0);
+        let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
+        let px = |c: &Canvas, x: usize, y: usize| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec();
+        // The page shows beside the panel and above it, blurred and dimmed;
+        // below the panel's end the page is the page, with no overlay on it.
+        for (x, y) in [(W as usize - 10, 120usize), (10usize, 300usize)] {
+            let want: Vec<f32> = px(blurred, x, y).iter().map(|v| f32::from(*v) * CONTROL_KEEP).collect();
+            let got = px(&over, x, y);
+            for (w, g) in want.iter().zip(&got) {
+                assert!((w - f32::from(*g)).abs() <= 3.0, "the page behind the panel is blurred and dimmed at {x},{y}: {got:?}");
+            }
+        }
+        let row = W as usize * 4;
+        let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
+        let foot = app.height as usize + 60;
+        assert!(foot < H as usize, "the panel ends above the foot of the screen");
+        assert_eq!(line(&over, foot), line(&plain, foot), "the page below the panel is the page, not the overlay");
     }
 
     #[test]

@@ -20,6 +20,7 @@ members = [
     "crates/skyward-preview",
     "crates/skyward-pack",
     "crates/skyward-root",
+    "crates/skyward-ksu",
     "crates/skyward-sys",
     "crates/skyward-lp",
     "crates/skyward-bootimg",
@@ -28,7 +29,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.1-ossi"
+version = "0.6.2-ossi"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 

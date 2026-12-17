@@ -994,11 +994,11 @@ period_us = \"/sys/p\"\n";
         assert!(!cfg.device.mtp, "MTP beside adb resets this phone's port, so only adb is offered");
         assert!(cfg.device.selinux_permissive, "the recovery domain cannot reach the tee nodes");
         assert_eq!((cfg.display.width, cfg.display.height, cfg.display.corner_radius), (1272, 2800, 134));
-        assert_eq!(cfg.display.density, 560, "the density the stock system sets for this panel");
+        assert_eq!(cfg.display.density, 480, "the density the glass baseline is drawn at");
         assert_eq!(
             cfg.modules.load,
-            ["oplus_bsp_tp_hbp_syna_s3910", "qcom-hv-haptics", "nxp-nci"],
-            "the touchscreen is driven through OPLUS's hbp layer, whose driver takes its own interrupt"
+            ["oplus_bsp_tp_hbp_syna_s3910", "qcom-hv-haptics", "nxp-nci", "oplus_chg_v2", "adsp_loader_dlkm"],
+            "the touchscreen is driven through OPLUS's hbp layer, whose driver takes its own interrupt, and the charger with the ADSP keeps the gauge answering"
         );
         assert_eq!(cfg.partitions.mounted, ["persist"]);
         assert_eq!(
@@ -1011,10 +1011,11 @@ period_us = \"/sys/p\"\n";
         // The phone's own partitions say what its keys need, so only the one
         // program the recovery runs itself is here: the one that settles the
         // CPUs. The modem, which the WLAN wants, is left out for now.
-        assert_eq!(cfg.services.len(), 4, "the key programs, the touch service, and the gauge and charge programs after the mounts");
+        assert_eq!(cfg.services.len(), 5, "the CPU script, the touch service, the gauge and charge programs after the mounts, and the SD card");
         assert_eq!(cfg.services[0].args, ["/vendor/bin/init.kernel.post_boot.sh"]);
         assert!(cfg.services.iter().any(|s| s.path == "/odm/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service"));
-        assert_eq!(cfg.services.iter().filter(|s| s.path == "/system/bin/sh").count(), 2);
+        assert_eq!(cfg.services.iter().filter(|s| s.path == "/system/bin/sh").count(), 3);
+        assert!(cfg.services.iter().any(|s| s.args.iter().any(|a| a.contains("/dev/block/by-name/rannki"))), "the SD card is mounted at /SD卡");
         let haptics = cfg.haptics.expect("the Ace 6 has a motor");
         assert_eq!((haptics.resonance.as_deref(), haptics.period_us.as_deref()), (None, Some("/sys/class/qcom-haptics/t_lra_us")));
         let wlan = cfg.wlan.expect("its WLAN is brought up");

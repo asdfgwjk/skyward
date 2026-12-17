@@ -77,6 +77,11 @@ enum Cmd {
         /// `system/bin/7z:7zz`.
         #[arg(long = "also-link", value_name = "RAMDISK:TARGET")]
         also_link: Vec<String>,
+        /// A file to leave as the base image has it, whatever this build
+        /// would write there: building on another recovery, its own init
+        /// rules or MTP rules stay. `--keep prop.default`, for instance.
+        #[arg(long = "keep", value_name = "RAMDISK")]
+        keep: Vec<String>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -134,7 +139,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, also, also_link, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, also, also_link, keep, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -145,6 +150,17 @@ fn main() -> Result<()> {
             }
             let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("read {}", p.display()));
             skyward_config::DeviceConfig::load(&config)?;
+            // What is left as the base has it: a build on another recovery
+            // keeps that recovery's own init rules where it says to.
+            let kept = |path: &str| keep.iter().any(|k| k == path);
+            let put = |rd: &mut Ramdisk, name: &str, mode: u32, data: Vec<u8>| {
+                if kept(name) {
+                    println!("kept {name}, as the base image has it");
+                    Ok(())
+                } else {
+                    rd.put(name, mode, data)
+                }
+            };
             rd.replace(paths::RECOVERY, read(&binary)?)?;
             // Install scripts look for the commands a stock recovery lacks
             // among its programs, and its unzip there too, a link to ziptool
@@ -153,24 +169,24 @@ fn main() -> Result<()> {
             for command in paths::COMMANDS {
                 rd.link(command, recovery)?;
             }
-            rd.add(paths::SYSTEM_INIT, 0o755, read(&system_init)?)?;
-            rd.add(paths::CONFIG, 0o644, read(&config)?)?;
-            rd.add(paths::FONT, 0o644, read(&font)?)?;
-            rd.add(paths::MONO, 0o644, read(&mono)?)?;
-            rd.add(paths::MONO_LICENSE, 0o644, read(&mono_license)?)?;
+            put(&mut rd, paths::SYSTEM_INIT, 0o755, read(&system_init)?)?;
+            put(&mut rd, paths::CONFIG, 0o644, read(&config)?)?;
+            put(&mut rd, paths::FONT, 0o644, read(&font)?)?;
+            put(&mut rd, paths::MONO, 0o644, read(&mono)?)?;
+            put(&mut rd, paths::MONO_LICENSE, 0o644, read(&mono_license)?)?;
             // A stock ramdisk may run logd without any scheduling profiles,
             // and logd stops as soon as it cannot find the one it asks for.
             if rd.find(paths::TASK_PROFILES).is_none() {
                 rd.add(paths::TASK_PROFILES, 0o644, TASK_PROFILES.to_vec())?;
             }
-            rd.add(paths::MTP_RC, 0o644, MTP_RC.to_vec())?;
+            put(&mut rd, paths::MTP_RC, 0o644, MTP_RC.to_vec())?;
             // What the device's configuration asks to be carried besides,
             // such as a real 7-Zip an install script calls.
             for spec in &also {
                 let (host, path, mode) = parse_also(spec)?;
                 let data = std::fs::read(&host).with_context(|| format!("read {}", host.display()))?;
                 println!("also {} ({} bytes) at {path} {mode:o}", host.display(), data.len());
-                rd.add(&path, mode, data)?;
+                put(&mut rd, &path, mode, data)?;
             }
             for spec in &also_link {
                 let (path, target) = parse_also_link(spec)?;
@@ -184,7 +200,7 @@ fn main() -> Result<()> {
             // clock. The line that starts the service is left out, and the
             // service is marked disabled as well, since it is of the default
             // class the rules start.
-            let rules = rd.find(paths::INIT_RC).map(|entry| entry.data.clone());
+            let rules = rd.find(paths::INIT_RC).map(|entry| entry.data.clone()).filter(|_| !kept(paths::INIT_RC));
             if let Some(rules) = rules {
                 let without = without_service(&rules, "phoenix_recovery");
                 if without != rules {
@@ -198,14 +214,18 @@ fn main() -> Result<()> {
             // package built before the recovery itself unless both of the last
             // two are set; the recovery checks packages against the installed
             // system instead.
-            let stock_props = &rd
-                .find(paths::PROP_DEFAULT)
-                .with_context(|| format!("{} is not in the ramdisk", paths::PROP_DEFAULT))?
-                .data;
-            let drop: Vec<&str> = BUILD_VERSION.iter().chain(REPLACED.iter()).copied().collect();
-            let mut props = without(stock_props, &drop);
-            props.extend_from_slice(b"\nro.secure=0\nro.adb.secure=0\nro.debuggable=1\nro.ota.allow_downgrade=true\n");
-            rd.replace(paths::PROP_DEFAULT, props)?;
+            if kept(paths::PROP_DEFAULT) {
+                println!("kept {}, as the base image has it", paths::PROP_DEFAULT);
+            } else {
+                let stock_props = &rd
+                    .find(paths::PROP_DEFAULT)
+                    .with_context(|| format!("{} is not in the ramdisk", paths::PROP_DEFAULT))?
+                    .data;
+                let drop: Vec<&str> = BUILD_VERSION.iter().chain(REPLACED.iter()).copied().collect();
+                let mut props = without(stock_props, &drop);
+                props.extend_from_slice(b"\nro.secure=0\nro.adb.secure=0\nro.debuggable=1\nro.ota.allow_downgrade=true\n");
+                rd.replace(paths::PROP_DEFAULT, props)?;
+            }
             img.ramdisk = rd.encode()?;
             let bytes = img.to_bytes()?;
             // The bootloader holds the rollback index of each partition

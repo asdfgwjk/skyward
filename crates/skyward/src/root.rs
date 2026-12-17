@@ -1,11 +1,11 @@
 //! Writing KernelSU into the current slot: the KMI the page picked, the
 //! phone's own `ksud`, and the boot image it came with.
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use skyward_install::{ImageKind, Ramdisk};
 use serde_json::Value;
-use skyward_ui::app::{KernelSuEnd, KernelSuStage, KernelSuStatus, KmiRow, MagiskStatus};
+use skyward_ui::app::{BootKind, KernelSuEnd, KernelSuStage, KernelSuStatus, KmiRow, MagiskStatus};
 use skyward_net::http::{self, Servers};
 use skyward_vab::Slot;
 use std::fs::{self, File};
@@ -23,7 +23,7 @@ const MAGISK_WORK: &str = "/tmp/skyward-magisk";
 
 pub enum Task {
     InstallKernelSu { kmi: String, slot: Option<Slot>, module: Option<String> },
-    InstallKernelSuLatest { kmi: String, slot: Option<Slot>, servers: Servers, module: Option<String> },
+    InstallKernelSuLatest { kmi: String, slot: Option<Slot>, servers: Servers, module: Option<String>, channel: usize },
     RestoreKernelSu,
     InstallMagisk { slot: Option<Slot> },
     RestoreMagisk,
@@ -48,11 +48,12 @@ impl Worker {
             };
             let end = match task {
                 Task::InstallKernelSu { kmi, slot, module } => install(&kmi, slot, module.as_deref(), &stage),
-                Task::InstallKernelSuLatest { kmi, slot, servers, module } => {
+                Task::InstallKernelSuLatest { kmi, slot, servers, module, channel } => {
                     install_latest(
                         &kmi,
                         slot,
                         servers,
+                        channel,
                         module.as_deref(),
                         &stage,
                         &|version| {
@@ -106,10 +107,13 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
     let has_backup = record.as_deref().is_some_and(backup_present);
     let backup_target = record.as_deref().and_then(recorded_target);
     let version = installed.then(read_version).flatten();
+    let target = kmis.get(default.unwrap_or(0)).map(|k| k.target.as_str()).unwrap_or("boot").to_string();
+    let boot = boot_kind(&target, suffix);
     Ok(KernelSuStatus {
         installed,
         built_in,
         has_backup,
+        boot,
         backup_target,
         version,
         unlocked: info.boot.unlocked.unwrap_or(false),
@@ -119,13 +123,26 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
     })
 }
 
+/// What the boot image the phone starts from holds, as the image itself
+/// says: KernelSU's LKM in its ramdisk, Magisk's, or neither.
+fn boot_kind(target: &str, suffix: &str) -> Option<BootKind> {
+    let path = Path::new(skyward_block::BY_NAME).join(format!("{target}{suffix}"));
+    let bytes = fs::read(&path).ok()?;
+    let state = skyward_ksu::inspect_image(&bytes).ok()?;
+    Some(match state {
+        skyward_ksu::BootState::Stock => BootKind::Stock,
+        skyward_ksu::BootState::KernelSu { .. } => BootKind::KernelSu,
+        skyward_ksu::BootState::Magisk => BootKind::Magisk,
+    })
+}
+
 fn read_version() -> Option<String> {
     let direct = fs::read_to_string("/data/adb/ksu/version").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let semver = direct
         .or_else(|| program_version("/data/adb/ksud", "ksud "))
         .or_else(|| program_version("/data/adb/ksu/bin/ksud", "ksud "))
         .or_else(|| fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)).ok().and_then(|text| field(&text, "version")));
-    detailed(semver, package_version_code("me.weishu.kernelsu"))
+    detailed(semver, package_version_code("me.weishu.kernelsu").or_else(|| package_version_code("me.yuki.fina")))
 }
 
 /// The manager's version code, as Android keeps it in `packages.list`, is
@@ -292,10 +309,17 @@ fn recorded_target(text: &str) -> Option<String> {
 
 struct Payload {
     module: Vec<u8>,
+    /// KernelSU's bootstrapper: `ksud`, or the standalone `ksuinit` that a
+    /// release such as FinaSU ships in its place.
     ksud: Vec<u8>,
+    /// Whether the bytes in `ksud` are `ksuinit` rather than `ksud`.
+    ksuinit: bool,
     /// The manager's APK, where one was fetched; the built-in payloads do
     /// not carry it, so it is taken from storage instead.
     manager: Option<Vec<u8>>,
+    /// The APK's own name, as the release wrote it: FinaSU's manager is
+    /// `FinaSU_..._release.apk`, not KernelSU's.
+    manager_name: Option<String>,
     version: String,
 }
 
@@ -304,46 +328,74 @@ impl Payload {
         Payload {
             module: kmi.module.to_vec(),
             ksud: skyward_root::ksud().to_vec(),
+            ksuinit: false,
             manager: None,
+            manager_name: None,
             version: skyward_root::VERSION.to_string(),
         }
     }
 }
 
-const KERNELSU_LATEST: &str = "https://api.github.com/repos/tiann/KernelSU/releases/latest";
+/// The upstream channels a KernelSU release is taken from, as the pages
+/// offer them: the official build, SukiSU-Ultra, KernelSU-Next and FinaSU.
+const KERNELSU_CHANNELS: [&str; 4] = [
+    "https://api.github.com/repos/tiann/KernelSU/releases/latest",
+    "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest",
+    "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/releases/latest",
+    "https://api.github.com/repos/LyraVoid/FinaSU/releases/latest",
+];
 
-fn download_latest(kmi_id: &str, servers: Servers, stage: &dyn Fn(KernelSuStage)) -> Result<Payload> {
+fn download_latest(kmi_id: &str, servers: Servers, channel: usize, stage: &dyn Fn(KernelSuStage)) -> Result<Payload> {
     stage(KernelSuStage::Preparing);
+    let latest = KERNELSU_CHANNELS[channel.min(KERNELSU_CHANNELS.len() - 1)];
     let agent = http::agent(servers);
     let mut response = agent
-        .get(KERNELSU_LATEST)
+        .get(latest)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .header("User-Agent", format!("Skyward/{}", skyward_info::VERSION))
         .call()
-        .with_context(|| format!("ask {KERNELSU_LATEST}"))?;
+        .with_context(|| format!("ask {latest}"))?;
     let status = response.status();
-    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {KERNELSU_LATEST}"))?;
+    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {latest}"))?;
     ensure!(status.is_success(), "GitHub answered {status}: {}", clip(&body));
     let release: Value = serde_json::from_str(&body).context("read GitHub's KernelSU release")?;
     let tag = release.get("tag_name").and_then(Value::as_str).context("the KernelSU release names no tag")?.to_string();
     let assets = release.get("assets").and_then(Value::as_array).context("the KernelSU release names no assets")?;
     let named = |name: &str| assets.iter().find(|a| a.get("name").and_then(Value::as_str) == Some(name));
-    let ksud = named("ksud-aarch64-linux-android").context("the KernelSU release names no aarch64 ksud")?;
-    let ko_name = format!("lkm-aarch64-{kmi_id}_kernelsu.ko");
-    let ko = named(&ko_name).with_context(|| format!("the KernelSU release has no {ko_name}"))?;
+    let (patcher, ksuinit) = match named("ksud-aarch64-linux-android")
+        .or_else(|| named("ksud-aarch64-unknown-linux-musl"))
+    {
+        Some(asset) => (asset, false),
+        None => (
+            named("ksuinit-aarch64")
+                .or_else(|| named("aarch64_ksuinit"))
+                .context("the KernelSU release names no aarch64 ksud or ksuinit")?,
+            true,
+        ),
+    };
+    let ko = named(&format!("lkm-aarch64-{kmi_id}_kernelsu.ko"))
+        .or_else(|| named(&format!("aarch64_{kmi_id}_kernelsu.ko")))
+        .or_else(|| {
+            let suffix = format!("{kmi_id}_kernelsu.ko");
+            assets.iter().find(|a| {
+                a.get("name").and_then(Value::as_str).is_some_and(|name| name.contains("aarch64") && name.ends_with(&suffix) && !name.contains("susfs"))
+            })
+        })
+        .with_context(|| format!("the KernelSU release has no {kmi_id} LKM"))?;
     let manager = assets
         .iter()
         .find(|a| {
             a.get("name").and_then(Value::as_str).is_some_and(|name| {
-                name.starts_with("KernelSU_") && name.ends_with("-release.apk") && !name.contains("spoofed")
+                name.ends_with(".apk") && (name.ends_with("-release.apk") || name.contains("KernelSU")) && !name.contains("spoofed")
             })
         })
         .context("the KernelSU release names no manager APK")?;
-    let ksud = fetch(&agent, ksud, stage).context("download KernelSU's ksud")?;
+    let manager_name = manager.get("name").and_then(Value::as_str).map(ToOwned::to_owned);
+    let ksud = fetch(&agent, patcher, stage).context("download KernelSU's bootstrapper")?;
     let module = fetch(&agent, ko, stage).context("download KernelSU's module")?;
     let manager = fetch(&agent, manager, stage).context("download KernelSU's manager")?;
-    Ok(Payload { module, ksud, manager: Some(manager), version: tag })
+    Ok(Payload { module, ksud, ksuinit, manager: Some(manager), manager_name, version: tag })
 }
 
 fn fetch(agent: &ureq::Agent, asset: &Value, stage: &dyn Fn(KernelSuStage)) -> Result<Vec<u8>> {
@@ -416,10 +468,12 @@ fn writes_current_slot(slot: Option<Slot>) -> Result<bool> {
     Ok(slot.is_none_or(|slot| slot == current))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn install_latest(
     kmi_id: &str,
     slot: Option<Slot>,
     servers: Servers,
+    channel: usize,
     module: Option<&str>,
     stage: &dyn Fn(KernelSuStage),
     fetched: &dyn Fn(String),
@@ -427,7 +481,7 @@ fn install_latest(
 ) -> KernelSuEnd {
     let run = || -> Result<KernelSuEnd> {
         let kmi = skyward_root::find(kmi_id).with_context(|| format!("KernelSU has no KMI {kmi_id}"))?;
-        let payload = match download_latest(kmi_id, servers, stage) {
+        let payload = match download_latest(kmi_id, servers, channel, stage) {
             Ok(payload) => {
                 fetched(payload.version.clone());
                 payload
@@ -474,44 +528,59 @@ fn install_with_payload(
     fs::create_dir_all(KERNELSU_WORK).context("make the temporary KernelSU folder")?;
     stage(KernelSuStage::BackingUp);
     let (backup, sum, stock) = stock_backup(&Path::new(ROOT_DIR).join(KERNELSU_MANIFEST), &partition, target, suffix, "stock", kernelsu_patched)?;
-    let ksud = Path::new(KERNELSU_WORK).join("ksud");
-    write_asset(&ksud, &payload.ksud)?;
-    let ko = Path::new(KERNELSU_WORK).join(format!("{}.ko", kmi.id));
-    write_asset(&ko, &payload.module)?;
     let patched = Path::new(KERNELSU_WORK).join("patched.img");
     stage(KernelSuStage::Patching);
-    let out = Command::new(&ksud)
-        .arg("boot-patch")
-        .arg("-b")
-        .arg(&partition)
-        .arg("-m")
-        .arg(&ko)
-        .arg("-o")
-        .arg(KERNELSU_WORK)
-        .arg("--out-name")
-        .arg("patched.img")
-        .arg("--kmi")
-        .arg(kmi.id)
-        .output()
-        .context("run KernelSU's ksud")?;
-    ensure!(
-        out.status.success(),
-        "ksud failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    if payload.ksuinit {
+        // A release with no `ksud` (FinaSU) gives `ksuinit` itself: the LKM
+        // and it go into the stock ramdisk here, and the image is written
+        // the same way.
+        let stock = fs::read(&backup).with_context(|| format!("read {}", backup.display()))?;
+        let sha1 = skyward_ksu::sha1_hex(&stock);
+        let image = skyward_ksu::patch_lkm(&stock, &payload.ksud, &payload.module, Some(&sha1))
+            .context("patch the boot image with KernelSU's LKM")?;
+        // The LKM travels inside the boot image: say so, as FinaSU's own
+        // boot image patcher does.
+        let image = with_ksu_config(&image, b"bundled=1")?;
+        fs::write(&patched, &image).context("write the patched boot image")?;
+    } else {
+        let ksud = Path::new(KERNELSU_WORK).join("ksud");
+        write_asset(&ksud, &payload.ksud)?;
+        let ko = Path::new(KERNELSU_WORK).join(format!("{}.ko", kmi.id));
+        write_asset(&ko, &payload.module)?;
+        let out = Command::new(&ksud)
+            .arg("boot-patch")
+            .arg("-b")
+            .arg(&partition)
+            .arg("-m")
+            .arg(&ko)
+            .arg("-o")
+            .arg(KERNELSU_WORK)
+            .arg("--out-name")
+            .arg("patched.img")
+            .arg("--kmi")
+            .arg(kmi.id)
+            .output()
+            .context("run KernelSU's ksud")?;
+        ensure!(
+            out.status.success(),
+            "ksud failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     stage(KernelSuStage::Checking);
     let len = fs::metadata(&patched).with_context(|| format!("read {}", patched.display()))?.len();
     ensure!(len <= partition_size, "the patched image is {len} bytes; {partition:?} holds {partition_size}");
     let mut file = File::open(&patched).with_context(|| format!("open {}", patched.display()))?;
     let image = skyward_install::image::open(&mut file, len).context("read the patched boot image")?;
     ensure!(matches!(image.kind, ImageKind::Boot { .. }), "the patch did not make a boot image");
+    let manager_name = payload.manager_name.take().unwrap_or_else(|| skyward_root::MANAGER_NAME.to_string());
     let manager_bytes = payload.manager.take().or_else(|| manager_apk(skyward_root::MANAGER_NAME));
     let manager = match manager_bytes {
         Some(bytes) => {
             let manager_dir = Path::new(skyward_crypto::data::SDCARD).join("Download/Skyward");
             fs::create_dir_all(&manager_dir).context("make the folder for the KernelSU manager")?;
-            let path = manager_dir.join(skyward_root::MANAGER_NAME);
+            let path = manager_dir.join(&manager_name);
             write_file(&path, &bytes, 0o644)?;
             path.display().to_string()
         }
@@ -545,12 +614,66 @@ fn install_with_payload(
     Ok(KernelSuEnd::Installed { target: format!("{target}{suffix}"), backup: backup.display().to_string(), manager })
 }
 
+/// Add `ksu_config` to a freshly patched image, its flags space-separated
+/// as KernelSU's boot patcher writes them.
+fn with_ksu_config(image_bytes: &[u8], flags: &[u8]) -> Result<Vec<u8>> {
+    let mut image = skyward_bootimg::BootImage::parse(image_bytes).context("parse the patched boot image")?;
+    let (mut rd, fmt) = skyward_bootimg::Ramdisk::decode_with_format(&image.ramdisk).context("decode the patched ramdisk")?;
+    let data = match rd.find("ksu_config") {
+        Some(entry) => {
+            let mut data = entry.data.clone();
+            if !data.is_empty() {
+                data.push(b' ');
+            }
+            data.extend_from_slice(flags);
+            data
+        }
+        None => flags.to_vec(),
+    };
+    rd.put("ksu_config", 0o644, data).context("write ksu_config")?;
+    image.ramdisk = rd.encode_in_process(fmt).context("repack the patched ramdisk")?;
+    image.to_bytes()
+}
+
+/// Take KernelSU's LKM out of the boot image the phone starts from, and
+/// nothing else: the stock image the manager kept stays untouched.
+fn unpatch_image(stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
+    let suffix = skyward_vab::current_slot()?.map(|slot| slot.suffix().to_string()).unwrap_or_default();
+    for name in ["init_boot", "boot"] {
+        let partition = Path::new(skyward_block::BY_NAME).join(format!("{name}{suffix}"));
+        let Ok(raw) = fs::read(&partition) else { continue };
+        if !matches!(skyward_ksu::inspect_image(&raw)?, skyward_ksu::BootState::KernelSu { .. }) {
+            continue;
+        }
+        stage(KernelSuStage::Patching);
+        let unpatch = skyward_ksu::unpatch_lkm(&raw)?;
+        stage(KernelSuStage::Writing);
+        let tmp = Path::new(MAGISK_WORK).join("unpatched.img");
+        fs::create_dir_all(MAGISK_WORK).context("make the temporary KernelSU folder")?;
+        fs::write(&tmp, &unpatch).context("write the unpatched boot image")?;
+        let len = unpatch.len() as u64;
+        let mut file = File::open(&tmp)?;
+        skyward_install::image::flash(&mut file, len, std::slice::from_ref(&partition), &mut |_, _| {})
+            .with_context(|| format!("write {}", partition.display()))?;
+        stage(KernelSuStage::Checking);
+        return Ok(KernelSuEnd::Restored { target: format!("{name}{suffix}") });
+    }
+    bail!("no boot image with KernelSU's LKM was found to unpatch")
+}
+
 fn restore(stage: &dyn Fn(KernelSuStage)) -> KernelSuEnd {
     restore_inner(stage).unwrap_or_else(|e| KernelSuEnd::Failed(format!("{e:#}")))
 }
 
 fn restore_inner(stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
-    let text = fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)).context("no KernelSU backup record")?;
+    // A KernelSU the manager installed leaves no stock image of ours beside
+    // it: the LKM is taken out of the boot image itself then.
+    let record = fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)).ok();
+    let kept = record.as_deref().and_then(|text| field(text, "backup")).map(PathBuf::from).filter(|path| path.is_file());
+    if kept.is_none() {
+        return unpatch_image(stage);
+    }
+    let text = record.context("no KernelSU backup record")?;
     ensure!(field(&text, "stock").as_deref() != Some("0"), "the KernelSU record's backup is not a stock image");
     let target = field(&text, "target").context("the KernelSU record names no target")?;
     let slot = field(&text, "slot").unwrap_or_default();

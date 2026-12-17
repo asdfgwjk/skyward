@@ -58,11 +58,11 @@ os_version_prop = "ro.build.version.oplusrom"
 # at the mode's own size, so nothing is left over at the edges.
 width = 1272
 height = 2800
-# The density the phone sets for this panel: ro.sf.lcd_density=560, which is
-# 1272 pixels over the 363 dp the stock framework is laid out in. The port's
-# first guess was 480, and the pages came out a size smaller than the stock
-# system's.
-density = 560
+# The glass baseline this port was drawn on lays everything out at 480: 1272
+# pixels over 424 dp. The stock system sets ro.sf.lcd_density=560 (363 dp),
+# and a 560 build came out a size larger than the glass design; the pages,
+# the control center and the lock screen are all drawn for 480.
+density = 480
 diagonal = 6.83
 # The stock system rounds the panel's corners to this, as its display
 # service reports them.
@@ -84,6 +84,11 @@ load = [
     "oplus_bsp_tp_hbp_syna_s3910",
     "qcom-hv-haptics",
     "nxp-nci",
+    # The charger's driver and the ADSP's loader: without them the charger
+    # never comes up, so the battery level has no gauge to read and the
+    # phone does not charge while the recovery runs.
+    "oplus_chg_v2",
+    "adsp_loader_dlkm",
 ]
 
 # The USB port's own modules are left to the phone, as the OnePlus 13 port —
@@ -185,6 +190,16 @@ user = "system"
 group = "system"
 mode = 0o660
 paths = ["/dev/hbp0", "/dev/hbp_core"]
+
+# The SD card, where the phone has one: /dev/block/by-name/rannki. Mounted
+# read-write at /SD卡 so the file manager and the terminal show it; a phone
+# without the partition is left alone.
+[[service]]
+path = "/system/bin/sh"
+args = ["-c", "[ -e /dev/block/by-name/rannki ] && mkdir -p '/SD卡' && { mount -t ext4 -o rw,noatime,nosuid,nodev /dev/block/by-name/rannki '/SD卡' || mount -t f2fs -o rw,noatime,nosuid,nodev /dev/block/by-name/rannki '/SD卡' || mount -t vfat -o rw,noatime,nosuid,nodev /dev/block/by-name/rannki '/SD卡' || mount -o rw,noatime,nosuid,nodev /dev/block/by-name/rannki '/SD卡' || true; }"]
+oneshot = true
+user = "root"
+groups = ["root"]
 
 # Charging: this build's vendor partition has no gauge_authenticate, and the
 # charger's gauge init then times out. Try any copy of the program the phone

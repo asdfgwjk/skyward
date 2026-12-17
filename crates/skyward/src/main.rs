@@ -14,6 +14,7 @@ mod decrypt;
 #[cfg(target_os = "android")]
 mod apps;
 mod appstate;
+mod fast_charge;
 mod fetch;
 mod fileserve;
 mod filework;
@@ -245,7 +246,24 @@ fn main() -> Result<()> {
     }
     // Install scripts run the commands linked to this binary by their names.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    // The commands install scripts run are timed into the kernel log: what
+    // an install spends its minutes on shows there, and what the command
+    // was running in, the pipeline it is a part of among it.
+    let pipeline = pipeline();
+    let started = std::time::Instant::now();
     if let Some(code) = skyward_install::commands::run(name, &args) {
+        let said: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        let (reading, writing, copied) = skyward_install::commands::spent();
+        let raw = if skyward_install::commands::direct() { " raw" } else { "" };
+        let _ = skyward_sys::kmsg(&format!(
+            "{} {} for {:.1}s (read {:.1}s, write {:.1}s, {} MB{raw}), exit {code} in [{pipeline}]",
+            name.to_string_lossy(),
+            said.join(" "),
+            started.elapsed().as_secs_f64(),
+            reading,
+            writing,
+            copied / 1_000_000u64
+        ));
         std::process::exit(code);
     }
     match Cli::parse().cmd {
@@ -552,6 +570,45 @@ const LIB_FIRMWARE: &str = "/lib/firmware";
 /// it to say it is running: it boots from its firmware in the background, and
 /// the modules loaded after this talk to it as soon as they load.
 #[cfg(target_os = "android")]
+/// Run the charger's gauge authentication, as the phone's own init would
+/// have, now that the partitions it lives on are mounted and the charger's
+/// driver is loaded; and switch the charge path on where the driver names
+/// a node for it. Without this the OPLUS fuel gauge keeps timing out and
+/// the battery's capacity reads zero.
+#[cfg(target_os = "android")]
+fn authenticate_gauge() -> Result<()> {
+    const PROGRAMS: [&str; 3] = ["/vendor/bin/gauge_authenticate", "/odm/bin/gauge_authenticate", "/my_product/bin/gauge_authenticate"];
+    let mut ran = false;
+    for path in PROGRAMS {
+        if !Path::new(path).is_file() {
+            continue;
+        }
+        skyward_sys::kmsg(&format!("the fuel gauge is authenticated by {path}"))?;
+        match std::process::Command::new(path).status() {
+            Ok(status) => skyward_sys::kmsg(&format!("{path} ended: {status}"))?,
+            Err(e) => skyward_sys::kmsg(&format!("{path} did not run: {e:#}"))?,
+        }
+        ran = true;
+        break;
+    }
+    if !ran {
+        skyward_sys::kmsg("no gauge_authenticate on the phone's partitions; the battery level will come from its voltage")?;
+    }
+    for node in [
+        "/sys/class/oplus_chg/battery/charging_enabled",
+        "/sys/class/oplus_chg/usb/charger_enable",
+        "/sys/class/power_supply/battery/charging_enabled",
+    ] {
+        if Path::new(node).exists() {
+            match std::fs::write(node, "1\n") {
+                Ok(()) => skyward_sys::kmsg(&format!("the charge path is on: wrote 1 to {node}"))?,
+                Err(e) => skyward_sys::kmsg(&format!("{node} did not take 1: {e}"))?,
+            }
+        }
+    }
+    Ok(())
+}
+
 fn start_subsystem(name: &str) -> Result<()> {
     // The processor's firmware is asked for by name as it starts, and the
     // loader looks in /lib/firmware before anywhere else.
@@ -654,6 +711,12 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     for path in load_modules(cfg, &cfg.modules.load)? {
         skyward_sys::kmsg(&format!("loaded {}", path.display()))?;
     }
+    // The phone's own init runs the charger's gauge authentication from
+    // its `on init`, before /vendor is mounted, and the run fails: the fuel
+    // gauge then never comes up and every capacity reads zero. Run it here
+    // instead, once the partitions and the modules are in, and turn the
+    // charge path on where the driver exposes it.
+    authenticate_gauge()?;
     if !cfg.owners.is_empty() {
         let handed = hand_over(&cfg.owners)?;
         skyward_sys::kmsg(&format!("{handed} of the phone's own files handed to the accounts its init gives them"))?;
@@ -856,6 +919,35 @@ fn adopt_installed_version(props: &std::collections::HashMap<String, String>) ->
     Ok(())
 }
 
+/// The pipeline a command runs in: what its output goes to, and the other
+/// commands the script gave with it at the same time.
+fn pipeline() -> String {
+    let mut said = Vec::new();
+    if let Ok(to) = std::fs::read_link("/proc/self/fd/1") {
+        said.push(format!("out {}", to.display()));
+    }
+    let me = std::process::id() as i32;
+    let group = unsafe { libc::getpgid(0) };
+    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<i32>().ok()) else { continue };
+        if pid == me || unsafe { libc::getpgid(pid) } != group {
+            continue;
+        }
+        let Ok(cmd) = std::fs::read(format!("/proc/{pid}/cmdline")) else { continue };
+        let cmd = String::from_utf8_lossy(&cmd).replace('\0', " ");
+        let cmd = cmd.trim().chars().take(100).collect::<String>();
+        if !cmd.is_empty() {
+            said.push(cmd);
+        }
+    }
+    let mut all = said.join(" | ");
+    if all.len() > 400 {
+        all.truncate(397);
+        all.push_str("...");
+    }
+    all
+}
+
 /// The recovery service. Its own folder is made and its log kept there from
 /// the start, and adb comes up first so a failure later on can be
 /// inspected, file transfer joining it
@@ -895,7 +987,22 @@ fn recovery() -> Result<()> {
         // stopped.
         let _ = skyward_sys::kmsg(&format!("usb: {}", skyward_sys::usb::status()));
         let misc = bcb::misc();
-        let message = bcb::read(&misc)?;
+        // The by-name links are made as the block devices come up, which can
+        // be after init starts this service: the first start on some boots
+        // finds misc missing and would have to be started again, five
+        // seconds of a black screen later. Wait for it here instead.
+        let message = {
+            let start = std::time::Instant::now();
+            loop {
+                match bcb::read(&misc) {
+                    Ok(message) => break message,
+                    Err(_) if start.elapsed() < std::time::Duration::from_secs(10) => {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        };
         let request = message.request();
         if !request.work.lasts() {
             bcb::clear(&misc)?;

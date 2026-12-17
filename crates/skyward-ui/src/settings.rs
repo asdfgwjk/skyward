@@ -77,6 +77,9 @@ pub struct Settings {
     pub wlan_static: Option<StaticV4>,
     /// How blurred the lock screen's backdrop is, from 0 to 1.
     pub lock_blur: f32,
+    /// How opaque the cards are, from 0 to 1.
+    #[serde(default = "one")]
+    pub card_opacity: f32,
     /// Which root patches a new slot's boot after an update: none, KernelSU
     /// or Magisk.
     pub auto_root: String,
@@ -84,6 +87,8 @@ pub struct Settings {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// The charger's current limit is raised while the recovery runs.
+    pub fast_charge: bool,
     pub install: Install,
     pub backup: Backup,
     pub logs: Logs,
@@ -126,6 +131,10 @@ pub struct Settings {
     /// The home page's sections, and the entries in them.
     #[serde(default)]
     pub home_sections: Vec<HomeSection>,
+    /// Whether the home layout has been brought up to the entries this
+    /// version knows: an older file's layout gets the app pages put in.
+    #[serde(default)]
+    pub home_apps: bool,
     /// The title the home page shows, where one was written.
     #[serde(default)]
     pub home_title: String,
@@ -267,9 +276,11 @@ impl Settings {
             wlan_remember: state.wlan_remember,
             wlan_static: state.static_on.then(|| state.static_ip.clone()),
             lock_blur: state.lock_blur,
+            card_opacity: state.card_opacity,
             auto_root: ["off", "kernelsu", "magisk"].get(state.auto_root).copied().unwrap_or("off").to_string(),
             vibration: state.vibration,
             file_transfer: state.file_transfer,
+            fast_charge: state.fast_charge,
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -295,6 +306,7 @@ impl Settings {
             wallpaper_pan_x: state.wallpaper_pan_x,
             wallpaper_pan_y: state.wallpaper_pan_y,
             accent: state.accent.map(|(r, g, b)| [r, g, b]),
+            home_apps: true,
             home_sections: state
                 .home_sections
                 .iter()
@@ -374,6 +386,9 @@ impl Settings {
         if (0.0..=1.0).contains(&self.lock_blur) {
             state.lock_blur = self.lock_blur;
         }
+        if (0.2..=1.0).contains(&self.card_opacity) {
+            state.card_opacity = self.card_opacity;
+        }
         state.auto_root = match self.auto_root.as_str() {
             "kernelsu" => 1,
             "magisk" => 2,
@@ -383,6 +398,7 @@ impl Settings {
             state.vibration = self.vibration;
         }
         state.file_transfer = self.file_transfer;
+        state.fast_charge = self.fast_charge;
         if self.record_scale < crate::record::SCALES.len() {
             state.record.scale = self.record_scale;
         }
@@ -427,7 +443,21 @@ impl Settings {
             .filter(|section| !section.entries.is_empty())
             .collect();
         crate::app::normalize(&mut sections);
-        state.home_sections = if sections.is_empty() { crate::app::default_sections() } else { sections };
+        if sections.is_empty() {
+            sections = crate::app::default_sections();
+        } else if !self.home_apps {
+            // The layout was saved before the app pages were on the home
+            // page: both are put in the tools section now.
+            let has = |e: crate::app::Entry| sections.iter().any(|s| s.entries.contains(&e));
+            let missing: Vec<crate::app::Entry> = [crate::app::Entry::DataApps, crate::app::Entry::SystemApps].into_iter().filter(|e| !has(*e)).collect();
+            if !missing.is_empty() {
+                let at = sections.iter().position(|s| s.name == "@tools").or(if sections.is_empty() { None } else { Some(sections.len() - 1) });
+                if let Some(at) = at {
+                    sections[at].entries.extend(missing);
+                }
+            }
+        }
+        state.home_sections = sections;
         state.home_title = self.home_title.trim().to_string();
         if tiles.is_empty() {
             // A list this version does not know, such as one kept before the
@@ -662,6 +692,21 @@ mod tests {
         );
         assert!(!state.language_chosen);
         assert!(Settings::read("dark = true").is_err(), "not JSON");
+    }
+
+    #[test]
+    fn an_older_home_layout_gets_the_app_pages() {
+        let kept = Settings::read(r#"{ "home_sections": [ { "name": "@tools", "entries": ["install", "files"] } ] }"#).unwrap();
+        let mut state = State::default();
+        kept.apply(&mut state);
+        let has = |e: crate::app::Entry| state.home_sections.iter().any(|s| s.entries.contains(&e));
+        assert!(has(crate::app::Entry::DataApps) && has(crate::app::Entry::SystemApps), "the app pages are put in the tools section");
+        // A layout saved by this version is left as the user arranged it.
+        let mut arranged = state.clone();
+        arranged.home_sections = vec![crate::app::Section { name: "@tools".into(), entries: vec![crate::app::Entry::Files] }];
+        let mut back = State::default();
+        Settings::of(&arranged).apply(&mut back);
+        assert!(!back.home_sections.iter().any(|s| s.entries.contains(&crate::app::Entry::DataApps)), "what a later layout leaves out stays out");
     }
 
     #[test]

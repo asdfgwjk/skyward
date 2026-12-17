@@ -54,14 +54,48 @@ pub struct Ramdisk {
     pub entries: Vec<Entry>,
 }
 
+/// Compression format of a boot ramdisk CPIO archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compression {
+    Lz4Legacy,
+    Gzip,
+    None,
+}
+
+const LZ4_FRAME_MAGIC: &[u8] = &[0x04, 0x22, 0x4d, 0x18];
+const GZIP_MAGIC: &[u8] = &[0x1f, 0x8b];
+const NEWC_MAGIC: &[u8] = b"070701";
+
 impl Ramdisk {
+    /// Unpack an archive compressed with LZ4 (legacy or frame framing), gzip
+    /// or not compressed, returning it and the format it was in.
+    pub fn decode_with_format(bytes: &[u8]) -> Result<(Self, Compression)> {
+        let lz4_legacy_prefix = LZ4_LEGACY_MAGIC.to_le_bytes();
+        let (cpio, fmt) = if bytes.starts_with(&lz4_legacy_prefix) || bytes.starts_with(LZ4_FRAME_MAGIC) {
+            let mut out = Vec::new();
+            lz4_flex::frame::FrameDecoder::new(bytes).read_to_end(&mut out).context("lz4 decode")?;
+            (out, Compression::Lz4Legacy)
+        } else if bytes.starts_with(GZIP_MAGIC) {
+            let mut out = Vec::new();
+            flate2::read::MultiGzDecoder::new(bytes).read_to_end(&mut out).context("gzip decode")?;
+            (out, Compression::Gzip)
+        } else if bytes.starts_with(NEWC_MAGIC) {
+            (bytes.to_vec(), Compression::None)
+        } else {
+            anyhow::bail!("unknown ramdisk compression format starting {:02x?}", &bytes[..bytes.len().min(4)]);
+        };
+        Ok((Self::parse_cpio(&cpio)?, fmt))
+    }
+
     /// Unpack an LZ4 (legacy framing) compressed newc archive, as Android
     /// boot images carry.
     pub fn decode(compressed: &[u8]) -> Result<Self> {
-        let mut cpio = Vec::new();
-        lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+        Ok(Self::decode_with_format(compressed)?.0)
+    }
+
+    fn parse_cpio(cpio: &[u8]) -> Result<Self> {
         let mut entries = Vec::new();
-        let mut rest = Cursor::new(cpio.as_slice());
+        let mut rest = Cursor::new(cpio);
         loop {
             let mut r = NewcReader::new(rest).context("cpio entry")?;
             if r.entry().is_trailer() {
@@ -96,6 +130,21 @@ impl Ramdisk {
         if lz4_tool_installed() { lz4_tool(&archive) } else { Ok(lz4_legacy(&archive)) }
     }
 
+    /// Pack as a newc archive in the format `fmt`, in process, without
+    /// spawning the lz4 tool.
+    pub fn encode_in_process(&self, fmt: Compression) -> Result<Vec<u8>> {
+        let cpio = self.archive()?;
+        match fmt {
+            Compression::Lz4Legacy => Ok(lz4_legacy(&cpio)),
+            Compression::Gzip => {
+                let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                encoder.write_all(&cpio).context("gzip encode")?;
+                encoder.finish().context("gzip finish")
+            }
+            Compression::None => Ok(cpio),
+        }
+    }
+
     /// Pack as a newc archive, uncompressed.
     pub fn archive(&self) -> Result<Vec<u8>> {
         let mut cpio = Vec::new();
@@ -121,7 +170,31 @@ impl Ramdisk {
     }
 
     pub fn find(&self, name: &str) -> Option<&Entry> {
-        self.entries.iter().find(|e| e.name == name)
+        let clean = name.trim_start_matches("./");
+        self.entries.iter().find(|e| e.name.trim_start_matches("./") == clean)
+    }
+
+    /// Remove any entry matching `name`; true when one was removed.
+    pub fn remove(&mut self, name: &str) -> bool {
+        let clean = name.trim_start_matches("./").to_string();
+        let before = self.entries.len();
+        self.entries.retain(|e| e.name.trim_start_matches("./") != clean);
+        self.entries.len() != before
+    }
+
+    /// Rename `from` to `to`, replacing any entry already at `to`.
+    pub fn rename(&mut self, from: &str, to: &str) -> Result<()> {
+        let clean_from = from.trim_start_matches("./");
+        let clean_to = to.trim_start_matches("./");
+        anyhow::ensure!(self.find(clean_from).is_some(), "{from} is not in the ramdisk");
+        if clean_from == clean_to {
+            return Ok(());
+        }
+        self.remove(clean_to);
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.name.trim_start_matches("./") == clean_from) {
+            entry.name = clean_to.to_string();
+        }
+        Ok(())
     }
 
     /// Unpack the archive over `root`, as the kernel unpacks each archive of
@@ -159,6 +232,21 @@ impl Ramdisk {
     /// Add a root-owned regular file, creating missing parent directories.
     pub fn add(&mut self, name: &str, mode: u32, data: Vec<u8>) -> Result<()> {
         self.insert(name, S_IFREG | mode, data)
+    }
+
+    /// Put a root-owned regular file in the ramdisk: one already there is
+    /// replaced, as a build over another image writes the files it makes
+    /// afresh over the ones that image carries.
+    pub fn put(&mut self, name: &str, mode: u32, data: Vec<u8>) -> Result<()> {
+        match self.entries.iter_mut().find(|e| e.name == name) {
+            Some(e) if e.mode & S_IFMT == S_IFREG => {
+                e.mode = S_IFREG | mode;
+                e.data = data;
+                Ok(())
+            }
+            Some(_) => bail!("{name} is not a regular file"),
+            None => self.insert(name, S_IFREG | mode, data),
+        }
     }
 
     /// Point `name` to `target`: a link already there is pointed anew, and
