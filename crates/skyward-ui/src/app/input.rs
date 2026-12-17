@@ -99,14 +99,14 @@ impl App {
             0.0
         };
         // A list open over the page answers first: a choice is pressed, and
-        // a touch anywhere else puts it away.
+        // a touch anywhere else puts it away where the menu allows that.
         if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
             match ev {
                 Touch::Down(x, y) => {
                     let hit = menu.hits.iter().find(|h| h.rect.contains(x, y)).map(|h| h.action);
                     if let Some(action) = hit {
                         self.drag = Drag::Press { x, y, action: Some(action), edge: None, at: now };
-                    } else {
+                    } else if menu.outside_closes {
                         if let Some(fr) = &mut self.frame {
                             fr.menu = None;
                         }
@@ -802,14 +802,14 @@ mod tests {
     fn a_row_held_darkens_behind_its_words_a_moment_after_the_finger_lands() {
         let (f, i) = (fonts(), info());
         let t = Theme::light(W, H, PPD);
-        let mut app = App::new(Screen::Home, W, H, PPD);
+        let mut app = App::new(Screen::Settings, W, H, PPD);
         let mut c = Canvas::new(W, H);
         let row = app
             .frame(&f, &i)
             .hits
             .iter()
-            .find(|h| h.action == Action::Open(Screen::Mount))
-            .expect("on the home page")
+            .find(|h| h.action == Action::Toggle(Switch::DoubleTap))
+            .expect("on the settings page")
             .rect;
         // The card between the row's words and its arrow.
         let (x, y) = (W as f32 * 0.6, row.y + row.h / 2.0);
@@ -838,20 +838,20 @@ mod tests {
         app.touch(Touch::Up, &f, 2200);
         app.tick(3000);
         assert!(app.row_press.is_none() && app.row_art.is_none(), "faded, it is let go");
-        assert_eq!(app.screen(), Screen::Home, "a scroll opens nothing");
+        assert_eq!(app.screen(), Screen::Settings, "a scroll opens nothing");
     }
 
     #[test]
     fn a_row_scrolled_away_from_before_it_darkens_never_shows_held() {
         let (f, i) = (fonts(), info());
         let t = Theme::light(W, H, PPD);
-        let mut app = App::new(Screen::Home, W, H, PPD);
+        let mut app = App::new(Screen::Settings, W, H, PPD);
         let row = app
             .frame(&f, &i)
             .hits
             .iter()
-            .find(|h| h.action == Action::Open(Screen::Mount))
-            .expect("on the home page")
+            .find(|h| h.action == Action::Toggle(Switch::DoubleTap))
+            .expect("on the settings page")
             .rect;
         let (x, y) = (W as f32 * 0.6, row.y + row.h / 2.0);
         app.touch(Touch::Down(x, y), &f, 1000);

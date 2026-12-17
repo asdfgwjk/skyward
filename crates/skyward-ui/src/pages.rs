@@ -1,7 +1,7 @@
 use crate::app::{
     ADDABLE, Action, BACKUP_PARTS, BackupAt, BackupEnd, BackupField, BackupJob, BootKind, Check, ClashChoice, Confirm, DATA_PART,
     DATA_PARTITION, DOWNLOADS, Damage, Data, Dock, DownloadEnd, Entry, EraseStop, FASTBOOT_CHOICES, Fetch, Field, FileKind, FileOp,
-    FileTask, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, Install, ItemState, JobEnd, Keep, KernelSuEnd, Keys,
+    FileTask, Folder, Frame, FsAction, FsChoice, FsRow, Have, HeroArt, Hit, HomeGroupId, Install, ItemState, JobEnd, Keep, KernelSuEnd, Keys,
     LOGS, LeftOutWhy, Log, MEDIA_PART, Menu, Pick, Place, RecordSetting, Region, Rows, SCREEN_OFF, Screen, Serving, SkywardCheck, SkywardEnd,
     SkywardJob, SkywardStage, Slider, Source, State, Switch, SystemsWork, TARGETS, TIME_ZONES, Target, Task, UTC, UsbDrive, UsbLink,
     WIPES, Wipe, Web, WebFocus, WebFrame, WebStanding, FRAME_HEIGHT, FRAME_WIDTH, installs, listed, starting,
@@ -416,24 +416,42 @@ fn home_quick_color(entry: Entry) -> Rgba {
     }
 }
 
-/// One of the home page's group headings in the pop-up variant. Returns
-/// where the next heading starts and leaves room for the count and chevron.
-fn home_group_header(c: &mut Canvas, t: &Theme, f: &Fonts, after: f32, label: &str, note: &str) -> f32 {
+/// The label of the fixed quick actions' group.
+fn home_fixed_group_label(l: Lang) -> &'static str {
+    l.among("快捷操作", "快捷操作", "Quick actions")
+}
+
+/// One of the home page's groups in the pop-up variant: a backplated card
+/// with its count and chevron. Returns the card's bottom edge.
+fn home_group_header(c: &mut Canvas, t: &Theme, f: &Fonts, y: f32, label: &str, note: &str) -> f32 {
     let m = &t.m;
-    let top = widgets::section(c, t, f, after, label);
-    let cy = after + (top - after) / 2.0;
-    let right = m.w as f32 - m.margin - m.inner;
+    let x = m.margin;
+    let w = m.w as f32 - 2.0 * m.margin;
+    let h = m.dp(58.0);
+    c.fill_round_rect(x, y, w, h, m.card_radius, t.pal.card);
+    let cy = y + h / 2.0;
+    let right = x + w - m.inner;
     let sw = m.chevron_stroke;
     let count_w = c.text_width(&f.body, note, m.sub_px);
-    c.text_vc(&f.body, note, right - m.chevron_w - m.dp(12.0) - count_w, cy, m.sub_px, t.pal.section, None);
+    let count_x = right - m.chevron_w - m.dp(12.0) - count_w;
+    c.text_vc(&f.body, note, count_x, cy, m.sub_px, t.pal.section, None);
+    c.text_vc(
+        &f.heading,
+        label,
+        x + m.inner,
+        cy,
+        m.dp(18.0),
+        t.pal.text,
+        Some((count_x - m.dp(12.0) - x - m.inner).max(0.0)),
+    );
     c.line(right - m.chevron_w + sw / 2.0, cy - m.chevron_h / 2.0 + sw / 2.0, right - sw / 2.0, cy, sw, t.pal.chevron);
     c.line(right - sw / 2.0, cy, right - m.chevron_w + sw / 2.0, cy + m.chevron_h / 2.0 - sw / 2.0, sw, t.pal.chevron);
-    top
+    y + h
 }
 
 /// A compact entry in the home group's pop-up.
 #[allow(clippy::too_many_arguments)]
-fn home_group_tile(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, entry: Entry, x: f32, y: f32, w: f32, h: f32) {
+fn home_group_tile(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, entry: Entry, note: Option<&str>, x: f32, y: f32, w: f32, h: f32) {
     let m = &t.m;
     c.fill_round_rect(x, y, w, h, m.dp(14.0), t.pal.search);
     let size = m.dp(30.0);
@@ -442,20 +460,18 @@ fn home_group_tile(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, entry: Entry, 
     c.fill_round_rect(ix, iy, size, size, m.dp(9.0), home_quick_color(entry));
     icons::glyph(c, entry.icon(), ix + size / 2.0, iy + size / 2.0, m.dp(18.0), Rgba::rgb(255, 255, 255));
     let label_x = ix + size + m.dp(10.0);
-    c.text_vc(
-        &f.heading,
-        entry.name(l),
-        label_x,
-        y + h / 2.0,
-        m.dp(15.0),
-        t.pal.text,
-        Some((x + w - m.dp(10.0) - label_x).max(0.0)),
-    );
+    let max_w = Some((x + w - m.dp(10.0) - label_x).max(0.0));
+    let label_y = if note.is_some() { y + h / 2.0 - m.dp(8.0) } else { y + h / 2.0 };
+    c.text_vc(&f.heading, entry.name(l), label_x, label_y, m.dp(15.0), t.pal.text, max_w);
+    if let Some(note) = note {
+        c.text_vc(&f.body, note, label_x, y + h / 2.0 + m.dp(11.0), m.dp(12.0), t.pal.subtitle, max_w);
+    }
 }
 
 /// The pop-up a home group opens: a dimmed page and a two-column card of its
 /// entries, all of them on screen without scrolling.
-fn home_group_menu(t: &Theme, f: &Fonts, l: Lang, heading: &str, entries: &[Entry], at: usize) -> Menu {
+#[allow(clippy::too_many_arguments)]
+fn home_group_menu(t: &Theme, f: &Fonts, l: Lang, heading: &str, entries: &[Entry], group: HomeGroupId, data_text: &str) -> Menu {
     let m = &t.m;
     let (w, h) = (m.w as f32, m.h as f32);
     let mut canvas = Canvas::new(m.w, m.h);
@@ -502,12 +518,13 @@ fn home_group_menu(t: &Theme, f: &Fonts, l: Lang, heading: &str, entries: &[Entr
     for (k, entry) in entries.iter().enumerate() {
         let x = card_x + pad + (k % 2) as f32 * (tile_w + gap);
         let y = grid_y + (k / 2) as f32 * (tile_h + gap);
-        home_group_tile(&mut canvas, t, f, l, *entry, x, y, tile_w, tile_h);
+        let note = (*entry == Entry::Decrypt).then_some(data_text);
+        home_group_tile(&mut canvas, t, f, l, *entry, note, x, y, tile_w, tile_h);
         hits.push(Hit { rect: Rect::new(x, y, tile_w, tile_h), action: Action::HomeGroupPick(*entry) });
     }
     hits.push(Hit { rect: Rect::new(close_x, close_y, close, close), action: Action::HomeGroupClose });
-    hits.push(Hit { rect: Rect::new(card_x, card_y, card_w, card_h), action: Action::HomeGroup(at) });
-    Menu { canvas, at: (0, 0), hits }
+    hits.push(Hit { rect: Rect::new(card_x, card_y, card_w, card_h), action: Action::HomeGroup(group) });
+    Menu { canvas, at: (0, 0), hits, outside_closes: false }
 }
 
 /// The entries the new home page lays out itself, rather than leaving them
@@ -1021,6 +1038,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         after = list.bottom;
     }
 
+    let groups_only = active.is_none();
     let quick_y = after + m.card_gap;
     let tile_w = (m.w as f32 - m.margin * 2.0 - m.card_gap) / 2.0;
     let tile_h = m.dp(118.0);
@@ -1050,35 +1068,39 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         });
     }
     let mut after = quick_y + tile_h * 2.0 + m.card_gap;
-
-    let mut rows = Vec::new();
-    let mut acts = Vec::new();
-    let mut screens = Vec::new();
-    for entry in [
-        Entry::Mount,
-        Entry::Decrypt,
-        Entry::Advanced,
-        Entry::Settings,
-        Entry::Wipe,
-    ] {
-        let mut row = Row::new(entry.name(l)).icon(entry.color(), entry.icon());
-        if entry == Entry::Decrypt {
-            row = row.trail(Trail::Value(fmt::data(l, &cx.state.data)));
-        }
-        rows.push(row);
-        acts.push(entry.action());
-        screens.push(entry.screen());
-    }
-    let at = screens.iter().position(|&screen| active == Some(screen));
-    let list = if let Some(at) = at {
-        widgets::list_active(&mut c, t, f, after + m.card_gap, &rows, Some(at))
+    let fixed = crate::app::fixed_actions();
+    if groups_only {
+        let note = l.among(format!("{} 项", fixed.len()), format!("{} 項", fixed.len()), format!("{} items", fixed.len()));
+        let y = after + m.card_gap;
+        let bottom = home_group_header(&mut c, t, f, y, home_fixed_group_label(l), &note);
+        out.push(Hit {
+            rect: Rect::new(m.margin, y, m.w as f32 - 2.0 * m.margin, bottom - y),
+            action: Action::HomeGroup(HomeGroupId::Fixed),
+        });
+        after = bottom;
     } else {
-        widgets::list(&mut c, t, f, after + m.card_gap, &rows)
-    };
-    out.extend(hits(&list.rows, &acts));
-    after = list.bottom;
+        let mut rows = Vec::new();
+        let mut acts = Vec::new();
+        let mut screens = Vec::new();
+        for entry in fixed {
+            let mut row = Row::new(entry.name(l)).icon(entry.color(), entry.icon());
+            if entry == Entry::Decrypt {
+                row = row.trail(Trail::Value(fmt::data(l, &cx.state.data)));
+            }
+            rows.push(row);
+            acts.push(entry.action());
+            screens.push(entry.screen());
+        }
+        let at = screens.iter().position(|&screen| active == Some(screen));
+        let list = if let Some(at) = at {
+            widgets::list_active(&mut c, t, f, after + m.card_gap, &rows, Some(at))
+        } else {
+            widgets::list(&mut c, t, f, after + m.card_gap, &rows)
+        };
+        out.extend(hits(&list.rows, &acts));
+        after = list.bottom;
+    }
 
-    let groups_only = active.is_none();
     for (index, section) in cx.state.home_sections.iter().enumerate() {
         let entries: Vec<Entry> = section
             .entries
@@ -1096,9 +1118,13 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         };
         if groups_only {
             let note = l.among(format!("{} 项", entries.len()), format!("{} 項", entries.len()), format!("{} items", entries.len()));
-            let top = home_group_header(&mut c, t, f, after, heading, &note);
-            out.push(Hit { rect: Rect::new(0.0, after, m.w as f32, top - after), action: Action::HomeGroup(index) });
-            after = top;
+            let y = after + m.card_gap;
+            let bottom = home_group_header(&mut c, t, f, y, heading, &note);
+            out.push(Hit {
+                rect: Rect::new(m.margin, y, m.w as f32 - 2.0 * m.margin, bottom - y),
+                action: Action::HomeGroup(HomeGroupId::Section(index)),
+            });
+            after = bottom;
             continue;
         }
         let top = widgets::section(&mut c, t, f, after, heading);
@@ -1120,23 +1146,35 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
 
     let height = fitted(t, after);
     let menu = if groups_only {
-        cx.state.home_group.and_then(|at| {
-            let section = cx.state.home_sections.get(at)?;
-            let entries: Vec<Entry> = section
-                .entries
-                .iter()
-                .copied()
-                .filter(|entry| !home_fixed(*entry) && cx.state.offers(entry.screen()))
-                .collect();
-            if entries.is_empty() {
-                return None;
+        let data_text = fmt::data(l, &cx.state.data);
+        cx.state.home_group.and_then(|group| match group {
+            HomeGroupId::Fixed => Some(home_group_menu(
+                t,
+                f,
+                l,
+                home_fixed_group_label(l),
+                &fixed,
+                group,
+                data_text,
+            )),
+            HomeGroupId::Section(at) => {
+                let section = cx.state.home_sections.get(at)?;
+                let entries: Vec<Entry> = section
+                    .entries
+                    .iter()
+                    .copied()
+                    .filter(|entry| !home_fixed(*entry) && cx.state.offers(entry.screen()))
+                    .collect();
+                if entries.is_empty() {
+                    return None;
+                }
+                let heading = if section.name.is_empty() {
+                    l.among("更多", "更多", "More")
+                } else {
+                    crate::app::section_name(l, &section.name)
+                };
+                Some(home_group_menu(t, f, l, heading, &entries, group, data_text))
             }
-            let heading = if section.name.is_empty() {
-                l.among("更多", "更多", "More")
-            } else {
-                crate::app::section_name(l, &section.name)
-            };
-            Some(home_group_menu(t, f, l, heading, &entries, at))
         })
     } else {
         None

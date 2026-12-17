@@ -567,9 +567,12 @@ impl App {
                 self.state.accent = rgb;
                 self.refresh();
             }
-            Action::HomeGroup(at) => {
-                if self.state.home_sections.get(at).is_some() {
-                    self.state.home_group = Some(at);
+            Action::HomeGroup(group) => {
+                if match group {
+                    HomeGroupId::Fixed => true,
+                    HomeGroupId::Section(at) => self.state.home_sections.get(at).is_some(),
+                } {
+                    self.state.home_group = Some(group);
                     self.refresh();
                 }
             }
@@ -579,7 +582,6 @@ impl App {
                 }
             }
             Action::HomeGroupPick(entry) => {
-                self.state.home_group = None;
                 return self.act(entry.action(), now);
             }
             Action::HomeReset => {

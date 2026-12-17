@@ -413,7 +413,7 @@ pub enum Action {
     HomePick(Entry),
     HomePlace(Entry),
     /// Open one of the home page's groups as a pop-up.
-    HomeGroup(usize),
+    HomeGroup(HomeGroupId),
     /// Take one entry out of the open pop-up.
     HomeGroupPick(Entry),
     /// Close the home page's open pop-up.

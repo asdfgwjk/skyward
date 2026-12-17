@@ -69,6 +69,8 @@ pub struct Menu {
     pub at: (i32, i32),
     /// Its choices, in screen coordinates.
     pub hits: Vec<Hit>,
+    /// Whether a touch outside the card puts the menu away.
+    pub outside_closes: bool,
 }
 
 /// A strip held at the bottom of the screen over the page, such as the

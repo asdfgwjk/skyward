@@ -503,7 +503,7 @@ mod tests {
     fn the_home_page_offers_the_browser() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
-        app.act(Action::HomeGroup(1), 0);
+        app.act(Action::HomeGroup(HomeGroupId::Section(1)), 0);
         let frame = app.frame(&f, &i);
         let menu = frame.menu.as_ref().expect("the tools group opens as a pop-up");
         assert!(

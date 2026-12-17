@@ -234,6 +234,19 @@ impl Section {
     }
 }
 
+/// The home groups that open a pop-up: the fixed quick actions, and the
+/// arranged sections by their place in the home order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HomeGroupId {
+    Fixed,
+    Section(usize),
+}
+
+/// The fixed quick actions that sit below the four tiles on the home page.
+pub fn fixed_actions() -> [Entry; 5] {
+    [Entry::Mount, Entry::Decrypt, Entry::Advanced, Entry::Settings, Entry::Wipe]
+}
+
 /// The sections a home page starts with, before it is arranged. Their names
 /// are the keys the pages read, so a language chosen later still writes
 /// them.
@@ -337,8 +350,8 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().all(|h| h.action != Action::Open(Screen::Root)), "a home group starts closed");
-        assert!(frame.hits.iter().any(|h| h.action == Action::HomeGroup(2)), "the system group's heading is on the page");
-        app.act(Action::HomeGroup(2), 0);
+        assert!(frame.hits.iter().any(|h| h.action == Action::HomeGroup(HomeGroupId::Section(2))), "the system group's heading is on the page");
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
         let frame = app.frame(&f, &i);
         let menu = frame.menu.as_ref().expect("the group opens as a pop-up");
         assert!(menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(Entry::Root)), "the pop-up lists the group's entries");
@@ -346,24 +359,55 @@ mod tests {
         app.compose(&mut out, &f, &i, "12:00", 0);
         tap(&mut app, &f, &i, Action::Open(Screen::Root));
         assert_eq!(app.screen(), Screen::Root);
-        assert!(app.state.home_group.is_none(), "picking an entry puts the pop-up away");
-    }
-
-    #[test]
-    fn touching_beside_the_home_popup_or_going_back_closes_it() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        app.act(Action::HomeGroup(2), 0);
+        assert!(app.state.home_group.is_some(), "picking an entry keeps the group open");
+        app.act(Action::Back, 0);
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.state.home_group.is_some(), "coming back from the page keeps the pop-up open");
         assert!(app.frame(&f, &i).menu.is_some());
-        app.touch(Touch::Down(5.0, 5.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
-        assert!(app.frame(&f, &i).menu.is_none(), "a touch beside the card puts the pop-up away");
-        assert!(app.state.home_group.is_none());
-        app.act(Action::HomeGroup(2), 0);
         app.act(Action::Back, 0);
         assert_eq!(app.screen(), Screen::Home, "Back closes the pop-up, not the home page");
         assert!(app.state.home_group.is_none());
         assert!(app.frame(&f, &i).menu.is_none());
+    }
+
+    #[test]
+    fn touching_beside_the_home_popup_does_not_close_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        assert!(app.frame(&f, &i).menu.is_some());
+        app.touch(Touch::Down(5.0, 5.0), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        assert!(app.frame(&f, &i).menu.is_some(), "a touch beside the card leaves it open");
+        assert!(app.state.home_group.is_some());
+        app.act(Action::Back, 0);
+        assert!(app.state.home_group.is_none());
+        assert!(app.frame(&f, &i).menu.is_none());
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        tap(&mut app, &f, &i, Action::HomeGroupClose);
+        assert!(app.state.home_group.is_none(), "the close button still puts it away");
+        assert!(app.frame(&f, &i).menu.is_none());
+    }
+
+    #[test]
+    fn the_fixed_quick_actions_open_as_a_popup() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().all(|h| h.action != Action::Open(Screen::Mount)), "the fixed rows are not inline");
+        assert!(
+            frame.hits.iter().any(|h| h.action == Action::HomeGroup(HomeGroupId::Fixed)),
+            "the fixed quick actions have a group heading"
+        );
+        app.act(Action::HomeGroup(HomeGroupId::Fixed), 0);
+        let frame = app.frame(&f, &i);
+        let menu = frame.menu.as_ref().expect("the fixed group opens as a pop-up");
+        for entry in [Entry::Mount, Entry::Decrypt, Entry::Advanced, Entry::Settings, Entry::Wipe] {
+            assert!(
+                menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(entry)),
+                "the fixed pop-up lists its entry"
+            );
+        }
     }
 
     #[test]

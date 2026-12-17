@@ -93,7 +93,7 @@ impl App {
     /// and in a place, until it reaches the place's top.
     pub(super) fn back(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
-        if self.state.home_group.take().is_some() {
+        if self.screen() == Screen::Home && self.state.home_group.take().is_some() {
             self.refresh();
             return fx;
         }
@@ -496,8 +496,8 @@ mod tests {
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
         let home = shot(&c);
-        tap_at(&mut app, &f, &i, Action::Open(Screen::Mount), 1000);
-        assert_eq!(app.screen(), Screen::Mount);
+        tap_at(&mut app, &f, &i, Action::Open(Screen::Reboot), 1000);
+        assert_eq!(app.screen(), Screen::Reboot);
         assert_eq!(app.deadline(1000), Some(0), "it slides frame by frame");
         // The slide sets off with its first frame, the page opened still
         // past the right edge.
@@ -539,7 +539,7 @@ mod tests {
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
         let home = shot(&c);
-        tap_at(&mut app, &f, &i, Action::Open(Screen::Mount), 1000);
+        tap_at(&mut app, &f, &i, Action::Open(Screen::Reboot), 1000);
         app.compose(&mut c, &f, &i, "12:00", 1000);
         app.compose(&mut c, &f, &i, "12:00", 1050);
         let mid = shot(&c);
@@ -559,7 +559,7 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
-        tap_at(&mut app, &f, &i, Action::Open(Screen::Mount), 1000);
+        tap_at(&mut app, &f, &i, Action::Open(Screen::Reboot), 1000);
         app.compose(&mut c, &f, &i, "12:00", 1000);
         app.touch(Touch::Down(W as f32 / 2.0, H as f32 / 2.0), &f, 1030);
         assert!(app.turn.is_none(), "a finger brings it to rest");

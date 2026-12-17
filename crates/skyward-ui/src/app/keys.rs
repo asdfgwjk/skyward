@@ -507,7 +507,7 @@ mod tests {
         press(&mut app, Key::VolumeUp, 0);
         assert_eq!(
             lit(&mut app, &f, &i),
-            Some(Stop::Hit(Action::HomeGroup(2))),
+            Some(Stop::Hit(Action::HomeGroup(HomeGroupId::Section(2)))),
             "up from the first goes round to the last"
         );
         app.tick(5000);
@@ -528,17 +528,17 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.frame(&f, &i);
-        light_on(&mut app, &f, &i, Stop::Hit(Action::Open(Screen::Settings)));
+        light_on(&mut app, &f, &i, Stop::Hit(Action::Open(Screen::Install)));
         assert!(app.key(Key::Power, 0).is_empty());
         assert_eq!(app.screen(), Screen::Home, "nothing happens as the key goes down");
         app.key_up(Key::Power, 0);
-        assert_eq!(app.screen(), Screen::Settings, "the row opens its page as the key comes up");
+        assert_eq!(app.screen(), Screen::Install, "the row opens its page as the key comes up");
         let first = lit(&mut app, &f, &i);
         assert!(first.is_some() && first != Some(Stop::Back), "the page's first control is lit, not the `<`: {first:?}");
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Home);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Settings))), "back on the page, the keys are where they left it");
-        light_on(&mut app, &f, &i, Stop::Hit(Action::Open(Screen::Settings)));
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Install))), "back on the page, the keys are where they left it");
+        light_on(&mut app, &f, &i, Stop::Hit(Action::Open(Screen::Install)));
         press(&mut app, Key::Power, 0);
         assert_eq!(lit(&mut app, &f, &i), first);
         press(&mut app, Key::VolumeUp, 0);

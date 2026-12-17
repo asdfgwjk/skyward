@@ -80,8 +80,10 @@ pub(super) fn spot(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> 
         return p;
     }
     if app.screen() == Screen::Home {
-        for at in 0..app.state.home_sections.len() {
-            app.state.home_group = Some(at);
+        let groups = std::iter::once(HomeGroupId::Fixed)
+            .chain((0..app.state.home_sections.len()).map(HomeGroupId::Section));
+        for group in groups {
+            app.state.home_group = Some(group);
             app.refresh();
             if let Some(p) = locate(app, f, i, action) {
                 return p;
