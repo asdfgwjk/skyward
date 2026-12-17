@@ -1926,15 +1926,21 @@ fn list_toned_active(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, rows: &[Row
     c.fill_round_rect(m.margin, top, w, h, m.card_radius, tone.card);
     let mut y = top;
     let mut rects = Vec::new();
+    let held = c.held();
     for (idx, (r, l)) in rows.iter().zip(&lays).enumerate() {
         let mut row = *r;
-        if active == Some(idx) {
-            draw_active_pill(c, t, m.margin, y, w, l.h);
-            if row.tint.is_none() {
-                row.tint = Some(t.pal.accent);
+        // A page is drawn a band at a time; rows held off that band are not
+        // painted at all. Their words and icons would be clipped anyway,
+        // and an application's own icon is the costliest thing on the page.
+        if held.end as f32 > y && (held.start as f32) < y + l.h {
+            if active == Some(idx) {
+                draw_active_pill(c, t, m.margin, y, w, l.h);
+                if row.tint.is_none() {
+                    row.tint = Some(t.pal.accent);
+                }
             }
+            draw_row(c, t, f, &row, l, y, tone);
         }
-        draw_row(c, t, f, &row, l, y, tone);
         rects.push(Rect::new(m.margin, y, w, l.h));
         y += l.h;
     }

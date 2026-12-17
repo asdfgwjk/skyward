@@ -1309,6 +1309,7 @@ impl App {
             }
             Action::WebBack => return vec![Effect::WebSend(WebOut::Back)],
             Action::WebForward => return vec![Effect::WebSend(WebOut::Forward)],
+            Action::WebRetry => return vec![Effect::WebStart { url: self.state.web.uri.clone() }],
             Action::WebReload => return vec![Effect::WebSend(WebOut::Reload)],
             Action::WebStop => return vec![Effect::WebSend(WebOut::Stop)],
             Action::WebDownloadCancel(id) => return vec![Effect::WebSend(WebOut::CancelDownload(id))],

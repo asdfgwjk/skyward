@@ -6642,8 +6642,18 @@ pub fn web(cx: &Ctx) -> Frame {
             let (title, detail) = web_standing(&s.web, l);
             let cy = view.y + view.h / 2.0 - m.dp(6.0);
             c.text_center(&f.heading, title, view.x + view.w / 2.0, cy, m.dp(17.0), t.pal.text);
+            let mut below = cy + m.dp(12.0);
             if !detail.is_empty() {
-                widgets::footnote(&mut c, t, f, cy + m.dp(12.0), &detail);
+                below = widgets::footnote(&mut c, t, f, below, &detail);
+            }
+            if matches!(s.web.stage, WebStanding::Failed(_)) {
+                let label = l.pick3(["重试", "重試", "Retry"]);
+                let (bw, bh) = (m.dp(132.0), m.dp(44.0));
+                let bx = view.x + (view.w - bw) / 2.0;
+                let by = (below + m.dp(14.0)).clamp(view.y + m.dp(14.0), (bar_top - bh - m.dp(14.0)).max(view.y + m.dp(14.0)));
+                c.fill_round_rect(bx, by, bw, bh, bh / 2.0, t.pal.accent);
+                c.text_center(&f.heading, label, view.x + view.w / 2.0, by + bh / 2.0, m.row_title_px, Rgba::rgb(255, 255, 255));
+                out.push(Hit { rect: Rect::new(bx, by, bw, bh), action: Action::WebRetry });
             }
         }
     }
@@ -6844,10 +6854,21 @@ fn web_standing(web: &Web, l: Lang) -> (&'static str, String) {
             l.pick3(["浏览器已停止", "瀏覽器已停止", "The browser stopped"]),
             why.clone(),
         ),
-        WebStanding::Failed(why) => (
-            l.pick3(["浏览器无法启动", "瀏覽器無法啟動", "The browser could not start"]),
-            why.clone(),
-        ),
+        WebStanding::Failed(why) => {
+            let detail = if why.to_ascii_lowercase().contains("dns") {
+                format!(
+                    "{why} · {}",
+                    l.pick3([
+                        "请先连接 WLAN，连接后会自动重试",
+                        "請先連接 WLAN，連線後會自動重試",
+                        "Connect Wi-Fi; the browser retries automatically when it is up"
+                    ])
+                )
+            } else {
+                why.clone()
+            };
+            (l.pick3(["浏览器无法启动", "瀏覽器無法啟動", "The browser could not start"]), detail)
+        }
     }
 }
 

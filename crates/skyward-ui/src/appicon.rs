@@ -74,6 +74,10 @@ impl AppIcon {
         let src = self.side as f32;
         let left = x.round() as i32;
         let top = y.round() as i32;
+        let held = c.held();
+        if held.end as f32 <= y || (held.start as f32) >= y + size {
+            return;
+        }
         for py in 0..size.ceil() as u32 {
             for px in 0..size.ceil() as u32 {
                 let cx = px as f32 + 0.5;

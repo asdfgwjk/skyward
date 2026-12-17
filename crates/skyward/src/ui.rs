@@ -1623,6 +1623,9 @@ struct Pages<'a> {
     web_worker: Option<WebWorker>,
     /// The page asked for the engine and waits for its runtime.
     web_pending: bool,
+    /// A runtime download failed with no DNS server; start it again when
+    /// the network gives one.
+    web_retry_dns: bool,
     /// The install that asked for the new slot to be patched would have
     /// left once it finished; it waits for the patch.
     auto_root_leaves: bool,
@@ -1872,6 +1875,7 @@ impl<'a> Pages<'a> {
             browser: None,
             web_worker: None,
             web_pending: false,
+            web_retry_dns: false,
             auto_root_leaves: false,
             auto_root_slots: Vec::new(),
             shell: None,
@@ -2088,6 +2092,7 @@ impl<'a> Pages<'a> {
             self.port_at = Instant::now();
         }
         self.web_told();
+        self.web_network_retry();
         if self.app.screen() == Screen::Web {
             self.web_poll();
         }
@@ -2293,6 +2298,29 @@ impl<'a> Pages<'a> {
     /// Wait until something the loop listens to has something, or the page
     /// is due to change; the phone is let sleep meanwhile where nothing
     /// needs it awake. `lit` and `shown` are as [`Pages::show`] gave them.
+    /// Fetch the runtime and start the engine, if neither is under way.
+    fn start_web(&mut self) {
+        if self.browser.is_none() && !self.web_pending {
+            self.web_pending = true;
+            self.web_retry_dns = false;
+            self.web_worker = Some(WebWorker::start(self.app.state.data.storage_open(), self.servers.clone()));
+            self.app.web_preparing();
+        }
+    }
+
+    /// A download that stopped because the phone had no DNS server waits for
+    /// the network to give one, and then starts again by itself.
+    fn web_network_retry(&mut self) {
+        if self.web_retry_dns
+            && self.browser.is_none()
+            && !self.web_pending
+            && self.app.screen() == Screen::Web
+            && self.servers.lock().is_ok_and(|servers| !servers.is_empty())
+        {
+            self.start_web();
+        }
+    }
+
     /// What the runtime thread last said: the download's progress, the
     /// engine starting, or why it could not.
     fn web_told(&mut self) {
@@ -2309,6 +2337,11 @@ impl<'a> Pages<'a> {
                     self.web_send(WebOut::Open(uri));
                 }
                 WebWorkerTold::Failed(why) => {
+                    if why.to_ascii_lowercase().contains("dns")
+                        && self.servers.lock().is_ok_and(|servers| servers.is_empty())
+                    {
+                        self.web_retry_dns = true;
+                    }
                     self.web_worker = None;
                     self.web_pending = false;
                     self.app.web_failed(why);
@@ -3812,13 +3845,7 @@ impl Pages<'_> {
             },
             // The browser page runs the engine from a runtime package that
             // is fetched the first time it is needed.
-            Effect::WebStart { url: _ } => {
-                if self.browser.is_none() && !self.web_pending {
-                    self.web_pending = true;
-                    self.web_worker = Some(WebWorker::start(self.app.state.data.storage_open(), self.servers.clone()));
-                    self.app.web_preparing();
-                }
-            }
+            Effect::WebStart { url: _ } => self.start_web(),
             Effect::WebSend(out) => {
                 if self.browser.is_some() {
                     self.web_send(out);
@@ -3829,6 +3856,7 @@ impl Pages<'_> {
                     self.web_send(WebOut::Stop);
                 }
                 if self.web_pending {
+                    self.web_retry_dns = false;
                     self.web_pending = false;
                     if let Some(worker) = self.web_worker.take() {
                         worker.stop();
@@ -3844,6 +3872,7 @@ impl Pages<'_> {
             }
             Effect::WebClose => {
                 self.web_pending = false;
+                self.web_retry_dns = false;
                 if let Some(worker) = self.web_worker.take() {
                     worker.stop();
                 }

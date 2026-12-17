@@ -671,6 +671,8 @@ pub enum Action {
     WebBack,
     /// Go forward one page in the browser.
     WebForward,
+    /// Ask for the browser runtime and engine again after a failure.
+    WebRetry,
     /// Load the browser's address again.
     WebReload,
     /// Stop the browser loading.

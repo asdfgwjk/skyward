@@ -481,6 +481,17 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_browser_offers_a_retry_and_asks_again() {
+        let (f, i) = (crate::app::testing::fonts(), crate::app::testing::info());
+        let mut app = App::new(Screen::Web, crate::app::testing::W, crate::app::testing::H, crate::app::testing::PPD);
+        app.web_failed("network gave no DNS server".into());
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::WebRetry));
+        let fx = app.act(Action::WebRetry, 0);
+        assert!(fx.iter().any(|fx| matches!(fx, Effect::WebStart { .. })));
+    }
+
+    #[test]
     fn opening_the_browser_screen_starts_the_runtime() {
         let mut app = App::new(Screen::Home, W, H, PPD);
         let fx = app.act(Action::Open(Screen::Web), 0);
