@@ -1336,10 +1336,48 @@ impl App {
                 self.state.web.downloads_open = !self.state.web.downloads_open;
                 self.refresh();
             }
-            Action::WebBack => return vec![Effect::WebSend(WebOut::Back)],
-            Action::WebForward => return vec![Effect::WebSend(WebOut::Forward)],
+            Action::WebBack => {
+                if let Some(target) = self.state.web.back.pop() {
+                    let current = std::mem::replace(&mut self.state.web.loaded, target.clone());
+                    if !current.is_empty() && current != target {
+                        self.state.web.forward.push(current);
+                    }
+                    self.state.web.uri = target.clone();
+                    self.state.web.url = target.clone();
+                    self.state.web.error = None;
+                    self.refresh();
+                    return vec![Effect::WebSend(WebOut::Open(target))];
+                }
+                return vec![Effect::WebSend(WebOut::Back)];
+            }
+            Action::WebForward => {
+                if let Some(target) = self.state.web.forward.pop() {
+                    let current = std::mem::replace(&mut self.state.web.loaded, target.clone());
+                    if !current.is_empty() && current != target {
+                        self.state.web.back.push(current);
+                    }
+                    self.state.web.uri = target.clone();
+                    self.state.web.url = target.clone();
+                    self.state.web.error = None;
+                    self.refresh();
+                    return vec![Effect::WebSend(WebOut::Open(target))];
+                }
+                return vec![Effect::WebSend(WebOut::Forward)];
+            }
+            Action::WebReload => {
+                // WebKit's own reload can be a no-op on some page states.
+                // Open the last address loaded instead, as the Aurora port
+                // does; fall back to the worker's reload when none is known.
+                let target = [&self.state.web.loaded, &self.state.web.uri, &self.state.web.url]
+                    .into_iter()
+                    .find(|url| url.starts_with("http://") || url.starts_with("https://"))
+                    .cloned();
+                return vec![Effect::WebSend(match target {
+                    Some(url) => WebOut::Open(url),
+                    None => WebOut::Reload,
+                })];
+            }
             Action::WebRetry => return vec![Effect::WebStart { url: self.state.web.uri.clone() }],
-            Action::WebReload => return vec![Effect::WebSend(WebOut::Reload)],
             Action::WebStop => return vec![Effect::WebSend(WebOut::Stop)],
             Action::WebDownloadCancel(id) => return vec![Effect::WebSend(WebOut::CancelDownload(id))],
             Action::WebClose => {

@@ -76,6 +76,14 @@ pub struct Web {
     /// The address the engine last reported, which the bar shows unless the
     /// user is typing on it.
     pub uri: String,
+    /// The address last loaded, or last asked for: a reload opens it when
+    /// WebKit's own reload does nothing.
+    pub loaded: String,
+    /// The addresses behind and ahead of the one loaded. They keep the
+    /// browser's back and forward buttons working after a load error has
+    /// left the engine's own history empty.
+    pub back: Vec<String>,
+    pub forward: Vec<String>,
     /// How far the browser has come.
     pub stage: WebStanding,
     /// Whether the keys are up for the address bar.
@@ -120,6 +128,9 @@ impl Default for Web {
         Web {
             url: HOME.to_string(),
             uri: HOME.to_string(),
+            loaded: HOME.to_string(),
+            back: Vec::new(),
+            forward: Vec::new(),
             stage: WebStanding::Idle,
             keyboard: false,
             purpose: 0,
@@ -242,6 +253,19 @@ impl App {
         self.state.web.stage = WebStanding::Running { progress };
         self.state.web.can_back = can_back;
         self.state.web.can_forward = can_forward;
+        // An address the engine reports is a page loaded: a later error is
+        // over, and the address is one a reload can open and history can
+        // return to.
+        if uri.starts_with("http://") || uri.starts_with("https://") {
+            self.state.web.error = None;
+            if self.state.web.loaded != uri {
+                let previous = std::mem::replace(&mut self.state.web.loaded, uri.clone());
+                if !previous.is_empty() {
+                    self.state.web.back.push(previous);
+                }
+                self.state.web.forward.clear();
+            }
+        }
         self.state.web.uri = uri.clone();
         // The bar follows the engine, except while a finger is on it: what
         // is typed there is the next address, not this one.
@@ -253,8 +277,13 @@ impl App {
     }
 
     /// The engine failed at something, in its own words. The page keeps
-    /// running: the next load may well work.
+    /// running: the next load may well work. WebKit reports the hand-off to
+    /// the download manager as "Frame load interrupted"; that is not a
+    /// failure and is not shown as one.
     pub fn web_error(&mut self, why: String) {
+        if why == "Frame load interrupted" {
+            return;
+        }
         self.state.web.error = Some(why);
         self.refresh();
     }
@@ -318,6 +347,10 @@ impl App {
         self.state.web.keyboard = false;
         self.state.typing = false;
         self.state.composing.clear();
+        // The worker that carried them is gone; nothing still runs.
+        for download in &mut self.state.web.downloads {
+            download.running = false;
+        }
         self.web_frame = None;
         // The fingers the page held are gone with it.
         self.web_fingers = [None; 2];
@@ -407,6 +440,11 @@ impl App {
                 | WebStanding::Unpacking
                 | WebStanding::Prepared
         );
+        let previous = std::mem::replace(&mut self.state.web.loaded, url.clone());
+        if !previous.is_empty() && previous != url {
+            self.state.web.back.push(previous);
+        }
+        self.state.web.forward.clear();
         self.state.web.url = url.clone();
         self.state.web.uri = url.clone();
         self.state.web.keyboard = false;
@@ -556,6 +594,97 @@ mod tests {
                 .any(|px| px[0] == 0x30 && px[1] == 0x20 && px[2] == 0x10 && px[3] == 0xff),
             "the engine's picture is drawn on the page"
         );
+    }
+
+    #[test]
+    fn a_reload_opens_the_address_loaded_when_webkit_reload_does_nothing() {
+        let mut app = App::new(Screen::Web, W, H, PPD);
+        app.web_told(WebTold::Status {
+            progress: 100,
+            can_back: false,
+            can_forward: false,
+            uri: "https://example.com/a".into(),
+        });
+        assert_eq!(
+            app.act(Action::WebReload, 0),
+            vec![Effect::WebSend(WebOut::Open("https://example.com/a".into()))],
+            "the worker is asked to open the URL instead of relying on its Reload action"
+        );
+        // With nothing loaded yet the worker's own reload is all there is.
+        app.state.web.loaded.clear();
+        app.state.web.uri.clear();
+        app.state.web.url.clear();
+        assert_eq!(app.act(Action::WebReload, 0), vec![Effect::WebSend(WebOut::Reload)]);
+    }
+
+    #[test]
+    fn a_download_handoff_is_not_reported_as_a_page_error() {
+        let mut app = App::new(Screen::Web, W, H, PPD);
+        app.web_told(WebTold::Error("Frame load interrupted".into()));
+        assert_eq!(app.state.web.error, None, "the hand-off to a download is not a failure");
+        app.web_told(WebTold::Error("the page could not be loaded".into()));
+        assert_eq!(app.state.web.error.as_deref(), Some("the page could not be loaded"));
+        app.web_told(WebTold::Status {
+            progress: 100,
+            can_back: false,
+            can_forward: false,
+            uri: "https://example.com/again".into(),
+        });
+        assert_eq!(app.state.web.error, None, "a later status clears the error");
+    }
+
+    #[test]
+    fn loaded_urls_keep_back_and_forward_working_after_an_error() {
+        let mut app = App::new(Screen::Web, W, H, PPD);
+        let status = |app: &mut App, uri: &str| {
+            app.web_told(WebTold::Status {
+                progress: 100,
+                can_back: false,
+                can_forward: false,
+                uri: uri.into(),
+            });
+        };
+        status(&mut app, HOME);
+        assert!(app.state.web.back.is_empty() && app.state.web.forward.is_empty());
+        status(&mut app, "https://example.com/a");
+        status(&mut app, "https://example.com/b");
+        assert_eq!(app.state.web.loaded, "https://example.com/b");
+        assert_eq!(app.state.web.back, [HOME, "https://example.com/a"]);
+
+        // Even after the engine reported an error, our own stack can step
+        // back and forward without its history.
+        app.web_told(WebTold::Error("the page could not be loaded".into()));
+        assert_eq!(app.act(Action::WebBack, 0), vec![Effect::WebSend(WebOut::Open("https://example.com/a".into()))]);
+        assert_eq!(app.state.web.back, [HOME]);
+        assert_eq!(app.state.web.forward, ["https://example.com/b"]);
+        assert_eq!(app.act(Action::WebForward, 0), vec![Effect::WebSend(WebOut::Open("https://example.com/b".into()))]);
+        assert_eq!(app.state.web.back, [HOME, "https://example.com/a"]);
+        assert!(app.state.web.forward.is_empty());
+
+        // With no address of our own left, the worker's history answers.
+        app.state.web.back.clear();
+        assert_eq!(app.act(Action::WebBack, 0), vec![Effect::WebSend(WebOut::Back)]);
+        app.state.web.forward.clear();
+        assert_eq!(app.act(Action::WebForward, 0), vec![Effect::WebSend(WebOut::Forward)]);
+    }
+
+    #[test]
+    fn closing_the_engine_marks_its_downloads_stopped() {
+        let mut app = App::new(Screen::Web, W, H, PPD);
+        app.web_download(7, "thing.zip".into(), 40, 100, 40, true);
+        app.web_told(WebTold::Closed(None));
+        assert_eq!(app.state.web.downloads.len(), 1, "the row stays for the record");
+        assert!(!app.state.web.downloads[0].running, "and no longer claims to be downloading");
+    }
+
+    #[test]
+    fn closing_the_browser_asks_the_runtime_to_close_its_worker() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::Open(Screen::Web), 0);
+        assert_eq!(app.screen(), Screen::Web);
+        let fx = app.act(Action::WebClose, 0);
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(fx.contains(&Effect::WebClose), "the runtime is told to close the engine");
     }
 
     #[test]

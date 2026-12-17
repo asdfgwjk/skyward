@@ -7370,8 +7370,8 @@ pub fn web(cx: &Ctx) -> Frame {
         x += btn + gap;
     }
     for (kind, action, live) in [
-        (widgets::WebMark::Back, Action::WebBack, s.web.can_back),
-        (widgets::WebMark::Forward, Action::WebForward, s.web.can_forward),
+        (widgets::WebMark::Back, Action::WebBack, s.web.can_back || !s.web.back.is_empty()),
+        (widgets::WebMark::Forward, Action::WebForward, s.web.can_forward || !s.web.forward.is_empty()),
     ] {
         c.fill_round_rect(x, by, btn, btn, radius, t.pal.card);
         widgets::web_mark(&mut c, kind, x + btn / 2.0, by + btn / 2.0, mark, stroke, if live { ink } else { dim });

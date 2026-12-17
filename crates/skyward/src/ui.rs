@@ -2195,6 +2195,7 @@ impl<'a> Pages<'a> {
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
+        self.release_web();
         self.export_told();
         self.restore_told();
         self.fetch_told();
@@ -2479,6 +2480,35 @@ impl<'a> Pages<'a> {
         {
             self.app.web_error(format!("{e:#}"));
         }
+    }
+
+    /// Close the browser and whatever is fetching its runtime. The page
+    /// drives them only while it is in front, so leaving it does not leave
+    /// the worker running behind another page.
+    fn close_web(&mut self) {
+        self.web_pending = false;
+        self.web_retry_dns = false;
+        if let Some(worker) = self.web_worker.take() {
+            worker.stop();
+        }
+        if let Some(host) = self.browser.take()
+            && let Err(e) = host.close()
+        {
+            self.app.web_error(format!("{e:#}"));
+        }
+        self.app.web_closed(None);
+    }
+
+    /// The browser has been left: close its engine, or the fetch bringing
+    /// its runtime up. Entering the page again starts it afresh.
+    fn release_web(&mut self) {
+        if self.app.screen() == Screen::Web {
+            return;
+        }
+        if self.browser.is_none() && self.web_worker.is_none() && !self.web_pending {
+            return;
+        }
+        self.close_web();
     }
 
     fn wait(&mut self, sleeper: &Sleeper, uevents: &uevent::Listener, now: u64, lit: bool, shown: bool) -> Result<()> {
@@ -3964,19 +3994,7 @@ impl Pages<'_> {
                     self.app.web_stage(WebStanding::Stopped(why));
                 }
             }
-            Effect::WebClose => {
-                self.web_pending = false;
-                self.web_retry_dns = false;
-                if let Some(worker) = self.web_worker.take() {
-                    worker.stop();
-                }
-                if let Some(host) = self.browser.take()
-                    && let Err(e) = host.close()
-                {
-                    self.app.web_error(format!("{e:#}"));
-                }
-                self.app.web_closed(None);
-            }
+            Effect::WebClose => self.close_web(),
             Effect::ReadModules => self.app.set_modules(modules::read()),
             Effect::ModuleSwitch { id, on } => {
                 ensure!(self.modules_worker.is_none(), "a module is being installed already");
