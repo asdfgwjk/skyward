@@ -24,6 +24,7 @@ use skyward_block::fsck::Fixed;
 use skyward_block::{fstab, mount, probe};
 use skyward_config::{DeviceConfig, Service};
 use skyward_crypto::data::{Closed, Opened};
+use skyward_crypto::refused::Refused;
 use skyward_install::asked::{self, Needs};
 use skyward_install::{Detach, Installer, Options};
 use skyward_sys::bcb::{self, Keeps, Work, REFORMATS};
@@ -47,12 +48,12 @@ use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
     FileRow, FileTask, FsAction, FsRow, Have,
     Held, Keep, LeftOut, LeftOutWhy, LogSources,
-    ItemEnd, ItemState, JobEnd, KernelSuEnd,
-    Keys, Missing, MountFailure, Part, PartKind, PartStop,
+    ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys,
+    Missing, MountFailure, Part, PartKind, PartStop,
     Place, Key, RenameRefused, Screen, Shot,
     SkywardEnd, SkywardStage, Target, Touch, UsbDrive,
     UsbLink, WebOut, WebStanding, Wipe, DATA_OPENING,
-    DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
+    DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE, NotUnlocked,
 };
 use skyward_ui::fmt::TimeZone;
 use skyward_ui::settings::{Kept, Keeper};
@@ -1190,8 +1191,10 @@ fn log_mounted(mounted: &Opened) -> Result<()> {
 /// own files wait on a screen lock they set themselves, with the control
 /// that lock is answered with, or nothing. Users whose credential the phone
 /// made up open behind the owner and are never asked; one that did not
-/// open goes to the kernel log with why.
-fn show_closed(app: &mut App, closed: &[Closed]) -> Result<()> {
+/// open goes to the kernel log with why. Where the phone's secure hardware
+/// still holds off tries at the screen lock asked for, as an earlier try
+/// was told, the page counts the rest of the wait down.
+fn show_closed(app: &mut App, closed: &[Closed], now: u64) -> Result<()> {
     use skyward_crypto::user::Lock;
     skyward_sys::kmsg(&format!("the users whose own files are still closed: {:?}", closed.iter().map(|c| c.user).collect::<Vec<_>>()))?;
     for c in closed {
@@ -1208,6 +1211,11 @@ fn show_closed(app: &mut App, closed: &[Closed]) -> Result<()> {
         (c.user, keys)
     });
     app.data_waiting(waiting);
+    if let Some((user, _)) = waiting
+        && let Some(left) = decrypt::held_off(user)?
+    {
+        app.held_off(left, now);
+    }
     Ok(())
 }
 
@@ -2135,7 +2143,14 @@ impl<'a> Pages<'a> {
         let now = monotonic_ms();
         for slept in sleeper.slept() {
             match slept {
-                Slept::Woke => skyward_sys::kmsg("the phone slept and woke")?,
+                // The clock the pages count on stood still meanwhile, and
+                // the phone's secure hardware went on counting its wait.
+                Slept::Woke => {
+                    skyward_sys::kmsg("the phone slept and woke")?;
+                    if let Data::Locked { user, .. } = self.app.state.data {
+                        self.app.held_off(decrypt::held_off(user)?.unwrap_or(0), now);
+                    }
+                }
                 Slept::Refused(why) => skyward_sys::kmsg(&format!("the phone did not sleep: {why}"))?,
             }
         }
@@ -2918,7 +2933,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                         log_mounted(mounted)?;
                     }
                     self.closed = opening.closed;
-                    show_closed(&mut self.app, &self.closed)?;
+                    show_closed(&mut self.app, &self.closed, now)?;
                     follow_system_zone(&mut self.app, kept_time_zone()?.as_deref(), &self.info)?;
                     follow_system_dark(&mut self.app)?;
                     follow_system_dark(&mut self.app)?;
@@ -3313,7 +3328,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                     log_mounted(mounted)?;
                 }
                 self.closed = opening.closed;
-                show_closed(&mut self.app, &self.closed)?;
+                show_closed(&mut self.app, &self.closed, now)?;
                 follow_system_zone(&mut self.app, kept_time_zone()?.as_deref(), &self.info)?;
                 follow_system_dark(&mut self.app)?;
             }
@@ -3328,18 +3343,33 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 }
                 self.app.data_failed(why);
             }
-            decrypt::Ended::Unlocked(Ok(still)) => {
+            decrypt::Ended::Unlocked { still: Ok(still), .. } => {
                 self.closed = still;
-                show_closed(&mut self.app, &self.closed)?;
+                show_closed(&mut self.app, &self.closed, now)?;
             }
-            decrypt::Ended::Unlocked(Err(why)) => {
-                skyward_sys::kmsg(&format!("what was entered did not open the user's files: {why}"))?;
+            decrypt::Ended::Unlocked { user, still: Err(decrypt::NotOpened::Refused { how, at }) } => {
+                skyward_sys::kmsg(&format!("what was entered did not open the files of user {user}: {how}"))?;
+                let why = match how {
+                    Refused::Wrong => NotUnlocked::Wrong,
+                    Refused::HoldingOff(None) => NotUnlocked::HeldOff(None),
+                    // The wait runs from the hardware's answer, and is kept
+                    // for a recovery service started again to find.
+                    Refused::HoldingOff(Some(wait)) => {
+                        let until = at + wait.as_millis() as u64;
+                        decrypt::hold_off(user, until)?;
+                        NotUnlocked::HeldOff(Some(until.saturating_sub(decrypt::boottime_ms())))
+                    }
+                };
                 // A password that did not open the files is not kept.
                 if self.pending_code.is_none() && self.app.state.remember_password {
                     credential::clear()?;
                 }
                 self.pending_code = None;
                 self.app.unlock_failed(why, now);
+            }
+            decrypt::Ended::Unlocked { user, still: Err(decrypt::NotOpened::Failed(why)) } => {
+                skyward_sys::kmsg(&format!("what was entered did not open the files of user {user}: {why}"))?;
+                self.app.unlock_failed(NotUnlocked::Failed(why), now);
             }
         }
         self.remember_told()?;

@@ -871,7 +871,9 @@ pub enum Effect {
     OpenData,
     /// Open the own files of `user` with what they entered at their screen
     /// lock, telling what still waits with [`App::data_waiting`] or why it
-    /// did not open with [`App::unlock_failed`].
+    /// did not open with [`App::unlock_failed`]; a wait the phone's secure
+    /// hardware told the length of is kept, and told again with
+    /// [`App::held_off`] as the recovery starts and as the phone wakes.
     Unlock { user: u32, code: String },
     /// Hand the USB port back from fastboot to adb, bring up what the
     /// recovery runs from the slot's partitions, then show its pages with
@@ -1587,6 +1589,9 @@ pub struct App {
     /// The About page field's dither, made for the screen once.
     dither: Option<glow::Dither>,
     toast: Option<(String, u64)>,
+    /// When a pattern the secure hardware turned down, still showing on
+    /// the decrypt page's grid, is wiped from it.
+    pattern_wipe: Option<u64>,
     drag: Drag,
     /// The newest frame the browser engine drew, for the browser page.
     pub web_frame: Option<WebFrame>,
@@ -1744,6 +1749,7 @@ impl App {
             unsaved_warned: None,
             dither: None,
             toast: None,
+            pattern_wipe: None,
             drag: Drag::Idle,
             web_frame: None,
             web_fingers: [None; 2],
@@ -2085,7 +2091,7 @@ impl App {
             if key == Key::Power && !self.keys && now >= pair { at + POWER_MENU_MS } else { pair }
         });
         let sidebar = self.split.as_ref().filter(|_| self.split_active()).and_then(|sp| sp.has_deadline(now));
-        [self.toast.as_ref().map(|t| t.1), easing, self.idle_due(), held, repeat, blink, darkens, chord, sidebar]
+        [self.toast.as_ref().map(|t| t.1), easing, self.idle_due(), held, repeat, blink, darkens, chord, sidebar, self.lock_deadline()]
             .into_iter()
             .flatten()
             .min()
@@ -2218,6 +2224,7 @@ impl App {
             self.toast = None;
             self.dirty = true;
         }
+        self.tick_lock(now);
         if self.blink_at(now).is_some_and(|(on, _)| on != self.caret_shown) || self.morph.is_some() || self.turn.is_some() {
             self.dirty = true;
         }

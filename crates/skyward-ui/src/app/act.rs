@@ -988,6 +988,8 @@ impl App {
                 }
                 return Vec::new();
             }
+            // A key let go once the screen lock takes nothing types nothing.
+            Action::Type(_) if self.screen() == Screen::Decrypt && !self.lock_takes() => {}
             Action::Type(cap) if self.screen() == Screen::Terminal => return self.term_typed(cap),
             Action::Type(cap) if self.screen() == Screen::Editor => self.edit_typed(cap),
             Action::Type(cap) => return self.type_key(cap, now),
@@ -1609,6 +1611,9 @@ impl App {
             }
         }
         let (l, layer) = (self.state.lang, self.state.layer);
+        if self.screen() == Screen::Decrypt {
+            self.entering();
+        }
         match cap {
             Cap::Char(ch) => {
                 let shifted = self.state.layer == Layer::Shifted;
