@@ -150,6 +150,28 @@ other_phone = "Cette sauvegarde provient d’un autre appareil ({device}) et ne 
 resized = "La taille de {name} a changé depuis la sauvegarde\u00A0; le système a peut-être été mis à jour. Les partitions système de la sauvegarde ne peuvent pas être restaurées sur le système actuel."
 older_android = "La partition data de cette sauvegarde vient d’Android {was}, et ce téléphone utilise Android {now}. Un Android plus ancien ne peut pas la lire\u00A0; elle ne peut donc pas être restaurée."
 
+[backup.naming]
+title = "Nom et note"
+name = "Nom"
+note = "Note"
+unset = "Non renseigné"
+how = "Les deux peuvent rester vides : une sauvegarde sans nom s’affiche d’après le moment de sa création. Son dossier est toujours nommé d’après le moment où elle a commencé. Appuyez sur « Terminé » pour enregistrer."
+
+[backup.left_out]
+title = "Hors de cette sauvegarde"
+no_key = "Chiffrement renouvelé à chaque démarrage"
+changed = "Modification pendant la sauvegarde"
+failed = "Lecture impossible"
+
+[backup.left_out.more]
+one = "et {n} autre"
+many = "et {n} autres"
+other = "et {n} autres"
+
+[backup.left_out.note]
+one = "{n} élément est absent de cette sauvegarde, et la restauration le laisse inchangé sur ce téléphone. Le fichier backup.toml du dossier de la sauvegarde le mentionne."
+many = "{n} éléments sont absents de cette sauvegarde, et la restauration les laisse inchangés sur ce téléphone. Le fichier backup.toml du dossier de la sauvegarde les énumère tous."
+other = "{n} éléments sont absents de cette sauvegarde, et la restauration les laisse inchangés sur ce téléphone. Le fichier backup.toml du dossier de la sauvegarde les énumère tous."
 [update.standing]
 records_unread = "Impossible de lire les enregistrements de la mise à jour dans /metadata"
 not_written = "La mise à jour n’est pas entièrement écrite"
@@ -192,6 +214,12 @@ system_caches = "Caches du système"
 art = "Cache ART"
 logs = "Journaux"
 updates = "Mises à jour téléchargées"
+modules = "Modules root"
+systems = "Second système"
+apps = "Applications et leurs données"
+settings = "Comptes, paramètres et données système"
+storage = "Fichiers des applications dans le stockage interne"
+storage_rest = "Stockage interne, sauf les sauvegardes"
 
 [wipe.failed]
 data = "Impossible d’effacer la partition data."
@@ -204,6 +232,11 @@ system_caches = "Impossible d’effacer les caches du système."
 art = "Impossible d’effacer le cache ART."
 logs = "Impossible d’effacer les journaux."
 updates = "Impossible d’effacer les mises à jour téléchargées."
+modules = "Impossible d’effacer les modules root."
+systems = "Impossible de supprimer le second système."
+apps = "Impossible d’effacer les applications et leurs données."
+settings = "Impossible d’effacer les comptes, les paramètres et les données système."
+storage = "Impossible d’effacer le stockage interne."
 
 [wipe.stopped]
 update_unfinished = "La mise à jour du système du slot actuel n’est pas terminée\u00A0; rien ne peut être effacé pour l’instant. Fusionnez-la dans «\u00A0Avancé > Mise à jour du système\u00A0», puis réessayez."
@@ -215,6 +248,15 @@ erased = "La partition data est vide et sera recréée au prochain démarrage du
 closed = "Impossible d’ouvrir la partition data\u00A0; rien n’a été effacé."
 locked = "Les données ne sont pas déchiffrées pour {who}\u00A0; rien n’a été effacé. Saisissez le code de verrouillage dans «\u00A0Déchiffrement\u00A0», puis réessayez."
 
+[wipe.chosen]
+one = "{n} élément choisi, {size}"
+many = "{n} éléments choisis, {size}"
+other = "{n} éléments choisis, {size}"
+
+[wipe.backups_kept]
+one = "{n} sauvegarde dans Skyward/backups, {size}"
+many = "{n} sauvegardes dans Skyward/backups, {size}"
+other = "{n} sauvegardes dans Skyward/backups, {size}"
 [users]
 owner = "le propriétaire"
 user = "l’utilisateur {u}"
@@ -289,6 +331,10 @@ one = "{n} élément"
 many = "{n} éléments"
 other = "{n} éléments"
 
+[files.ticked]
+one = "{n} sélectionné"
+many = "{n} sélectionnés"
+other = "{n} sélectionnés"
 [image]
 recovery = "Image recovery"
 boot = "Image de démarrage"
@@ -447,6 +493,9 @@ offline = "Ce réseau ne donne pas accès à Internet\u00A0: {why}"
 
 saved_networks = "Saved networks"
 saved = "Saved"
+disconnect = "Se déconnecter"
+out_of_range = "Hors de portée"
+
 [wlan.signal]
 excellent = "Excellent"
 good = "Bon"
@@ -522,6 +571,7 @@ optimizes = "Après la mise à jour, le système s’optimise en arrière-plan\u
 merging = "Fusion"
 merging_note = "Les partitions de super ne sont pas flashées avant la fin de la fusion. La fusion se poursuit après un retour en arrière."
 cant_go_back = "Une fois la fusion terminée, il est impossible de revenir au système d’avant la mise à jour."
+waiting_network = "En attente du réseau"
 
 [relabel]
 rules_unread = "Impossible de lire les règles SELinux du système\u00A0: {why}"
@@ -556,6 +606,10 @@ temporary_note = "/skyward/run/logs, à copier sur un ordinateur avec adb pull"
 folder = "Dossier Skyward/logs"
 note = "Chaque export va dans un dossier nommé d’après sa date et son heure. Un redémarrage vide le dossier temporaire."
 export = "Exporter"
+system_log = "Logcat"
+system_log_note = "Messages des programmes du téléphone depuis ce démarrage"
+last_start_log = "Traces du dernier démarrage"
+last_start_log_note = "Messages du noyau avant le redémarrage et traces d’un plantage (pstore)"
 
 [screenshot]
 saved = "Capture enregistrée dans la galerie"
@@ -582,6 +636,9 @@ merge = "Glisser pour fusionner"
 fix = "Glisser pour corriger"
 switch_and_reboot = "Glisser pour basculer et redémarrer"
 remove = "Glisser pour supprimer"
+reset_keeping_storage = "Glisser pour effacer, sauf le stockage"
+reset_keeping_backups = "Glisser pour effacer, sauf les sauvegardes"
+reset_all = "Glisser pour effacer toutes les données"
 
 [page]
 home = "Accueil"
@@ -632,6 +689,12 @@ filesystems = "Systèmes de fichiers"
 tap_to_see_why = "Appuyez pour voir pourquoi"
 no_second_system = "Aucun second système"
 
+[home.missing]
+vibration = "Vibration indisponible"
+brightness = "Luminosité non réglable"
+settings = "Paramètres non lus"
+details = "Informations de ce téléphone non lues"
+why = "Le journal en indique la raison"
 [skyward_update]
 updating = "Mise à jour en cours"
 updated = "Mis à jour"
@@ -733,7 +796,14 @@ enter_lock = "Saisissez le code de verrouillage"
 enter_lock_of = "Saisissez le code de l’utilisateur {user}"
 checking = "Vérification"
 to_see_files = "Déchiffrez pour voir les fichiers du téléphone"
+wrong_pattern = "Schéma incorrect"
+wrong_password = "Code incorrect"
+try_later = "Réessayez plus tard"
 
+[decrypt.retry_in]
+one = "Réessayez dans {n} seconde"
+many = "Réessayez dans {n} secondes"
+other = "Réessayez dans {n} secondes"
 [install]
 current_system = "Système actuel"
 security_patch = "Correctif de sécurité"
@@ -856,6 +926,15 @@ flashing = "Flashage de {partition}"
 keep_cable = "Laissez le câble branché jusqu’à la fin du flashage."
 keep_power = "N’éteignez pas le téléphone avant la fin du flashage."
 keep_usb_drive = "Laissez la clé USB branchée jusqu’à la fin du flashage."
+up_to = "Jusqu’à {size}"
+too_small = "Trop petite pour cette image"
+no_room = "super n’a pas assez d’espace libre pour cette image"
+none_fits_ends_sideload = "Aucune partition ici n’a la place pour cette image, qui ne peut donc pas être flashée. Un retour en arrière met fin à adb sideload sur l’ordinateur."
+none_fits_leaves_rescue = "Aucune partition ici n’a la place pour cette image, qui ne peut donc pas être flashée. Un retour en arrière quitte le mode de secours."
+none_fits = "Aucune partition ici n’a la place pour cette image, qui ne peut donc pas être flashée."
+choose_ends_sideload = "Choisissez la partition sur laquelle flasher cette image. Un retour en arrière met fin à adb sideload sur l’ordinateur."
+choose_leaves_rescue = "Choisissez la partition sur laquelle flasher cette image. Un retour en arrière quitte le mode de secours."
+choose = "Choisissez la partition sur laquelle flasher cette image."
 
 [installed]
 choose_another = "Choisir un autre fichier"
@@ -905,6 +984,12 @@ all = "Toutes les données"
 everything = "Tout le contenu"
 stays = "Le système et les mises à jour installées sont conservés. Le téléphone devra ensuite être configuré à nouveau."
 note = "L’effacement des données ou des caches des applications nécessite d’abord le déchiffrement de la partition data. Ce qui est effacé est irrécupérable."
+reset_sub = "Efface les applications, les comptes et les paramètres ; le stockage interne peut être conservé"
+single = "Effacer séparément"
+free_space = "Libérer de l’espace"
+frees_note = "Rien de ce qui figure sous « Libérer de l’espace » n’est une donnée personnelle. Le système et les applications le recréent selon leurs besoins."
+wiped_size = "Effacé : {size}"
+keep_backups = "Conserver les sauvegardes"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de, ainsi que Android/data et Android/media dans le stockage interne. Les applications reviennent à l’état de leur première installation"
@@ -915,6 +1000,8 @@ art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache et /
 logs = "Journaux système et rapports de plantage, comme /data/tombstones, /data/anr, /data/system/dropbox et /data/misc/logd, et rapports de bug de chaque utilisateur"
 updates = "Packages de mise à jour du système dans /data/ota_package"
 cache = "Formate la partition cache, en conservant les journaux de son dossier recovery"
+media_keeping = "/data/media, soit les photos, les vidéos et les fichiers de /sdcard, sauf Skyward/backups"
+modules = "Tous les modules de /data/adb/modules. Le root lui-même est conservé"
 
 [wipe.what.logs_and_own]
 one = "Journaux système et rapports de plantage, comme /data/tombstones, /data/anr, /data/system/dropbox et /data/misc/logd, rapports de bug de chaque utilisateur, et dossier de journaux propre à ce téléphone"
@@ -964,6 +1051,7 @@ skyward_update = "maj mise jour nouveaute"
 specs = "specifications caracteristiques materiel"
 license = "licence libre"
 fonts = "police polices typographie"
+factory_reset = "reset reinitialiser restaurer"
 
 [backup]
 contents = "Contenu"
@@ -1000,6 +1088,7 @@ media_note = "Le stockage interne retrouve les fichiers de la sauvegarde. Les fi
 other_version = "Cette sauvegarde provient de {was}, et ce téléphone exécute {now}. Ne restaurer que les partitions de démarrage ou que les partitions système peut empêcher le téléphone de démarrer."
 delete = "Supprimer la sauvegarde"
 ask_delete = "Supprimer cette sauvegarde\u00A0? Elle sera irrécupérable."
+other_slot = "Cette sauvegarde a été créée depuis le slot {was}. Ses partitions de démarrage et ses partitions système sont écrites dans le slot {now}, celui que ce téléphone utilise actuellement."
 
 [backup.job]
 backing_up = "Sauvegarde en cours"
@@ -1098,6 +1187,14 @@ ask_delete_folder = "Supprimer «\u00A0{name}\u00A0» et tout son contenu\u00A0?
 file_info = "Infos du fichier"
 folder_info = "Infos du dossier"
 rename_note = "Un nom ne peut pas contenir «\u00A0/\u00A0». Appuyez sur «\u00A0Terminé\u00A0» pour l’enregistrer."
+tick_entries = "Sélectionner des éléments"
+ticked_entries = "Sélection"
+ask_delete_ticked = "Supprimer les éléments sélectionnés, les dossiers avec tout leur contenu ? Ils seront irrécupérables."
+tick = "Sélectionner"
+new_folder = "Nouveau dossier"
+new_folder_note = "Un nom ne peut pas contenir « / ». Appuyez sur « Terminé » pour créer le dossier."
+new_file = "Nouveau fichier"
+new_file_note = "Un nom ne peut pas contenir « / ». Appuyez sur « Terminé » pour créer le fichier et l’ouvrir."
 
 [files.size]
 one = "{size} ({n} octet)"
@@ -1125,6 +1222,16 @@ skip_copy = "Conserve l’élément existant et ne copie pas celui-ci"
 skip_move = "Conserve l’élément existant et ne déplace pas celui-ci"
 keep_both = "Conserver les deux"
 keep_both_note = "Donne un nouveau nom à celui-ci"
+merge = "Fusionner"
+merge_note = "Place le contenu de ce dossier dans le dossier existant, en écrasant les éléments de même nom"
+replace_folder_note = "Supprime le dossier existant avec tout son contenu, et met celui-ci à sa place"
+several = "« {into} » contient déjà des éléments portant ces noms :"
+merge_note_several = "Place le contenu de chaque dossier dans le dossier existant de même nom, et écrase les autres éléments"
+replace_note_several = "Écrase les éléments existants"
+replace_folders_note_several = "Écrase les éléments existants, en supprimant les dossiers existants avec tout leur contenu"
+skip_copy_several = "Conserve les éléments existants et ne copie pas ceux-ci"
+skip_move_several = "Conserve les éléments existants et ne déplace pas ceux-ci"
+keep_both_note_several = "Donne de nouveaux noms à ceux-ci"
 
 [files.job]
 copying = "Copie en cours"
@@ -1144,6 +1251,12 @@ delete_incomplete = "Suppression incomplète"
 delete_stopped = "Arrêté. Une partie a peut-être été supprimée."
 delete_failed = "Impossible de supprimer\u00A0: {why}"
 deleted_items = "{did} sur {total} éléments supprimés"
+copied = "Copiés"
+not_copied = "Non copiés"
+moved = "Déplacés"
+not_moved = "Non déplacés"
+deleted = "Supprimés"
+not_deleted = "Non supprimés"
 
 [keyboard]
 enter = "Entrée"
@@ -1348,6 +1461,15 @@ enter_network_name = "Saisissez le nom du réseau"
 network_name_long = "Nom de réseau limité à {max} caractères"
 enter_password = "Saisissez un mot de passe"
 password_length = "Saisissez un mot de passe de 8 à 63 caractères"
+choose_reset = "Choisissez ce qu’il faut conserver du stockage interne"
+reset_held = "Une mise à jour du système n’est pas terminée, le téléphone ne peut donc pas encore être réinitialisé"
+new_folder_read_only = "Cet emplacement est en lecture seule : impossible d’y créer un dossier"
+new_folder_failed = "Impossible de créer le dossier : {why}"
+new_file_read_only = "Cet emplacement est en lecture seule : impossible d’y créer un fichier"
+new_file_failed = "Impossible de créer le fichier : {why}"
+all_already_there = "Ils sont déjà dans ce dossier"
+choose_entries = "Sélectionnez d’abord des éléments"
+stray_bytes = "Les octets hors UTF-8 s’affichent sous la forme <xx> et sont enregistrés tels quels"
 
 [toast.back]
 wait_or_stop = "Attendez la fin ou arrêtez avant de revenir en arrière"
@@ -1579,3 +1701,58 @@ note = "The layout is kept in Skyward/layout.txt on internal storage: the tiles 
 exported = "The layout is written"
 imported = "The layout is read back"
 failed = "The layout file is missing or names no tile"
+
+[editor]
+cut = "Couper"
+copy = "Copier"
+paste = "Coller"
+select_all = "Tout sélectionner"
+find_and_replace = "Rechercher et remplacer"
+go_to_line = "Aller à la ligne"
+find = "Rechercher"
+replace_with = "Remplacer par"
+replace = "Remplacer"
+replace_all = "Tout"
+next = "Suivant"
+go = "Aller"
+position = "Ligne {line}, col. {col}"
+unsaved_title = "Modifications non enregistrées"
+unsaved = "« {name} » contient des modifications non enregistrées."
+save = "Enregistrer"
+save_note = "Écrit les modifications dans le fichier, puis le quitte"
+discard = "Ne pas enregistrer"
+discard_note = "Le fichier reste tel qu’il a été enregistré la dernière fois"
+
+[editor.replaced]
+one = "{n} occurrence remplacée"
+many = "{n} occurrences remplacées"
+other = "{n} occurrences remplacées"
+
+[reset]
+keep_storage = "Tout conserver"
+keep_storage_sub = "Les photos, les vidéos, les téléchargements et les fichiers sont conservés. Les fichiers que les applications y stockent sont effacés avec elles"
+keep_backups = "Conserver uniquement les sauvegardes Skyward"
+keep_backups_sub = "Tout ce qui se trouve hors de Skyward/backups est effacé"
+keep_nothing = "Ne rien conserver"
+keep_nothing_sub = "Efface toute la partition data et change sa clé de chiffrement"
+keep_systems = "Conserver le second système"
+unfinished = "La dernière réinitialisation d’usine ne s’est pas terminée. Déchiffrez et poursuivez avec le même choix, ou choisissez « Ne rien conserver »."
+needs_decrypt = "La conservation du stockage interne nécessite d’abord le déchiffrement de la partition data."
+wipes = "À effacer"
+keeps = "À conserver"
+kept = "Conservé"
+others = "Autres utilisateurs"
+others_sub = "Toutes les données d’utilisateurs tels que Second espace et Applications doubles"
+modules_sub = "Le root lui-même est conservé"
+apps_sub = "/data/app, /data/data, /data/user, /data/user_de"
+settings_sub = "Données système comme /data/system et /data/misc, sauf le verrouillage de l’écran"
+storage_sub = "Android/data, Android/media, Android/obb"
+files_sub = "Photos, vidéos et fichiers de /sdcard"
+data_sub = "Applications, comptes, paramètres et stockage interne"
+metadata_sub = "La clé de chiffrement de la partition data"
+backups = "Sauvegardes Skyward"
+lock = "Verrouillage de l’écran"
+lock_sub = "Identique à l’actuel. Le système le demande une fois après son démarrage"
+system = "Le système et les mises à jour installées"
+same_key = "Cette réinitialisation ne change pas la clé de chiffrement. Avant de vendre ou de donner le téléphone, choisissez « Ne rien conserver »."
+after_keeping = "Le système se configure comme à son premier démarrage. Le verrouillage de l’écran est le même qu’avant, et le système le demande une fois après son démarrage."

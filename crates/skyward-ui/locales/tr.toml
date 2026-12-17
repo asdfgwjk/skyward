@@ -150,6 +150,26 @@ other_phone = "Bu yedek başka bir cihaza ({device}) ait ve bu telefona geri yü
 resized = "{name} bölümünün boyutu yedek alındığı zamankinden farklı; sistem güncellenmiş olabilir. Yedekteki sistem bölümleri geçerli sisteme geri yüklenemez."
 older_android = "Bu yedekteki data bölümü Android {was} sürümünden, bu telefon ise Android {now} çalıştırıyor. Daha eski bir Android bunu okuyamadığı için geri yüklenemez."
 
+[backup.naming]
+title = "Ad ve not"
+name = "Ad"
+note = "Not"
+unset = "Belirtilmedi"
+how = "İkisi de boş bırakılabilir: adı olmayan yedek, oluşturulduğu zamanla listelenir. Klasörü her durumda başladığı zamana göre adlandırılır. Kaydetmek için Bitti'ye dokunun."
+
+[backup.left_out]
+title = "Bu yedekte olmayanlar"
+no_key = "Her açılışta yeniden şifrelenenler"
+changed = "Yedekleme sırasında değişenler"
+failed = "Okunamayanlar"
+
+[backup.left_out.more]
+one = "ve {n} öğe daha"
+other = "ve {n} öğe daha"
+
+[backup.left_out.note]
+one = "{n} öğe bu yedekte yok; geri yükleme onu bu telefonda olduğu gibi bırakır. Yedeğin klasöründeki backup.toml bu öğeyi listeler."
+other = "{n} öğe bu yedekte yok; geri yükleme onları bu telefonda olduğu gibi bırakır. Yedeğin klasöründeki backup.toml hepsini listeler."
 [update.standing]
 records_unread = "/metadata içindeki güncelleme kayıtları okunamadı"
 not_written = "Güncelleme tam olarak yazılmadı"
@@ -192,6 +212,12 @@ system_caches = "Sistem önbellekleri"
 art = "ART önbelleği"
 logs = "Günlükler"
 updates = "İndirilen güncellemeler"
+modules = "Root modülleri"
+systems = "İkinci sistem"
+apps = "Uygulamalar ve verileri"
+settings = "Hesaplar, ayarlar ve sistem verileri"
+storage = "Dahili depolamadaki uygulama dosyaları"
+storage_rest = "Dahili depolama, yedekler hariç"
 
 [wipe.failed]
 data = "data bölümü temizlenemedi."
@@ -204,6 +230,11 @@ system_caches = "Sistem önbellekleri temizlenemedi."
 art = "ART önbelleği temizlenemedi."
 logs = "Günlükler temizlenemedi."
 updates = "İndirilen güncellemeler temizlenemedi."
+modules = "Root modülleri temizlenemedi."
+systems = "İkinci sistem kaldırılamadı."
+apps = "Uygulamalar ve verileri temizlenemedi."
+settings = "Hesaplar, ayarlar ve sistem verileri temizlenemedi."
+storage = "Dahili depolama temizlenemedi."
 
 [wipe.stopped]
 update_unfinished = "Geçerli slottaki sistem güncellemesi tamamlanmadığı için henüz hiçbir şey temizlenemez. Güncellemeyi Gelişmiş > Sistem güncellemesi sayfasında birleştirip tekrar deneyin."
@@ -215,6 +246,13 @@ erased = "data bölümü boş ve telefonun sonraki açılışında yeniden oluş
 closed = "data bölümü açılamadığı için hiçbir şey temizlenmedi."
 locked = "Verilerinin şifresi çözülmemiş kullanıcılar var ({who}); bu nedenle hiçbir şey temizlenmedi. “Şifreyi çöz” sayfasında ekran kilidini girip tekrar deneyin."
 
+[wipe.chosen]
+one = "{n} öğe seçildi, {size}"
+other = "{n} öğe seçildi, {size}"
+
+[wipe.backups_kept]
+one = "Skyward/backups içinde {n} yedek, {size}"
+other = "Skyward/backups içinde {n} yedek, {size}"
 [users]
 owner = "cihaz sahibi"
 user = "kullanıcı {u}"
@@ -288,6 +326,9 @@ socket = "Soket"
 one = "{n} öğe"
 other = "{n} öğe"
 
+[files.ticked]
+one = "{n} öğe seçildi"
+other = "{n} öğe seçildi"
 [image]
 recovery = "Kurtarma imajı"
 boot = "Önyükleme imajı"
@@ -444,6 +485,9 @@ offline = "Bu ağ internete erişemiyor: {why}"
 
 saved_networks = "Saved networks"
 saved = "Saved"
+disconnect = "Bağlantıyı kes"
+out_of_range = "Kapsama alanı dışında"
+
 [wlan.signal]
 excellent = "Mükemmel"
 good = "İyi"
@@ -519,6 +563,7 @@ optimizes = "Güncellemeden sonra sistem arka planda kendini optimize eder; tele
 merging = "Birleştirme"
 merging_note = "Birleştirme bitene kadar super içindeki bölümler flashlanmaz. Geri döndükten sonra birleştirme devam eder."
 cant_go_back = "Birleştirildikten sonra güncelleme öncesindeki sisteme dönülemez."
+waiting_network = "Ağ bekleniyor"
 
 [relabel]
 rules_unread = "Sistemin SELinux kuralları okunamadı: {why}"
@@ -551,6 +596,10 @@ temporary_note = "/skyward/run/logs; adb pull ile bilgisayara kopyalanabilir"
 folder = "Skyward/logs klasörü"
 note = "Her dışa aktarma, yapıldığı zamana göre adlandırılan bir klasöre kaydedilir. Yeniden başlatma geçici klasörü boşaltır."
 export = "Dışa aktar"
+system_log = "Logcat"
+system_log_note = "Telefonun kendi programlarının bu açılıştan itibaren kaydettikleri"
+last_start_log = "Önceki açılışın kayıtları"
+last_start_log_note = "Yeniden başlatmadan önceki çekirdek iletileri ve çökme sırasında yazılanlar (pstore)"
 
 [screenshot]
 saved = "Ekran görüntüsü galeriye kaydedildi"
@@ -577,6 +626,9 @@ merge = "Birleştirmek için kaydırın"
 fix = "Düzeltmek için kaydırın"
 switch_and_reboot = "Geçip yeniden başlatmak için kaydırın"
 remove = "Kaldırmak için kaydırın"
+reset_keeping_storage = "Sıfırlamak için kaydırın, depolama kalır"
+reset_keeping_backups = "Sıfırlamak için kaydırın, yedekler kalır"
+reset_all = "Tüm verileri temizlemek için kaydırın"
 
 [page]
 home = "Ana sayfa"
@@ -627,6 +679,12 @@ filesystems = "Dosya sistemleri"
 tap_to_see_why = "Nedenini görmek için dokunun"
 no_second_system = "İkinci sistem yok"
 
+[home.missing]
+vibration = "Titreşim kullanılamıyor"
+brightness = "Parlaklık değiştirilemiyor"
+settings = "Ayarlar okunamadı"
+details = "Bu telefonun bilgileri okunamadı"
+why = "Nedeni günlükte yazıyor"
 [skyward_update]
 updating = "Güncelleniyor"
 updated = "Güncellendi"
@@ -728,7 +786,13 @@ enter_lock = "Ekran kilidini girin"
 enter_lock_of = "Kullanıcı {user} için ekran kilidini girin"
 checking = "Doğrulanıyor"
 to_see_files = "Telefonun dosyalarını görmek için şifreyi çözün"
+wrong_pattern = "Yanlış desen"
+wrong_password = "Yanlış PIN veya şifre"
+try_later = "Daha sonra tekrar deneyin"
 
+[decrypt.retry_in]
+one = "{n} saniye sonra tekrar deneyin"
+other = "{n} saniye sonra tekrar deneyin"
 [install]
 current_system = "Geçerli sistem"
 security_patch = "Güvenlik yaması"
@@ -851,6 +915,15 @@ flashing = "{partition} flashlanıyor"
 keep_cable = "Flashlama bitene kadar kabloyu çıkarmayın."
 keep_power = "Flashlama bitene kadar telefonu kapatmayın."
 keep_usb_drive = "Flashlama bitene kadar USB belleği çıkarmayın."
+up_to = "En fazla {size}"
+too_small = "Bu imaj için çok küçük"
+no_room = "super içinde bu imaj için yeterli boş alan yok"
+none_fits_ends_sideload = "Buradaki hiçbir bölümde bu imaj için yeterli alan yok, bu yüzden imaj flashlanamaz. Geri dönmek bilgisayardaki adb sideload işlemini sonlandırır."
+none_fits_leaves_rescue = "Buradaki hiçbir bölümde bu imaj için yeterli alan yok, bu yüzden imaj flashlanamaz. Geri dönmek rescue modundan çıkar."
+none_fits = "Buradaki hiçbir bölümde bu imaj için yeterli alan yok, bu yüzden imaj flashlanamaz."
+choose_ends_sideload = "Bu imajın flashlanacağı bölümü seçin. Geri dönmek bilgisayardaki adb sideload işlemini sonlandırır."
+choose_leaves_rescue = "Bu imajın flashlanacağı bölümü seçin. Geri dönmek rescue modundan çıkar."
+choose = "Bu imajın flashlanacağı bölümü seçin."
 
 [installed]
 choose_another = "Başka dosya seç"
@@ -900,6 +973,12 @@ all = "Tüm veriler"
 everything = "Her şey"
 stays = "Sistem ve yüklü güncellemeler kalır. Sonrasında telefonun yeniden kurulması gerekir."
 note = "Uygulama verilerini veya uygulama önbelleklerini temizlemek için önce data bölümünün şifresi çözülmelidir. Temizlenenler geri getirilemez."
+reset_sub = "Uygulamaları, hesapları ve ayarları temizler; dahili depolama korunabilir"
+single = "Ayrı ayrı temizle"
+free_space = "Yer aç"
+frees_note = "“Yer aç” altındakilerin hiçbiri kişisel veri değildir. Sistem ve uygulamalar gerektikçe bunları yeniden oluşturur."
+wiped_size = "{size} temizlendi"
+keep_backups = "Yedekleri koru"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de ile dahili depolamadaki Android/data ve Android/media. Uygulamalar ilk yüklendikleri duruma döner"
@@ -910,6 +989,8 @@ art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache ve /
 logs = "/data/tombstones, /data/anr, /data/system/dropbox ve /data/misc/logd gibi sistem günlükleri ve çökme kayıtları, her kullanıcının hata raporları"
 updates = "/data/ota_package içindeki sistem güncelleme paketleri"
 cache = "cache bölümünü biçimlendirir, recovery klasöründeki günlükleri korur"
+media_keeping = "/data/media: /sdcard içindeki fotoğraflar, videolar ve dosyalar; Skyward/backups hariç"
+modules = "/data/adb/modules içindeki tüm modüller. Root'un kendisi kalır"
 
 [wipe.what.logs_and_own]
 one = "/data/tombstones, /data/anr, /data/system/dropbox ve /data/misc/logd gibi sistem günlükleri ve çökme kayıtları, her kullanıcının hata raporları ve bu telefonun kendi günlük klasörü"
@@ -958,6 +1039,7 @@ skyward_update = "guncelleme guncelle yukselt surum indir"
 specs = "ozellikler donanim bilgi"
 license = "lisans acik kaynak"
 fonts = "yazi tipi arayuz"
+factory_reset = "reset sifirlama fabrika ayarlari"
 
 [backup]
 contents = "İçerik"
@@ -994,6 +1076,7 @@ media_note = "Yedekteki dosyalar dahili depolamaya geri yüklenir: aynı adlı d
 other_version = "Bu yedek {was} sürümünden alınmış, bu telefonda ise {now} çalışıyor. Önyükleme ve sistem bölümlerinden yalnızca birini geri yüklemek telefonun açılmasını engelleyebilir."
 delete = "Yedeği sil"
 ask_delete = "Bu yedek silinsin mi? Geri getirilemez."
+other_slot = "Bu yedek {was} slotundan alınmış. Yedekteki önyükleme ve sistem bölümleri, bu telefonun şu anda çalıştığı {now} slotuna yazılır."
 
 [backup.job]
 backing_up = "Yedekleniyor"
@@ -1092,6 +1175,14 @@ ask_delete_folder = "“{name}” ve içindeki her şey silinsin mi? Geri getiri
 file_info = "Dosya bilgileri"
 folder_info = "Klasör bilgileri"
 rename_note = "Ad “/” içeremez. Kaydetmek için Bitti'ye dokunun."
+tick_entries = "Öğeleri seçin"
+ticked_entries = "Seçilen"
+ask_delete_ticked = "Seçilen öğeler, klasörler içlerindeki her şeyle birlikte silinsin mi? Geri getirilemez."
+tick = "Seç"
+new_folder = "Yeni klasör"
+new_folder_note = "Ad “/” içeremez. Klasörü oluşturmak için Bitti'ye dokunun."
+new_file = "Yeni dosya"
+new_file_note = "Ad “/” içeremez. Dosyayı oluşturup açmak için Bitti'ye dokunun."
 
 [files.size]
 one = "{size} ({n} bayt)"
@@ -1118,6 +1209,16 @@ skip_copy = "Oradaki öğeyi korur, bunu kopyalamaz"
 skip_move = "Oradaki öğeyi korur, bunu taşımaz"
 keep_both = "İkisini de koru"
 keep_both_note = "Buna yeni bir ad verir"
+merge = "Birleştir"
+merge_note = "Bu klasörün içindekileri oradaki klasöre koyar, aynı adlı öğelerin üzerine yazar"
+replace_folder_note = "Oradaki klasörü içindeki her şeyle birlikte siler, yerine bunu koyar"
+several = "“{into}” içinde şu adlara sahip öğeler zaten var:"
+merge_note_several = "Her klasörün içindekileri oradaki aynı adlı klasöre koyar, diğer öğelerin üzerine yazar"
+replace_note_several = "Oradaki öğelerin üzerine yazar"
+replace_folders_note_several = "Oradaki öğelerin üzerine yazar, oradaki klasörleri içindeki her şeyle birlikte siler"
+skip_copy_several = "Oradaki öğeleri korur, bunları kopyalamaz"
+skip_move_several = "Oradaki öğeleri korur, bunları taşımaz"
+keep_both_note_several = "Bunlara yeni adlar verir"
 
 [files.job]
 copying = "Kopyalanıyor"
@@ -1137,6 +1238,12 @@ delete_incomplete = "Silme tamamlanmadı"
 delete_stopped = "Durduruldu. Bir kısmı silinmiş olabilir."
 delete_failed = "Silinemedi: {why}"
 deleted_items = "{did} / {total} öğe silindi"
+copied = "Kopyalanan"
+not_copied = "Kopyalanmayan"
+moved = "Taşınan"
+not_moved = "Taşınmayan"
+deleted = "Silinen"
+not_deleted = "Silinmeyen"
 
 [keyboard]
 enter = "Enter"
@@ -1341,6 +1448,15 @@ enter_network_name = "Ağın adını girin"
 network_name_long = "Ağ adı {max} karakterden uzun olamaz"
 enter_password = "Bir şifre girin"
 password_length = "8 ile 63 karakter arasında bir şifre girin"
+choose_reset = "Dahili depolamadan korunacakları seçin"
+reset_held = "Sistem güncellemesi tamamlanmadığı için telefon henüz sıfırlanamaz"
+new_folder_read_only = "Bu konum salt okunur, burada klasör oluşturulamaz"
+new_folder_failed = "Klasör oluşturulamadı: {why}"
+new_file_read_only = "Bu konum salt okunur, burada dosya oluşturulamaz"
+new_file_failed = "Dosya oluşturulamadı: {why}"
+all_already_there = "Bunlar zaten bu klasörde"
+choose_entries = "Önce öğeleri seçin"
+stray_bytes = "UTF-8 olmayan baytlar <xx> olarak gösterilir ve değişmeden kaydedilir"
 
 [toast.back]
 wait_or_stop = "Geri dönmeden önce bitmesini bekleyin veya durdurun"
@@ -1572,3 +1688,57 @@ note = "The layout is kept in Skyward/layout.txt on internal storage: the tiles 
 exported = "The layout is written"
 imported = "The layout is read back"
 failed = "The layout file is missing or names no tile"
+
+[editor]
+cut = "Kes"
+copy = "Kopyala"
+paste = "Yapıştır"
+select_all = "Tümünü seç"
+find_and_replace = "Bul ve değiştir"
+go_to_line = "Satıra git"
+find = "Bul"
+replace_with = "Şununla değiştir"
+replace = "Değiştir"
+replace_all = "Tümü"
+next = "Sonraki"
+go = "Git"
+position = "Satır {line}, sütun {col}"
+unsaved_title = "Kaydedilmemiş değişiklikler"
+unsaved = "“{name}” dosyasında kaydedilmemiş değişiklikler var."
+save = "Kaydet"
+save_note = "Değişiklikleri dosyaya yazar, sonra dosyadan çıkar"
+discard = "Kaydetme"
+discard_note = "Dosya son kaydedildiği gibi kalır"
+
+[editor.replaced]
+one = "{n} eşleşme değiştirildi"
+other = "{n} eşleşme değiştirildi"
+
+[reset]
+keep_storage = "Her şeyi koru"
+keep_storage_sub = "Fotoğraflar, videolar, indirilenler ve dosyalar kalır. Uygulamaların orada tuttuğu dosyalar uygulamalarla birlikte temizlenir"
+keep_backups = "Yalnızca Skyward yedeklerini koru"
+keep_backups_sub = "Skyward/backups dışındaki her şey temizlenir"
+keep_nothing = "Hiçbir şeyi koruma"
+keep_nothing_sub = "data bölümünün tamamını temizler ve şifreleme anahtarını değiştirir"
+keep_systems = "İkinci sistemi koru"
+unfinished = "Son fabrika ayarlarına sıfırlama tamamlanmadı. Şifreyi çözüp aynı seçimle devam edin veya “Hiçbir şeyi koruma” seçeneğini seçin."
+needs_decrypt = "Dahili depolamayı korumak için önce data bölümünün şifresi çözülmelidir."
+wipes = "Temizlenecekler"
+keeps = "Korunacaklar"
+kept = "Korunanlar"
+others = "Diğer kullanıcılar"
+others_sub = "“İkinci alan” ve “Çift uygulamalar” gibi kullanıcıların tüm verileri"
+modules_sub = "Root'un kendisi kalır"
+apps_sub = "/data/app, /data/data, /data/user, /data/user_de"
+settings_sub = "/data/system ve /data/misc gibi sistem verileri, ekran kilidi hariç"
+storage_sub = "Android/data, Android/media, Android/obb"
+files_sub = "/sdcard içindeki fotoğraflar, videolar ve dosyalar"
+data_sub = "Uygulamalar, hesaplar, ayarlar ve dahili depolama"
+metadata_sub = "data bölümünün şifreleme anahtarı"
+backups = "Skyward yedekleri"
+lock = "Ekran kilidi"
+lock_sub = "Şimdikiyle aynı. Sistem açıldıktan sonra bir kez sorar"
+system = "Sistem ve yüklü güncellemeler"
+same_key = "Bu sıfırlama şifreleme anahtarını değiştirmez. Telefonu satmadan veya başkasına vermeden önce “Hiçbir şeyi koruma” seçeneğini seçin."
+after_keeping = "Sistem ilk açılıştaki gibi kendini kurar. Ekran kilidi öncekiyle aynıdır ve sistem açıldıktan sonra onu bir kez sorar."

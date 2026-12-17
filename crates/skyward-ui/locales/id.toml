@@ -150,6 +150,24 @@ other_phone = "Cadangan ini berasal dari perangkat lain ({device}) dan tidak dap
 resized = "Ukuran {name} berbeda dengan saat pencadangan, jadi sistem mungkin sudah diupdate. Partisi sistem dalam cadangan ini tidak dapat dipulihkan ke sistem saat ini."
 older_android = "Partisi data dalam cadangan ini berasal dari Android {was}, sedangkan ponsel ini menjalankan Android {now}. Android yang lebih lama tidak dapat membacanya, jadi tidak dapat dipulihkan."
 
+[backup.naming]
+title = "Nama dan catatan"
+name = "Nama"
+note = "Catatan"
+unset = "Belum diisi"
+how = "Keduanya boleh dikosongkan: cadangan tanpa nama ditampilkan menurut waktu pembuatannya. Foldernya tetap dinamai menurut waktu mulainya. Ketuk Selesai untuk menyimpannya."
+
+[backup.left_out]
+title = "Tidak ada dalam cadangan ini"
+no_key = "Dienkripsi ulang setiap kali booting"
+changed = "Berubah selama pencadangan"
+failed = "Tidak dapat dibaca"
+
+[backup.left_out.more]
+other = "dan {n} lainnya"
+
+[backup.left_out.note]
+other = "{n} item tidak ada dalam cadangan ini, dan saat dipulihkan tetap seperti yang ada di ponsel ini. Semuanya tercantum di backup.toml dalam folder cadangan."
 [update.standing]
 records_unread = "Tidak dapat membaca catatan update di /metadata"
 not_written = "Update belum selesai ditulis"
@@ -192,6 +210,12 @@ system_caches = "Cache sistem"
 art = "Cache ART"
 logs = "Log"
 updates = "Update yang didownload"
+modules = "Modul root"
+systems = "Sistem kedua"
+apps = "Aplikasi dan data aplikasi"
+settings = "Akun, setelan, dan data sistem"
+storage = "File aplikasi di penyimpanan internal"
+storage_rest = "Penyimpanan internal, kecuali cadangan"
 
 [wipe.failed]
 data = "Tidak dapat menghapus partisi data."
@@ -204,6 +228,11 @@ system_caches = "Tidak dapat menghapus cache sistem."
 art = "Tidak dapat menghapus cache ART."
 logs = "Tidak dapat menghapus log."
 updates = "Tidak dapat menghapus update yang didownload."
+modules = "Tidak dapat menghapus modul root."
+systems = "Tidak dapat menghapus sistem kedua."
+apps = "Tidak dapat menghapus aplikasi dan data aplikasi."
+settings = "Tidak dapat menghapus akun, setelan, dan data sistem."
+storage = "Tidak dapat menghapus penyimpanan internal."
 
 [wipe.stopped]
 update_unfinished = "Update sistem di slot saat ini belum selesai, jadi belum ada yang dapat dihapus. Gabungkan di Lanjutan > Update sistem, lalu coba lagi."
@@ -215,6 +244,11 @@ erased = "Partisi data kosong dan akan dibuat ulang saat ponsel booting berikutn
 closed = "Tidak dapat membuka partisi data, jadi tidak ada yang dihapus."
 locked = "Data {who} belum didekripsi, jadi tidak ada yang dihapus. Masukkan kunci layar di Dekripsi, lalu coba lagi."
 
+[wipe.chosen]
+other = "{n} item dipilih, {size}"
+
+[wipe.backups_kept]
+other = "{n} cadangan di Skyward/backups, {size}"
 [users]
 owner = "pemilik"
 user = "pengguna {u}"
@@ -287,6 +321,8 @@ socket = "Soket"
 [files.line.items]
 other = "{n} item"
 
+[files.ticked]
+other = "{n} dipilih"
 [image]
 recovery = "Image recovery"
 boot = "Image boot"
@@ -441,6 +477,9 @@ offline = "Jaringan ini tidak dapat mengakses internet: {why}"
 
 saved_networks = "Saved networks"
 saved = "Saved"
+disconnect = "Putuskan sambungan"
+out_of_range = "Di luar jangkauan"
+
 [wlan.signal]
 excellent = "Sangat baik"
 good = "Baik"
@@ -516,6 +555,7 @@ optimizes = "Setelah update, sistem mengoptimalkan diri di latar belakang, dan p
 merging = "Penggabungan update"
 merging_note = "Partisi di super tidak di-flash sampai penggabungan selesai. Penggabungan tetap berlanjut setelah Anda kembali."
 cant_go_back = "Setelah digabungkan, sistem sebelum update tidak dapat dikembalikan."
+waiting_network = "Menunggu jaringan"
 
 [relabel]
 rules_unread = "Tidak dapat membaca aturan SELinux sistem: {why}"
@@ -546,6 +586,10 @@ temporary_note = "/skyward/run/logs, yang dapat disalin ke komputer dengan adb p
 folder = "Folder Skyward/logs"
 note = "Setiap ekspor disimpan di folder yang dinamai menurut waktu pembuatannya. Mulai ulang mengosongkan folder sementara."
 export = "Ekspor"
+system_log = "Logcat"
+system_log_note = "Catatan program bawaan ponsel sejak booting kali ini"
+last_start_log = "Catatan booting sebelumnya"
+last_start_log_note = "Pesan kernel sebelum mulai ulang dan catatan saat kernel macet (pstore)"
 
 [screenshot]
 saved = "Screenshot disimpan ke galeri"
@@ -572,6 +616,9 @@ merge = "Geser untuk gabungkan"
 fix = "Geser untuk perbaiki"
 switch_and_reboot = "Geser untuk beralih dan mulai ulang"
 remove = "Geser untuk hapus"
+reset_keeping_storage = "Geser untuk reset, penyimpanan tetap"
+reset_keeping_backups = "Geser untuk reset, cadangan tetap"
+reset_all = "Geser untuk hapus semua data"
 
 [page]
 home = "Beranda"
@@ -622,6 +669,12 @@ filesystems = "Sistem file"
 tap_to_see_why = "Ketuk untuk lihat sebabnya"
 no_second_system = "Tidak ada sistem kedua"
 
+[home.missing]
+vibration = "Getaran tidak tersedia"
+brightness = "Kecerahan tidak dapat diubah"
+settings = "Tidak dapat membaca setelan"
+details = "Tidak dapat membaca detail ponsel ini"
+why = "Sebabnya ada di log"
 [skyward_update]
 updating = "Mengupdate"
 updated = "Sudah diupdate"
@@ -723,7 +776,12 @@ enter_lock = "Masukkan kunci layar"
 enter_lock_of = "Masukkan kunci layar pengguna {user}"
 checking = "Memeriksa"
 to_see_files = "Dekripsi untuk melihat file ponsel"
+wrong_pattern = "Pola salah"
+wrong_password = "PIN atau sandi salah"
+try_later = "Coba lagi nanti"
 
+[decrypt.retry_in]
+other = "Coba lagi dalam {n} detik"
 [install]
 current_system = "Sistem saat ini"
 security_patch = "Patch keamanan"
@@ -846,6 +904,15 @@ flashing = "Mem-flash {partition}"
 keep_cable = "Jangan cabut kabel sampai selesai di-flash."
 keep_power = "Jangan matikan ponsel sampai selesai di-flash."
 keep_usb_drive = "Jangan cabut drive USB sampai selesai di-flash."
+up_to = "Hingga {size}"
+too_small = "Terlalu kecil untuk image ini"
+no_room = "Ruang kosong di super tidak cukup untuk image ini"
+none_fits_ends_sideload = "Tidak ada partisi di sini yang cukup untuk image ini, jadi image tidak bisa di-flash. Jika Anda kembali, adb sideload di komputer berakhir."
+none_fits_leaves_rescue = "Tidak ada partisi di sini yang cukup untuk image ini, jadi image tidak bisa di-flash. Jika Anda kembali, ponsel keluar dari mode rescue."
+none_fits = "Tidak ada partisi di sini yang cukup untuk image ini, jadi image tidak bisa di-flash."
+choose_ends_sideload = "Pilih partisi tujuan flash image ini. Jika Anda kembali, adb sideload di komputer berakhir."
+choose_leaves_rescue = "Pilih partisi tujuan flash image ini. Jika Anda kembali, ponsel keluar dari mode rescue."
+choose = "Pilih partisi tujuan flash image ini."
 
 [installed]
 choose_another = "Pilih file lain"
@@ -895,6 +962,12 @@ all = "Semua data"
 everything = "Semuanya"
 stays = "Sistem dan update yang terinstal tetap ada. Setelah itu ponsel harus disiapkan lagi."
 note = "Menghapus data aplikasi atau cache aplikasi memerlukan partisi data yang sudah didekripsi. Yang sudah dihapus tidak dapat dikembalikan."
+reset_sub = "Menghapus aplikasi, akun, dan setelan; penyimpanan internal dapat dipertahankan"
+single = "Hapus secara terpisah"
+free_space = "Kosongkan ruang"
+frees_note = "Yang ada di “Kosongkan ruang” bukan data pribadi. Sistem dan aplikasi membuatnya lagi saat diperlukan."
+wiped_size = "{size} dihapus"
+keep_backups = "Pertahankan cadangan"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de, serta Android/data dan Android/media di penyimpanan internal. Aplikasi kembali seperti saat baru diinstal"
@@ -905,6 +978,8 @@ art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache, dan
 logs = "Log sistem dan catatan crash, seperti /data/tombstones, /data/anr, /data/system/dropbox, dan /data/misc/logd, serta laporan bug setiap pengguna"
 updates = "Paket update sistem di /data/ota_package"
 cache = "Memformat partisi cache, dengan mempertahankan log di folder recovery-nya"
+media_keeping = "/data/media: foto, video, dan file di /sdcard, kecuali Skyward/backups"
+modules = "Semua modul di /data/adb/modules. Root sendiri tetap ada"
 
 [wipe.what.logs_and_own]
 other = "Log sistem dan catatan crash, seperti /data/tombstones, /data/anr, /data/system/dropbox, dan /data/misc/logd, laporan bug setiap pengguna, serta {n} folder log milik ponsel ini"
@@ -952,6 +1027,7 @@ skyward_update = "pembaruan perbarui versi rilis unduh"
 specs = "spesifikasi spek semua"
 license = "lisensi sumber terbuka"
 fonts = "huruf antarmuka tampilan"
+factory_reset = "setelan pabrik atur ulang"
 
 [backup]
 contents = "Isi"
@@ -988,6 +1064,7 @@ media_note = "File dalam cadangan dikembalikan ke penyimpanan internal: file den
 other_version = "Cadangan ini berasal dari {was}, sedangkan ponsel ini menjalankan {now}. Memulihkan hanya salah satu dari partisi boot dan partisi sistem dapat membuat ponsel tidak dapat booting."
 delete = "Hapus cadangan"
 ask_delete = "Hapus cadangan ini? Yang dihapus tidak dapat dikembalikan."
+other_slot = "Cadangan ini dibuat dari slot {was}. Partisi boot dan partisi sistemnya ditulis ke slot {now}, slot tempat ponsel ini berjalan sekarang."
 
 [backup.job]
 backing_up = "Mencadangkan"
@@ -1086,6 +1163,14 @@ ask_delete_folder = "Hapus “{name}” beserta semua isinya? Yang dihapus tidak
 file_info = "Info file"
 folder_info = "Info folder"
 rename_note = "Nama tidak boleh berisi “/”. Ketuk Selesai untuk menyimpannya."
+tick_entries = "Pilih item"
+ticked_entries = "Dipilih"
+ask_delete_ticked = "Hapus item yang dipilih, folder beserta semua isinya? Yang dihapus tidak dapat dikembalikan."
+tick = "Pilih"
+new_folder = "Folder baru"
+new_folder_note = "Nama tidak boleh berisi “/”. Ketuk Selesai untuk membuat folder."
+new_file = "File baru"
+new_file_note = "Nama tidak boleh berisi “/”. Ketuk Selesai untuk membuat file dan membukanya."
 
 [files.size]
 other = "{size} ({n} byte)"
@@ -1111,6 +1196,16 @@ skip_copy = "Mempertahankan entri yang ada di sana, dan tidak menyalin yang ini"
 skip_move = "Mempertahankan entri yang ada di sana, dan tidak memindahkan yang ini"
 keep_both = "Simpan keduanya"
 keep_both_note = "Memberi nama baru untuk yang ini"
+merge = "Gabungkan"
+merge_note = "Memasukkan isi folder ini ke folder yang ada di sana, dan menimpa entri dengan nama yang sama"
+replace_folder_note = "Menghapus folder yang ada di sana beserta semua isinya, lalu menaruh folder ini sebagai gantinya"
+several = "“{into}” sudah berisi entri dengan nama-nama ini:"
+merge_note_several = "Memasukkan isi tiap folder ke folder bernama sama yang ada di sana, dan menimpa entri lainnya"
+replace_note_several = "Menimpa entri-entri yang ada di sana"
+replace_folders_note_several = "Menimpa entri-entri yang ada di sana, dan menghapus folder yang ada di sana beserta semua isinya"
+skip_copy_several = "Mempertahankan entri-entri yang ada di sana, dan tidak menyalin entri-entri ini"
+skip_move_several = "Mempertahankan entri-entri yang ada di sana, dan tidak memindahkan entri-entri ini"
+keep_both_note_several = "Memberi nama baru untuk entri-entri ini"
 
 [files.job]
 copying = "Menyalin"
@@ -1130,6 +1225,12 @@ delete_incomplete = "Penghapusan tidak selesai"
 delete_stopped = "Dihentikan. Sebagian mungkin sudah dihapus."
 delete_failed = "Tidak dapat menghapus: {why}"
 deleted_items = "{did} dari {total} item dihapus"
+copied = "Disalin"
+not_copied = "Tidak disalin"
+moved = "Dipindahkan"
+not_moved = "Tidak dipindahkan"
+deleted = "Dihapus"
+not_deleted = "Tidak dihapus"
 
 [keyboard]
 enter = "Enter"
@@ -1334,6 +1435,15 @@ enter_network_name = "Masukkan nama jaringan"
 network_name_long = "Nama jaringan tidak boleh lebih dari {max} karakter"
 enter_password = "Masukkan sandi"
 password_length = "Masukkan sandi 8 sampai 63 karakter"
+choose_reset = "Pilih yang akan dipertahankan dari penyimpanan internal"
+reset_held = "Update sistem belum selesai, jadi ponsel belum dapat direset"
+new_folder_read_only = "Lokasi ini hanya-baca, folder tidak dapat dibuat di sini"
+new_folder_failed = "Tidak dapat membuat folder: {why}"
+new_file_read_only = "Lokasi ini hanya-baca, file tidak dapat dibuat di sini"
+new_file_failed = "Tidak dapat membuat file: {why}"
+all_already_there = "Semuanya sudah ada di folder ini"
+choose_entries = "Pilih item terlebih dahulu"
+stray_bytes = "Byte yang bukan UTF-8 ditampilkan sebagai <xx> dan disimpan tanpa perubahan"
 
 [toast.back]
 wait_or_stop = "Tunggu sampai selesai, atau hentikan, sebelum kembali"
@@ -1565,3 +1675,56 @@ note = "The layout is kept in Skyward/layout.txt on internal storage: the tiles 
 exported = "The layout is written"
 imported = "The layout is read back"
 failed = "The layout file is missing or names no tile"
+
+[editor]
+cut = "Potong"
+copy = "Salin"
+paste = "Tempel"
+select_all = "Pilih semua"
+find_and_replace = "Cari dan ganti"
+go_to_line = "Buka baris"
+find = "Cari"
+replace_with = "Ganti dengan"
+replace = "Ganti"
+replace_all = "Semua"
+next = "Berikutnya"
+go = "Buka"
+position = "Brs {line}, Kol {col}"
+unsaved_title = "Perubahan belum disimpan"
+unsaved = "“{name}” memiliki perubahan yang belum disimpan."
+save = "Simpan"
+save_note = "Menulis perubahan ke file, lalu keluar dari file"
+discard = "Jangan simpan"
+discard_note = "File tetap seperti saat terakhir disimpan"
+
+[editor.replaced]
+other = "{n} kecocokan diganti"
+
+[reset]
+keep_storage = "Pertahankan semuanya"
+keep_storage_sub = "Foto, video, unduhan, dan file tetap ada. File yang disimpan aplikasi di sana ikut dihapus bersama aplikasinya"
+keep_backups = "Pertahankan hanya cadangan Skyward"
+keep_backups_sub = "Semua yang di luar Skyward/backups dihapus"
+keep_nothing = "Jangan pertahankan apa pun"
+keep_nothing_sub = "Menghapus seluruh partisi data dan mengganti kunci enkripsinya"
+keep_systems = "Pertahankan sistem kedua"
+unfinished = "Reset pabrik terakhir tidak selesai. Dekripsi lalu lanjutkan dengan pilihan yang sama, atau pilih “Jangan pertahankan apa pun”."
+needs_decrypt = "Mempertahankan penyimpanan internal memerlukan partisi data yang sudah didekripsi."
+wipes = "Akan dihapus"
+keeps = "Akan dipertahankan"
+kept = "Dipertahankan"
+others = "Pengguna lain"
+others_sub = "Semua data pengguna seperti Ruang kedua dan aplikasi ganda"
+modules_sub = "Root sendiri tetap ada"
+apps_sub = "/data/app, /data/data, /data/user, /data/user_de"
+settings_sub = "Data sistem seperti /data/system dan /data/misc, kecuali kunci layar"
+storage_sub = "Android/data, Android/media, Android/obb"
+files_sub = "Foto, video, dan file di /sdcard"
+data_sub = "Aplikasi, akun, setelan, dan penyimpanan internal"
+metadata_sub = "Kunci enkripsi partisi data"
+backups = "Cadangan Skyward"
+lock = "Kunci layar"
+lock_sub = "Sama seperti sekarang. Sistem memintanya sekali setelah dimulai"
+system = "Sistem dan update yang terinstal"
+same_key = "Reset ini tidak mengganti kunci enkripsi. Sebelum menjual atau memberikan ponsel kepada orang lain, pilih “Jangan pertahankan apa pun”."
+after_keeping = "Sistem menyiapkan dirinya seperti saat pertama kali dimulai. Kunci layar sama seperti sebelumnya, dan sistem memintanya sekali setelah dimulai."

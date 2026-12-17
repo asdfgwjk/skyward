@@ -150,6 +150,28 @@ other_phone = "Questo backup proviene da un altro dispositivo ({device}) e non p
 resized = "Le dimensioni di {name} non sono più quelle del momento del backup, quindi il sistema potrebbe essere stato aggiornato. Le partizioni di sistema del backup non possono essere ripristinate sul sistema attuale."
 older_android = "La partizione data di questo backup proviene da Android {was}, e questo telefono usa Android {now}. Un Android precedente non può leggerla, quindi non può essere ripristinata."
 
+[backup.naming]
+title = "Nome e nota"
+name = "Nome"
+note = "Nota"
+unset = "Non compilato"
+how = "Entrambi possono restare vuoti: un backup senza nome compare con il momento in cui è stato creato. La sua cartella prende comunque il nome dal momento in cui è iniziato. Tocca Fine per salvarli."
+
+[backup.left_out]
+title = "Fuori da questo backup"
+no_key = "Nuova criptazione a ogni avvio"
+changed = "Modifiche durante il backup"
+failed = "Lettura non riuscita"
+
+[backup.left_out.more]
+one = "e {n} altro"
+many = "e altri {n}"
+other = "e altri {n}"
+
+[backup.left_out.note]
+one = "{n} elemento non è in questo backup, e il ripristino lo lascia com'è su questo telefono. Il file backup.toml nella cartella del backup lo indica."
+many = "{n} elementi non sono in questo backup, e il ripristino li lascia come sono su questo telefono. Il file backup.toml nella cartella del backup li elenca tutti."
+other = "{n} elementi non sono in questo backup, e il ripristino li lascia come sono su questo telefono. Il file backup.toml nella cartella del backup li elenca tutti."
 [update.standing]
 records_unread = "Impossibile leggere i dati dell'aggiornamento in /metadata"
 not_written = "Aggiornamento non scritto del tutto"
@@ -192,6 +214,12 @@ system_caches = "Cache di sistema"
 art = "Cache ART"
 logs = "Log"
 updates = "Aggiornamenti scaricati"
+modules = "Moduli root"
+systems = "Secondo sistema"
+apps = "App e dati delle app"
+settings = "Account, impostazioni e dati di sistema"
+storage = "File delle app nella memoria interna"
+storage_rest = "Memoria interna, tranne i backup"
 
 [wipe.failed]
 data = "Impossibile cancellare la partizione data."
@@ -204,6 +232,11 @@ system_caches = "Impossibile cancellare le cache di sistema."
 art = "Impossibile cancellare la cache ART."
 logs = "Impossibile cancellare i log."
 updates = "Impossibile cancellare gli aggiornamenti scaricati."
+modules = "Impossibile cancellare i moduli root."
+systems = "Impossibile rimuovere il secondo sistema."
+apps = "Impossibile cancellare le app e i dati delle app."
+settings = "Impossibile cancellare account, impostazioni e dati di sistema."
+storage = "Impossibile cancellare la memoria interna."
 
 [wipe.stopped]
 update_unfinished = "L'aggiornamento di sistema dello slot attuale non è terminato, quindi per ora non si può cancellare nulla. Uniscilo in “Avanzate > Aggiornamento di sistema”, quindi riprova."
@@ -215,6 +248,15 @@ erased = "La partizione data è vuota e verrà ricreata al prossimo avvio del te
 closed = "Impossibile aprire la partizione data, quindi non è stato cancellato nulla."
 locked = "I dati {who} non sono decriptati, quindi non è stato cancellato nulla. Inserisci il blocco schermo in “Decripta”, quindi riprova."
 
+[wipe.chosen]
+one = "{n} elemento scelto, {size}"
+many = "{n} elementi scelti, {size}"
+other = "{n} elementi scelti, {size}"
+
+[wipe.backups_kept]
+one = "{n} backup in Skyward/backups, {size}"
+many = "{n} backup in Skyward/backups, {size}"
+other = "{n} backup in Skyward/backups, {size}"
 [users]
 owner = "del proprietario"
 user = "dell'utente {u}"
@@ -289,6 +331,10 @@ one = "{n} elemento"
 many = "{n} elementi"
 other = "{n} elementi"
 
+[files.ticked]
+one = "{n} selezionato"
+many = "{n} selezionati"
+other = "{n} selezionati"
 [image]
 recovery = "Immagine di recovery"
 boot = "Immagine di avvio"
@@ -447,6 +493,9 @@ offline = "Questa rete non raggiunge Internet: {why}"
 
 saved_networks = "Saved networks"
 saved = "Saved"
+disconnect = "Disconnetti"
+out_of_range = "Fuori portata"
+
 [wlan.signal]
 excellent = "Eccellente"
 good = "Buona"
@@ -522,6 +571,7 @@ optimizes = "Dopo l'aggiornamento il sistema si ottimizza in background, e per 1
 merging = "Unione aggiornamento"
 merging_note = "Le partizioni in super non vengono flashate finché l'unione non è terminata. L'unione prosegue anche se torni indietro."
 cant_go_back = "Dopo l'unione non si può tornare al sistema precedente all'aggiornamento."
+waiting_network = "In attesa della rete"
 
 [relabel]
 rules_unread = "Impossibile leggere le regole SELinux del sistema: {why}"
@@ -556,6 +606,10 @@ temporary_note = "/skyward/run/logs, che adb pull copia su un computer"
 folder = "Cartella Skyward/logs"
 note = "Ogni esportazione va in una cartella che prende il nome dal momento in cui è stata fatta. Un riavvio svuota la cartella temporanea."
 export = "Esporta"
+system_log = "Logcat"
+system_log_note = "Cosa hanno registrato i programmi del telefono da questo avvio"
+last_start_log = "Registrazioni dell'ultimo avvio"
+last_start_log_note = "I messaggi del kernel prima del riavvio e ciò che ha scritto in caso di crash (pstore)"
 
 [screenshot]
 saved = "Screenshot salvato nella galleria"
@@ -582,6 +636,9 @@ merge = "Scorri per unire"
 fix = "Scorri per correggere"
 switch_and_reboot = "Scorri per cambiare e riavviare"
 remove = "Scorri per rimuovere"
+reset_keeping_storage = "Scorri per cancellare, memoria esclusa"
+reset_keeping_backups = "Scorri per cancellare, backup esclusi"
+reset_all = "Scorri per cancellare tutti i dati"
 
 [page]
 home = "Home"
@@ -632,6 +689,12 @@ filesystems = "File system"
 tap_to_see_why = "Tocca per vedere il motivo"
 no_second_system = "Nessun secondo sistema"
 
+[home.missing]
+vibration = "Vibrazione non disponibile"
+brightness = "Impossibile modificare la luminosità"
+settings = "Impostazioni non lette"
+details = "Dati di questo telefono non letti"
+why = "Il log indica il motivo"
 [skyward_update]
 updating = "Aggiornamento in corso"
 updated = "Aggiornato"
@@ -733,7 +796,14 @@ enter_lock = "Inserisci il blocco schermo"
 enter_lock_of = "Inserisci il blocco schermo dell'utente {user}"
 checking = "Verifica in corso"
 to_see_files = "Decripta per vedere i file del telefono"
+wrong_pattern = "Sequenza errata"
+wrong_password = "PIN o password errati"
+try_later = "Riprova più tardi"
 
+[decrypt.retry_in]
+one = "Riprova tra {n} secondo"
+many = "Riprova tra {n} secondi"
+other = "Riprova tra {n} secondi"
 [install]
 current_system = "Sistema attuale"
 security_patch = "Patch di sicurezza"
@@ -856,6 +926,15 @@ flashing = "Flash di {partition} in corso"
 keep_cable = "Non scollegare il cavo fino al termine del flash."
 keep_power = "Non spegnere il telefono fino al termine del flash."
 keep_usb_drive = "Non rimuovere l'unità USB fino al termine del flash."
+up_to = "Fino a {size}"
+too_small = "Troppo piccola per questa immagine"
+no_room = "super non ha abbastanza spazio libero per questa immagine"
+none_fits_ends_sideload = "Nessuna partizione qui ha spazio per questa immagine, quindi non si può flashare. Tornando indietro termini adb sideload sul computer."
+none_fits_leaves_rescue = "Nessuna partizione qui ha spazio per questa immagine, quindi non si può flashare. Tornando indietro esci dalla modalità di soccorso."
+none_fits = "Nessuna partizione qui ha spazio per questa immagine, quindi non si può flashare."
+choose_ends_sideload = "Scegli la partizione su cui flashare questa immagine. Tornando indietro termini adb sideload sul computer."
+choose_leaves_rescue = "Scegli la partizione su cui flashare questa immagine. Tornando indietro esci dalla modalità di soccorso."
+choose = "Scegli la partizione su cui flashare questa immagine."
 
 [installed]
 choose_another = "Scegli un altro file"
@@ -905,6 +984,12 @@ all = "Tutti i dati"
 everything = "Tutto"
 stays = "Il sistema e gli aggiornamenti installati restano. Dopo, il telefono va configurato di nuovo."
 note = "Per cancellare i dati o le cache delle app, la partizione data va prima decriptata. Ciò che viene cancellato non può essere recuperato."
+reset_sub = "Cancella app, account e impostazioni; la memoria interna può essere conservata"
+single = "Cancella separatamente"
+free_space = "Libera spazio"
+frees_note = "Nulla di ciò che si trova in “Libera spazio” è un dato personale. Il sistema e le app lo ricreano quando serve."
+wiped_size = "Cancellato: {size}"
+keep_backups = "Conserva i backup"
 
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de, e Android/data e Android/media nella memoria interna. Le app tornano com'erano appena installate"
@@ -915,6 +1000,8 @@ art = "/data/dalvik-cache, /data/misc/apexdata/com.android.art/dalvik-cache e /d
 logs = "Log di sistema e registri degli arresti anomali, come /data/tombstones, /data/anr, /data/system/dropbox e /data/misc/logd, e le segnalazioni di bug di ogni utente"
 updates = "Pacchetti di aggiornamento di sistema in /data/ota_package"
 cache = "Formatta la partizione cache, conservando i log nella sua cartella recovery"
+media_keeping = "/data/media: le foto, i video e i file in /sdcard, tranne Skyward/backups"
+modules = "Tutti i moduli in /data/adb/modules. Il root in sé resta"
 
 [wipe.what.logs_and_own]
 one = "Log di sistema e registri degli arresti anomali, come /data/tombstones, /data/anr, /data/system/dropbox e /data/misc/logd, le segnalazioni di bug di ogni utente e la cartella di log propria di questo telefono"
@@ -964,6 +1051,7 @@ skyward_update = "aggiornamento aggiorna versione scarica"
 specs = "specifiche caratteristiche processore batteria"
 license = "licenza licenze codice aperto"
 fonts = "carattere caratteri tipo"
+factory_reset = "reset ripristinare impostazioni"
 
 [backup]
 contents = "Contenuto"
@@ -1000,6 +1088,7 @@ media_note = "La memoria interna riottiene i file del backup: i file con lo stes
 other_version = "Questo backup proviene da {was}, mentre questo telefono usa {now}. Ripristinare solo una tra le partizioni di avvio e quelle di sistema potrebbe impedire l'avvio del telefono."
 delete = "Elimina backup"
 ask_delete = "Eliminare questo backup? Non potrà essere recuperato."
+other_slot = "Questo backup è stato creato dallo slot {was}. Le sue partizioni di avvio e di sistema vengono scritte nello slot {now}, quello che questo telefono usa ora."
 
 [backup.job]
 backing_up = "Backup in corso"
@@ -1098,6 +1187,14 @@ ask_delete_folder = "Eliminare “{name}” e tutto il suo contenuto? Non potrà
 file_info = "Info sul file"
 folder_info = "Info sulla cartella"
 rename_note = "Un nome non può contenere “/”. Tocca Fine per salvarlo."
+tick_entries = "Seleziona elementi"
+ticked_entries = "Selezionati"
+ask_delete_ticked = "Eliminare gli elementi selezionati, le cartelle con tutto il loro contenuto? Non potranno essere recuperati."
+tick = "Seleziona"
+new_folder = "Nuova cartella"
+new_folder_note = "Un nome non può contenere “/”. Tocca Fine per creare la cartella."
+new_file = "Nuovo file"
+new_file_note = "Un nome non può contenere “/”. Tocca Fine per creare il file e aprirlo."
 
 [files.size]
 one = "{size} ({n} byte)"
@@ -1125,6 +1222,16 @@ skip_copy = "Conserva l'elemento esistente e non copia questo"
 skip_move = "Conserva l'elemento esistente e non sposta questo"
 keep_both = "Mantieni entrambi"
 keep_both_note = "Dà a questo un nuovo nome"
+merge = "Unisci"
+merge_note = "Mette il contenuto di questa cartella in quella esistente, sovrascrivendo gli elementi con lo stesso nome"
+replace_folder_note = "Elimina la cartella esistente con tutto il suo contenuto e mette questa al suo posto"
+several = "“{into}” contiene già elementi con questi nomi:"
+merge_note_several = "Mette il contenuto di ogni cartella in quella esistente con lo stesso nome e sovrascrive gli altri elementi"
+replace_note_several = "Sovrascrive gli elementi esistenti"
+replace_folders_note_several = "Sovrascrive gli elementi esistenti, eliminando le cartelle esistenti con tutto il loro contenuto"
+skip_copy_several = "Conserva gli elementi esistenti e non copia questi"
+skip_move_several = "Conserva gli elementi esistenti e non sposta questi"
+keep_both_note_several = "Dà a questi nuovi nomi"
 
 [files.job]
 copying = "Copia in corso"
@@ -1144,6 +1251,12 @@ delete_incomplete = "Eliminazione incompleta"
 delete_stopped = "Interrotto. Una parte potrebbe essere stata eliminata."
 delete_failed = "Impossibile eliminare: {why}"
 deleted_items = "{did} di {total} elementi eliminati"
+copied = "Copiati"
+not_copied = "Non copiati"
+moved = "Spostati"
+not_moved = "Non spostati"
+deleted = "Eliminati"
+not_deleted = "Non eliminati"
 
 [keyboard]
 enter = "Invio"
@@ -1348,6 +1461,15 @@ enter_network_name = "Inserisci il nome della rete"
 network_name_long = "Il nome di una rete non può superare {max} caratteri"
 enter_password = "Inserisci una password"
 password_length = "Inserisci una password da 8 a 63 caratteri"
+choose_reset = "Scegli cosa conservare della memoria interna"
+reset_held = "Un aggiornamento di sistema non è terminato, quindi il telefono non può ancora essere ripristinato"
+new_folder_read_only = "Questa posizione è di sola lettura: impossibile creare una cartella qui"
+new_folder_failed = "Impossibile creare la cartella: {why}"
+new_file_read_only = "Questa posizione è di sola lettura: impossibile creare un file qui"
+new_file_failed = "Impossibile creare il file: {why}"
+all_already_there = "Sono già in questa cartella"
+choose_entries = "Seleziona prima gli elementi"
+stray_bytes = "I byte che non sono UTF-8 appaiono come <xx> e vengono salvati invariati"
 
 [toast.back]
 wait_or_stop = "Attendi la fine o interrompi prima di tornare indietro"
@@ -1579,3 +1701,58 @@ note = "The layout is kept in Skyward/layout.txt on internal storage: the tiles 
 exported = "The layout is written"
 imported = "The layout is read back"
 failed = "The layout file is missing or names no tile"
+
+[editor]
+cut = "Taglia"
+copy = "Copia"
+paste = "Incolla"
+select_all = "Seleziona tutto"
+find_and_replace = "Trova e sostituisci"
+go_to_line = "Vai alla riga"
+find = "Trova"
+replace_with = "Sostituisci con"
+replace = "Sostituisci"
+replace_all = "Tutto"
+next = "Avanti"
+go = "Vai"
+position = "Riga {line}, col. {col}"
+unsaved_title = "Modifiche non salvate"
+unsaved = "“{name}” contiene modifiche non salvate."
+save = "Salva"
+save_note = "Scrive le modifiche nel file, poi lo chiude"
+discard = "Non salvare"
+discard_note = "Il file resta com'era all'ultimo salvataggio"
+
+[editor.replaced]
+one = "{n} occorrenza sostituita"
+many = "{n} occorrenze sostituite"
+other = "{n} occorrenze sostituite"
+
+[reset]
+keep_storage = "Conserva tutto"
+keep_storage_sub = "Foto, video, download e file restano. I file che le app tengono lì vengono cancellati con le app"
+keep_backups = "Conserva solo i backup di Skyward"
+keep_backups_sub = "Tutto ciò che è fuori da Skyward/backups viene cancellato"
+keep_nothing = "Non conservare nulla"
+keep_nothing_sub = "Cancella l'intera partizione data e ne cambia la chiave di crittografia"
+keep_systems = "Conserva il secondo sistema"
+unfinished = "L'ultimo ripristino di fabbrica non è terminato. Decripta e continua con la stessa scelta, oppure scegli “Non conservare nulla”."
+needs_decrypt = "Per conservare la memoria interna, la partizione data va prima decriptata."
+wipes = "Da cancellare"
+keeps = "Da conservare"
+kept = "Conservato"
+others = "Altri utenti"
+others_sub = "Tutti i dati di utenti come Secondo spazio e App doppie"
+modules_sub = "Il root in sé resta"
+apps_sub = "/data/app, /data/data, /data/user, /data/user_de"
+settings_sub = "Dati di sistema come /data/system e /data/misc, tranne il blocco schermo"
+storage_sub = "Android/data, Android/media, Android/obb"
+files_sub = "Foto, video e file in /sdcard"
+data_sub = "App, account, impostazioni e memoria interna"
+metadata_sub = "La chiave di crittografia della partizione data"
+backups = "Backup di Skyward"
+lock = "Blocco schermo"
+lock_sub = "Uguale a quello attuale. Il sistema lo chiede una volta dopo l'avvio"
+system = "Il sistema e gli aggiornamenti installati"
+same_key = "Questo ripristino non cambia la chiave di crittografia. Prima di vendere o cedere il telefono, scegli “Non conservare nulla”."
+after_keeping = "Il sistema si configura come al primo avvio. Il blocco schermo è lo stesso di prima e il sistema lo chiede una volta dopo l'avvio."

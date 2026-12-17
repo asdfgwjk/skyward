@@ -150,6 +150,24 @@ other_phone = "このバックアップは別のデバイス（{device}）のも
 resized = "{name} のサイズがバックアップ時と異なるため、システムがアップデートされた可能性があります。このバックアップのシステムパーティションは現在のシステムに復元できません。"
 older_android = "このバックアップの data パーティションは Android {was} のもので、このデバイスは Android {now} です。より古い Android では読み取れないため、復元できません。"
 
+[backup.naming]
+title = "名前とメモ"
+name = "名前"
+note = "メモ"
+unset = "未入力"
+how = "名前とメモはどちらも空欄にできます。名前のないバックアップは作成日時で表示されます。バックアップのフォルダ名は常に開始日時です。「完了」をタップして保存します。"
+
+[backup.left_out]
+title = "このバックアップに含まれない項目"
+no_key = "起動のたびに暗号化し直される項目"
+changed = "バックアップ中に変更された項目"
+failed = "読み取れなかった項目"
+
+[backup.left_out.more]
+other = "ほか {n} 項目"
+
+[backup.left_out.note]
+other = "{n} 項目はこのバックアップに含まれず、復元してもこのデバイスの現在の状態のまま変更されません。バックアップのフォルダ内の backup.toml に一覧が記載されています。"
 [update.standing]
 records_unread = "/metadata 内のアップデート記録を読み取れません"
 not_written = "アップデートの書き込みが完了していません"
@@ -192,6 +210,12 @@ system_caches = "システムのキャッシュ"
 art = "ART キャッシュ"
 logs = "ログ"
 updates = "ダウンロード済みアップデート"
+modules = "root モジュール"
+systems = "セカンドシステム"
+apps = "アプリとアプリのデータ"
+settings = "アカウント、設定、システムデータ"
+storage = "内部ストレージ内のアプリのファイル"
+storage_rest = "バックアップ以外のストレージ"
 
 [wipe.failed]
 data = "data パーティションを消去できませんでした。"
@@ -204,6 +228,11 @@ system_caches = "システムのキャッシュを消去できませんでした
 art = "ART キャッシュを消去できませんでした。"
 logs = "ログを消去できませんでした。"
 updates = "ダウンロード済みアップデートを消去できませんでした。"
+modules = "root モジュールを消去できませんでした。"
+systems = "セカンドシステムを削除できませんでした。"
+apps = "アプリとアプリのデータを消去できませんでした。"
+settings = "アカウント、設定、システムデータを消去できませんでした。"
+storage = "内部ストレージを消去できませんでした。"
 
 [wipe.stopped]
 update_unfinished = "現在のスロットのシステムアップデートが完了していないため、まだ消去できません。「詳細設定 > システムアップデート」でマージしてから、もう一度お試しください。"
@@ -215,6 +244,11 @@ erased = "data パーティションは空で、次回の起動時に作り直�
 closed = "data パーティションを開けなかったため、何も消去されませんでした。"
 locked = "{who}のデータが復号されていないため、何も消去されませんでした。「復号」で画面ロックを入力してから、もう一度お試しください。"
 
+[wipe.chosen]
+other = "{n} 項目を選択中、{size}"
+
+[wipe.backups_kept]
+other = "Skyward/backups 内のバックアップ {n} 件、{size}"
 [users]
 owner = "所有者"
 user = "ユーザー {u}"
@@ -287,6 +321,8 @@ socket = "ソケット"
 [files.line.items]
 other = "{n} 項目"
 
+[files.ticked]
+other = "{n} 項目を選択中"
 [image]
 recovery = "リカバリイメージ"
 boot = "ブートイメージ"
@@ -441,6 +477,9 @@ offline = "このネットワークはインターネットに接続できませ
 
 saved_networks = "Saved networks"
 saved = "Saved"
+disconnect = "接続を解除"
+out_of_range = "圏外"
+
 [wlan.signal]
 excellent = "非常に強い"
 good = "強い"
@@ -516,6 +555,7 @@ optimizes = "アップデート後、システムはバックグラウンドで�
 merging = "アップデートのマージ"
 merging_note = "マージが完了するまで、super 内のパーティションはフラッシュできません。戻ってもマージは続行されます。"
 cant_go_back = "マージ後は、アップデート前のシステムに戻せません。"
+waiting_network = "ネットワーク待機中"
 
 [relabel]
 rules_unread = "システムの SELinux ルールを読み取れませんでした：{why}"
@@ -546,6 +586,10 @@ temporary_note = "/skyward/run/logs、adb pull でパソコンにコピーでき
 folder = "Skyward/logs フォルダ"
 note = "エクスポートのたびに、その日時を名前にしたフォルダへ保存されます。再起動すると一時フォルダは空になります。"
 export = "エクスポート"
+system_log = "Logcat"
+system_log_note = "今回の起動以降に端末のプログラムが記録したログ"
+last_start_log = "前回の起動の記録"
+last_start_log_note = "再起動前のカーネルメッセージと、クラッシュ時に書き込まれた記録（pstore）"
 
 [screenshot]
 saved = "スクリーンショットをギャラリーに保存しました"
@@ -572,6 +616,9 @@ merge = "スライドしてマージ"
 fix = "スライドして修復"
 switch_and_reboot = "スライドして切り替えと再起動"
 remove = "スライドして削除"
+reset_keeping_storage = "スライドして消去、ストレージは残す"
+reset_keeping_backups = "スライドして消去、バックアップは残す"
+reset_all = "スライドしてすべてのデータを消去"
 
 [page]
 home = "ホーム"
@@ -622,6 +669,12 @@ filesystems = "ファイルシステム"
 tap_to_see_why = "タップして原因を表示"
 no_second_system = "セカンドシステムなし"
 
+[home.missing]
+vibration = "バイブレーションは使用できません"
+brightness = "明るさを変更できません"
+settings = "設定を読み取れませんでした"
+details = "このデバイスの情報を読み取れませんでした"
+why = "原因はログに記録されています"
 [skyward_update]
 updating = "アップデート中"
 updated = "アップデート済み"
@@ -723,7 +776,12 @@ enter_lock = "画面ロックを入力"
 enter_lock_of = "ユーザー {user} の画面ロックを入力"
 checking = "確認中"
 to_see_files = "復号するとデバイス内のファイルを表示できます"
+wrong_pattern = "パターンが正しくありません"
+wrong_password = "PIN またはパスワードが正しくありません"
+try_later = "しばらくしてからもう一度お試しください"
 
+[decrypt.retry_in]
+other = "{n} 秒後にもう一度お試しください"
 [install]
 current_system = "現在のシステム"
 security_patch = "セキュリティパッチ"
@@ -846,6 +904,15 @@ flashing = "{partition} をフラッシュ中"
 keep_cable = "フラッシュが完了するまでケーブルを抜かないでください。"
 keep_power = "フラッシュが完了するまで電源を切らないでください。"
 keep_usb_drive = "フラッシュが完了するまで USB ドライブを抜かないでください。"
+up_to = "最大 {size}"
+too_small = "このイメージには容量が足りません"
+no_room = "super の空き容量がこのイメージには足りません"
+none_fits_ends_sideload = "このイメージが収まるパーティションがないため、フラッシュできません。戻るとパソコンの adb sideload を終了します。"
+none_fits_leaves_rescue = "このイメージが収まるパーティションがないため、フラッシュできません。戻るとレスキューモードを終了します。"
+none_fits = "このイメージが収まるパーティションがないため、フラッシュできません。"
+choose_ends_sideload = "このイメージをフラッシュするパーティションを選択してください。戻るとパソコンの adb sideload を終了します。"
+choose_leaves_rescue = "このイメージをフラッシュするパーティションを選択してください。戻るとレスキューモードを終了します。"
+choose = "このイメージをフラッシュするパーティションを選択してください。"
 
 [installed]
 choose_another = "別のファイルを選択"
@@ -895,6 +962,12 @@ all = "すべてのデータ"
 everything = "すべての内容"
 stays = "システムとインストール済みのアップデートは残ります。消去後はデバイスの再設定が必要です。"
 note = "アプリのデータやアプリのキャッシュを消去するには、先に data パーティションの復号が必要です。消去した内容は元に戻せません。"
+reset_sub = "アプリ、アカウント、設定を消去します。内部ストレージは残せます"
+single = "個別に消去"
+free_space = "空き容量を増やす"
+frees_note = "「空き容量を増やす」の項目に個人データは含まれません。システムやアプリが必要に応じて作り直します。"
+wiped_size = "{size} 消去済み"
+keep_backups = "バックアップを残す"
 
 [wipe.what]
 app_data = "/data/data、/data/user、/data/user_de と、内部ストレージの Android/data、Android/media。アプリは初回インストール時の状態に戻ります"
@@ -905,6 +978,8 @@ art = "/data/dalvik-cache、/data/misc/apexdata/com.android.art/dalvik-cache、/
 logs = "/data/tombstones、/data/anr、/data/system/dropbox、/data/misc/logd などのシステムログとクラッシュ記録、各ユーザーのバグレポート"
 updates = "/data/ota_package 内のシステムアップデートパッケージ"
 cache = "cache パーティションをフォーマットします。recovery フォルダ内のログは残ります"
+media_keeping = "/data/media（/sdcard 内の写真、動画、ファイル。Skyward/backups は除く）"
+modules = "/data/adb/modules 内のすべてのモジュール。root 自体は残ります"
 
 [wipe.what.logs_and_own]
 other = "/data/tombstones、/data/anr、/data/system/dropbox、/data/misc/logd などのシステムログとクラッシュ記録、各ユーザーのバグレポート、このデバイス独自の {n} 個のログフォルダ"
@@ -952,6 +1027,7 @@ skyward_update = "skywardappudeto appudeto koushin saishin"
 specs = "shiyou supekku subetenoshiyou"
 license = "raisensu opunsosu"
 fonts = "fonto shotai toufuku"
+factory_reset = "shukkajirisetto risetto shokika reset"
 
 [backup]
 contents = "バックアップ内容"
@@ -988,6 +1064,7 @@ media_note = "内部ストレージにはバックアップのファイルが復
 other_version = "このバックアップは {was} のもので、このデバイスは現在 {now} です。ブートパーティションとシステムパーティションの一方だけを復元すると、デバイスが起動しなくなる可能性があります。"
 delete = "バックアップを削除"
 ask_delete = "このバックアップを削除しますか？元に戻せません。"
+other_slot = "このバックアップはスロット {was} で作成されました。ブートパーティションとシステムパーティションは、このデバイスが現在実行中のスロット {now} に書き込まれます。"
 
 [backup.job]
 backing_up = "バックアップ中"
@@ -1086,6 +1163,14 @@ ask_delete_folder = "「{name}」とその中身をすべて削除しますか�
 file_info = "ファイル情報"
 folder_info = "フォルダ情報"
 rename_note = "名前に「/」は使えません。「完了」をタップして保存します。"
+tick_entries = "項目を選択"
+ticked_entries = "選択中"
+ask_delete_ticked = "選択した項目を削除しますか？フォルダは中身ごと削除されます。元に戻せません。"
+tick = "選択"
+new_folder = "新しいフォルダ"
+new_folder_note = "名前に「/」は使えません。「完了」をタップして作成します。"
+new_file = "新しいファイル"
+new_file_note = "名前に「/」は使えません。「完了」をタップして作成し、開きます。"
 
 [files.size]
 other = "{size}（{n} バイト）"
@@ -1111,6 +1196,16 @@ skip_copy = "既存の項目を残し、この項目はコピーしません"
 skip_move = "既存の項目を残し、この項目は移動しません"
 keep_both = "両方を残す"
 keep_both_note = "この項目に新しい名前を付けます"
+merge = "統合"
+merge_note = "このフォルダの中身を既存のフォルダに入れ、同じ名前の項目は上書きします"
+replace_folder_note = "既存のフォルダを中身ごと削除し、このフォルダに置き換えます"
+several = "「{into}」には次の名前の項目がすでにあります："
+merge_note_several = "各フォルダの中身を同じ名前の既存のフォルダに入れ、ほかの項目は上書きします"
+replace_note_several = "既存の項目を上書きします"
+replace_folders_note_several = "既存の項目を上書きします。既存のフォルダは中身ごと削除されます"
+skip_copy_several = "既存の項目を残し、これらの項目はコピーしません"
+skip_move_several = "既存の項目を残し、これらの項目は移動しません"
+keep_both_note_several = "これらの項目に新しい名前を付けます"
 
 [files.job]
 copying = "コピー中"
@@ -1130,6 +1225,12 @@ delete_incomplete = "削除未完了"
 delete_stopped = "停止しました。一部が削除された可能性があります。"
 delete_failed = "削除できませんでした：{why}"
 deleted_items = "{did} / {total} 項目を削除済み"
+copied = "コピー済み"
+not_copied = "未コピー"
+moved = "移動済み"
+not_moved = "未移動"
+deleted = "削除済み"
+not_deleted = "未削除"
 
 [keyboard]
 enter = "Enter"
@@ -1334,6 +1435,15 @@ enter_network_name = "ネットワーク名を入力してください"
 network_name_long = "ネットワーク名は {max} 文字以内にしてください"
 enter_password = "パスワードを入力してください"
 password_length = "8 文字以上 63 文字以下のパスワードを入力してください"
+choose_reset = "内部ストレージで残すものを選択してください"
+reset_held = "システムアップデートが完了していないため、まだ出荷時リセットできません"
+new_folder_read_only = "この場所は読み取り専用のため、フォルダを作成できません"
+new_folder_failed = "フォルダを作成できませんでした：{why}"
+new_file_read_only = "この場所は読み取り専用のため、ファイルを作成できません"
+new_file_failed = "ファイルを作成できませんでした：{why}"
+all_already_there = "選択した項目はすでにこのフォルダにあります"
+choose_entries = "先に項目を選択してください"
+stray_bytes = "UTF-8 ではないバイトは <xx> と表示され、そのまま保存されます"
 
 [toast.back]
 wait_or_stop = "完了を待つか、停止してから戻ってください"
@@ -1565,3 +1675,56 @@ note = "The layout is kept in Skyward/layout.txt on internal storage: the tiles 
 exported = "The layout is written"
 imported = "The layout is read back"
 failed = "The layout file is missing or names no tile"
+
+[editor]
+cut = "切り取り"
+copy = "コピー"
+paste = "貼り付け"
+select_all = "すべて選択"
+find_and_replace = "検索と置換"
+go_to_line = "指定行へ移動"
+find = "検索"
+replace_with = "置換後の文字列"
+replace = "置換"
+replace_all = "すべて"
+next = "次へ"
+go = "移動"
+position = "{line} 行 {col} 列"
+unsaved_title = "変更は保存されていません"
+unsaved = "「{name}」の変更は保存されていません。"
+save = "保存"
+save_note = "変更をファイルに書き込んでから閉じます"
+discard = "保存しない"
+discard_note = "ファイルは最後に保存した内容のままです"
+
+[editor.replaced]
+other = "{n} 件を置換しました"
+
+[reset]
+keep_storage = "すべて残す"
+keep_storage_sub = "写真、動画、ダウンロード、ファイルは残ります。アプリがそこに保存したファイルはアプリとともに消去されます"
+keep_backups = "Skyward のバックアップのみ残す"
+keep_backups_sub = "Skyward/backups 以外はすべて消去されます"
+keep_nothing = "何も残さない"
+keep_nothing_sub = "data パーティション全体を消去し、暗号鍵を変更します"
+keep_systems = "セカンドシステムを残す"
+unfinished = "前回の出荷時リセットは完了していません。復号して同じ選択で続行するか、「何も残さない」を選択してください。"
+needs_decrypt = "内部ストレージを残すには、先に data パーティションの復号が必要です。"
+wipes = "消去するもの"
+keeps = "残すもの"
+kept = "残したもの"
+others = "ほかのユーザー"
+others_sub = "セカンドスペースやデュアルアプリなどのユーザーのすべてのデータ"
+modules_sub = "root 自体は残ります"
+apps_sub = "/data/app、/data/data、/data/user、/data/user_de"
+settings_sub = "/data/system、/data/misc などのシステムデータ（画面ロックは除く）"
+storage_sub = "Android/data、Android/media、Android/obb"
+files_sub = "/sdcard 内の写真、動画、ファイル"
+data_sub = "アプリ、アカウント、設定、内部ストレージ"
+metadata_sub = "data パーティションの暗号鍵"
+backups = "Skyward のバックアップ"
+lock = "画面ロック"
+lock_sub = "現在と同じです。システムの起動後に一度入力を求められます"
+system = "システムとインストール済みのアップデート"
+same_key = "このリセットでは暗号鍵は変更されません。デバイスを売却または譲渡する前には、「何も残さない」を選択してください。"
+after_keeping = "システムは初回起動時と同じように初期設定されます。画面ロックは以前と同じで、システムの起動後に一度入力を求められます。"

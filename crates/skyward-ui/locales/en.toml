@@ -186,6 +186,27 @@ older_android = "This backup's data partition is from Android {was}, and this ph
 
 # What the update page says of where an update stands, and the line under
 # it on what comes next.
+
+[backup.naming]
+title = "Name and note"
+name = "Name"
+note = "Note"
+unset = "Not set"
+how = "Both can be left empty: a backup with no name is listed by when it was made. Its folder is named by when it began either way. Tap Done to save them."
+
+[backup.left_out]
+title = "Not in this backup"
+no_key = "Encrypted anew at each start"
+changed = "Changed during the backup"
+failed = "Couldn't be read"
+
+[backup.left_out.more]
+one = "and {n} more"
+other = "and {n} more"
+
+[backup.left_out.note]
+one = "{n} item isn't in this backup, and restoring leaves it as it is on this phone. backup.toml in the backup's folder lists it."
+other = "{n} items aren't in this backup, and restoring leaves them as they are on this phone. backup.toml in the backup's folder lists them all."
 [update.standing]
 records_unread = "Couldn't read the update's records in /metadata"
 not_written = "The update isn't fully written"
@@ -234,6 +255,12 @@ logs = "Logs"
 updates = "Downloaded updates"
 
 # The part that wiping failed on.
+modules = "Root modules"
+systems = "Second system"
+apps = "Apps and app data"
+settings = "Accounts, settings and system data"
+storage = "App files in internal storage"
+storage_rest = "Internal storage, except backups"
 [wipe.failed]
 data = "Couldn't wipe the data partition."
 cache = "Couldn't wipe the cache partition."
@@ -247,6 +274,11 @@ logs = "Couldn't wipe the logs."
 updates = "Couldn't wipe the downloaded updates."
 
 # Why wiping did not start or stopped short.
+modules = "Couldn't wipe the root modules."
+systems = "Couldn't remove the second system."
+apps = "Couldn't wipe apps and app data."
+settings = "Couldn't wipe accounts, settings and system data."
+storage = "Couldn't wipe internal storage."
 [wipe.stopped]
 update_unfinished = "The current slot's system update hasn't finished, so nothing can be wiped yet. Merge it in Advanced > System update, then try again."
 update_merging = "A system update is merging, so nothing can be wiped yet. You can see it in Advanced > System update; try again once it has merged."
@@ -259,6 +291,14 @@ closed = "Couldn't open the data partition, so nothing was wiped."
 locked = "The data of {who} isn't decrypted, so nothing was wiped. Enter the screen lock in Decrypt, then try again."
 
 # Users as a sentence names them.
+
+[wipe.chosen]
+one = "{n} item chosen, {size}"
+other = "{n} items chosen, {size}"
+
+[wipe.backups_kept]
+one = "{n} backup in Skyward/backups, {size}"
+other = "{n} backups in Skyward/backups, {size}"
 [users]
 owner = "the owner"
 user = "user {u}"
@@ -339,6 +379,10 @@ one = "{n} item"
 other = "{n} items"
 
 # What an image is, and what it holds.
+
+[files.ticked]
+one = "{n} selected"
+other = "{n} selected"
 [image]
 recovery = "Recovery image"
 boot = "Boot image"
@@ -510,6 +554,9 @@ offline = "This network doesn't reach the internet: {why}"
 # A signal's strength in words.
 saved_networks = "Saved networks"
 saved = "Saved"
+disconnect = "Disconnect"
+out_of_range = "Out of range"
+
 [wlan.signal]
 excellent = "Excellent"
 good = "Good"
@@ -597,6 +644,7 @@ optimizes = "After the update the system optimizes itself in the background, and
 merging = "Merging"
 merging_note = "Partitions in super aren't flashed until it merges. Merging goes on after going back."
 cant_go_back = "Once merged, the system from before the update can't come back."
+waiting_network = "Waiting for network"
 
 [relabel]
 rules_unread = "Couldn't read the system's SELinux rules: {why}"
@@ -629,6 +677,10 @@ temporary_note = "/skyward/run/logs, which adb pull copies to a computer"
 folder = "The Skyward/logs folder"
 note = "Each export goes in a folder named by when it was made. A reboot empties the temporary folder."
 export = "Export"
+system_log = "Logcat"
+system_log_note = "What the phone's own programs logged since this start"
+last_start_log = "Records of the last start"
+last_start_log_note = "The kernel's messages before the restart, and what it wrote if it crashed (pstore)"
 
 [screenshot]
 saved = "Screenshot saved to the gallery"
@@ -659,6 +711,9 @@ remove = "Slide to remove"
 
 # What pages are called, both on the rows that open them and in their own
 # titles.
+reset_keeping_storage = "Slide to reset, keeping storage"
+reset_keeping_backups = "Slide to reset, keeping backups"
+reset_all = "Slide to wipe all data"
 [page]
 home = "Home"
 control_center = "Control center"
@@ -710,6 +765,13 @@ tap_to_see_why = "Tap to see why"
 no_second_system = "No second system"
 
 # What the settings page says beside its Skyward update entry.
+
+[home.missing]
+vibration = "Vibration isn't available"
+brightness = "Brightness can't be changed"
+settings = "Settings weren't read"
+details = "This phone's details weren't read"
+why = "The log says why"
 [skyward_update]
 updating = "Updating"
 updated = "Updated"
@@ -822,6 +884,13 @@ to_see_files = "Decrypt to see the phone's files"
 
 # The install page: the system on the phone now, and where a package can
 # come from.
+wrong_pattern = "Wrong pattern"
+wrong_password = "Wrong PIN or password"
+try_later = "Try again later"
+
+[decrypt.retry_in]
+one = "Try again in {n} second"
+other = "Try again in {n} seconds"
 [install]
 current_system = "Current system"
 security_patch = "Security patch"
@@ -957,6 +1026,15 @@ keep_power = "Don't power off until it's flashed."
 keep_usb_drive = "Keep the USB drive in until it's flashed."
 
 # How an install ended, and where to go from there.
+up_to = "Up to {size}"
+too_small = "Too small for this image"
+no_room = "super has too little free space for this image"
+none_fits_ends_sideload = "No partition here has room for this image, so it can't be flashed. Going back ends adb sideload on the computer."
+none_fits_leaves_rescue = "No partition here has room for this image, so it can't be flashed. Going back leaves rescue mode."
+none_fits = "No partition here has room for this image, so it can't be flashed."
+choose_ends_sideload = "Choose the partition to flash this image to. Going back ends adb sideload on the computer."
+choose_leaves_rescue = "Choose the partition to flash this image to. Going back leaves rescue mode."
+choose = "Choose the partition to flash this image to."
 [installed]
 choose_another = "Choose another file"
 send_again = "Send again"
@@ -1014,6 +1092,13 @@ stays = "The system and installed updates stay. The phone has to be set up again
 note = "Wiping app data or app caches needs the data partition decrypted first. What is wiped can't be brought back."
 
 # Exactly what each choice of the wipe page erases.
+reset_sub = "Wipes apps, accounts and settings; internal storage can be kept"
+single = "Wipe separately"
+free_space = "Free up space"
+frees_note = "Nothing under Free up space is personal data. The system and apps make it again as they need it."
+wiped_size = "Wiped {size}"
+keep_backups = "Keep backups"
+
 [wipe.what]
 app_data = "/data/data, /data/user, /data/user_de, and Android/data and Android/media in internal storage. Apps go back to how they were first installed"
 media = "/data/media: the photos, videos and files in /sdcard"
@@ -1025,6 +1110,9 @@ updates = "System update packages in /data/ota_package"
 cache = "Formats the cache partition, keeping the logs in its recovery folder"
 
 # The same, on a phone that keeps `n` log folders of its own.
+media_keeping = "/data/media: the photos, videos and files in /sdcard, except Skyward/backups"
+modules = "Every module in /data/adb/modules. Root itself stays"
+
 [wipe.what.logs_and_own]
 one = "System logs and crash records, such as /data/tombstones, /data/anr, /data/system/dropbox and /data/misc/logd, each user's bug reports, and this phone's own log folder"
 other = "System logs and crash records, such as /data/tombstones, /data/anr, /data/system/dropbox and /data/misc/logd, each user's bug reports, and this phone's own {n} log folders"
@@ -1082,6 +1170,7 @@ license = "license gpl"
 fonts = "font misans kirkmono"
 
 # The backup page: what to take, where it goes, and how.
+factory_reset = "reset factory"
 [backup]
 contents = "Contents"
 boot_holds = "boot, init_boot, vendor_boot, dtbo, vbmeta and recovery"
@@ -1121,6 +1210,7 @@ delete = "Delete backup"
 ask_delete = "Delete this backup? It can't be brought back."
 
 # Backing up or restoring under way, and how it ended.
+other_slot = "This backup was made from slot {was}. Its boot and system partitions are written to slot {now}, the one this phone runs from now."
 [backup.job]
 backing_up = "Backing up"
 backing_up_part = "Backing up {name}"
@@ -1230,6 +1320,15 @@ folder_info = "Folder info"
 rename_note = "A name can't hold “/”. Tap Done to save it."
 
 # A file's size as the list writes it, and to the byte.
+tick_entries = "Select items"
+ticked_entries = "Selected"
+ask_delete_ticked = "Delete the items selected, folders with everything in them? They can't be brought back."
+tick = "Select"
+new_folder = "New folder"
+new_folder_note = "A name can't hold “/”. Tap Done to make the folder."
+new_file = "New file"
+new_file_note = "A name can't hold “/”. Tap Done to make the file and open it."
+
 [files.size]
 one = "{size} ({n} byte)"
 other = "{size} ({n} bytes)"
@@ -1259,6 +1358,16 @@ keep_both = "Keep both"
 keep_both_note = "Gives this one a new name"
 
 # Copying, moving or deleting under way, and how it ended short.
+merge = "Merge"
+merge_note = "Puts what this folder holds into the one there, writing over entries of the same name"
+replace_folder_note = "Deletes the folder there with all it holds, and puts this one in its place"
+several = "“{into}” already holds entries with these names:"
+merge_note_several = "Puts what each folder holds into the folder of its name there, and writes over the other entries"
+replace_note_several = "Writes over the entries there"
+replace_folders_note_several = "Writes over the entries there, deleting each folder there with all it holds"
+skip_copy_several = "Keeps the entries there, and doesn't copy these"
+skip_move_several = "Keeps the entries there, and doesn't move these"
+keep_both_note_several = "Gives these new names"
 [files.job]
 copying = "Copying"
 copy_incomplete = "Copy incomplete"
@@ -1279,6 +1388,12 @@ delete_failed = "Couldn't delete it: {why}"
 deleted_items = "{did} of {total} items deleted"
 
 # The keyboard's keys that are named in words.
+copied = "Copied"
+not_copied = "Not copied"
+moved = "Moved"
+not_moved = "Not moved"
+deleted = "Deleted"
+not_deleted = "Not deleted"
 [keyboard]
 enter = "Enter"
 new_line = "Return"
@@ -1499,6 +1614,16 @@ enter_password = "Enter a password"
 password_length = "Enter a password of 8 to 63 characters"
 
 # Why going back does nothing while work is under way.
+choose_reset = "Choose what to keep of internal storage"
+reset_held = "A system update isn't finished, so the phone can't be reset yet"
+new_folder_read_only = "A folder can't be made here: this location is read-only"
+new_folder_failed = "Couldn't make the folder: {why}"
+new_file_read_only = "A file can't be made here: this location is read-only"
+new_file_failed = "Couldn't make the file: {why}"
+all_already_there = "They are already in this folder"
+choose_entries = "Select items first"
+stray_bytes = "Bytes that aren't UTF-8 show as <xx> and are saved unchanged"
+
 [toast.back]
 wait_or_stop = "Wait for it to finish, or stop it, before going back"
 wait = "Wait for it to finish before going back"
@@ -1741,3 +1866,57 @@ note = "The layout is kept in Skyward/layout.txt on internal storage: the tiles 
 exported = "The layout is written"
 imported = "The layout is read back"
 failed = "The layout file is missing or names no tile"
+
+[editor]
+cut = "Cut"
+copy = "Copy"
+paste = "Paste"
+select_all = "Select all"
+find_and_replace = "Find and replace"
+go_to_line = "Go to line"
+find = "Find"
+replace_with = "Replace with"
+replace = "Replace"
+replace_all = "All"
+next = "Next"
+go = "Go"
+position = "Ln {line}, Col {col}"
+unsaved_title = "Unsaved changes"
+unsaved = "“{name}” has changes that aren't saved."
+save = "Save"
+save_note = "Writes the changes to the file, then leaves it"
+discard = "Don't save"
+discard_note = "Leaves the file as it was last saved"
+
+[editor.replaced]
+one = "{n} match replaced"
+other = "{n} matches replaced"
+
+[reset]
+keep_storage = "Keep everything"
+keep_storage_sub = "Photos, videos, downloads and files stay. Files apps keep there go with the apps"
+keep_backups = "Keep only Skyward backups"
+keep_backups_sub = "Everything outside Skyward/backups is wiped"
+keep_nothing = "Keep nothing"
+keep_nothing_sub = "Wipes the whole data partition and changes its encryption key"
+keep_systems = "Keep the second system"
+unfinished = "The last factory reset didn't finish. Decrypt and carry on with the same choice, or choose Keep nothing."
+needs_decrypt = "Keeping internal storage needs the data partition decrypted first."
+wipes = "To be wiped"
+keeps = "To be kept"
+kept = "Kept"
+others = "Other users"
+others_sub = "All data of users such as Second space and dual apps"
+modules_sub = "Root itself stays"
+apps_sub = "/data/app, /data/data, /data/user, /data/user_de"
+settings_sub = "System data such as /data/system and /data/misc, except the screen lock"
+storage_sub = "Android/data, Android/media, Android/obb"
+files_sub = "Photos, videos and files in /sdcard"
+data_sub = "Apps, accounts, settings and internal storage"
+metadata_sub = "The data partition's encryption key"
+backups = "Skyward backups"
+lock = "Screen lock"
+lock_sub = "Same as now. The system asks for it once after it starts"
+system = "The system and installed updates"
+same_key = "This reset doesn't change the encryption key. Before selling or giving the phone away, choose Keep nothing."
+after_keeping = "The system sets itself up as on its first start. The screen lock is the same as before, and the system asks for it once after it starts."

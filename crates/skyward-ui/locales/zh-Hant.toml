@@ -150,6 +150,24 @@ other_phone = "這份備份來自其他裝置（{device}），無法還原到本
 resized = "{name} 的大小與備份時不同，系統可能已更新。這份備份中的系統分割區無法還原到目前的系統。"
 older_android = "這份備份的 data 分割區來自 Android {was}，本機目前為 Android {now}，無法還原到較舊的 Android 版本。"
 
+[backup.naming]
+title = "名稱和備註"
+name = "名稱"
+note = "備註"
+unset = "未填寫"
+how = "名稱和備註均可留空，未填寫名稱的備份依備份時間顯示。備份的資料夾一律以開始備份的時間命名。點選「完成」儲存。"
+
+[backup.left_out]
+title = "未包含在備份中"
+no_key = "每次開機重新加密"
+changed = "備份期間發生變化"
+failed = "無法讀取"
+
+[backup.left_out.more]
+other = "以及另外 {n} 項"
+
+[backup.left_out.note]
+other = "有 {n} 項未包含在備份中，還原時保持手機上的現狀。備份資料夾中的 backup.toml 列出了全部項目。"
 [update.standing]
 records_unread = "無法讀取 /metadata 中的更新記錄"
 not_written = "更新尚未寫入完成"
@@ -192,6 +210,12 @@ system_caches = "系統快取"
 art = "ART 快取"
 logs = "記錄"
 updates = "下載的更新檔"
+modules = "root 模組"
+systems = "第二系統"
+apps = "應用程式和應用程式資料"
+settings = "帳戶、設定和系統資料"
+storage = "內部儲存空間中的應用程式檔案"
+storage_rest = "內部儲存空間，備份除外"
 
 [wipe.failed]
 data = "清除 data 分割區失敗。"
@@ -204,6 +228,11 @@ system_caches = "清除系統快取失敗。"
 art = "清除 ART 快取失敗。"
 logs = "清除記錄失敗。"
 updates = "清除下載的更新檔失敗。"
+modules = "清除 root 模組失敗。"
+systems = "移除第二系統失敗。"
+apps = "清除應用程式和應用程式資料失敗。"
+settings = "清除帳戶、設定和系統資料失敗。"
+storage = "清除內部儲存空間失敗。"
 
 [wipe.stopped]
 update_unfinished = "目前槽位的系統更新尚未完成，暫時無法清除。你可以在「進階 > 系統更新」中合併後重試。"
@@ -215,6 +244,11 @@ erased = "data 分割區已清空，下次開機時將重新建立，目前沒�
 closed = "無法開啟 data 分割區，未清除任何內容。"
 locked = "{who}的資料尚未解密，未清除任何內容。請先在「解密」中輸入螢幕鎖定密碼後重試。"
 
+[wipe.chosen]
+other = "已選擇 {n} 項，共 {size}"
+
+[wipe.backups_kept]
+other = "Skyward/backups 中的 {n} 個備份，共 {size}"
 [users]
 owner = "擁有者"
 user = "使用者 {u}"
@@ -287,6 +321,8 @@ socket = "通訊端"
 [files.line.items]
 other = "{n} 項"
 
+[files.ticked]
+other = "已選擇 {n} 項"
 [image]
 recovery = "復原模式映像檔"
 boot = "啟動映像檔"
@@ -441,6 +477,9 @@ offline = "這個網路無法連上網際網路：{why}"
 
 saved_networks = "已儲存的網路"
 saved = "已儲存"
+disconnect = "中斷連線"
+out_of_range = "不在範圍內"
+
 [wlan.signal]
 excellent = "極佳"
 good = "良好"
@@ -516,6 +555,7 @@ optimizes = "更新後，系統會在背景進行一系列最佳化，期間可�
 merging = "更新合併"
 merging_note = "合併完成前，暫不刷寫 super 中的分割區。返回後將繼續合併。"
 cant_go_back = "合併後無法回到更新前的系統。"
+waiting_network = "正在等待網路"
 
 [relabel]
 rules_unread = "無法讀取系統的 SELinux 規則：{why}"
@@ -546,6 +586,10 @@ temporary_note = "/skyward/run/logs，可透過 adb pull 匯出到電腦"
 folder = "Skyward/logs 資料夾"
 note = "每次匯出儲存在以匯出時間命名的資料夾中。重新啟動後將清空暫存資料夾。"
 export = "匯出"
+system_log = "Logcat"
+system_log_note = "本次開機以來系統程式寫入的記錄"
+last_start_log = "上次開機的記錄"
+last_start_log_note = "重新啟動前的核心訊息，以及核心當機時寫入的記錄（pstore）"
 
 [screenshot]
 saved = "截圖已儲存到相簿"
@@ -572,6 +616,9 @@ merge = "滑動以合併"
 fix = "滑動以修復"
 switch_and_reboot = "滑動以切換並重新啟動"
 remove = "滑動以刪除"
+reset_keeping_storage = "滑動以清除，保留內部儲存空間"
+reset_keeping_backups = "滑動以清除，保留備份"
+reset_all = "滑動以清除全部資料"
 
 [page]
 home = "主頁"
@@ -622,6 +669,12 @@ filesystems = "檔案系統"
 tap_to_see_why = "點按查看原因"
 no_second_system = "未安裝第二系統"
 
+[home.missing]
+vibration = "震動無法使用"
+brightness = "無法調整亮度"
+settings = "未能讀取設定"
+details = "未能讀取本機資訊"
+why = "原因見記錄"
 [skyward_update]
 updating = "正在更新"
 updated = "已更新"
@@ -723,7 +776,12 @@ enter_lock = "輸入螢幕鎖定密碼"
 enter_lock_of = "輸入使用者 {user} 的螢幕鎖定密碼"
 checking = "正在驗證"
 to_see_files = "解密後可查看本機檔案"
+wrong_pattern = "圖案錯誤"
+wrong_password = "密碼錯誤"
+try_later = "請稍後再試"
 
+[decrypt.retry_in]
+other = "請在 {n} 秒後再試"
 [install]
 current_system = "目前系統"
 security_patch = "安全性修補程式"
@@ -846,6 +904,15 @@ flashing = "正在刷入 {partition}"
 keep_cable = "刷入完成前，請不要拔除傳輸線。"
 keep_power = "刷入完成前，請不要關機。"
 keep_usb_drive = "刷入完成前，請不要拔出 USB 隨身碟。"
+up_to = "最大 {size}"
+too_small = "容量小於映像檔大小"
+no_room = "super 的剩餘空間不足"
+none_fits_ends_sideload = "沒有分割區可以容納這個映像檔，無法刷入。返回將結束電腦上的 adb sideload。"
+none_fits_leaves_rescue = "沒有分割區可以容納這個映像檔，無法刷入。返回將結束救援模式。"
+none_fits = "沒有分割區可以容納這個映像檔，無法刷入。"
+choose_ends_sideload = "請選擇這個映像檔要刷入的分割區。返回將結束電腦上的 adb sideload。"
+choose_leaves_rescue = "請選擇這個映像檔要刷入的分割區。返回將結束救援模式。"
+choose = "請選擇這個映像檔要刷入的分割區。"
 
 [installed]
 choose_another = "選擇其他檔案"
@@ -895,6 +962,12 @@ all = "全部資料"
 everything = "全部內容"
 stays = "系統和已安裝的更新不受影響，清除後需重新設定手機。"
 note = "清除應用程式資料和應用程式快取前，需先完成「解密」。清除後無法復原。"
+reset_sub = "清除應用程式、帳戶和設定，可以保留內部儲存空間"
+single = "單獨清除"
+free_space = "釋出空間"
+frees_note = "「釋出空間」中的內容不包含個人資料，系統和應用程式會視需要重新產生。"
+wiped_size = "已清除 {size}"
+keep_backups = "保留備份"
 
 [wipe.what]
 app_data = "/data/data、/data/user、/data/user_de，以及內部儲存空間中的 Android/data、Android/media，應用程式將恢復到初始狀態"
@@ -905,6 +978,8 @@ art = "/data/dalvik-cache、/data/misc/apexdata/com.android.art/dalvik-cache、/
 logs = "/data/tombstones、/data/anr、/data/system/dropbox、/data/misc/logd 等系統記錄和當機記錄，各使用者的錯誤報告"
 updates = "/data/ota_package 中的系統更新檔"
 cache = "格式化 cache 分割區，保留 recovery 資料夾中的記錄"
+media_keeping = "/data/media，即 /sdcard 中的相片、影片和檔案，Skyward/backups 除外"
+modules = "/data/adb/modules 中的全部模組，root 本身保留"
 
 [wipe.what.logs_and_own]
 other = "/data/tombstones、/data/anr、/data/system/dropbox、/data/misc/logd 等系統記錄和當機記錄，各使用者的錯誤報告，以及本機的 {n} 個記錄資料夾"
@@ -952,6 +1027,7 @@ skyward_update = "skywardgengxin skywardgx shengji xiazai"
 specs = "quanbucanshuyuxinxi qbcsyxx canshu"
 license = "kaiyuanxuke kyxk"
 fonts = "jiemianziti jmzt ziti dengkuan"
+factory_reset = "huifuyuanchangsheding hfycsd chongzhi cz"
 
 [backup]
 contents = "備份內容"
@@ -988,6 +1064,7 @@ media_note = "內部儲存空間將還原備份中的檔案，同名檔案將被
 other_version = "這份備份來自 {was}，本機目前為 {now}。僅還原啟動分割區或系統分割區中的一項，可能導致無法開機。"
 delete = "刪除備份"
 ask_delete = "刪除這份備份？刪除後無法復原。"
+other_slot = "這份備份來自槽位 {was}。啟動分割區和系統分割區將寫入本機目前執行的槽位 {now}。"
 
 [backup.job]
 backing_up = "正在備份"
@@ -1086,6 +1163,14 @@ ask_delete_folder = "刪除「{name}」及其中的全部內容？刪除後無�
 file_info = "檔案資訊"
 folder_info = "資料夾資訊"
 rename_note = "名稱不能包含「/」。點選「完成」儲存。"
+tick_entries = "請選擇項目"
+ticked_entries = "已選擇"
+ask_delete_ticked = "刪除所選的項目？資料夾會連同其中的全部內容一併刪除，刪除後無法復原。"
+tick = "選擇"
+new_folder = "新增資料夾"
+new_folder_note = "名稱不能包含「/」。點選「完成」新增資料夾。"
+new_file = "新增檔案"
+new_file_note = "名稱不能包含「/」。點選「完成」新增並開啟檔案。"
 
 [files.size]
 other = "{size}（{n} 位元組）"
@@ -1111,6 +1196,16 @@ skip_copy = "保留已有的同名項目，不複製這個項目"
 skip_move = "保留已有的同名項目，不移動這個項目"
 keep_both = "保留兩者"
 keep_both_note = "自動為這個項目重新命名"
+merge = "合併"
+merge_note = "將這個資料夾中的內容放入已有的資料夾，覆寫其中的同名項目"
+replace_folder_note = "刪除已有的資料夾及其全部內容，再放入這個資料夾"
+several = "「{into}」中已有以下同名項目："
+merge_note_several = "將各資料夾中的內容放入已有的同名資料夾，其餘同名項目直接覆寫"
+replace_note_several = "覆寫已有的同名項目"
+replace_folders_note_several = "覆寫已有的同名項目，已有的資料夾連同全部內容一併刪除"
+skip_copy_several = "保留已有的同名項目，不複製這些項目"
+skip_move_several = "保留已有的同名項目，不移動這些項目"
+keep_both_note_several = "自動為這些項目重新命名"
 
 [files.job]
 copying = "正在複製"
@@ -1130,6 +1225,12 @@ delete_incomplete = "刪除未完成"
 delete_stopped = "已停止，部分內容可能已刪除。"
 delete_failed = "刪除失敗：{why}"
 deleted_items = "已刪除 {did} 項，共 {total} 項"
+copied = "已複製"
+not_copied = "未複製"
+moved = "已移動"
+not_moved = "未移動"
+deleted = "已刪除"
+not_deleted = "未刪除"
 
 [keyboard]
 enter = "Enter"
@@ -1334,6 +1435,15 @@ enter_network_name = "請輸入網路名稱"
 network_name_long = "網路名稱不能超過 {max} 個字元"
 enter_password = "請輸入密碼"
 password_length = "請輸入 8 到 63 個字元的密碼"
+choose_reset = "請先選擇如何處理內部儲存空間"
+reset_held = "系統更新尚未完成，暫時無法恢復原廠設定"
+new_folder_read_only = "此位置為唯讀，無法新增資料夾"
+new_folder_failed = "新增資料夾失敗：{why}"
+new_file_read_only = "此位置為唯讀，無法新增檔案"
+new_file_failed = "新增檔案失敗：{why}"
+all_already_there = "所選項目已在這個資料夾中"
+choose_entries = "請先選擇項目"
+stray_bytes = "非 UTF-8 的位元組顯示為 <xx>，儲存時維持不變"
 
 [toast.back]
 wait_or_stop = "請等待完成或停止後再返回"
@@ -1565,3 +1675,56 @@ note = "版面保存在內部儲存的 Skyward/layout.txt：顯示哪些磁貼�
 exported = "版面已寫入"
 imported = "版面已讀回"
 failed = "版面檔案不存在，或沒有可用的磁貼"
+
+[editor]
+cut = "剪下"
+copy = "複製"
+paste = "貼上"
+select_all = "全選"
+find_and_replace = "尋找與取代"
+go_to_line = "前往指定行"
+find = "尋找"
+replace_with = "取代為"
+replace = "取代"
+replace_all = "全部"
+next = "下一個"
+go = "前往"
+position = "第 {line} 行，第 {col} 欄"
+unsaved_title = "修改尚未儲存"
+unsaved = "「{name}」的修改尚未儲存。"
+save = "儲存"
+save_note = "將修改寫入檔案，然後離開"
+discard = "不儲存"
+discard_note = "檔案維持上次儲存時的內容"
+
+[editor.replaced]
+other = "已取代 {n} 處"
+
+[reset]
+keep_storage = "全部保留"
+keep_storage_sub = "相片、影片、下載和檔案都保留，應用程式存放在其中的檔案隨應用程式清除"
+keep_backups = "只保留 Skyward 備份"
+keep_backups_sub = "Skyward/backups 以外的內容全部清除"
+keep_nothing = "不保留"
+keep_nothing_sub = "清空整個 data 分割區，並更換加密金鑰"
+keep_systems = "保留第二系統"
+unfinished = "上一次恢復原廠設定沒有完成。請在解密後按原來的選擇繼續，或者選擇「不保留」。"
+needs_decrypt = "保留內部儲存空間前，需先完成「解密」。"
+wipes = "將清除"
+keeps = "將保留"
+kept = "已保留"
+others = "其他使用者"
+others_sub = "第二空間、雙開應用程式等使用者的全部資料"
+modules_sub = "root 本身保留"
+apps_sub = "/data/app、/data/data、/data/user、/data/user_de"
+settings_sub = "/data/system、/data/misc 等系統資料，螢幕鎖定密碼除外"
+storage_sub = "Android/data、Android/media、Android/obb"
+files_sub = "/sdcard 中的相片、影片和檔案"
+data_sub = "應用程式、帳戶、設定和內部儲存空間"
+metadata_sub = "data 分割區的加密金鑰"
+backups = "Skyward 備份"
+lock = "螢幕鎖定密碼"
+lock_sub = "與現在相同，系統啟動後需要輸入一次"
+system = "系統和已安裝的更新"
+same_key = "這種清除不更換加密金鑰。轉讓或出售手機前，請選擇「不保留」。"
+after_keeping = "系統將像首次開機一樣重新設定。螢幕鎖定密碼與清除前相同，系統啟動後需要輸入一次。"
