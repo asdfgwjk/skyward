@@ -413,7 +413,7 @@ impl App {
     /// fits. A search bar under the large title shows only unfolded, at
     /// the page's top, and a page scrolled down to show any other control
     /// goes on to fold the bar away whole.
-    fn reveal_on(&self, pane: Pane, s: &Spot, scroll: f32) -> f32 {
+    pub(super) fn reveal_on(&self, pane: Pane, s: &Spot, scroll: f32) -> f32 {
         let fr = self.pane_frame(pane).expect("a control is revealed on the pane drawn");
         let fold = fr.fold.filter(|_| s.group == Group::Page);
         if fold.is_some_and(|f| f.bar == s.rect) {

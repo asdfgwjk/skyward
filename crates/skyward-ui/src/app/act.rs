@@ -715,6 +715,13 @@ impl App {
             }
             Action::RebootTarget(i) => {
                 self.state.reboot = i;
+                // What emergency download does stands above its control,
+                // which the page eases on to where the screen cannot hold
+                // both under the choices.
+                let which = reboot_confirm(TARGETS[i]);
+                if which == Confirm::Edl {
+                    self.bring = Some((Action::Confirm(which), Some(now)));
+                }
                 self.refresh();
             }
             // Everything takes in every part, so choosing it leaves the
@@ -1793,11 +1800,17 @@ impl App {
                 self.refresh();
                 return vec![Effect::Delete(paths)];
             }
-            Confirm::Reboot => {
+            // Each of the reboot page's two controls restarts only to what
+            // the page showed with it: a knob slid while the choice moved
+            // between emergency download and the rest restarts nothing.
+            Confirm::Reboot | Confirm::Edl => {
                 if self.refuses_to_leave(now) {
                     return fx;
                 }
-                fx.push(Effect::Reboot(TARGETS[self.state.reboot]));
+                let target = TARGETS[self.state.reboot];
+                if reboot_confirm(target) == which {
+                    fx.push(Effect::Reboot(target));
+                }
             }
             Confirm::Wipe => {
                 if self.refuses_to_leave(now) {

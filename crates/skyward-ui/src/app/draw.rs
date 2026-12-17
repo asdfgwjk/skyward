@@ -75,6 +75,22 @@ impl App {
             self.height = frame.height(&t);
             self.frame = Some(frame);
             self.clamp_scroll();
+            // A control to bring into view is scrolled to as the keys would
+            // reveal it: there at once, or easing there.
+            if let Some((action, eased)) = self.bring.take() {
+                let frame = self.frame.as_ref().expect("rendered above");
+                let row = focus::spots(&t, frame).into_iter().find(|s| s.stop == Stop::Hit(action) && s.group == Group::Page);
+                if let Some(row) = row {
+                    let target = self.reveal_on(Pane::Detail, &row, self.top().1);
+                    match eased {
+                        Some(now) => self.seek_to(target, now),
+                        None => {
+                            self.top_mut().1 = target;
+                            self.snap = true;
+                        }
+                    }
+                }
+            }
             if std::mem::take(&mut self.snap) {
                 let (title, bar) = self.bar_wanted().expect("rendered above");
                 self.title.jump(title);
