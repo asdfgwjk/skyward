@@ -39,9 +39,15 @@ impl App {
                     }
                     _ => {}
                 }
-                if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
+                if s == Screen::Search
+                    && self.screen() == Screen::Home
+                    && !self.split_active()
+                    && self.frame.as_ref().is_some_and(|fr| fr.fold.is_some())
+                {
                     // The bar moves up from where it stands unfolded: a
                     // page easing there for the keys gets there at once.
+                    // The madrid home has no search bar, so it uses the
+                    // ordinary page opening instead.
                     if let Some((rest, _)) = self.seek.take() {
                         self.top_mut().1 = rest;
                     }
@@ -1867,6 +1873,21 @@ mod tests {
         assert_eq!(app.screen(), Screen::ScreenOff, "return opens the first result");
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Search);
+    }
+
+    #[test]
+    fn the_home_without_a_search_bar_opens_search_without_the_old_morph() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        assert!(app.frame(&f, &i).fold.is_none(), "the madrid home has no search bar");
+        app.act(Action::Open(Screen::Search), 1000);
+        assert_eq!(app.screen(), Screen::Search);
+        assert!(app.morph.is_none(), "no bar to carry up to search");
+        app.frame(&f, &i);
+        app.act(Action::Back, 2000);
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.morph.is_none(), "and none to carry back down");
     }
 
     #[test]

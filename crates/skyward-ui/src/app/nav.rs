@@ -112,7 +112,10 @@ impl App {
         if self.stack.len() <= 1 {
             return fx;
         }
-        let morph = !self.split_active() && self.screen() == Screen::Search && self.stack[self.stack.len() - 2].0 == Screen::Home;
+        let morph = !self.split_active()
+            && self.screen() == Screen::Search
+            && self.stack[self.stack.len() - 2].0 == Screen::Home
+            && self.morph.is_some();
         if morph {
             self.start_morph(false, now);
         }

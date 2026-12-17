@@ -1150,10 +1150,10 @@ mod tests {
             Screen::Home,
             "the round button leaves the search"
         );
+        // The madrid home has no search bar: leaving the search page now
+        // slides home instead of unwinding a bar. The cursor itself is gone,
+        // even though the page slide has its own frames to draw.
         assert!(!shows(&mut app, 3300), "no cursor off the page");
-        assert!(
-            app.deadline(3300).is_none_or(|d| d > 10_000),
-            "nor a wake for it, only for the screen going off"
-        );
+        assert!(app.blink.is_none(), "and no cursor blink kept for it");
     }
 }
