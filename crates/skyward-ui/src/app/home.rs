@@ -357,17 +357,12 @@ mod tests {
         assert!(menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(Entry::Root)), "the pop-up lists the group's entries");
         let mut out = crate::canvas::Canvas::new(W, H);
         app.compose(&mut out, &f, &i, "12:00", 0);
-        tap(&mut app, &f, &i, Action::Open(Screen::Root));
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
         assert_eq!(app.screen(), Screen::Root);
-        assert!(app.state.home_group.is_some(), "picking an entry keeps the group open");
+        assert!(app.state.home_group.is_none(), "picking an entry closes the group");
         app.act(Action::Back, 0);
         assert_eq!(app.screen(), Screen::Home);
-        assert!(app.state.home_group.is_some(), "coming back from the page keeps the pop-up open");
-        assert!(app.frame(&f, &i).menu.is_some());
-        app.act(Action::Back, 0);
-        assert_eq!(app.screen(), Screen::Home, "Back closes the pop-up, not the home page");
-        assert!(app.state.home_group.is_none());
-        assert!(app.frame(&f, &i).menu.is_none());
+        assert!(app.frame(&f, &i).menu.is_none(), "coming back, the page is not under the pop-up");
     }
 
     #[test]

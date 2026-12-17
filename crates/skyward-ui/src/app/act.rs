@@ -586,6 +586,11 @@ impl App {
                 }
             }
             Action::HomeGroupPick(entry) => {
+                // The popup belongs to the home page it was opened on. A page
+                // chosen from it opens without the popup, and going back does
+                // not put the page under it.
+                self.state.home_group = None;
+                self.refresh();
                 return self.act(entry.action(), now);
             }
             Action::HomeReset => {

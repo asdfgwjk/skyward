@@ -97,9 +97,23 @@ impl App {
         } else {
             0.0
         };
+        // The recording pill is drawn over the page, menus included: a
+        // finger on it drags it, and a tap on its dot or square does its
+        // work, whatever is shown beneath it.
+        if let Touch::Down(x, y) = ev
+            && let Some((body, _, _)) = self.record_hits
+            && body.contains(x, y)
+        {
+            self.drag = Drag::RecordPill { dx: x - body.x, dy: y - body.y, start: (x, y), moved: false };
+            return Vec::new();
+        }
         // A list open over the page answers first: a choice is pressed, and
         // a touch anywhere else puts it away where the menu allows that.
-        if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
+        // A recording pill being dragged keeps the touch, as it lies above
+        // the list.
+        if !matches!(self.drag, Drag::RecordPill { .. })
+            && let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref())
+        {
             match ev {
                 Touch::Down(x, y) => {
                     let hit = menu.hits.iter().find(|h| h.rect.contains(x, y)).map(|h| h.action);
@@ -124,7 +138,8 @@ impl App {
         }
         // A finger on the field puts the caret where it is, and slides it
         // along as the finger moves, so letters land where they are aimed.
-        if self.state.typing
+        if !matches!(self.drag, Drag::RecordPill { .. })
+            && self.state.typing
             && self.screen() != Screen::BackupName
             && let Some(r) = self.frame.as_ref().and_then(|fr| fr.text_field)
         {
@@ -173,15 +188,6 @@ impl App {
         let scroll = self.top().1;
         let mut fx = Vec::new();
         let pressing = self.pressing();
-        // The recording pill sits over the page: a finger on it drags it,
-        // and a tap on its dot or square does its work, page untouched.
-        if let Touch::Down(x, y) = ev
-            && let Some((body, _, _)) = self.record_hits
-            && body.contains(x, y)
-        {
-            self.drag = Drag::RecordPill { dx: x - body.x, dy: y - body.y, start: (x, y), moved: false };
-            return fx;
-        }
         match ev {
             Touch::Down(x, y) => {
                 self.tracker.clear();
