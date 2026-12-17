@@ -1,4 +1,4 @@
-//! The modules Magisk and KernelSU install: a folder each under
+//! The modules Magisk, KernelSU and APatch install: a folder each under
 //! `/data/adb/modules`, with a `module.prop` in it, a `disable` file when it
 //! is off and a `remove` file when it is to go at the next start.
 //!
@@ -17,12 +17,14 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 #[cfg(target_os = "android")]
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 #[cfg(target_os = "android")]
 const ADB: &str = "/data/adb";
 #[cfg(target_os = "android")]
 const METADATA: &str = "/metadata";
+#[cfg(target_os = "android")]
+const APATCH_INSTALLER: &str = include_str!("apatch-installer.sh");
 
 /// How large a `module.prop` may be before it is not a module's.
 const PROP_LIMIT: u64 = 64 * 1024;
@@ -34,7 +36,8 @@ pub fn read() -> Result<Vec<ModuleRow>, String> {
 
 /// Install the zip at `path` through whichever root manager is on the
 /// phone. The manager runs the module's own installer and stages it where
-/// it will be merged at the next start.
+/// it will be merged at the next start. APatch's daemon refuses to install
+/// before Android has booted, so its own installer script is run directly.
 #[cfg(target_os = "android")]
 pub fn install(path: &str) -> Result<String> {
     let magisk = Path::new("/data/adb/magisk/magisk");
@@ -43,6 +46,7 @@ pub fn install(path: &str) -> Result<String> {
         let path = Path::new(path);
         path.is_file().then_some(path)
     });
+    let apatch = ["/data/adb/apd", "/data/adb/ap/bin/apd"].iter().map(Path::new).find(|path| path.is_file());
     // The manager whose boot image is patched is the one whose modules the
     // installed system loads, even when the other one's files are still
     // in `/data/adb`.
@@ -57,6 +61,7 @@ pub fn install(path: &str) -> Result<String> {
             run(magisk, &["--install-module", path])?;
             return Ok("Magisk".into());
         }
+        Some(crate::root::InstalledRoot::APatch) => return install_apatch(path),
         None => {}
     }
     if magisk.is_file() {
@@ -67,7 +72,123 @@ pub fn install(path: &str) -> Result<String> {
         run(ksud, &["module", "install", path])?;
         return Ok("KernelSU".into());
     }
-    anyhow::bail!("neither Magisk nor KernelSU is installed")
+    if apatch.is_some() {
+        return install_apatch(path);
+    }
+    anyhow::bail!("neither Magisk, KernelSU nor APatch is installed")
+}
+
+/// Install a module on an APatch phone.  APatch's `apd` refuses to install
+/// modules unless Android has finished booting, so use the same installer
+/// script `apd` itself carries, staging the module exactly as APatch expects:
+/// in `modules_update`, with APatch's update mark for the next start.
+#[cfg(target_os = "android")]
+fn install_apatch(path: &str) -> Result<String> {
+    let apd = ["/data/adb/apd", "/data/adb/ap/bin/apd"]
+        .iter()
+        .map(Path::new)
+        .find(|path| path.is_file())
+        .context("APatch's apd is not on the phone")?;
+    let busybox = Path::new("/data/adb/ap/bin/busybox");
+    anyhow::ensure!(busybox.is_file(), "APatch's busybox is not on the phone");
+    let zip = Path::new(path).canonicalize().with_context(|| format!("read {}", path))?;
+    let id = zip_module_id(&zip)?;
+    let staged = Path::new(ADB).join("modules_update").join(&id);
+    let result = (|| -> Result<()> {
+        let (version, code) = apatch_version(apd);
+        let script = format!("{APATCH_INSTALLER}\ninstall_module\nexit 0\n");
+        let mut path_var = std::env::var("PATH").unwrap_or_default();
+        if !path_var.is_empty() {
+            path_var.push(':');
+        }
+        path_var.push_str("/data/adb/ap/bin");
+        let mut command = Command::new(busybox);
+        command
+            .arg("sh")
+            .arg("-c")
+            .arg(&script)
+            .env("ASH_STANDALONE", "1")
+            .env("APATCH", "true")
+            .env("APATCH_VER", version)
+            .env("APATCH_VER_CODE", code)
+            .env("AP_MODULE", &id)
+            .env("PATH", path_var)
+            .env("OUTFD", "1")
+            .env("ZIPFILE", &zip)
+            .env("BOOTMODE", "true")
+            .env("TERM", "linux")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if Path::new("/sys/module/kernelpatch").exists() {
+            command.env("APATCH_LATE_LOAD", "1");
+        }
+        let out = command.output().with_context(|| format!("run APatch's module installer for {}", zip.display()))?;
+        anyhow::ensure!(
+            out.status.success(),
+            "APatch's module installer failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let prop = std::fs::read_to_string(staged.join("module.prop"))
+            .with_context(|| format!("the module {} did not appear in {}", id, staged.display()))?;
+        anyhow::ensure!(module_id(&prop).as_deref() == Some(id.as_str()), "the installer left a different module than {}", id);
+        let update = Path::new(ADB).join("ap/update");
+        if let Some(parent) = update.parent() {
+            std::fs::create_dir_all(parent).with_context(|| format!("make {}", parent.display()))?;
+        }
+        std::fs::write(&update, b"").with_context(|| format!("mark {}", update.display()))?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(e);
+    }
+    Ok("APatch".into())
+}
+
+/// The module's id, read out of `module.prop` without trusting it as a path.
+#[cfg(target_os = "android")]
+fn zip_module_id(zip: &Path) -> Result<String> {
+    let file = std::fs::File::open(zip).with_context(|| format!("open {}", zip.display()))?;
+    let mut archive = zip::ZipArchive::new(file).with_context(|| format!("read {} as a zip", zip.display()))?;
+    let mut prop = String::new();
+    archive
+        .by_name("module.prop")
+        .context("the zip carries no module.prop, so it is not a module")?
+        .take(PROP_LIMIT + 1)
+        .read_to_string(&mut prop)
+        .context("read module.prop")?;
+    anyhow::ensure!(prop.len() as u64 <= PROP_LIMIT, "module.prop is too large");
+    let id = module_id(&prop).context("the module's module.prop names no id")?;
+    anyhow::ensure!(valid_id(&id), "invalid module id");
+    Ok(id)
+}
+
+/// The id a module.prop names.
+#[cfg(target_os = "android")]
+fn module_id(prop: &str) -> Option<String> {
+    prop.lines().find_map(|line| line.trim().strip_prefix("id=").map(|id| id.trim().to_string()))
+}
+
+/// What APatch's daemon reports for the installed version and code.
+#[cfg(target_os = "android")]
+fn apatch_version(apd: &Path) -> (String, String) {
+    let asked = |flag: &str| {
+        Command::new(apd)
+            .arg(flag)
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .unwrap_or_default()
+    };
+    let version = asked("-v");
+    let version = version.split(':').next().unwrap_or_default().trim();
+    let version = if version.is_empty() { "0.0.0".to_string() } else { version.to_string() };
+    let code = asked("-V");
+    let code = if code.is_empty() { "0".to_string() } else { code };
+    (version, code)
 }
 
 #[cfg(target_os = "android")]

@@ -206,6 +206,14 @@ pub fn magisk_status(info: &skyward_info::DeviceInfo) -> Result<MagiskStatus, St
 pub enum InstalledRoot {
     KernelSu,
     Magisk,
+    APatch,
+}
+
+/// Whether APatch left its daemon and package state on the phone.
+fn apatch_installed() -> bool {
+    ["/data/adb/apd", "/data/adb/ap/bin/apd", "/data/adb/ap/package_config"]
+        .iter()
+        .any(|path| Path::new(path).is_file())
 }
 
 pub fn installed_root() -> Option<InstalledRoot> {
@@ -219,10 +227,12 @@ pub fn installed_root() -> Option<InstalledRoot> {
         Some(text) => field(text, "restored").as_deref() != Some("1"),
         None => Path::new("/data/adb/magisk").exists(),
     };
-    match (kernel_su, magisk) {
-        (true, _) => Some(InstalledRoot::KernelSu),
-        (false, true) => Some(InstalledRoot::Magisk),
-        (false, false) => None,
+    let apatch = apatch_installed();
+    match (kernel_su, magisk, apatch) {
+        (true, ..) => Some(InstalledRoot::KernelSu),
+        (false, true, _) => Some(InstalledRoot::Magisk),
+        (false, false, true) => Some(InstalledRoot::APatch),
+        (false, false, false) => None,
     }
 }
 
@@ -505,7 +515,10 @@ fn install_with_payload(
     module: Option<&str>,
     stage: &dyn Fn(KernelSuStage),
 ) -> Result<KernelSuEnd> {
-    ensure!(installed_root() != Some(InstalledRoot::Magisk), "Magisk is installed; restore its boot image before installing KernelSU");
+    ensure!(
+        !matches!(installed_root(), Some(InstalledRoot::Magisk | InstalledRoot::APatch)),
+        "Magisk or APatch is installed; restore its boot image before installing KernelSU"
+    );
     ensure!(Path::new(skyward_crypto::data::SDCARD).is_dir(), "internal storage is not open");
     if let Some(path) = module {
         let bytes = fs::read(path).with_context(|| format!("read the KernelSU module {path}"))?;
@@ -706,7 +719,10 @@ fn install_magisk_inner(slot: Option<Slot>, stage: &dyn Fn(KernelSuStage)) -> Re
         !(writes_current_slot(slot)? && kernel_kernelsu()),
         "this kernel already carries KernelSU built in; Magisk beside it would put two roots on the same calls."
     );
-    ensure!(installed_root() != Some(InstalledRoot::KernelSu), "KernelSU is installed; restore its boot image before installing Magisk");
+    ensure!(
+        !matches!(installed_root(), Some(InstalledRoot::KernelSu | InstalledRoot::APatch)),
+        "KernelSU or APatch is installed; restore its boot image before installing Magisk"
+    );
     ensure!(Path::new(skyward_crypto::data::SDCARD).is_dir(), "internal storage is not open");
     stage(KernelSuStage::Preparing);
     let suffix = suffix_of(slot)?;
