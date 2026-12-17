@@ -909,6 +909,7 @@ mod tests {
             Screen::ChooseKo(Place::Storage),
             Screen::Reboot,
             Screen::Wipe,
+            Screen::FactoryReset,
             Screen::Mount,
             Screen::Install,
             Screen::Choose(Place::Storage),

@@ -62,17 +62,8 @@ pub enum Switch {
     KernelSuOnline,
     /// Leave the backups in internal storage when it is wiped.
     KeepBackups,
-}
-
-/// What a factory reset keeps of internal storage.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Keep {
-    /// The files users keep, leaving the applications' data gone.
-    Storage,
-    /// Nothing of internal storage but the backups kept in it.
-    Backups,
-    /// Nothing at all.
-    Nothing,
+    /// Leave the second system when a factory reset keeps files.
+    KeepSystems,
 }
 
 /// A log the logs page exports.

@@ -16,7 +16,7 @@ use crate::services;
 use crate::settings;
 use crate::systems;
 use crate::updates;
-use crate::wipe::{self, Eraser, Step};
+use crate::wipe::{self, Eraser, Measurer, Step};
 use crate::wpe;
 use crate::wlan;
 use anyhow::{anyhow, ensure, Context, Result};
@@ -26,7 +26,7 @@ use skyward_config::{DeviceConfig, Service};
 use skyward_crypto::data::{Closed, Opened};
 use skyward_install::asked::{self, Needs};
 use skyward_install::{Detach, Installer, Options};
-use skyward_sys::bcb::{self, Work, REFORMATS};
+use skyward_sys::bcb::{self, Keeps, Work, REFORMATS};
 use skyward_sys::control::{Control, Request};
 use skyward_sys::Power;
 use skyward_files::Ownership;
@@ -45,10 +45,14 @@ use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
-    FileRow, FileTask, FsAction, FsRow, Have, Held, Keep, LeftOut, LeftOutWhy, LogSources, Sizes, ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys, MountFailure, Part, PartKind, PartStop, Place,
-    Key, RenameRefused, Screen, Shot, SkywardEnd, SkywardStage, Target, Touch, UsbDrive, UsbLink, WebOut, WebStanding, Wipe,
-    DATA_OPENING, DATA_PARTITION,
-    DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
+    FileRow, FileTask, FsAction, FsRow, Have,
+    Held, Keep, LeftOut, LeftOutWhy, LogSources,
+    ItemEnd, ItemState, JobEnd, KernelSuEnd,
+    Keys, Missing, MountFailure, Part, PartKind, PartStop,
+    Place, Key, RenameRefused, Screen, Shot,
+    SkywardEnd, SkywardStage, Target, Touch, UsbDrive,
+    UsbLink, WebOut, WebStanding, Wipe, DATA_OPENING,
+    DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE,
 };
 use skyward_ui::fmt::TimeZone;
 use skyward_ui::settings::{Kept, Keeper};
@@ -307,11 +311,12 @@ fn untaken(told: &mut skyward_sys::ToldOnce, what: &str, why: Option<&anyhow::Er
 
 /// Read all the phone's details anew into `info`, which keeps what it has
 /// where they cannot be read.
-fn read_details(cfg: &DeviceConfig, info: &mut skyward_info::DeviceInfo, told: &mut skyward_sys::ToldOnce) -> Result<()> {
+fn read_details(cfg: &DeviceConfig, info: &mut skyward_info::DeviceInfo, told: &mut skyward_sys::ToldOnce, app: &mut App) -> Result<()> {
     let read = skyward_info::collect(cfg);
     untaken(told, "the phone's details", read.as_ref().err())?;
     if let Ok(read) = read {
         *info = read;
+        app.came(Missing::Details);
     }
     Ok(())
 }
@@ -394,16 +399,7 @@ fn in_place(place: Place, path: &str) -> PathBuf {
     }
 }
 
-/// The bytes in use on the file system `path` is on.
-fn used_bytes(path: &Path) -> Result<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    Ok((s.f_blocks - s.f_bfree) * s.f_frsize as u64)
-}
+
 
 /// Save the logs chosen into a folder of their own in `into`, named by when
 /// they were saved in the zone the settings chose: the recovery's own, with
@@ -723,22 +719,52 @@ fn part(step: Step) -> Part {
         Step::Art => Part::Art,
         Step::Logs => Part::Logs,
         Step::Updates => Part::Updates,
+        Step::Modules => Part::Modules,
+        Step::Systems => Part::Systems,
+        Step::Apps => Part::Apps,
+        Step::Settings => Part::Settings,
+        Step::Storage => Part::Storage,
     }
 }
 
-/// The part of the phone a choice of the wipe page other than everything
-/// erases.
+/// The part of the phone a choice of the wipe page erases.
 fn step(choice: Wipe) -> Step {
     match choice {
         Wipe::AppData => Step::AppData,
         Wipe::Media => Step::Media,
+        Wipe::Modules => Step::Modules,
         Wipe::AppCaches => Step::AppCaches,
         Wipe::SystemCaches => Step::SystemCaches,
         Wipe::Art => Step::Art,
         Wipe::Cache => Step::Cache,
         Wipe::Logs => Step::Logs,
         Wipe::Updates => Step::Updates,
-        Wipe::All => unreachable!("everything is a factory reset, not a part of one"),
+    }
+}
+
+/// What a factory reset that keeps files leaves of internal storage, as
+/// misc and the eraser name what its page chose.
+fn keeps(keep: Keep) -> Keeps {
+    match keep {
+        Keep::Storage => Keeps::Storage,
+        Keep::Backups => Keeps::Backups,
+        Keep::Nothing => unreachable!("a reset that keeps nothing erases the data partition whole"),
+    }
+}
+
+/// Start a factory reset that keeps files, its page following it; why it
+/// cannot start ends it at once, on the same page. `asked` when it answers
+/// the system, which could not start.
+fn keeping_reset(app: &mut App, keep: Keep, systems: bool, asked: bool) -> Result<Eraser> {
+    match wipe::reset(keeps(keep), systems) {
+        Ok(reset) => {
+            app.reset_started(keep, systems, asked, reset.steps().into_iter().map(part).collect());
+            Eraser::start(move |tell| reset.carry_out(tell))
+        }
+        Err(stop) => {
+            app.reset_started(keep, systems, asked, Vec::new());
+            Eraser::stopped(stop)
+        }
     }
 }
 
@@ -772,33 +798,6 @@ fn factory_reset(app: &mut App, keep_memtag_mode: bool, asked: bool, reformat: O
 }
 
 /// The argument that says a reset started and did not end.
-const RESET_ARG: &str = "--skyward-reset=";
-
-/// The reset that started and did not end, as it was set to keep.
-fn reset_marked() -> Option<Keep> {
-    let bcb = bcb::read(&bcb::misc()).ok()?;
-    bcb.args.iter().find_map(|arg| arg.strip_prefix(RESET_ARG)).and_then(|kept| match kept {
-        "storage" => Some(Keep::Storage),
-        "backups" => Some(Keep::Backups),
-        "nothing" => Some(Keep::Nothing),
-        _ => None,
-    })
-}
-
-/// Note that a reset started, so that a start cut short goes on with it.
-fn reset_mark(keep: Keep) -> Result<()> {
-    let misc = bcb::misc();
-    let mut bcb = bcb::read(&misc)?;
-    bcb.args.retain(|arg| !arg.starts_with(RESET_ARG));
-    let kept = match keep {
-        Keep::Storage => "storage",
-        Keep::Backups => "backups",
-        Keep::Nothing => "nothing",
-    };
-    bcb.args.push(format!("{RESET_ARG}{kept}"));
-    bcb::write(&misc, &bcb)
-}
-
 /// Start erasing all user data for rescue, the installing page saying so
 /// meanwhile: as a factory reset erases it, the memory tagging asked of the
 /// bootloader forgotten too.
@@ -1507,7 +1506,7 @@ struct Pages<'a> {
     /// adbd and fastbootd ask over it to go over to fastboot and back.
     control: Option<Control>,
     haptics: Option<Haptics>,
-    backlight: Backlight,
+    backlight: Option<Backlight>,
     keeper: Keeper,
     exporter: Option<partition::Exporter>,
     /// The thread offering a folder to the network, while it runs.
@@ -1573,6 +1572,8 @@ struct Pages<'a> {
     /// Where rescue asked the phone to leave for, once it lets USB go.
     rescue_leaves: Option<(Target, bool)>,
     eraser: Option<Eraser>,
+    /// Measuring the data partition for the wipe pages, while they show.
+    measurer: Option<Measurer>,
     /// Erasing the system asked for leaves on its own once it is done, as
     /// does erasing an update asked for, sideloaded with a restart after it;
     /// what the user chose waits for them.
@@ -1658,7 +1659,18 @@ impl<'a> Pages<'a> {
         let mut unread = Untaken::default();
         let battery = skyward_info::battery_now();
         untaken(&mut unread.battery, "the battery", battery.as_ref().err())?;
-        let info = skyward_info::collect_with(cfg, battery.unwrap_or_default())?;
+        let battery = battery.unwrap_or_default();
+        // So do they without the phone's details, with what its
+        // configuration tells of it until a later reading brings them; and
+        // without the vibration motor or the backlight where either does
+        // not open. The home page tells what they came up without.
+        let mut missing = Vec::new();
+        let details = skyward_info::collect_with(cfg, battery.clone());
+        untaken(&mut unread.details, "the phone's details", details.as_ref().err())?;
+        let info = details.unwrap_or_else(|_| {
+            missing.push(Missing::Details);
+            skyward_info::DeviceInfo::of_config(cfg, battery)
+        });
         let fonts = Fonts::load(font, 0, mono)?;
         let mut surface = KmsSurface::open("/dev/dri/card0")?;
         let (w, h) = surface.size();
@@ -1677,12 +1689,29 @@ impl<'a> Pages<'a> {
         let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
         let started = Instant::now();
         let control = Control::open()?;
-        let haptics = cfg.haptics.as_ref().map(Haptics::open).transpose()?;
-        let backlight = Backlight::open()?;
+        let haptics = match cfg.haptics.as_ref().map(Haptics::open).transpose() {
+            Ok(haptics) => haptics,
+            Err(e) => {
+                skyward_sys::kmsg(&format!("the vibration motor did not open, and the pages come up without it: {e:#}"))?;
+                missing.push(Missing::Vibration);
+                None
+            }
+        };
+        let backlight = match Backlight::open() {
+            Ok(backlight) => Some(backlight),
+            Err(e) => {
+                skyward_sys::kmsg(&format!("the backlight did not open, and the panel stays as bright as it is: {e:#}"))?;
+                missing.push(Missing::Brightness);
+                None
+            }
+        };
         let first = match &request.work {
             Work::Fastboot => Screen::Fastboot,
             Work::PromptWipeData => Screen::CantStart,
             Work::Unsupported(_) => Screen::Unhandled,
+            // The reset page opens over the home page, and leads on to
+            // the decrypt page itself.
+            Work::Reset { .. } => Screen::Home,
             Work::Menu
             | Work::Exit
             | Work::Update(_)
@@ -1690,7 +1719,6 @@ impl<'a> Pages<'a> {
             | Work::WipeCache { .. }
             | Work::WipeAb { .. }
             | Work::Sideload { .. }
-            | Work::Reset { .. }
             | Work::Rescue
             | Work::UnshareBlocks
             | Work::SwitchSystem { .. }
@@ -1711,10 +1739,22 @@ impl<'a> Pages<'a> {
         // language chosen then, or else the one the system named with the
         // work it asks for, or the one the installed system is built to
         // start in, or else the one they last spoke.
+        if kept == Kept::Unreadable {
+            missing.push(Missing::Settings);
+        }
         // A locale that does not read as one names no language.
         let locale = request.locale.as_deref().or(info.locale.as_deref());
-        let named = locale.map(Lang::for_locale).transpose()?;
+        let named = match locale.map(Lang::for_locale).transpose() {
+            Ok(named) => named,
+            Err(e) => {
+                skyward_sys::kmsg(&format!("the locale named tells no language: {e:#}"))?;
+                None
+            }
+        };
         app.take_settings(kept.settings(), named);
+        for what in missing {
+            app.started_without(what);
+        }
         let keeper = Keeper::new(&kept);
         skyward_sys::kmsg(&format!(
             "the pages speak {:?}, {}, and the locale named is {}",
@@ -1855,6 +1895,7 @@ impl<'a> Pages<'a> {
             pending: None,
             rescue_leaves: None,
             eraser: None,
+            measurer: None,
             erase_leaves: false,
             rescue_erasing: false,
             decryptor: None,
@@ -1893,35 +1934,12 @@ impl<'a> Pages<'a> {
     /// Start the work the request in misc asks for, take up what an earlier
     /// start left under way, and bring the port and the WLAN to where the
     /// pages start from.
-    /// Start the reset `keep` says what it keeps, its page following it.
-    fn start_reset(&mut self, keep: Keep) -> Result<()> {
-        match keep {
-            Keep::Nothing => self.eraser = Some(factory_reset(&mut self.app, false, false, None)?),
-            Keep::Storage | Keep::Backups => {
-                let mut steps = vec![Step::AppData, Step::AppCaches, Step::SystemCaches, Step::Art, Step::Logs];
-                let keep_backups = keep == Keep::Backups;
-                if keep_backups {
-                    steps.push(Step::Media);
-                }
-                self.eraser = Some(parts_wipe_with(&mut self.app, steps, &self.cfg.wipe.logs, false, None, keep_backups)?);
-            }
-        }
-        self.erase_leaves = false;
-        Ok(())
-    }
+
 
     fn begin(&mut self) -> Result<()> {
         self.boot_animation()?;
         let cfg = self.cfg;
-        // A reset cut short by a start goes on before anything else shows.
-        let resuming = reset_marked();
-        if let Some(keep) = resuming {
-            self.start_reset(keep)?;
-        }
-        if resuming.is_none() {
         match &self.request.work {
-            // A reset the newer backend describes is left to the wipe page.
-            Work::Reset { .. } => {}
             Work::WipeData { reformat } => {
                 self.eraser = Some(factory_reset(&mut self.app, self.request.keep_memtag_mode, true, reformat.clone())?);
                 self.erase_leaves = true;
@@ -2002,8 +2020,20 @@ impl<'a> Pages<'a> {
                     self.app.system_stopped(why);
                 }
             }
+            // A reset that keeps files, cut off part way, is gone on with
+            // on its page once the user's screen lock has opened their
+            // files: it shows as it was set.
+            Work::Reset { keeps, systems } => {
+                let keep = match keeps {
+                    Keeps::Storage => Keep::Storage,
+                    Keeps::Backups => Keep::Backups,
+                };
+                let systems = *systems;
+                skyward_sys::kmsg(&format!("a factory reset keeping {keeps:?} was cut off, and its page shows to go on with it"))?;
+                let asked = self.app.reset_cut_off(keep, systems);
+                self.carry_out(asked, monotonic_ms())?;
+            }
             Work::Menu | Work::Exit | Work::Fastboot | Work::PromptWipeData | Work::Unsupported(_) => {}
-        }
         }
         // A switch asked for finishes one cut off before itself; fastboot leaves
         // /metadata to fastbootd until the recovery's pages come up.
@@ -2120,6 +2150,7 @@ impl<'a> Pages<'a> {
         }
         self.installer_told(now)?;
         self.eraser_told(now)?;
+        self.measurer_told();
         self.files_told(now)?;
         self.relabel_told(now);
         self.parts_told(now)?;
@@ -2226,7 +2257,9 @@ impl<'a> Pages<'a> {
         let t = self.app.theme();
         let (w, h) = (t.m.w, t.m.h);
         let mut c = Canvas::new(w, h);
-        self.backlight.show(Some(0.55))?;
+        if let Some(backlight) = &mut self.backlight {
+            backlight.show(Some(0.55))?;
+        }
         for frame in 0..24u64 {
             c.clear(t.pal.bg);
             c.text_center(&self.fonts.title, "Skyward", w as f32 / 2.0, h as f32 / 2.0 - t.m.dp(12.0), t.m.title_px * 1.9, t.pal.text);
@@ -2282,10 +2315,12 @@ impl<'a> Pages<'a> {
         // After the frame is on the panel, so a panel coming back on lights
         // with what it should show now, never with what it showed when it
         // went off.
-        if self.backlight.level == 0 && panel.is_some() {
-            self.surface.settle()?;
+        if let Some(backlight) = &mut self.backlight {
+            if backlight.level == 0 && panel.is_some() {
+                self.surface.settle()?;
+            }
+            backlight.show(panel)?;
         }
-        self.backlight.show(panel)?;
         if panel.is_some() {
             // Lit, a panel that came on again switches to its fastest
             // refresh.
@@ -2441,6 +2476,9 @@ impl<'a> Pages<'a> {
         if let Some(e) = &self.eraser {
             fds.push(e.fd());
         }
+        if let Some(m) = &self.measurer {
+            fds.push(m.fd());
+        }
         if let Some(sh) = &self.shell {
             fds.extend(sh.fds());
         }
@@ -2540,7 +2578,9 @@ impl<'a> Pages<'a> {
     /// The request in misc is done with: a restart from here on starts the
     /// system rather than coming back to what it asked.
     fn done_with_request(&mut self) -> Result<()> {
-        if self.kept {
+        // A reset that keeps files and is not through has its own request
+        // in misc, which stays: the phone comes back to it until it is.
+        if self.kept && !self.app.state.reset_unfinished {
             bcb::clear(&self.misc)?;
             self.kept = false;
         }
@@ -2856,7 +2896,9 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             match ev {
                 // Rescue's page says only that erasing is under way.
                 wipe::Event::At(_) | wipe::Event::Progress(..) if self.rescue_erasing => {}
+                wipe::Event::Size(_) if self.rescue_erasing => {}
                 wipe::Event::At(step) => self.app.erase_at(part(step)),
+                wipe::Event::Size(bytes) => self.app.erase_size(bytes),
                 wipe::Event::Progress(done, total) => self.app.erase_progress(done, total),
                 // Rescue stays on: its request stays in misc, and the
                 // computer hears how erasing went.
@@ -2890,15 +2932,18 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                     // done with either way, so a restart starts the
                     // system rather than erasing again. A factory
                     // reset done is what an update that asked for one
-                    // asked, too.
+                    // asked, too. The page hears of the end first: a
+                    // reset that keeps files and stopped part way keeps
+                    // its own request in misc.
+                    let done = outcome.is_ok();
+                    self.app.erase_ended(outcome.map_err(erase_stop), now);
                     self.done_with_request()?;
-                    if outcome.is_ok() && (self.app.state.erase.reset || reset_marked().is_some()) {
+                    if done && self.app.state.erase.reset {
                         bcb::clear(&self.misc)?;
                     }
-                    if outcome.is_ok() && self.erase_leaves {
+                    if done && self.erase_leaves {
                         self.leave_at = Some(now + LEAVE_AFTER_MS);
                     }
-                    self.app.erase_ended(outcome.map_err(erase_stop), now);
                     // Users of a data partition erased whole have no
                     // files left to open.
                     if self.app.state.data == Data::Erased {
@@ -3050,7 +3095,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         if m.ended() {
             self.merger = None;
             self.read_at = Instant::now();
-            read_details(self.cfg, &mut self.info, &mut self.unread.details)?;
+            read_details(self.cfg, &mut self.info, &mut self.unread.details, &mut self.app)?;
             self.app.refresh();
         }
         Ok(())
@@ -3517,6 +3562,17 @@ impl Pages<'_> {
 
     /// Do what a page asks for, and give what the pages ask for in answer
     /// to it.
+    /// Do what a page asks for, and give what the pages ask for in answer
+    /// to it.
+    fn carry_out(&mut self, effects: Vec<Effect>, now: u64) -> Result<()> {
+        let mut queue = VecDeque::from(effects);
+        while let Some(fx) = queue.pop_front() {
+            eprintln!("effect {fx:?}");
+            queue.extend(self.effect(fx, now)?);
+        }
+        Ok(())
+    }
+
     fn effect(&mut self, fx: Effect, now: u64) -> Result<Vec<Effect>> {
         let cfg = self.cfg;
         match fx {
@@ -3527,14 +3583,9 @@ impl Pages<'_> {
                 power(target)?
             }
             Effect::Dismiss => self.done_with_request()?,
-            Effect::FactoryReset { keep } => {
-                reset_mark(keep)?;
-                match (keep, self.app.screen()) {
-                    (Keep::Nothing, Screen::CantStart) => self.reset_asked(now)?,
-                    _ => self.start_reset(keep)?,
-                }
-            }
+            Effect::FactoryReset { keep, systems } => self.reset(keep, systems, now)?,
             Effect::Wipe(chosen) => self.wipe(chosen, now)?,
+            Effect::MeasureWipe => self.measure_wipe()?,
             Effect::Install => self.installer.as_ref().context("no installer holds an update")?.install(),
             Effect::StartShell(folder) => self.start_shell(&folder, now)?,
             // A shell that will not take keys is the page's to report; the
@@ -3588,10 +3639,6 @@ impl Pages<'_> {
             Effect::ReadSlots => self.app.set_boot_slots(read_slots()),
             Effect::SetSlot(slot) => self.app.slot_switched(set_slot(slot), now),
             Effect::ReadSystems => self.systems()?.send(systems::Task::Read),
-            Effect::MeasureWipe => {
-                let used = |path: &str| used_bytes(Path::new(path)).ok();
-                self.app.wipe_measured(Sizes { data: used("/data"), media: used("/data/media"), cache: used("/cache") });
-            }
             Effect::ReadLogSources => {
                 let system = std::path::Path::new("/dev/socket/logdw").exists();
                 let kept = std::fs::read_dir("/sys/fs/pstore")
@@ -4098,15 +4145,65 @@ impl Pages<'_> {
         withhold(&mut self.transfer, &mut self.app, now)
     }
 
-    /// Erase all user data, as the page the system's request showed asks.
-    fn reset_asked(&mut self, now: u64) -> Result<()> {
+    /// Carry out the factory reset its page set: with nothing kept, the
+    /// data partition is erased whole; with files kept, all else in it is
+    /// deleted. A reset that answers the system, which could not start and
+    /// still waits in misc, leaves on its own once it is done. Opening the
+    /// data partition and erasing it are not to cross; the page says to
+    /// wait for the one under way.
+    fn reset(&mut self, keep: Keep, systems: bool, now: u64) -> Result<()> {
         ensure!(self.eraser.is_none(), "erasing is under way already");
+        if self.decryptor.is_some() {
+            self.app.report(self.app.state.lang.pick(DATA_OPENING), now);
+            return Ok(());
+        }
         if !withhold(&mut self.transfer, &mut self.app, now)? {
             return Ok(());
         }
-        self.eraser = Some(factory_reset(&mut self.app, self.request.keep_memtag_mode, true, None)?);
-        self.erase_leaves = true;
+        self.stop_measuring();
+        let asked = self.kept && self.request.work == Work::PromptWipeData;
+        self.eraser = Some(match keep {
+            Keep::Nothing => factory_reset(&mut self.app, asked && self.request.keep_memtag_mode, asked, None)?,
+            Keep::Storage | Keep::Backups => keeping_reset(&mut self.app, keep, systems, asked)?,
+        });
+        self.erase_leaves = asked;
         Ok(())
+    }
+
+    /// Measure the data partition for the wipe pages, from the start, and
+    /// tell which update holds a factory reset back. A partition that is
+    /// not open, or is being erased or opened, is not measured.
+    fn measure_wipe(&mut self) -> Result<()> {
+        self.stop_measuring();
+        self.app.reset_held(wipe::update_hold()?);
+        if self.eraser.is_none() && self.decryptor.is_none() && self.app.state.data != Data::Erased {
+            self.measurer = Some(Measurer::start(&self.cfg.wipe.logs)?);
+        }
+        Ok(())
+    }
+
+    /// Stop measuring the data partition, so that nothing of this program
+    /// holds it.
+    fn stop_measuring(&mut self) {
+        if let Some(measurer) = self.measurer.take() {
+            measurer.stop();
+        }
+    }
+
+    /// What measuring found since the last turn. The wipe pages are the
+    /// only ones that show it, and it stops once neither shows.
+    fn measurer_told(&mut self) {
+        let Some(measurer) = &self.measurer else { return };
+        for found in measurer.events() {
+            match found {
+                wipe::Found::Size(step, bytes) => self.app.wipe_measured(part(step), bytes),
+                wipe::Found::Others(users) => self.app.wipe_others(users),
+                wipe::Found::Modules(there) => self.app.wipe_modules(there),
+            }
+        }
+        if measurer.ended() || !matches!(self.app.screen(), Screen::Wipe | Screen::FactoryReset) {
+            self.stop_measuring();
+        }
     }
 
     /// Erase what the wipe page chose. Opening the data partition and
@@ -4121,10 +4218,9 @@ impl Pages<'_> {
         if !withhold(&mut self.transfer, &mut self.app, now)? {
             return Ok(());
         }
+        self.stop_measuring();
         self.erase_leaves = false;
-        if chosen.contains(&Wipe::All) {
-            self.eraser = Some(factory_reset(&mut self.app, false, false, None)?);
-        } else if chosen.iter().any(|&w| w != Wipe::Cache) && self.app.state.data == Data::Erased {
+        if chosen.iter().any(|&w| w != Wipe::Cache) && self.app.state.data == Data::Erased {
             self.app.erase_started(false, false, Vec::new());
             self.app.erase_ended(Err(EraseStop::Erased), now);
         } else {
@@ -4405,7 +4501,7 @@ impl Pages<'_> {
         let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
         crate::prepare(self.cfg, slot)?;
         self.read_at = Instant::now();
-        read_details(self.cfg, &mut self.info, &mut self.unread.details)?;
+        read_details(self.cfg, &mut self.info, &mut self.unread.details, &mut self.app)?;
         self.fastboot = false;
         self.app.enter_recovery();
         if let Some(w) = self.systems_worker.as_mut() {

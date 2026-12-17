@@ -160,6 +160,7 @@ impl App {
                     Switch::KeepBackups => &mut self.state.keep_backups,
                     Switch::FollowSystemTheme => &mut self.state.follow_system_theme,
                     Switch::NightTheme => &mut self.state.night_theme,
+                    Switch::KeepSystems => &mut self.state.keep_systems,
                     Switch::Wlan | Switch::SystemTimeZone => {
                         unreachable!("the switch is turned above")
                     }
@@ -727,24 +728,19 @@ impl App {
                 }
                 self.refresh();
             }
-            // Everything takes in every part, so choosing it leaves the
-            // parts out, and choosing a part on its own leaves it out.
             Action::WipeItem(item) => {
                 let k = WIPES.iter().position(|&w| w == item).expect("the page offers only what it lists");
-                let on = !self.state.wipe[k];
-                match (on, item) {
-                    (true, Wipe::All) => {
-                        self.state.wipe = [false; WIPES.len()];
-                        self.state.wipe[k] = true;
-                    }
-                    (true, _) => {
-                        self.state.wipe[0] = false;
-                        self.state.wipe[k] = true;
-                    }
-                    (false, _) => self.state.wipe[k] = false,
-                }
+                self.state.wipe[k] = !self.state.wipe[k];
                 self.refresh();
             }
+            // What the reset chosen wipes and keeps shows under the
+            // choices, to be read on the way down to its control.
+            Action::ResetKeep(keep) => {
+                self.state.reset_keep = Some(keep);
+                self.refresh();
+            }
+            // A reset that cannot start yet says what it waits for.
+            Action::Confirm(Confirm::FactoryReset) if self.reset_waits(now) => {}
             Action::Confirm(_) => self.say(l.pick(texts::toast::SLIDE_RIGHT), now),
             Action::Slider(_) | Action::Pattern => {}
             Action::Sideload => match self.state.install {
@@ -1895,18 +1891,9 @@ impl App {
                     self.say(l.among("安装还没完成，先让它完成再重置", "安裝還沒完成，先讓它完成再重置", "An install is under way; let it finish before a reset"), now);
                     return fx;
                 }
-                let keep = if self.screen() == Screen::FactoryReset {
-                    match self.state.reset_keep {
-                        Some(keep) => keep,
-                        None => {
-                            self.say(l.among("先选择保留什么", "先選擇保留什麼", "Choose what stays first"), now);
-                            return fx;
-                        }
-                    }
-                } else {
-                    Keep::Nothing
-                };
-                fx.push(Effect::FactoryReset { keep });
+                if let (Some(keep), false) = (self.state.reset_keep, self.reset_waits(now)) {
+                    fx.push(Effect::FactoryReset { keep, systems: self.state.keeps_systems() });
+                }
             }
             Confirm::Merge => {
                 if self.state.update == Standing::Waiting {

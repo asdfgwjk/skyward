@@ -31,7 +31,7 @@ use skyward_net::github::{Build, Newest};
 use skyward_net::release::{Release, Unanswered};
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Joined, Network, Power, Stage as Joining, Traffic, Wlan};
-use skyward_systems::{Overview, Who};
+use skyward_systems::{Other, Overview, Who};
 use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 
 mod act;
@@ -181,7 +181,8 @@ pub enum Screen {
     ChooseKo(Place),
     Reboot,
     Wipe,
-    /// The page that resets the phone, choosing what stays.
+    /// A factory reset: what it leaves of internal storage, what it erases
+    /// and what stays.
     FactoryReset,
     /// Mounting and unmounting the slot's partitions.
     Mount,
@@ -326,7 +327,7 @@ pub enum Confirm {
     Restore,
     /// Start next from the slot chosen on the slot page.
     Slot,
-    /// Erase all user data, as the system offered when it could not start.
+    /// Carry out the factory reset its page has set.
     FactoryReset,
     /// Start or stop the screen recording.
     Record,
@@ -386,6 +387,8 @@ pub enum Action {
     RebootTarget(usize),
     /// Choose or leave out what the wipe page erases.
     WipeItem(Wipe),
+    /// Choose what a factory reset leaves of internal storage.
+    ResetKeep(Keep),
     /// A slider's track: touching or dragging it sets the slider's level.
     Slider(Slider),
     /// Mount or unmount the mount page's partition at this index.
@@ -874,13 +877,19 @@ pub enum Effect {
     /// recovery runs from the slot's partitions, then show its pages with
     /// [`App::enter_recovery`].
     EnterRecovery,
-    /// Erase what a factory reset does, keeping what `keep` says, telling
-    /// how it goes with [`App::erase_at`] and [`App::erase_ended`].
-    FactoryReset { keep: Keep },
+    /// Carry out a factory reset that leaves `keep` of internal storage
+    /// and, with `systems`, the second system, telling how it goes with
+    /// [`App::erase_at`] and [`App::erase_ended`].
+    FactoryReset { keep: Keep, systems: bool },
     /// Erase what the wipe page has chosen, [`Wipe::All`] as a factory
     /// reset does, telling how it goes with [`App::erase_at`],
     /// [`App::erase_progress`] and [`App::erase_ended`].
     Wipe(Vec<Wipe>),
+    /// Measure what each part of the data partition takes and tell which
+    /// update holds a factory reset back, with [`App::wipe_measured`],
+    /// [`App::wipe_others`], [`App::wipe_modules`] and
+    /// [`App::reset_held`].
+    MeasureWipe,
     /// Show the browser: fetch and unpack its runtime if needed, then start
     /// the engine on `url`.
     WebStart { url: String },
@@ -889,8 +898,7 @@ pub enum Effect {
     /// Stop the browser loading, but keep the engine running.
     WebStop,
     /// Close the browser's engine.
-    WebClose,
-    /// Install the update held for the user to agree to.
+    WebClose,    /// Install the update held for the user to agree to.
     Install,
     /// Forget what the system asked of the recovery, so that the next start
     /// goes where its reboot reason says.
@@ -965,7 +973,6 @@ pub enum Effect {
     /// found with [`App::set_backups`].
     FindBackups { storage: bool, usb: bool },
     /// What the phone measures of what wiping frees.
-    MeasureWipe,
     /// Which of the logs the phone has now.
     ReadLogSources,
     /// Name and note a backup, in its folder.
