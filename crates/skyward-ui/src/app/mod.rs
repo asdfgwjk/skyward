@@ -1904,9 +1904,12 @@ impl App {
         if self.split_active() { 2 } else { 1 }
     }
 
-    /// Whether an edge-swipe back gesture can leave the current page.
+    /// Whether an edge-swipe back gesture can leave the current page or
+    /// put away the home page's open pop-up.
     pub(super) fn can_edge_back(&self) -> bool {
-        self.stack.len() > self.min_stack() || (self.split_active() && self.screen() == Screen::Search)
+        self.stack.len() > self.min_stack()
+            || (self.split_active() && self.screen() == Screen::Search)
+            || (self.screen() == Screen::Home && self.state.home_group.is_some())
     }
 
     /// Drop width-dependent rendering caches when switching between fullscreen and split view.

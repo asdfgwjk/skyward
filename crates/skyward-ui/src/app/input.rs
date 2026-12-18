@@ -107,11 +107,28 @@ impl App {
             self.drag = Drag::RecordPill { dx: x - body.x, dy: y - body.y, start: (x, y), moved: false };
             return Vec::new();
         }
+        // A swipe in from either edge puts the home page's pop-up away, as
+        // the back key does. A plain tap beside it does not.
+        if let Touch::Down(x, y) = ev
+            && !split
+            && self.screen() == Screen::Home
+            && self.state.home_group.is_some()
+            && self.can_edge_back()
+        {
+            let m = self.theme().m;
+            let edge = m.dp(20.0);
+            if x < edge || x > m.w as f32 - edge {
+                self.drag = Drag::Press { x, y, action: None, edge: Some(x < edge), at: now };
+                return Vec::new();
+            }
+        }
         // A list open over the page answers first: a choice is pressed, and
         // a touch anywhere else puts it away where the menu allows that.
-        // A recording pill being dragged keeps the touch, as it lies above
-        // the list.
+        // A recording pill being dragged, or a back gesture already begun,
+        // keeps the touch, as both lie above the list.
+        let edge_drag = matches!(self.drag, Drag::Edge { .. } | Drag::Press { edge: Some(_), .. });
         if !matches!(self.drag, Drag::RecordPill { .. })
+            && !edge_drag
             && let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref())
         {
             match ev {

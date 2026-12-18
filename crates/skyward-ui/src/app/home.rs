@@ -371,10 +371,12 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
         assert!(app.frame(&f, &i).menu.is_some());
-        app.touch(Touch::Down(5.0, 5.0), &f, 0);
-        app.touch(Touch::Up, &f, 0);
-        assert!(app.frame(&f, &i).menu.is_some(), "a touch beside the card leaves it open");
-        assert!(app.state.home_group.is_some());
+        for (x, y) in [(5.0, 5.0), (W as f32 / 2.0, 5.0)] {
+            app.touch(Touch::Down(x, y), &f, 0);
+            app.touch(Touch::Up, &f, 0);
+            assert!(app.frame(&f, &i).menu.is_some(), "a touch beside the card leaves it open");
+            assert!(app.state.home_group.is_some());
+        }
         app.act(Action::Back, 0);
         assert!(app.state.home_group.is_none());
         assert!(app.frame(&f, &i).menu.is_none());
@@ -382,6 +384,25 @@ mod tests {
         tap(&mut app, &f, &i, Action::HomeGroupClose);
         assert!(app.state.home_group.is_none(), "the close button still puts it away");
         assert!(app.frame(&f, &i).menu.is_none());
+    }
+
+    #[test]
+    fn an_edge_swipe_puts_the_home_popup_away() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        assert!(app.frame(&f, &i).menu.is_some());
+        app.touch(Touch::Down(10.0, 1600.0), &f, 0);
+        app.touch(Touch::Move(80.0, 1600.0), &f, 8);
+        app.touch(Touch::Up, &f, 16);
+        assert!(app.state.home_group.is_some(), "a short swipe leaves the card where it is");
+        app.touch(Touch::Down(10.0, 1600.0), &f, 24);
+        app.touch(Touch::Move(80.0, 1600.0), &f, 32);
+        app.touch(Touch::Move(320.0, 1600.0), &f, 40);
+        app.touch(Touch::Up, &f, 48);
+        assert!(app.state.home_group.is_none(), "the edge swipe puts the pop-up away");
+        assert!(app.frame(&f, &i).menu.is_none());
+        assert_eq!(app.screen(), Screen::Home);
     }
 
     #[test]
