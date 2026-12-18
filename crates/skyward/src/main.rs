@@ -1036,10 +1036,12 @@ fn recovery() -> Result<()> {
         {
             let _ = skyward_sys::kmsg(&format!("SELinux stays enforcing: {e:#}"));
         }
+        let build = skyward_info::build_number().map(|build| format!(" r{build}")).unwrap_or_default();
         skyward_sys::kmsg(&format!(
-            "{} {} recovery up, misc command {:?} args {:?}, asking for {:?}",
+            "{} {}{} recovery up, misc command {:?} args {:?}, asking for {:?}",
             cfg.device.codename,
             skyward_info::VERSION,
+            build,
             message.command,
             message.args,
             request.work

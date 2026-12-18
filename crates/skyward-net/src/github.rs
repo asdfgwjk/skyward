@@ -156,12 +156,12 @@ fn names_phone(name: &str, codename: &str) -> bool {
 /// of, and its build for the phone `codename` names, as the build of version
 /// `running` sees it.
 pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
-    newest_with(answer, codename, running, None)
+    newest_with(answer, codename, running, None, None)
 }
 
-/// As [`newest`], with the release tag this build was made from when it has
-/// one: a port's same-version builds are ordered by the tag's `rNN`.
-fn newest_with(answer: &str, codename: &str, running: &str, built: Option<&str>) -> Result<Newest> {
+/// As [`newest`], with the build number this image carries and, for the
+/// production check, the repository the release is expected to come from.
+fn newest_with(answer: &str, codename: &str, running: &str, installed: Option<u64>, repo: Option<&str>) -> Result<Newest> {
     let release: Release = serde_json::from_str(answer).context("read GitHub's answer")?;
     let tag = release.tag_name;
     let text = version_in_tag(&tag).with_context(|| format!("the newest release is tagged {tag}, which has no version"))?;
@@ -176,8 +176,7 @@ fn newest_with(answer: &str, codename: &str, running: &str, built: Option<&str>)
     let (newer, version) = match revision {
         Some(revision) => {
             let current = semver::Version::new(this.major, this.minor, this.patch);
-            let made_at = built.and_then(revision_in_tag);
-            let newer = newest > current || (newest == current && made_at.is_some_and(|made| revision > made));
+            let newer = newest > current || (newest == current && installed.is_some_and(|made| revision > made));
             (newer, format!("{newest}-r{revision}"))
         }
         None => (newest > this, newest.to_string()),
@@ -187,17 +186,39 @@ fn newest_with(answer: &str, codename: &str, running: &str, built: Option<&str>)
     // this port names the raw image with the version, the codename and its
     // own tag, as skyward-0.6.2-ossi-ace6-theme-home-r25.img. A zip is
     // preferred where both are there.
-    let zip = release.assets.iter().find(|a| {
-        let name = a.name.to_ascii_lowercase();
-        name.starts_with("skyward-") && name.ends_with(".zip") && names_phone(&a.name, codename)
-    });
-    let image = release.assets.iter().find(|a| {
-        let name = a.name.to_ascii_lowercase();
-        name.starts_with("skyward-") && name.ends_with(".img") && names_phone(&a.name, codename)
-    });
-    let build = match zip.or(image) {
+    let zips: Vec<&Asset> = release
+        .assets
+        .iter()
+        .filter(|a| {
+            let name = a.name.to_ascii_lowercase();
+            name.starts_with("skyward-") && name.ends_with(".zip") && names_phone(&a.name, codename)
+        })
+        .collect();
+    let images: Vec<&Asset> = release
+        .assets
+        .iter()
+        .filter(|a| {
+            let name = a.name.to_ascii_lowercase();
+            name.starts_with("skyward-") && name.ends_with(".img") && names_phone(&a.name, codename)
+        })
+        .collect();
+    let (kind, candidates) = if zips.is_empty() { ("image", images) } else { ("zip", zips) };
+    ensure!(candidates.len() <= 1, "release {tag} has {} Skyward {kind}s for {codename}", candidates.len());
+    let build = match candidates.first().copied() {
         None => None,
         Some(a) => {
+            if let Some(repo) = repo {
+                let api = format!("https://api.github.com/repos/{repo}/releases/assets/");
+                ensure!(
+                    a.url.strip_prefix(&api).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())),
+                    "GitHub gives {} the asset address {}, not one from {repo}",
+                    a.name,
+                    a.url
+                );
+                let link = format!("https://github.com/{repo}/releases/download/{tag}/{}", a.name);
+                ensure!(a.browser_download_url == link, "GitHub gives {} the link {}, not one under {tag}", a.name, a.browser_download_url);
+            }
+            ensure!(a.size > 0 && a.size <= 512 * 1024 * 1024, "GitHub gives {} the size {}", a.name, a.size);
             let sha256 = a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).with_context(|| format!("GitHub gives no SHA-256 of {}", a.name))?;
             ensure!(sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()), "GitHub gives {} the SHA-256 {sha256}", a.name);
             Some(Build {
@@ -213,9 +234,9 @@ fn newest_with(answer: &str, codename: &str, running: &str, built: Option<&str>)
 }
 
 /// Ask GitHub for Skyward's newest release, and its build for the phone
-/// `codename` names, as the build of version `running` whose release tag is
-/// `built` sees it.
-pub fn ask(agent: &ureq::Agent, repo: &str, codename: &str, running: &str, built: Option<&str>) -> Result<Newest> {
+/// `codename` names, as the build of version `running` with build number
+/// `installed` sees it.
+pub fn ask(agent: &ureq::Agent, repo: &str, codename: &str, running: &str, installed: Option<u64>) -> Result<Newest> {
     let url = latest(repo);
     let mut response = agent
         .get(&url)
@@ -229,7 +250,7 @@ pub fn ask(agent: &ureq::Agent, repo: &str, codename: &str, running: &str, built
     if !status.is_success() {
         bail!(refusal(status, &body));
     }
-    newest_with(&body, codename, running, built)
+    newest_with(&body, codename, running, installed, Some(repo))
 }
 
 /// Where the file a build's `url` hands out is now, as GitHub's API sends
@@ -284,7 +305,7 @@ mod tests {
 
     #[test]
     fn a_ports_tag_offers_its_raw_image_and_orders_its_revisions() {
-        let n = newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", Some("theme-home-0.6.2-r27-custom-update")).unwrap();
+        let n = newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", Some(27), Some("asdfgwjk/skyward")).unwrap();
         assert_eq!(n.version, "0.6.2-r25");
         assert!(!n.newer, "r25 is older than the build's r27");
         let build = n.build.expect("the raw image is offered");
@@ -292,16 +313,17 @@ mod tests {
         assert_eq!(build.sha256, "4ca0446c71b89a03bc3ae34f7bbe0a950806ead8cce56072f4e913b5ecc4f857");
         assert_eq!(build.size, 104857600);
         assert_eq!(build.link, "https://github.com/asdfgwjk/skyward/releases/download/theme-home-0.6.2-r25-popup-control/skyward-0.6.2-ossi-ace6-theme-home-r25.img");
-        assert!(newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", Some("theme-home-0.6.2-r24-old")).unwrap().newer, "r25 follows r24");
-        assert!(!newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", Some("theme-home-0.6.2-r25-popup-control")).unwrap().newer, "the release this build is");
-        assert!(!newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", None).unwrap().newer, "a build without a release tag is not known to be older");
-        assert_eq!(newest_with(ANSWERED_PORT, "ishtar", "0.6.2-ossi", Some("theme-home-0.6.2-r27-x")).unwrap().build, None, "the image is for ossi only");
+        assert!(newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", Some(24), Some("asdfgwjk/skyward")).unwrap().newer, "r25 follows r24");
+        assert!(!newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", Some(25), Some("asdfgwjk/skyward")).unwrap().newer, "the release this build is");
+        assert!(!newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", None, Some("asdfgwjk/skyward")).unwrap().newer, "a build without a build number is not known to be older");
+        assert_eq!(newest_with(ANSWERED_PORT, "ishtar", "0.6.2-ossi", Some(27), Some("asdfgwjk/skyward")).unwrap().build, None, "the image is for ossi only");
+        assert!(newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", Some(27), Some("other/skyward")).is_err(), "an asset from another repository is refused");
     }
 
     #[test]
     fn a_newer_version_outranks_a_lower_revision() {
         let next = ANSWERED_PORT.replace("theme-home-0.6.2-r25-popup-control", "theme-home-0.6.3-r1-next");
-        let n = newest_with(&next, "ossi", "0.6.2-ossi", Some("theme-home-0.6.2-r27-custom-update")).unwrap();
+        let n = newest_with(&next, "ossi", "0.6.2-ossi", Some(27), Some("asdfgwjk/skyward")).unwrap();
         assert_eq!(n.version, "0.6.3-r1");
         assert!(n.newer, "a newer version is newer than every build of the old one");
     }

@@ -18,6 +18,27 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// a port's same-version releases are ordered by the `rNN` in it.
 pub const BUILD_TAG: Option<&str> = option_env!("SKYWARD_BUILD_TAG");
 
+/// The build number of this image, from `SKYWARD_BUILD_NUMBER` or the `rNN`
+/// in [`BUILD_TAG`]. A port's same-version releases are ordered by it.
+pub fn build_number() -> Option<u64> {
+    if let Some(number) = option_env!("SKYWARD_BUILD_NUMBER").and_then(|text| text.parse().ok()) {
+        return Some(number);
+    }
+    BUILD_TAG.and_then(revision_in_tag)
+}
+
+/// The `rNN` part of a release tag, such as 29 in
+/// `theme-home-0.6.2-r29-online-update`.
+fn revision_in_tag(tag: &str) -> Option<u64> {
+    tag.split(|c: char| !c.is_ascii_alphanumeric()).find_map(|part| {
+        let digits = part.strip_prefix('r')?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    })
+}
+
 /// The version as the pages write it: upstream's number, and after it the
 /// phone this build was made for, so that a port is told apart from the
 /// build it came from. Cargo's own version stays a plain number, which the
@@ -1021,6 +1042,13 @@ fn said_online(read: std::io::Result<String>) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_build_number_is_the_release_tags_revision() {
+        assert_eq!(revision_in_tag("theme-home-0.6.2-r29-online-update"), Some(29));
+        assert_eq!(revision_in_tag("v0.6.2-ossi"), None);
+        assert_eq!(revision_in_tag("theme-home-0.6.2-r0-x"), Some(0));
+    }
 
     #[test]
     fn cpulist_ranges_and_singles() {

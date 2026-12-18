@@ -17,10 +17,11 @@
 #       (default devices/PLQ110.toml), KEEP=a,b leaves those ramdisk
 #       files as the base has them, and BINARY=/SYSTEM_INIT= carry given
 #       programs instead of the ones built here.
-#   SKYWARD_BUILD_TAG=theme-home-0.6.2-r27-custom-update ./scripts/build-plq110.sh
+#   SKYWARD_BUILD_TAG=theme-home-0.6.2-r29-online-update ./scripts/build-plq110.sh
 #       name the release this image is for; it lets the online updater
 #       order builds of one version. A tree checked out at a release tag
-#       uses that tag when this is not given.
+#       uses that tag when this is not given. SKYWARD_BUILD_NUMBER names
+#       the `rNN` build number directly; it is read from the tag otherwise.
 #
 # Needs Rust 1.100.0 and the Android NDK r29 (its own clang is the linker),
 # and runs from anywhere inside the checkout.
@@ -47,6 +48,10 @@ if [ -z "${SKYWARD_BUILD_TAG:-}" ] && command -v git >/dev/null 2>&1; then
     [ -z "$tag" ] || SKYWARD_BUILD_TAG=$tag
 fi
 [ -z "${SKYWARD_BUILD_TAG:-}" ] || export SKYWARD_BUILD_TAG
+if [ -z "${SKYWARD_BUILD_NUMBER:-}" ] && [ -n "${SKYWARD_BUILD_TAG:-}" ]; then
+    SKYWARD_BUILD_NUMBER=$(python3 -c 'import re, sys; match = re.search(r"(?:^|-)r([1-9][0-9]*)(?:-|$)", sys.argv[1]); print(match.group(1) if match else "")' "$SKYWARD_BUILD_TAG")
+fi
+[ -z "${SKYWARD_BUILD_NUMBER:-}" ] || export SKYWARD_BUILD_NUMBER
 BUILD=${BUILD:-$REPO/.build}
 STOCK=${STOCK:-$BUILD/stock-recovery-plq110.img}
 BASELINE=${BASELINE:-}

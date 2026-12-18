@@ -145,7 +145,7 @@ impl Worker {
                 Task::CheckSkyward { probe, codename, repo } => {
                     let a = http::agent(servers.clone());
                     *using.lock().expect("the agent is not held by a thread that panicked") = Some(a.clone());
-                    let answer = github::ask(&a, &repo, &codename, skyward_info::VERSION, skyward_info::BUILD_TAG)
+                    let answer = github::ask(&a, &repo, &codename, skyward_info::VERSION, skyward_info::build_number())
                         .map_err(|e| unanswered(&e, &github::latest(&repo), &probe, &servers));
                     tell(Event::SkywardChecked(answer));
                 }
