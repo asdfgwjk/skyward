@@ -1551,12 +1551,12 @@ pub fn app_info(cx: &Ctx) -> Frame {
     };
     let zone = s.zone();
     let installed = if app.installed > 0 {
-        fmt::date(l, app.installed, zone)
+        fmt::datetime(l, app.installed, zone)
     } else {
         l.among("未知", "未知", "Unknown").to_string()
     };
     let when = if app.updated > 0 {
-        fmt::date(l, app.updated, zone)
+        fmt::datetime(l, app.updated, zone)
     } else {
         l.among("未知", "未知", "Unknown").to_string()
     };
@@ -1569,16 +1569,20 @@ pub fn app_info(cx: &Ctx) -> Frame {
         Row::new(l.among("更新", "更新", "Updated")).icon(SLATE, Icon::Clock).trail(Trail::Value(&when)),
     ];
     let list = widgets::list(&mut c, t, f, top, &rows);
-    let mut y = list.bottom;
-    if app.system {
-        y = widgets::footnote(&mut c, t, f, y + m.card_gap, l.among("系统应用，不能这样卸载", "系統應用程式，不能這樣卸載", "A system app: not removed here"));
+    let y = list.bottom;
+    let y = if app.system {
+        let row = Row::new(l.among("系统应用，不能这样卸载", "系統應用程式，不能這樣卸載", "A system app: not removed here")).icon(SLATE, Icon::Shield);
+        let listed = widgets::list(&mut c, t, f, y + m.card_gap, &[row]);
+        widgets::footnote(&mut c, t, f, listed.bottom, l.among("这些装在系统分区里，删掉系统就起不来", "這些裝在系統分區裡，刪掉系統就起不來", "These are in the system's partitions; taking one away keeps it from starting"))
     } else {
+        let row = Row::new(l.among("卸载应用", "卸載應用程式", "Uninstall")).icon(RED, Icon::Wipe).tint(t.pal.danger);
+        let listed = widgets::list(&mut c, t, f, y + m.card_gap, &[row]);
         // A slide, as the page that takes a recording starts with one: the
         // application is not taken away by a single touch.
-        let track = widgets::confirm(&mut c, t, f, y + m.card_gap + m.dp(18.0), l.among("滑动以卸载应用", "滑動以卸載應用程式", "Slide to uninstall"), true, s.confirm);
+        let track = widgets::confirm(&mut c, t, f, listed.bottom + m.dp(18.0), l.among("滑动以卸载应用", "滑動以卸載應用程式", "Slide to uninstall"), true, s.confirm);
         out.push(Hit { rect: track, action: Action::Confirm(Confirm::AppRemove) });
-        y = widgets::footnote(&mut c, t, f, track.y + track.h, l.among("卸载会删掉它的安装目录和 /data/data 里的数据", "卸載會刪掉它的安裝目錄和 /data/data 裡的資料", "Uninstalling removes its folder and what it kept in /data/data"));
-    }
+        widgets::footnote(&mut c, t, f, track.y + track.h, l.among("卸载会删掉它的安装目录和 /data/data 里的数据", "卸載會刪掉它的安裝目錄和 /data/data 裡的資料", "Uninstalling removes its folder and what it kept in /data/data"))
+    };
     Frame::new(t, fit(c, t, y), out, app.label().to_string(), top)
 }
 

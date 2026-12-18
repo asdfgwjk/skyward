@@ -34,8 +34,13 @@ const SYSTEM_DIRS: [&str; 8] = [
 ];
 
 
-/// The APK under `dir` with the most bytes in it.
+/// The APK an app's folder points at: `base.apk` where there is one, else
+/// the APK with the most bytes in it.
 fn apk_file(dir: &Path) -> Option<PathBuf> {
+    let base = dir.join("base.apk");
+    if base.is_file() {
+        return Some(base);
+    }
     let mut best = None;
     find_apk(dir, &mut best);
     best.map(|(_, path)| path)
@@ -131,7 +136,7 @@ fn axml_package(data: &[u8]) -> Option<String> {
 
 /// The user's own applications, newest installed first, or the system's.
 pub fn read(system: bool) -> Result<Vec<AppEntry>> {
-    let times = install_times();
+    let mut times = install_times();
     let states = crate::appstate::states();
     let mut out = Vec::new();
     if system {
@@ -139,24 +144,37 @@ pub fn read(system: bool) -> Result<Vec<AppEntry>> {
             let Ok(entries) = std::fs::read_dir(base) else { continue };
             for entry in entries.flatten() {
                 let path = entry.path();
-                if !path.is_dir() {
-                    continue;
-                }
                 let name = entry.file_name().to_string_lossy().to_string();
                 if name.starts_with('.') {
                     continue;
                 }
-                let apk = apk_file(&path);
-                let package = apk
-                    .as_deref()
-                    .and_then(manifest_package)
-                    .unwrap_or_else(|| name.split('.').next().unwrap_or(&name).to_string());
-                let meta = apk.as_deref().map(read_apk).unwrap_or_default();
+                // An app sits either in a folder of its own or as a bare APK.
+                let (dir, apk) = if path.is_dir() {
+                    let apk = apk_file(&path);
+                    (path, apk)
+                } else if path.extension().is_some_and(|ext| ext == "apk") {
+                    (path.clone(), Some(path))
+                } else {
+                    continue;
+                };
+                let Some(apk) = apk else { continue };
+                let package = manifest_package(&apk).unwrap_or_else(|| {
+                    if dir.is_file() {
+                        apk.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                    } else {
+                        name
+                    }
+                });
+                if package.is_empty() {
+                    continue;
+                }
+                let meta = read_apk(&apk);
                 let label = meta.label.unwrap_or_else(|| package.clone());
-                out.push(entry_of(package, label, &path, true, &times, &states, meta.icon));
+                out.push(entry_of(package, label, &dir, true, &times, &states, meta.icon));
             }
         }
     } else {
+        let mut dirs = Vec::new();
         if let Ok(entries) = std::fs::read_dir("/data/app") {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -167,19 +185,45 @@ pub fn read(system: bool) -> Result<Vec<AppEntry>> {
                 if name.starts_with('.') {
                     continue;
                 }
-                let apk = apk_file(&path);
-                let package = apk
-                    .as_deref()
-                    .and_then(manifest_package)
-                    .unwrap_or_else(|| name.split('-').next().unwrap_or(&name).to_string());
-                let meta = apk.as_deref().map(read_apk).unwrap_or_default();
-                let label = meta.label.unwrap_or_else(|| package.clone());
-                out.push(entry_of(package, label, &path, false, &times, &states, meta.icon));
+                // A folder beginning `~~` holds the package folders the
+                // phone runs, rather than being one app itself.
+                if name.starts_with("~~") {
+                    let Ok(inner) = std::fs::read_dir(&path) else { continue };
+                    for child in inner.flatten() {
+                        let child_path = child.path();
+                        let child_name = child.file_name().to_string_lossy().to_string();
+                        if child_path.is_dir() && !child_name.starts_with('.') {
+                            dirs.push(child_path);
+                        }
+                    }
+                } else {
+                    dirs.push(path);
+                }
             }
+        }
+        for path in dirs {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let Some(apk) = apk_file(&path) else { continue };
+            let package = manifest_package(&apk).unwrap_or_else(|| name.split('-').next().unwrap_or(&name).to_string());
+            let meta = read_apk(&apk);
+            let label = meta.label.unwrap_or_else(|| package.clone());
+            if times.get(&package).is_none_or(|(installed, _)| *installed == 0)
+                && let Some(when) = modified(&apk)
+            {
+                times.insert(package.clone(), (when, when));
+            }
+            out.push(entry_of(package, label, &path, false, &times, &states, meta.icon));
         }
     }
     out.sort_by(|a, b| b.installed.cmp(&a.installed).then_with(|| a.package.cmp(&b.package)));
     Ok(out)
+}
+
+/// When the APK was last written, in Unix seconds: what an app installed
+/// without a package record is dated by.
+fn modified(apk: &Path) -> Option<i64> {
+    let when = apk.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(when.as_secs() as i64)
 }
 
 fn entry_of(
@@ -207,6 +251,11 @@ fn entry_of(
 
 /// How many bytes the whole of `dir` holds.
 fn size_of(dir: &Path) -> u64 {
+    if let Ok(meta) = std::fs::metadata(dir)
+        && meta.is_file()
+    {
+        return meta.len();
+    }
     let mut total = 0;
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
