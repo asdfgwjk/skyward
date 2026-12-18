@@ -293,7 +293,8 @@ pub fn flattened(sections: &[Section]) -> Vec<Entry> {
 mod tests {
     use super::*;
     use crate::app::testing::*;
-    use crate::app::{Action, App, Cap, Field, Screen, Touch};
+    use crate::app::{Action, App, Cap, Drag, Field, Screen, Touch};
+    use crate::canvas::Canvas;
 
     #[test]
     fn the_home_page_lists_its_sections_and_arranges_them() {
@@ -402,6 +403,41 @@ mod tests {
         app.touch(Touch::Up, &f, 48);
         assert!(app.state.home_group.is_none(), "the edge swipe puts the pop-up away");
         assert!(app.frame(&f, &i).menu.is_none());
+        assert_eq!(app.screen(), Screen::Home);
+    }
+
+    #[test]
+    fn the_back_cue_is_drawn_over_the_home_popup() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        assert!(app.frame(&f, &i).menu.is_some());
+        app.touch(Touch::Down(10.0, 1600.0), &f, 0);
+        app.touch(Touch::Move(80.0, 1600.0), &f, 8);
+        app.touch(Touch::Move(600.0, 1600.0), &f, 16);
+        let (cy, armed) = match &app.drag {
+            Drag::Edge { cy, armed, .. } => (*cy, *armed),
+            _ => panic!("expected an edge swipe"),
+        };
+        assert!(armed, "the gesture is far enough to show its cue");
+        let t = app.theme();
+        assert!(t.pal.popup.r > 200, "the card this test covers is light");
+        let mut out = Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 16);
+        assert!(grey_at(&out, 80.0, cy) < 120, "the cue is painted above the pop-up card");
+    }
+
+    #[test]
+    fn the_control_center_puts_the_home_popup_away() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        assert!(app.frame(&f, &i).menu.is_some());
+        app.open_over(Screen::Control);
+        app.reveal_control(0.0);
+        assert!(app.state.home_group.is_none(), "pulling the sheet down closes the pop-up");
+        app.close_over();
+        assert!(app.frame(&f, &i).menu.is_none(), "the pop-up does not come back when the sheet goes");
         assert_eq!(app.screen(), Screen::Home);
     }
 

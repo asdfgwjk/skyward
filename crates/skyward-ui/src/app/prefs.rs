@@ -480,7 +480,8 @@ mod tests {
         assert!(app.state.file_transfer, "on until turned off");
         let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer));
         if y > H as f32 * 0.9 {
-            scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
+            let to = (y - H as f32 * 0.8).min(app.max_scroll());
+            scroll_to(&mut app, &f, to, 0);
         }
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 2000), [Effect::FileTransfer(false)]);
         assert!(!app.state.file_transfer);
@@ -496,7 +497,8 @@ mod tests {
         assert!(app.state.adb, "on until turned off");
         let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Adb));
         if y > H as f32 * 0.9 {
-            scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
+            let to = (y - H as f32 * 0.8).min(app.max_scroll());
+            scroll_to(&mut app, &f, to, 0);
         }
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 2000), [Effect::Adb(false)]);
         assert!(!app.state.adb && app.state.file_transfer, "file transfer stays as it was");
@@ -508,12 +510,14 @@ mod tests {
     }
 
     #[test]
-    fn the_fast_charge_switch_has_the_runtime_follow_it() {        let (f, i) = (fonts(), info());
+    fn the_fast_charge_switch_has_the_runtime_follow_it() {
+        let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
         assert!(app.state.fast_charge, "on until turned off");
         let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::FastCharge));
         if y > H as f32 * 0.9 {
-            scroll_to(&mut app, &f, y - H as f32 * 0.8, 0);
+            let to = (y - H as f32 * 0.8).min(app.max_scroll());
+            scroll_to(&mut app, &f, to, 0);
         }
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FastCharge), 2000), [Effect::FastCharge(false)]);
         assert!(!app.state.fast_charge);

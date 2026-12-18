@@ -294,7 +294,7 @@ mod tests {
 
     /// The terminal, its shell running.
     fn terminal(f: &Fonts, i: &DeviceInfo) -> App {
-        let mut app = App::new(Screen::Settings, W, H, PPD);
+        let mut app = App::new(Screen::Advanced, W, H, PPD);
         tap(&mut app, f, i, Action::Open(Screen::Terminal));
         let (rows, cols) = app.term_size(f);
         app.term_started(rows, cols);

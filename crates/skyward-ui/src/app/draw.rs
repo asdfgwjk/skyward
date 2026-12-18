@@ -404,7 +404,13 @@ impl App {
         self.compose_power_menu(out, &t, f, now);
         if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
             out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
-        }    }
+        }
+        // The edge-swipe cue over the home page's pop-up lies above its
+        // dimmed page and card, as the gesture is above the page.
+        if self.screen() == Screen::Home && self.state.home_group.is_some() {
+            self.draw_back_cue(out, &t, now);
+        }
+    }
 
     /// Compose the active content pane onto `out` (width `pane_w()`), including
     /// its scrolling/sliding transitions and edge-swipe back cue.

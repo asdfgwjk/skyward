@@ -3050,18 +3050,9 @@ pub fn settings(cx: &Ctx) -> Frame {
         "開啟後提高恢復模式下的充電電流上限，接在充電器上的手機會充得更快；關閉則依原廠設定充電。",
         "Raises the current limit while the recovery runs, so a phone on a charger fills faster; switched off, it charges as the maker set it.",
     ));
-    y = widgets::section(&mut c, t, f, y, l.pick(texts::settings::DEBUGGING));
-    let debug = widgets::list(
-        &mut c,
-        t,
-        f,
-        y,
-        &[Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal)],
-    );
-    out.extend(hits(&debug.rows, &[Action::Open(Screen::Terminal)]));
     Frame::new(
         t,
-        fit(c, t, debug.bottom),
+        fit(c, t, y),
         out,
         l.pick(texts::page::SETTINGS),
         top,

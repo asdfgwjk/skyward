@@ -176,6 +176,17 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_page_has_no_debug_terminal() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        let frame = app.frame(&f, &i);
+        assert!(
+            frame.hits.iter().all(|hit| hit.action != Action::Open(Screen::Terminal)),
+            "the debug section and its terminal row are gone from the settings"
+        );
+    }
+
+    #[test]
     fn the_blur_slider_stays_on_the_wallpaper_page_only() {
         let (f, i) = (fonts(), info());
         let mut wallpaper = App::new(Screen::Wallpaper, W, H, PPD);
