@@ -1403,6 +1403,17 @@ fn pager(t: &Theme, f: &Fonts, c: &mut Canvas, out: &mut Vec<Hit>, l: Lang, y: f
     }
 }
 
+/// One application row: the app's own APK icon where it has one, and the
+/// coloured Layers tile where it has not.
+fn app_row<'a>(app: &'a crate::app::AppRow, fallback: Rgba) -> Row<'a> {
+    let mut row = Row::new(&app.label).icon(fallback, Icon::Layers);
+    row.sub = Some(app.package.as_str());
+    if let Some(icon) = &app.icon {
+        row = row.app_icon(icon);
+    }
+    row
+}
+
 /// The applications the data partition holds, newest first, one screen at a
 /// time: a screen fits what the phone's height leaves rather than laying the
 /// whole list out tall.
@@ -1430,9 +1441,7 @@ pub fn data_apps(cx: &Ctx) -> Frame {
             let page = s.app_page.min(pages - 1);
             let (from, to) = (page * per, ((page + 1) * per).min(list.len()));
             for (k, a) in list.iter().enumerate().take(to).skip(from) {
-                let mut row = Row::new(&a.label).icon(PURPLE, Icon::Layers);
-                row.sub = Some(a.package.as_str());
-                rows.push(row);
+                rows.push(app_row(a, PURPLE));
                 acts.push(Action::OpenDataApp(k));
             }
         }
@@ -1486,9 +1495,7 @@ pub fn system_apps(cx: &Ctx) -> Frame {
             let page = s.sys_page.min(pages - 1);
             let (from, to) = (page * per, ((page + 1) * per).min(list.len()));
             for (k, a) in list.iter().enumerate().take(to).skip(from) {
-                let mut row = Row::new(&a.label).icon(SLATE, Icon::Layers);
-                row.sub = Some(a.package.as_str());
-                rows.push(row);
+                rows.push(app_row(a, SLATE));
                 acts.push(Action::OpenSystemApp(k));
             }
         }
@@ -4488,9 +4495,7 @@ pub fn search(cx: &Ctx) -> Frame {
                 if let Some(Ok(list)) = &s.data_apps {
                     for (k, app) in list.iter().enumerate() {
                         if app.label.to_lowercase().contains(&query) || app.package.to_lowercase().contains(&query) {
-                            let mut row = Row::new(&app.label).icon(PURPLE, Icon::Layers);
-                            row.sub = Some(app.package.as_str());
-                            rows.push(row);
+                            rows.push(app_row(app, PURPLE));
                             acts.push(Action::OpenDataApp(k));
                         }
                     }
@@ -7583,4 +7588,22 @@ mod tests {
         r.at = Some(at(0, 200, 400, false));
         assert_eq!((0..2).map(|k| part_state(Lang::Hant, &r, k)).collect::<Vec<_>>(), ["正在還原 50%", "已驗證"]);
     }
+    #[test]
+    fn an_application_row_uses_the_apks_own_icon() {
+        let mut app = crate::app::AppRow {
+            package: "com.example.one".into(),
+            label: "Example".into(),
+            dir: "/data/app/com.example.one".into(),
+            size: 1,
+            installed: 0,
+            updated: 0,
+            system: false,
+            disabled: false,
+            icon: None,
+        };
+        assert!(app_row(&app, PURPLE).image.is_none(), "without an icon the row keeps the Layers tile");
+        app.icon = Some(crate::appicon::AppIcon { side: 1, rgba: vec![230, 40, 40, 255] });
+        assert!(app_row(&app, PURPLE).image.is_some(), "the app's own icon is drawn when it has one");
+    }
+
 }
