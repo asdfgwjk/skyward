@@ -10,12 +10,16 @@ use skyward_ui::settings::{Kept, Settings};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
+use std::time::Duration;
 
 const METADATA: &str = "/metadata";
 const FOLDER: &str = "/metadata/skyward";
 const FILE: &str = "/metadata/skyward/settings.json";
 /// What a write goes into first, to be moved over the file whole.
 const WRITING: &str = "/metadata/skyward/settings.json.new";
+/// The recovery service can read the settings before init's ueventd has
+/// made the by-name links; wait this long for the metadata device to show.
+const METADATA_READY: Duration = Duration::from_secs(5);
 
 /// What the file holds. The recovery starts as well where it cannot be
 /// read, as with /metadata damaged, so why goes to the kernel log.
@@ -71,7 +75,12 @@ pub(crate) fn with_metadata<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     if mount::is_mount_point(at)? {
         return work();
     }
-    mount::mount_ro(&Path::new(skyward_block::BY_NAME).join("metadata"), at)?;
+    let device = Path::new(skyward_block::BY_NAME).join("metadata");
+    // On some starts this read runs before ueventd has made the by-name
+    // links; wait for the metadata device rather than starting with the
+    // defaults and losing the language, theme and the rest.
+    let _ = skyward_sys::wait_file(&device, METADATA_READY);
+    mount::mount_ro(&device, at)?;
     let done = work();
     mount::umount(at)?;
     done
