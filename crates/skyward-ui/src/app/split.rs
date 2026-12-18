@@ -64,6 +64,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::ChooseKo(_) => Some(Screen::Advanced),
         Screen::Control | Screen::Tiles => Some(Screen::Control),
         Screen::Settings
+        | Screen::AeraSettings
         | Screen::ScreenOff
         | Screen::Language
         | Screen::TimeZone

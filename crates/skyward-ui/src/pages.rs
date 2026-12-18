@@ -1,5 +1,5 @@
 use crate::app::{
-    ADDABLE, Action, BACKUP_PARTS, BackupAt, BackupEnd,
+    ADDABLE, Action, AeraKind, AeraPlugin, BACKUP_PARTS, BackupAt, BackupEnd,
     BackupField, BackupJob, BootKind, Check, ClashChoice,
     Confirm, DATA_PART, DATA_PARTITION, DOWNLOADS, Damage,
     Data, Dock, DownloadEnd, Entry, EraseStop,
@@ -213,6 +213,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Decrypt => decrypt(cx),
         Screen::Home => home(cx),
         Screen::Settings => settings(cx),
+        Screen::AeraSettings => aera_settings(cx),
         Screen::Control => control(cx),
         Screen::Tiles => tiles(cx),
         Screen::Wallpaper => wallpaper(cx),
@@ -2895,6 +2896,222 @@ pub fn tiles(cx: &Ctx) -> Frame {
 }
 
 /// Preferences, opening with the stock「显示与亮度」theme previews.
+fn aera_kind(l: Lang, kind: AeraKind) -> &'static str {
+    match kind {
+        AeraKind::Ui => l.among("声明式界面", "宣告式介面", "Host API 2"),
+        AeraKind::Browser => l.among("浏览器", "瀏覽器", "Browser"),
+        AeraKind::RetroArch => "RetroArch",
+        AeraKind::Gallery => l.among("相册", "相簿", "Gallery"),
+        AeraKind::Telegram => l.among("Telegram（未适配）", "Telegram（未適配）", "Telegram (not adapted)"),
+        AeraKind::Font => l.among("字体", "字型", "Font"),
+        AeraKind::Unsupported => l.among("不支持", "不支援", "Unsupported"),
+    }
+}
+
+fn aera_details(l: Lang, plugin: &AeraPlugin) -> String {
+    let mut details = format!("{}  ·  {}  ·  {}", plugin.id, plugin.version, aera_kind(l, plugin.kind));
+    details.push_str(if plugin.official {
+        l.among("  ·  官方签名", "  ·  官方簽章", "  ·  Official signature")
+    } else {
+        l.among("  ·  非官方", "  ·  非官方", "  ·  Unofficial")
+    });
+    details
+}
+
+/// The AERA plugin packages: whether they are read, whether unofficial
+/// signatures are allowed, and what a scan of shared storage found.
+pub fn aera_settings(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let top = t.m.content_top;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let y = widgets::section_first(
+        &mut c,
+        t,
+        f,
+        top,
+        l.among("启用与签名", "啟用與簽章", "Plugins and signatures"),
+    );
+    let mut unofficial = Row::new(l.among("允许非官方签名包", "允許非官方簽章套件", "Allow unofficial signatures"))
+        .subtitle(l.among(
+            "只信任官方签名；除非你确认发布者与内容，不要打开",
+            "只信任官方簽章；除非你確認發布者與內容，不要開啟",
+            "Trust official signatures only; leave this off unless you know the publisher and contents",
+        ))
+        .trail(Trail::Switch(s.allow_aera_plugins && s.allow_unofficial_aera_plugins));
+    if !s.allow_aera_plugins {
+        unofficial = unofficial.tint(t.pal.subtitle);
+    }
+    let switches = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[
+            Row::new(l.among("启用 AERA 插件", "啟用 AERA 外掛", "Enable AERA plugins"))
+                .trail(Trail::Switch(s.allow_aera_plugins)),
+            unofficial,
+        ],
+    );
+    out.extend(hits(&switches.rows[..1], &[Action::Toggle(Switch::AeraPlugins)]));
+    if s.allow_aera_plugins {
+        out.extend(hits(&switches.rows[1..], &[Action::Toggle(Switch::UnofficialAeraPlugins)]));
+    }
+    let mut y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        switches.bottom,
+        l.among(
+            "插件包放在 /sdcard/Skyward/plugin，只扫描这个目录下的 .aerap 文件，不扫描子目录。",
+            "外掛套件放在 /sdcard/Skyward/plugin，只掃描這個目錄下的 .aerap 檔案，不掃描子目錄。",
+            "Packages live in /sdcard/Skyward/plugin; only .aerap files directly in that directory are read.",
+        ),
+    );
+    y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.among(
+            "通用插件可能以 recovery 的 root 权限运行；签名校验只核对来源，不保证插件行为。",
+            "通用外掛可能以 recovery 的 root 權限執行；簽章校驗只核對來源，不保證外掛行為。",
+            "General plugins may run with the recovery's root privileges; a signature checks the source, not what a plugin does.",
+        ),
+    );
+    y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.among(
+            "AERA 浏览器当前使用独立运行时，不受这个开关控制；这里只管理 .aerap 插件包。",
+            "AERA 瀏覽器目前使用獨立執行階段，不受這個開關控制；這裡只管理 .aerap 外掛套件。",
+            "The AERA browser runs from its own runtime and is not controlled by these switches; these manage .aerap packages only.",
+        ),
+    );
+    y = widgets::section(&mut c, t, f, y, l.among("插件目录", "外掛目錄", "Plugin directory"));
+    if !s.allow_aera_plugins {
+        y = widgets::paragraph(
+            &mut c,
+            t,
+            f,
+            y,
+            l.among(
+                "AERA 插件已关闭。启用后才会读取插件目录。",
+                "AERA 外掛已關閉。啟用後才會讀取外掛目錄。",
+                "AERA plugins are off. Turn them on to read the plugin directory.",
+            ),
+        );
+    } else if !s.data.storage_open() {
+        y = widgets::paragraph(
+            &mut c,
+            t,
+            f,
+            y,
+            l.among(
+                "内部存储当前不可用；解锁后回到此页会重新扫描。",
+                "內部儲存空間目前無法使用；解鎖後回到此頁會重新掃描。",
+                "Internal storage is not open right now; return to this page after unlocking it to scan again.",
+            ),
+        );
+    } else {
+        let rescan = widgets::list(
+            &mut c,
+            t,
+            f,
+            y,
+            &[Row::new(l.among("重新扫描插件", "重新掃描外掛", "Scan plugins again"))],
+        );
+        out.extend(hits(&rescan.rows, &[Action::ScanAera]));
+        y = rescan.bottom;
+        match s.aera_catalog.as_ref() {
+            None => {
+                y = widgets::paragraph(
+                    &mut c,
+                    t,
+                    f,
+                    y,
+                    l.among("正在扫描插件目录…", "正在掃描外掛目錄…", "Scanning the plugin directory…"),
+                );
+            }
+            Some(Err(error)) => {
+                y = widgets::paragraph(
+                    &mut c,
+                    t,
+                    f,
+                    y,
+                    &format!(
+                        "{}: {error}",
+                        l.among("无法读取插件目录", "無法讀取外掛目錄", "Could not read the plugin directory")
+                    ),
+                );
+            }
+            Some(Ok(catalog)) => {
+                if catalog.plugins.is_empty() {
+                    y = widgets::paragraph(
+                        &mut c,
+                        t,
+                        f,
+                        y,
+                        l.among(
+                            "没有找到可用的插件包。",
+                            "沒有找到可用的外掛套件。",
+                            "No usable plugin packages were found.",
+                        ),
+                    );
+                } else {
+                    let details: Vec<String> = catalog.plugins.iter().map(|plugin| aera_details(l, plugin)).collect();
+                    let rows: Vec<Row> = catalog
+                        .plugins
+                        .iter()
+                        .zip(details.iter())
+                        .map(|(plugin, details)| Row::new(&plugin.name).subtitle(details).trail(Trail::None))
+                        .collect();
+                    let list = widgets::list(&mut c, t, f, y, &rows);
+                    y = list.bottom;
+                }
+                if catalog.rejected > 0 {
+                    let mut note = format!(
+                        "{} {} {}",
+                        l.among("跳过了", "略過了", "Skipped"),
+                        catalog.rejected,
+                        l.among("个无法读取或签名不受信任的包。", "個無法讀取或簽章不受信任的套件。", "package(s) that could not be read or were not trusted."),
+                    );
+                    if catalog.rejected_unsigned > 0 && !s.allow_unofficial_aera_plugins {
+                        note.push_str(l.among(
+                            " 其中未签名包需要在上面允许非官方签名。",
+                            " 其中未簽章套件需要在上面允許非官方簽章。",
+                            " Unsigned packages need Allow unofficial signatures above.",
+                        ));
+                    }
+                    y = widgets::paragraph(&mut c, t, f, y, &note);
+                }
+                if catalog.truncated {
+                    y = widgets::paragraph(
+                        &mut c,
+                        t,
+                        f,
+                        y,
+                        l.among(
+                            "目录中的文件超过扫描上限，只显示了前面的包。",
+                            "目錄中的檔案超過掃描上限，只顯示了前面的套件。",
+                            "The directory holds more files than the scan reads; only the first packages are shown.",
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    Frame::new(
+        t,
+        fit(c, t, y),
+        out,
+        l.among("AERA 插件", "AERA 外掛", "AERA plugins"),
+        top,
+    )
+}
+
 pub fn settings(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
@@ -3050,6 +3267,18 @@ pub fn settings(cx: &Ctx) -> Frame {
         "開啟後提高恢復模式下的充電電流上限，接在充電器上的手機會充得更快；關閉則依原廠設定充電。",
         "Raises the current limit while the recovery runs, so a phone on a charger fills faster; switched off, it charges as the maker set it.",
     ));
+    y = widgets::section(&mut c, t, f, y, l.among("安全", "安全", "Security"));
+    let security = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[Row::new(l.among("AERA 插件", "AERA 外掛", "AERA plugins"))
+            .icon(GREEN, Icon::Shield)
+            .subtitle(l.among("插件目录、签名与开关", "外掛目錄、簽章與開關", "Plugin directory, signatures and switches"))],
+    );
+    out.extend(hits(&security.rows, &[Action::Open(Screen::AeraSettings)]));
+    y = security.bottom;
     Frame::new(
         t,
         fit(c, t, y),

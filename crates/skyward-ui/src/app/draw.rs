@@ -901,6 +901,7 @@ mod tests {
             Screen::Decrypt,
             Screen::Home,
             Screen::Settings,
+            Screen::AeraSettings,
             Screen::Control,
             Screen::Tiles,
             Screen::Lock,

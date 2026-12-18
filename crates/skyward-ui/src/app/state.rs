@@ -218,6 +218,12 @@ pub struct State {
     /// The browser page: its address, what the engine draws, and how far it
     /// has come.
     pub web: Web,
+    /// AERA plugin packages are enabled, and manifests without an official
+    /// signature are accepted.
+    pub allow_aera_plugins: bool,
+    pub allow_unofficial_aera_plugins: bool,
+    /// The AERA packages read for the plugin page.
+    pub aera_catalog: Option<Result<AeraCatalog, String>>,
     /// The modules the phone's root manager keeps, read when the page
     /// opens, or why they could not be read.
     pub modules: Option<Result<Vec<ModuleRow>, String>>,
@@ -523,6 +529,9 @@ impl Default for State {
             magisk: None,
             magisk_job: None,
             web: Web::default(),
+            allow_aera_plugins: false,
+            allow_unofficial_aera_plugins: false,
+            aera_catalog: None,
             modules: None,
             module_at: None,
             lsp: Vec::new(),

@@ -64,6 +64,10 @@ pub enum Switch {
     KeepBackups,
     /// Leave the second system when a factory reset keeps files.
     KeepSystems,
+    /// Read AERA plugin packages from shared storage.
+    AeraPlugins,
+    /// Accept AERA manifests without an official signature.
+    UnofficialAeraPlugins,
 }
 
 /// A log the logs page exports.

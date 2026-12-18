@@ -67,6 +67,12 @@ pub struct Settings {
     pub double_tap: bool,
     /// Keep the lock screen's password for the starts that follow.
     pub remember_password: bool,
+    /// AERA plugin packages are enabled.
+    #[serde(default)]
+    pub allow_aera_plugins: bool,
+    /// AERA manifests without an official signature are accepted.
+    #[serde(default)]
+    pub allow_unofficial_aera_plugins: bool,
     /// Whether the WLAN was on at the last start, and is turned on again.
     pub wlan: bool,
     /// Whether the WLAN joins the saved networks it finds in reach.
@@ -284,6 +290,8 @@ impl Settings {
             file_transfer: state.file_transfer,
             fast_charge: state.fast_charge,
             adb: state.adb,
+            allow_aera_plugins: state.allow_aera_plugins,
+            allow_unofficial_aera_plugins: state.allow_unofficial_aera_plugins,
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -402,6 +410,8 @@ impl Settings {
         }
         state.file_transfer = self.file_transfer;
         state.adb = self.adb;
+        state.allow_aera_plugins = self.allow_aera_plugins;
+        state.allow_unofficial_aera_plugins = self.allow_unofficial_aera_plugins;
         state.fast_charge = self.fast_charge;
         if self.record_scale < crate::record::SCALES.len() {
             state.record.scale = self.record_scale;
@@ -616,6 +626,8 @@ mod tests {
             vibration: 0.4,
             file_transfer: false,
             adb: false,
+            allow_aera_plugins: true,
+            allow_unofficial_aera_plugins: true,
             wlan_on: true,
             check_signature: true,
             keep_recovery: false,
@@ -637,6 +649,7 @@ mod tests {
         );
         assert!(!back.follow_system_zone && back.wlan_on);
         assert!(!back.adb && !back.file_transfer, "each of the port's switches off");
+        assert!(back.allow_aera_plugins && back.allow_unofficial_aera_plugins, "the AERA switches keep their values");
         assert_eq!(
             back.system_zone, state.system_zone,
             "a zone of the system's that the pages do not list"

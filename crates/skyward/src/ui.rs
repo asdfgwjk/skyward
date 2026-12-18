@@ -45,7 +45,7 @@ use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
-    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
+    AeraCatalog, AeraKind, AeraPlugin, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
     FileRow, FileTask, FolderRefused, FsAction, FsRow, Have,
     Held, Keep, LeftOut, LeftOutWhy, LogSources,
     ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys,
@@ -942,6 +942,63 @@ impl Pages<'_> {
         if let Some(told) = told {
             self.app.set_usb_drive(told);
         }
+        Ok(())
+    }
+
+    /// The plugin directory as the AERA settings page sees it. A package is
+    /// only read after its manifest's Ed25519 signature says it is official,
+    /// unless unofficial signatures are enabled there.
+    fn scan_aera(&mut self) -> Result<()> {
+        if self.app.screen() != Screen::AeraSettings || !self.app.state.allow_aera_plugins {
+            return Ok(());
+        }
+        let lang = self.app.state.lang;
+        let locale = match lang {
+            Lang::Hans => "zh-CN",
+            Lang::Hant => "zh-TW",
+            other => other.tag(),
+        };
+        let scan = if self.app.state.data.storage_open() {
+            skyward_aera::Catalog::scan_localized(
+                Path::new(skyward_crypto::data::SDCARD),
+                self.app.state.allow_unofficial_aera_plugins,
+                Some(locale),
+            )
+            .map(|catalog| AeraCatalog {
+                plugins: catalog
+                    .plugins()
+                    .map(|plugin| AeraPlugin {
+                        id: plugin.id.clone(),
+                        name: plugin.name.clone(),
+                        version: plugin.version.clone(),
+                        description: plugin.description.clone(),
+                        kind: match plugin.kind {
+                            skyward_aera::Kind::Ui => AeraKind::Ui,
+                            skyward_aera::Kind::Browser => AeraKind::Browser,
+                            skyward_aera::Kind::RetroArch => AeraKind::RetroArch,
+                            skyward_aera::Kind::Gallery => AeraKind::Gallery,
+                            skyward_aera::Kind::Telegram => AeraKind::Telegram,
+                            skyward_aera::Kind::Font => AeraKind::Font,
+                            skyward_aera::Kind::Unsupported => AeraKind::Unsupported,
+                        },
+                        official: plugin.official,
+                    })
+                    .collect(),
+                rejected: catalog.rejected,
+                rejected_unsigned: catalog.rejected_unsigned,
+                truncated: catalog.truncated,
+            })
+            .map_err(|error| format!("{error:#}"))
+        } else {
+            Err(lang
+                .among(
+                    "内部存储当前不可用。",
+                    "內部儲存空間目前無法使用。",
+                    "Internal storage is not available right now.",
+                )
+                .to_string())
+        };
+        self.app.set_aera_catalog(scan);
         Ok(())
     }
 
@@ -3995,6 +4052,7 @@ impl Pages<'_> {
                 }
             }
             Effect::WebClose => self.close_web(),
+            Effect::ScanAera => self.scan_aera()?,
             Effect::ReadModules => self.app.set_modules(modules::read()),
             Effect::ModuleSwitch { id, on } => {
                 ensure!(self.modules_worker.is_none(), "a module is being installed already");

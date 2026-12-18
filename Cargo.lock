@@ -2583,6 +2583,7 @@ dependencies = [
  "procfs",
  "serde_json",
  "sha2 0.10.9",
+ "skyward-aera",
  "skyward-backup",
  "skyward-binder",
  "skyward-block",
@@ -2611,6 +2612,19 @@ dependencies = [
  "ureq",
  "zip 8.6.0",
  "zstd",
+]
+
+[[package]]
+name = "skyward-aera"
+version = "0.6.2-ossi"
+dependencies = [
+ "anyhow",
+ "hex",
+ "libc",
+ "ring",
+ "serde_json",
+ "tempfile",
+ "zip 8.6.0",
 ]
 
 [[package]]

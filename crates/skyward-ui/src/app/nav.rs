@@ -365,6 +365,14 @@ impl App {
                 self.state.typing = false;
                 vec![Effect::ReadModules]
             }
+            Screen::AeraSettings => {
+                if self.state.allow_aera_plugins && self.state.data.storage_open() {
+                    self.state.aera_catalog = None;
+                    vec![Effect::ScanAera]
+                } else {
+                    Vec::new()
+                }
+            }
             Screen::Lsp => vec![Effect::ReadLsp],
             Screen::Web => {
                 self.state.typing = false;

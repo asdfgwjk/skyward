@@ -147,6 +147,9 @@ impl App {
                 self.refresh();
             }
             Action::Toggle(switch) => {
+                if switch == Switch::UnofficialAeraPlugins && !self.state.allow_aera_plugins {
+                    return Vec::new();
+                }
                 let on = match switch {
                     Switch::Vibrate => &mut self.state.vibrate,
                     Switch::FileTransfer => &mut self.state.file_transfer,
@@ -166,6 +169,8 @@ impl App {
                     Switch::FollowSystemTheme => &mut self.state.follow_system_theme,
                     Switch::NightTheme => &mut self.state.night_theme,
                     Switch::KeepSystems => &mut self.state.keep_systems,
+                    Switch::AeraPlugins => &mut self.state.allow_aera_plugins,
+                    Switch::UnofficialAeraPlugins => &mut self.state.allow_unofficial_aera_plugins,
                     Switch::Wlan | Switch::SystemTimeZone => {
                         unreachable!("the switch is turned above")
                     }
@@ -187,6 +192,13 @@ impl App {
                 if switch == Switch::RememberPassword && !now_on {
                     return vec![Effect::ForgetPassword];
                 }
+                if matches!(switch, Switch::AeraPlugins | Switch::UnofficialAeraPlugins) {
+                    self.state.aera_catalog = None;
+                    if self.state.allow_aera_plugins && self.state.data.storage_open() {
+                        return vec![Effect::ScanAera];
+                    }
+                    return Vec::new();
+                }
             }
             Action::OpenUsbFiles => {
                 self.state.files_before_usb = Some(self.state.files.path.clone());
@@ -196,6 +208,13 @@ impl App {
             }
             Action::EjectUsb => return vec![Effect::EjectUsb],
             Action::ScanUsb => return vec![Effect::ScanUsb],
+            Action::ScanAera => {
+                if self.state.allow_aera_plugins && self.state.data.storage_open() {
+                    self.state.aera_catalog = None;
+                    return vec![Effect::ScanAera];
+                }
+                return Vec::new();
+            }
             Action::ChooseExport => {
                 self.choose_partition();
                 return Vec::new();

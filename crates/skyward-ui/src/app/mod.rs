@@ -36,8 +36,10 @@ use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 
 mod act;
 mod avb;
+mod aera;
 mod partition;
 pub use avb::AvbSlot;
+pub use aera::*;
 pub use partition::{PartExport, PartRow};
 mod control_panel;
 mod backup;
@@ -137,6 +139,9 @@ pub enum Screen {
     Fetch,
     /// The applications the data partition holds.
     DataApps,
+    /// The AERA plugin packages, their signatures, and the switches that
+    /// allow them.
+    AeraSettings,
     /// The applications the system came with.
     SystemApps,
     /// One application's own page.
@@ -626,6 +631,8 @@ pub enum Action {
     OpenUsbFiles,
     EjectUsb,
     ScanUsb,
+    /// Scan shared storage for AERA plugin packages.
+    ScanAera,
     /// Choose what to do to the partition that page shows.
     ChooseFs(FsChoice),
     /// Stop copying, moving or deleting.
@@ -996,6 +1003,9 @@ pub enum Effect {
     /// Read the partitions for the filesystem page, which has just opened,
     /// telling them with [`App::set_filesystems`].
     ReadFilesystems,
+    /// Scan shared storage for AERA plugin packages, telling what it found
+    /// with [`App::set_aera_catalog`].
+    ScanAera,
     ReadAvb,
     SetAvb { verity: bool, verification: bool, usb: bool },
     ReadPartitions,

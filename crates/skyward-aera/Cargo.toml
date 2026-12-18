@@ -1,0 +1,22 @@
+[package]
+name = "skyward-aera"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AERA plugin packages: manifest, Ed25519 signature, and catalog scanning."
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+ring = "0.17.14"
+serde_json = "1.0.154"
+zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+hex = { workspace = true }
+tempfile = "3.27.0"
