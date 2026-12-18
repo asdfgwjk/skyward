@@ -381,7 +381,7 @@ logs = [
 # update server is: the port's releases, unless a repository is named here.
 # [update]
 # server = "https://…"
-# skyward = "liuyimeng1024-ui/skyward-for-oneplusace6"
+# skyward = "asdfgwjk/skyward"
 
 # The stock build the recovery is made on is ColorOS 16.1, whose factory
 # package names itself PKG110_11.F.53_2530_202606082356. Its

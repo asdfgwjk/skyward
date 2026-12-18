@@ -7,7 +7,7 @@ use serde::Deserialize;
 /// The repository Skyward asks for its newest release where the device's
 /// configuration names none: this port's own, not upstream's, whose zips are
 /// for other phones.
-pub const DEFAULT_REPO: &str = "liuyimeng1024-ui/skyward-for-oneplusace6";
+pub const DEFAULT_REPO: &str = "asdfgwjk/skyward";
 
 /// Where GitHub answers which release of Skyward is the newest, in the
 /// repository `repo` names as `owner/repo`.
@@ -198,6 +198,11 @@ mod tests {
     /// What GitHub answered of the newest release on 2026-11-07, with the
     /// parts that do not matter here left out.
     const ANSWERED_013: &str = r#"{"url":"https://api.github.com/repos/kirklin/skyward/releases/437365758","tag_name":"v0.1.3","name":"v0.1.3","draft":false,"prerelease":false,"assets":[{"url":"https://api.github.com/repos/kirklin/skyward/releases/assets/719751468","id":719751468,"name":"SHA256SUMS","label":"","content_type":"application/octet-stream","state":"uploaded","size":2337,"digest":"sha256:052f9ca757baeb2eac78c8e546bcc54178f6bb9bf9e5bde53fa81b3f48448957","browser_download_url":"https://github.com/kirklin/skyward/releases/download/v0.1.3/SHA256SUMS"},{"url":"https://api.github.com/repos/kirklin/skyward/releases/assets/719751598","id":719751598,"name":"skyward-v0.1.3-ishtar-OS3.0.308.0.WMACNXM.zip","label":"Xiaomi 13 Ultra (ishtar)","content_type":"application/zip","state":"uploaded","size":42739608,"digest":"sha256:62b66f7d13a0eb6c9af3359b5ec6f9c223fd9a86b1f8abab3e9d2646cb2ce534","browser_download_url":"https://github.com/kirklin/skyward/releases/download/v0.1.3/skyward-v0.1.3-ishtar-OS3.0.308.0.WMACNXM.zip"},{"url":"https://api.github.com/repos/kirklin/skyward/releases/assets/719751747","id":719751747,"name":"skyward-v0.1.3-nezha-OS4.0.4.0.XPACNXM.zip","label":"Xiaomi 17 Ultra (nezha)","content_type":"application/zip","state":"uploaded","size":43145196,"digest":"sha256:9f6165079529418d8f6635beddfdd9abf9a70c89d69eb467a9922b0db69bfaf1","browser_download_url":"https://github.com/kirklin/skyward/releases/download/v0.1.3/skyward-v0.1.3-nezha-OS4.0.4.0.XPACNXM.zip"}]}"#;
+
+    #[test]
+    fn the_default_release_repository_is_the_ports_own() {
+        assert_eq!(latest(DEFAULT_REPO), "https://api.github.com/repos/asdfgwjk/skyward/releases/latest");
+    }
 
     #[test]
     fn the_newest_release_gives_the_zip_for_the_phone() {
