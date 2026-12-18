@@ -39,6 +39,11 @@ impl App {
                     }
                     _ => {}
                 }
+                if s == Screen::Search && self.screen() == Screen::Home {
+                    // The home page looks through everything, whatever page
+                    // the field was last opened from.
+                    self.state.search_scope = SearchScope::Features;
+                }
                 if s == Screen::Search
                     && self.screen() == Screen::Home
                     && !self.split_active()
@@ -277,6 +282,21 @@ impl App {
                     self.app_opened(app);
                     self.open(Screen::AppInfo);
                 }
+            }
+            Action::AppPage(to) => {
+                self.state.app_page = to;
+                self.refresh();
+                return Vec::new();
+            }
+            Action::SysPage(to) => {
+                self.state.sys_page = to;
+                self.refresh();
+                return Vec::new();
+            }
+            Action::SearchApps => {
+                self.state.search_scope = SearchScope::Apps;
+                self.state.search.clear();
+                return self.act(Action::Open(Screen::Search), now);
             }
             Action::AppExport => {
                 if let Some(app) = &self.state.app_open {
@@ -1183,8 +1203,6 @@ impl App {
                     Screen::Wallpaper
                     | Screen::Serve
                     | Screen::Fetch
-                    | Screen::DataApps
-                    | Screen::SystemApps
                     | Screen::Modules
                     | Screen::HomeTitle => {
                         self.state.typing = true;
@@ -1488,7 +1506,6 @@ impl App {
                     | Field::HomeTitle
                     | Field::ServeDir
                     | Field::FetchUrl
-                    | Field::AppsSearch
                     | Field::ModulesSearch => {
                         unreachable!("the network page has no address field")
                     }
@@ -1498,7 +1515,6 @@ impl App {
             Screen::HomeTitle => &mut self.state.home_title,
             Screen::Serve => &mut self.state.serve_dir,
             Screen::Fetch => &mut self.state.fetch_url,
-            Screen::DataApps | Screen::SystemApps => &mut self.state.apps_search,
             Screen::Modules => &mut self.state.modules_search,
             Screen::Web => &mut self.state.web.url,
             Screen::WlanStatic => match self.state.static_field {
@@ -1506,7 +1522,7 @@ impl App {
                 Field::Mask => &mut self.state.static_ip.mask,
                 Field::Gateway => &mut self.state.static_ip.gateway,
                 Field::Dns => &mut self.state.static_ip.dns,
-                Field::Name | Field::Password | Field::WallpaperDir | Field::HomeTitle | Field::ServeDir | Field::FetchUrl | Field::AppsSearch | Field::ModulesSearch => {
+                Field::Name | Field::Password | Field::WallpaperDir | Field::HomeTitle | Field::ServeDir | Field::FetchUrl | Field::ModulesSearch => {
                     unreachable!("the address page has no name or password")
                 }
             },
@@ -1682,11 +1698,18 @@ impl App {
             }
             Cap::Show(layer) => self.state.layer = layer,
             Cap::Enter => match self.screen() {
-                Screen::Search => {
-                    if let Some(first) = search::find_on(&self.state.search, l, |screen| self.state.offers(screen)).first() {
-                        return self.act(Action::Open(first.screen), now);
+                Screen::Search => match self.state.search_scope {
+                    SearchScope::Features => {
+                        if let Some(first) = search::find_on(&self.state.search, l, |screen| self.state.offers(screen)).first() {
+                            return self.act(Action::Open(first.screen), now);
+                        }
                     }
-                }
+                    SearchScope::Apps => {
+                        if let Some(first) = self.first_app_match(&self.state.search) {
+                            return self.act(Action::OpenDataApp(first), now);
+                        }
+                    }
+                },
                 Screen::Decrypt if self.state.code.is_empty() => self.say(l.pick(texts::toast::ENTER_LOCK), now),
                 Screen::Decrypt => {
                     let code = std::mem::take(&mut self.state.code);
@@ -1783,8 +1806,8 @@ impl App {
                     self.refresh();
                     return self.act(Action::FetchStart, now);
                 }
-                // The lists' keyboards only narrow what they list.
-                Screen::DataApps | Screen::SystemApps | Screen::Modules => {
+                // The module list's keyboard only narrows what it lists.
+                Screen::Modules => {
                     self.state.typing = false;
                     self.refresh();
                 }

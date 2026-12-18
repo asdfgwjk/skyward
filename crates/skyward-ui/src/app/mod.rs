@@ -466,6 +466,12 @@ pub enum Action {
     /// Open a row of the user applications, or of the system's.
     OpenDataApp(usize),
     OpenSystemApp(usize),
+    /// Turn the user applications' page to another screen of them.
+    AppPage(usize),
+    /// Turn the system applications' page to another screen of them.
+    SysPage(usize),
+    /// Open the search page looking through the applications.
+    SearchApps,
     /// Take the application's APK out, remove it, or queue its state.
     AppExport,
     AppRemove,

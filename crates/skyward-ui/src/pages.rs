@@ -11,7 +11,7 @@ use crate::app::{
     Menu, Pick, Place, RecordSetting, Region,
     Rows, SCREEN_OFF, Screen, Serving, SkywardCheck,
     SkywardEnd, SkywardJob, SkywardStage, Slider, Source,
-    State, Switch, SystemsWork, TARGETS, TIME_ZONES,
+    SearchScope, State, Switch, SystemsWork, TARGETS, TIME_ZONES,
     Target, Task, UTC, UsbDrive, UsbLink,
     WIPES, Wipe, Web, WebFocus, WebFrame,
     WebStanding, FRAME_HEIGHT, FRAME_WIDTH, installs, listed,
@@ -1342,201 +1342,165 @@ pub fn fetch(cx: &Ctx) -> Frame {
     Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("网络下载", "網路下載", "Download"), top) }
 }
 
-/// The applications the data partition holds.
-/// The applications the query leaves, in the order the page lists them.
-fn apps_shown(s: &State, system: bool) -> Vec<usize> {
-    let query = s.apps_search.trim().to_lowercase();
-    let listed = if system { &s.system_apps } else { &s.data_apps };
-    match listed {
-        Some(Ok(rows)) => rows
-            .iter()
-            .enumerate()
-            .filter(|(_, app)| {
-                query.is_empty() || app.label().to_lowercase().contains(&query) || app.package.to_lowercase().contains(&query)
-            })
-            .map(|(at, _)| at)
-            .collect(),
-        _ => Vec::new(),
-    }
+/// How many rows of `sample` fit on a page whose content starts at `top`.
+fn rows_that_fit(t: &Theme, f: &Fonts, top: f32, sample: &Row) -> usize {
+    let probe = Canvas::band(t.m.w, 1, 0..1, 0..t.m.w, t.pal.bg);
+    let h = widgets::one_height(&probe, t, f, sample);
+    let room = t.m.h as f32 - top - t.m.margin * 2.0 - h / 2.0;
+    ((room / h).floor() as usize).max(1)
 }
 
-/// One application row as the page lists it.
-fn app_widget_row<'a>(app: &'a crate::app::AppRow, detail: &'a str, l: Lang) -> Row<'a> {
-    let mut row = Row::new(app.label()).icon(if app.disabled { SLATE } else { BLUE }, Icon::Layers).subtitle(detail);
-    if let Some(icon) = &app.icon {
-        row = row.app_icon(icon);
-    }
-    if app.disabled {
-        row = row.trail(Trail::Value(l.among("已停用", "已停用", "Off")));
-    }
-    row
+/// The touch area of a pill: a little taller than the pill itself, as the
+/// stock buttons' own area is.
+fn pill_hit(t: &Theme, x: f32, y: f32, w: f32, h: f32, action: Action) -> Hit {
+    let pad = (t.m.dp(44.0) - h).max(0.0) / 2.0;
+    Hit { rect: Rect::new(x - t.m.dp(4.0), y - pad, w + t.m.dp(8.0), h + pad * 2.0), action }
 }
 
-/// The row that switches between the user's applications and the system's.
-fn apps_switch_row<'a>(l: Lang, system: bool) -> Row<'a> {
-    if system {
-        Row::new(l.among("用户应用", "使用者應用", "Installed by you")).icon(BLUE, Icon::Layers)
+/// The pager a page turned a screen at a time draws at its top right: the
+/// count and a way back and on. The three cells keep their places whether
+/// they can be used or not, so a finger that just turned the page does not
+/// turn it back.
+#[allow(clippy::too_many_arguments)]
+fn pager(t: &Theme, f: &Fonts, c: &mut Canvas, out: &mut Vec<Hit>, l: Lang, y: f32, page: usize, pages: usize, turn: fn(usize) -> Action) {
+    let ph = t.m.dp(widgets::PILL_DP);
+    if pages <= 1 {
+        let only = l.among("只有一页", "只有一頁", "One page");
+        let w = widgets::pill_width(c, t, f, only);
+        let x = t.m.w as f32 - t.m.margin - w;
+        widgets::pill(c, t, f, x, y, only, t.pal.search, t.pal.text);
+        return;
+    }
+    let gaps = t.m.dp(widgets::PILL_GAP_DP);
+    let counter = format!("{}/{}", page + 1, pages);
+    let back = l.among("上一页", "上一頁", "Newer");
+    let fwd = l.among("下一页", "下一頁", "Older");
+    let w_prev = widgets::pill_width(c, t, f, back);
+    let w_next = widgets::pill_width(c, t, f, fwd);
+    let w_counter = c.text_width(&f.value, &counter, t.m.sub_px) + t.m.dp(8.0);
+    let x_next = t.m.w as f32 - t.m.margin - w_next;
+    let x_counter = x_next - gaps - w_counter;
+    let x_prev = x_counter - gaps - w_prev;
+    let faint = t.pal.subtitle;
+    // The right third of the screen turns the page on: a finger a little
+    // wide still turns it.
+    if page + 1 < pages {
+        out.push(Hit { rect: Rect::new(t.m.w as f32 * 0.66, y - t.m.dp(12.0), t.m.w as f32 * 0.34 - t.m.margin, ph + t.m.dp(24.0)), action: turn(page + 1) });
+    }
+    if page > 0 {
+        let wd = widgets::pill(c, t, f, x_prev, y, back, t.pal.search, t.pal.text);
+        let left = x_prev - t.m.dp(16.0);
+        let right = (x_prev + wd + t.m.dp(8.0)).min(t.m.w as f32 * 0.62);
+        out.push(Hit { rect: Rect::new(left, y - t.m.dp(10.0), (right - left).max(wd), ph + t.m.dp(20.0)), action: turn(page - 1) });
     } else {
-        Row::new(l.among("系统应用", "系統應用", "System applications")).icon(SLATE, Icon::Gear)
+        widgets::pill(c, t, f, x_prev, y, back, t.pal.search, faint);
+    }
+    c.text_center(&f.value, &counter, x_counter + w_counter / 2.0, y + ph / 2.0, t.m.sub_px, faint);
+    if page + 1 < pages {
+        widgets::pill(c, t, f, x_next, y, fwd, t.pal.search, t.pal.text);
+    } else {
+        widgets::pill(c, t, f, x_next, y, fwd, t.pal.search, faint);
     }
 }
 
+/// The applications the data partition holds, newest first, one screen at a
+/// time: a screen fits what the phone's height leaves rather than laying the
+/// whole list out tall.
 pub fn data_apps(cx: &Ctx) -> Frame {
-    apps_page(cx, false)
-}
-
-/// The applications the system came with.
-pub fn system_apps(cx: &Ctx) -> Frame {
-    apps_page(cx, true)
-}
-
-fn apps_page(cx: &Ctx, system: bool) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let m = &t.m;
-    let query = s.apps_search.trim().to_lowercase();
-    let listed = if system { &s.system_apps } else { &s.data_apps };
-
-    // The rows the query leaves are known before the canvas is made.  The
-    // page is a long one: its canvas holds one screen's worth of header and
-    // footer above whatever the applications themselves take, instead of
-    // the fixed three screens a long_page has, so the last application is
-    // on the page and can be scrolled to.
-    let mut shown: Vec<usize> = Vec::new();
-    let mut details: Vec<String> = Vec::new();
-    if let Some(Ok(rows)) = listed {
-        shown = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, app)| {
-                query.is_empty() || app.label().to_lowercase().contains(&query) || app.package.to_lowercase().contains(&query)
-            })
-            .map(|(at, _)| at)
-            .collect();
-        details = shown.iter().map(|&at| format!("{} · {}", rows[at].package, fmt::bytes(rows[at].size))).collect();
-    }
-    let widgets_rows: Vec<Row> = match listed {
-        Some(Ok(rows)) if !shown.is_empty() => shown
-            .iter()
-            .zip(&details)
-            .map(|(&at, detail)| app_widget_row(&rows[at], detail, l))
-            .collect(),
-        _ => Vec::new(),
-    };
-    if !s.typing && !widgets_rows.is_empty() {
-        return apps_rows_page(cx, system, &shown, &widgets_rows, listed);
-    }
-    let actions: Vec<Action> =
-        shown.iter().map(|&at| if system { Action::OpenSystemApp(at) } else { Action::OpenDataApp(at) }).collect();
-    // A page tall enough for a very long list; it is trimmed to the
-    // content at the end. Measuring the list first would lay every long row
-    // out twice on every band, which the application page cannot afford.
-    let roomy = m.h * 3 + (widgets_rows.len() as u32).saturating_mul(m.h * 2);
-    let mut c = sheet(cx, roomy, t.pal.bg);
-    let mut out = Vec::new();
-    let top = m.content_top;
-    // The search narrows the list while it is typed: a name or a package.
-    let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索应用", "搜尋應用程式", "Search apps"));
-    let typed = typing_text(s, &s.apps_search, s.typing);
-    let at = if s.typing { s.caret + s.composing.chars().count() } else { s.apps_search.chars().count() };
-    let (below, caret) = widgets::text_field_at(&mut c, t, f, field_y, &typed, at);
-    let field_top = field_y;
-    out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::AppsSearch) });
-    let mut list_top = below + m.card_gap;
-    // How many there are, and how to narrow them.
-    if let Some(Ok(rows)) = listed {
-        let n = rows.len();
-        let hint = l.among(
-            format!("共 {n} 个应用，输入名称或包名筛选"),
-            format!("共 {n} 個應用程式，輸入名稱或包名篩選"),
-            format!("{n} apps in all; type a name or a package to filter"),
-        );
-        list_top = widgets::footnote(&mut c, t, f, list_top, &hint) + m.card_gap;
-    }
-    let mut y = match listed {
-        None => widgets::footnote(&mut c, t, f, list_top, l.among("正在读取应用", "正在讀取應用", "Reading applications")),
-        Some(Err(error)) => widgets::footnote(&mut c, t, f, list_top, error),
-        Some(Ok(rows)) if rows.is_empty() => widgets::footnote(
-            &mut c,
-            t,
-            f,
-            list_top,
-            if system { l.among("这里没有应用", "這裡沒有應用", "No applications here") } else { l.among("数据分区里没有应用", "資料分區裡沒有應用程式", "No apps in the data partition") },
-        ),
-        Some(Ok(_)) => {
-            if widgets_rows.is_empty() {
-                widgets::footnote(&mut c, t, f, list_top, l.among("没有匹配的应用", "沒有符合的應用", "No application matches"))
-            } else {
-                let list = widgets::list(&mut c, t, f, list_top, &widgets_rows);
-                out.extend(hits(&list.rows, &actions));
-                list.bottom
-            }
-        }
-    };
-    let other = if system {
-        Row::new(l.among("用户应用", "使用者應用", "Installed by you")).icon(BLUE, Icon::Layers)
-    } else {
-        Row::new(l.among("系统应用", "系統應用", "System applications")).icon(SLATE, Icon::Gear)
-    };
-    let switch = widgets::list(&mut c, t, f, y + m.card_gap, &[other]);
-    out.extend(hits(&switch.rows, &[Action::Open(if system { Screen::DataApps } else { Screen::SystemApps })]));
-    y = switch.bottom;
-    if s.typing {
-        keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
-    }
-    Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, fit(c, t, y), out, if system { l.among("系统应用", "系統應用", "System applications") } else { l.among("应用管理", "應用管理", "Applications") }, top) }
-}
-
-/// The application page with its long list drawn a row at a time. The
-/// header (search and count) stays a small canvas; each application row is
-/// made only when it scrolls into view, so the page does not lay every
-/// application's words and icon out again on every band.
-fn apps_rows_page(cx: &Ctx, system: bool, shown: &[usize], widgets_rows: &[Row], listed: &Option<Result<Vec<crate::app::AppRow>, String>>) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let m = &t.m;
+    let top = t.m.content_top;
     let mut c = page(cx);
     let mut out = Vec::new();
-    let top = m.content_top;
-    let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索应用", "搜尋應用程式", "Search apps"));
-    let (below, _) = widgets::text_field_at(&mut c, t, f, field_y, &s.apps_search, s.apps_search.chars().count());
-    out.push(Hit { rect: Rect::new(m.margin, field_y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::AppsSearch) });
-    let mut list_top = below + m.card_gap;
-    if let Some(Ok(rows)) = listed {
-        let n = rows.len();
-        let hint = l.among(
-            format!("共 {n} 个应用，输入名称或包名筛选"),
-            format!("共 {n} 個應用程式，輸入名稱或包名篩選"),
-            format!("{n} apps in all; type a name or a package to filter"),
-        );
-        list_top = widgets::footnote(&mut c, t, f, list_top, &hint) + m.card_gap;
+    let mut sample = Row::new("Ag").icon(PURPLE, Icon::Layers);
+    sample.sub = Some("com.example.app");
+    let per = rows_that_fit(t, f, top, &sample);
+    let mut rows: Vec<Row> = Vec::new();
+    let mut acts: Vec<Action> = Vec::new();
+    let mut pages = 1usize;
+    match &s.data_apps {
+        None => rows.push(Row::new(l.among("正在读取…", "正在讀取…", "Reading…"))),
+        Some(Err(why)) => {
+            let mut row = Row::new(l.among("读取失败", "讀取失敗", "Not read"));
+            row.sub = Some(why.as_str());
+            rows.push(row);
+        }
+        Some(Ok(list)) if list.is_empty() => rows.push(Row::new(l.among("数据分区里没有应用", "資料分區裡沒有應用程式", "No apps in the data partition"))),
+        Some(Ok(list)) => {
+            pages = list.len().div_ceil(per).max(1);
+            let page = s.app_page.min(pages - 1);
+            let (from, to) = (page * per, ((page + 1) * per).min(list.len()));
+            for (k, a) in list.iter().enumerate().take(to).skip(from) {
+                let mut row = Row::new(&a.label).icon(PURPLE, Icon::Layers);
+                row.sub = Some(a.package.as_str());
+                rows.push(row);
+                acts.push(Action::OpenDataApp(k));
+            }
+        }
     }
-    list_top = list_top.ceil();
-    let mut edges = vec![list_top];
-    for row in widgets_rows {
-        let h = widgets::row_height(&c, t, f, row);
-        let y = *edges.last().expect("a list has a top edge");
-        edges.push(y + h);
+    let page = s.app_page.min(pages.saturating_sub(1));
+    // The search pill stands on the line the back arrow is on; the pager on
+    // the title's.
+    let ph = t.m.dp(widgets::PILL_DP);
+    let py = t.m.back_cy - ph / 2.0;
+    let pager_y = t.m.title_top + t.m.title_px * 0.46 - ph / 2.0;
+    let mut x = t.m.w as f32 - t.m.margin;
+    let search_label = l.among("搜索应用", "搜尋應用程式", "Search apps");
+    let w = widgets::pill_width(&c, t, f, search_label);
+    x -= w;
+    let wd = widgets::pill(&mut c, t, f, x, py, search_label, t.pal.search, t.pal.text);
+    out.push(pill_hit(t, x, py, wd, ph, Action::SearchApps));
+    let sys_label = l.among("系统应用", "系統應用", "System applications");
+    let w = widgets::pill_width(&c, t, f, sys_label);
+    x -= t.m.dp(widgets::PILL_GAP_DP) + w;
+    let wd = widgets::pill(&mut c, t, f, x, py, sys_label, t.pal.search, t.pal.subtitle);
+    out.push(pill_hit(t, x, py, wd, ph, Action::Open(Screen::SystemApps)));
+    pager(t, f, &mut c, &mut out, l, pager_y, page, pages, Action::AppPage);
+    let listed = widgets::list(&mut c, t, f, top, &rows);
+    out.extend(hits(&listed.rows, &acts));
+    Frame::new(t, c, out, l.among("应用管理", "應用管理", "Applications"), top)
+}
+
+/// The applications the system came with, laid out as the owner's are but
+/// only to be looked at: taking one away keeps the system from starting.
+pub fn system_apps(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let top = t.m.content_top;
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let mut sample = Row::new("Ag").icon(SLATE, Icon::Layers);
+    sample.sub = Some("/system/app");
+    let per = rows_that_fit(t, f, top, &sample);
+    let mut rows: Vec<Row> = Vec::new();
+    let mut acts: Vec<Action> = Vec::new();
+    let mut pages = 1usize;
+    match &s.system_apps {
+        None => rows.push(Row::new(l.among("正在读取…", "正在讀取…", "Reading…"))),
+        Some(Err(why)) => {
+            let mut row = Row::new(l.among("读取失败", "讀取失敗", "Not read"));
+            row.sub = Some(why.as_str());
+            rows.push(row);
+        }
+        Some(Ok(list)) if list.is_empty() => rows.push(Row::new(l.among("没有读到系统应用", "沒有讀到系統應用程式", "No system apps read"))),
+        Some(Ok(list)) => {
+            pages = list.len().div_ceil(per).max(1);
+            let page = s.sys_page.min(pages - 1);
+            let (from, to) = (page * per, ((page + 1) * per).min(list.len()));
+            for (k, a) in list.iter().enumerate().take(to).skip(from) {
+                let mut row = Row::new(&a.label).icon(SLATE, Icon::Layers);
+                row.sub = Some(a.package.as_str());
+                rows.push(row);
+                acts.push(Action::OpenSystemApp(k));
+            }
+        }
     }
-    let switch = apps_switch_row(l, system);
-    let switch_h = widgets::row_height(&c, t, f, &switch);
-    let app_bottom = *edges.last().expect("a list has a top edge");
-    let switch_top = app_bottom + m.card_gap;
-    edges.push(switch_top + switch_h);
-    let card_w = m.w as f32 - m.margin * 2.0;
-    for (i, &at) in shown.iter().enumerate() {
-        out.push(Hit {
-            rect: Rect::new(m.margin, edges[i], card_w, edges[i + 1] - edges[i]),
-            action: if system { Action::OpenSystemApp(at) } else { Action::OpenDataApp(at) },
-        });
-    }
-    out.push(Hit {
-        rect: Rect::new(m.margin, switch_top, card_w, switch_h),
-        action: Action::Open(if system { Screen::DataApps } else { Screen::SystemApps }),
-    });
-    let header_h = edges[0] as u32;
-    let header = c.crop_height(header_h);
-    let mut frame = Frame::new(t, header, out, if system { l.among("系统应用", "系統應用", "System applications") } else { l.among("应用管理", "應用管理", "Applications") }, top);
-    frame.rows = Some(Rows { edges, action: None });
-    frame
+    let page = s.sys_page.min(pages.saturating_sub(1));
+    let ph = t.m.dp(widgets::PILL_DP);
+    let pager_y = t.m.title_top + t.m.title_px * 0.46 - ph / 2.0;
+    pager(t, f, &mut c, &mut out, l, pager_y, page, pages, Action::SysPage);
+    let listed = widgets::list(&mut c, t, f, top, &rows);
+    out.extend(hits(&listed.rows, &acts));
+    let bottom = widgets::footnote(&mut c, t, f, listed.bottom, l.among("这些装在系统分区里，不能这样卸载", "這些裝在系統分區裡，不能這樣卸載", "These are in the system's partitions, and are not removed here"));
+    Frame::new(t, fit(c, t, bottom), out, l.among("系统应用", "系統應用", "System applications"), top)
 }
 
 /// One application's own page: what it is, and what can be done with it.
@@ -4483,24 +4447,63 @@ pub fn search(cx: &Ctx) -> Frame {
     let mut out = Vec::new();
     let (at, cancel) = widgets::search_layout(t);
     let typed = typing_text(s, &s.search, true);
-    let field = widgets::search_field(&mut c, t, f, at.x, at.w, at.y + at.h / 2.0, &typed, l.pick(texts::search::HINT));
+    let hint = match s.search_scope {
+        SearchScope::Features => l.pick(texts::search::HINT),
+        SearchScope::Apps => l.among("搜索应用", "搜尋應用程式", "Search apps"),
+    };
+    let field = widgets::search_field(&mut c, t, f, at.x, at.w, at.y + at.h / 2.0, &typed, hint);
     widgets::cancel_button(&mut c, t, cancel);
     out.push(Hit { rect: cancel, action: Action::CloseSearch });
     let top = field.field.y + field.field.h + m.dp(12.0);
     let kb_top = m.h as f32 - widgets::keyboard_height(t);
     if s.search.trim().is_empty() {
-        widgets::footnote(&mut c, t, f, top, l.pick(texts::search::HOW));
+        let how = match s.search_scope {
+            SearchScope::Features => l.pick(texts::search::HOW),
+            SearchScope::Apps => l.among(
+                "输入应用名称或包名筛选，例如输入 chrome 可找到 Chrome。",
+                "輸入應用程式名稱或套件名稱篩選，例如輸入 chrome 可找到 Chrome。",
+                "Type an app's name or package, such as chrome to find Chrome.",
+            ),
+        };
+        widgets::footnote(&mut c, t, f, top, how);
     } else {
-        let found = search::find_on(&s.search, l, |screen| s.offers(screen));
-        if found.is_empty() {
-            let none = texts::search::none(l, s.search.trim());
-            widgets::list(&mut c, t, f, top, &[Row::new(&none).trail(Trail::None)]);
-        } else {
-            let rows: Vec<Row> = found.iter().map(|e| Row::new(l.pick(e.title)).subtitle(l.pick(e.place))).collect();
-            let list = widgets::list(&mut c, t, f, top, &rows);
-            // The keyboard covers what does not fit above it.
-            let shown = list.rows.iter().zip(&found).filter(|(r, _)| r.y + r.h <= kb_top);
-            out.extend(shown.map(|(&rect, e)| Hit { rect, action: Action::Open(e.screen) }));
+        match s.search_scope {
+            SearchScope::Features => {
+                let found = search::find_on(&s.search, l, |screen| s.offers(screen));
+                if found.is_empty() {
+                    let none = texts::search::none(l, s.search.trim());
+                    widgets::list(&mut c, t, f, top, &[Row::new(&none).trail(Trail::None)]);
+                } else {
+                    let rows: Vec<Row> = found.iter().map(|e| Row::new(l.pick(e.title)).subtitle(l.pick(e.place))).collect();
+                    let list = widgets::list(&mut c, t, f, top, &rows);
+                    // The keyboard covers what does not fit above it.
+                    let shown = list.rows.iter().zip(&found).filter(|(r, _)| r.y + r.h <= kb_top);
+                    out.extend(shown.map(|(&rect, e)| Hit { rect, action: Action::Open(e.screen) }));
+                }
+            }
+            SearchScope::Apps => {
+                let query = s.search.trim().to_lowercase();
+                let mut rows = Vec::new();
+                let mut acts = Vec::new();
+                if let Some(Ok(list)) = &s.data_apps {
+                    for (k, app) in list.iter().enumerate() {
+                        if app.label.to_lowercase().contains(&query) || app.package.to_lowercase().contains(&query) {
+                            let mut row = Row::new(&app.label).icon(PURPLE, Icon::Layers);
+                            row.sub = Some(app.package.as_str());
+                            rows.push(row);
+                            acts.push(Action::OpenDataApp(k));
+                        }
+                    }
+                }
+                if rows.is_empty() {
+                    let none = texts::search::none(l, s.search.trim());
+                    widgets::list(&mut c, t, f, top, &[Row::new(&none).trail(Trail::None)]);
+                } else {
+                    let list = widgets::list(&mut c, t, f, top, &rows);
+                    let shown = list.rows.iter().zip(&acts).filter(|(r, _)| r.y + r.h <= kb_top);
+                    out.extend(shown.map(|(&rect, &action)| Hit { rect, action }));
+                }
+            }
         }
     }
     let find = l.pick(texts::search::SEARCH);
@@ -6325,24 +6328,6 @@ fn listing(
 /// drawn as the row comes into view.
 pub fn row(screen: Screen, cx: &Ctx, i: usize, c: &mut Canvas) {
     match screen {
-        Screen::DataApps | Screen::SystemApps => {
-            let system = screen == Screen::SystemApps;
-            let s = cx.state;
-            let shown = apps_shown(s, system);
-            let listed = if system { &s.system_apps } else { &s.data_apps };
-            if i < shown.len() {
-                if let Some(Ok(rows)) = listed {
-                    let app = &rows[shown[i]];
-                    let detail = format!("{} · {}", fmt::bytes(app.size), app.dir);
-                    let row = app_widget_row(app, &detail, s.lang);
-                    widgets::card_row(c, cx.t, cx.f, &row, i == 0, i + 1 == shown.len());
-                }
-            } else if i == shown.len() {
-                let other = apps_switch_row(s.lang, system);
-                c.clear(cx.t.pal.bg);
-                widgets::list(c, cx.t, cx.f, cx.t.m.card_gap, &[other]);
-            }
-        }
         Screen::Files | Screen::Choose(_) | Screen::ChooseKo(_) => {
             let folder = cx.state.folder(screen);
             let entries = folder.entries.as_ref().expect("a folder listed draws its rows");

@@ -139,8 +139,6 @@ mod tests {
         for (screen, field) in [
             (Screen::Serve, Field::ServeDir),
             (Screen::Fetch, Field::FetchUrl),
-            (Screen::DataApps, Field::AppsSearch),
-            (Screen::SystemApps, Field::AppsSearch),
             (Screen::Modules, Field::ModulesSearch),
             (Screen::HomeTitle, Field::HomeTitle),
         ] {
@@ -227,7 +225,7 @@ mod tests {
     #[test]
     fn every_keypad_fits_the_screen_it_is_drawn_on() {
         let (f, i) = (fonts(), info());
-        for screen in [Screen::Wallpaper, Screen::Serve, Screen::Fetch, Screen::DataApps, Screen::Modules, Screen::HomeTitle] {
+        for screen in [Screen::Wallpaper, Screen::Serve, Screen::Fetch, Screen::Modules, Screen::HomeTitle] {
             let mut app = App::new(screen, W, H, PPD);
             if screen == Screen::HomeTitle {
                 app.state.home_title = "x".into();
@@ -236,7 +234,6 @@ mod tests {
                 Screen::Wallpaper => Field::WallpaperDir,
                 Screen::Serve => Field::ServeDir,
                 Screen::Fetch => Field::FetchUrl,
-                Screen::DataApps => Field::AppsSearch,
                 Screen::Modules => Field::ModulesSearch,
                 _ => Field::HomeTitle,
             };
@@ -436,13 +433,15 @@ mod tests {
         };
         let mut app = App::new(Screen::DataApps, W, H, PPD);
         app.set_apps(false, Ok(vec![row("com.alpha.one", "Alpha"), row("com.beta.two", "Second")]));
-        app.state.apps_search = "second".into();
+        tap(&mut app, &f, &i, Action::SearchApps);
+        assert_eq!(app.screen(), Screen::Search);
+        assert_eq!(app.state.search_scope, SearchScope::Apps);
+        type_text(&mut app, &f, &i, "second");
         let frame = app.frame(&f, &i);
         let hits = &frame.hits;
         assert!(hits.iter().any(|h| h.action == Action::OpenDataApp(1)), "a matching name is listed");
         assert!(!hits.iter().any(|h| h.action == Action::OpenDataApp(0)), "the other is narrowed out");
-        assert!(hits.iter().any(|h| h.action == Action::TypeInto(Field::AppsSearch)), "and the page has its search field");
-        app.state.apps_search = "com.alpha".into();
+        app.state.search = "com.alpha".into();
         app.refresh();
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|h| h.action == Action::OpenDataApp(0)), "a matching package is listed too");
@@ -464,6 +463,73 @@ mod tests {
         let hits = &frame.hits;
         assert!(hits.iter().any(|h| h.action == Action::ModuleOpen(1)), "the matching module is listed");
         assert!(!hits.iter().any(|h| h.action == Action::ModuleOpen(0)), "the other is narrowed out");
+    }
+
+    #[test]
+    fn return_opens_the_first_app_an_app_search_names() {
+        let (f, i) = (fonts(), info());
+        let rows = vec![
+            AppRow { package: "com.alpha.one".into(), label: "Alpha".into(), dir: "/data/app/com.alpha.one-1".into(), size: 10, installed: 0, updated: 0, system: false, disabled: false, icon: None },
+            AppRow { package: "com.beta.two".into(), label: "Second".into(), dir: "/data/app/com.beta.two-2".into(), size: 10, installed: 0, updated: 0, system: false, disabled: false, icon: None },
+        ];
+        let mut app = App::new(Screen::DataApps, W, H, PPD);
+        app.set_apps(false, Ok(rows));
+        tap(&mut app, &f, &i, Action::SearchApps);
+        type_text(&mut app, &f, &i, "second");
+        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
+        assert_eq!(app.screen(), Screen::AppInfo);
+        assert_eq!(app.state.app_open.as_ref().map(|app| app.package.as_str()), Some("com.beta.two"));
+    }
+
+    #[test]
+    fn the_home_search_looks_through_features_after_an_app_search() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.search_scope = SearchScope::Apps;
+        app.act(Action::Open(Screen::Search), 0);
+        assert_eq!(app.state.search_scope, SearchScope::Features);
+    }
+
+    #[test]
+    fn the_application_page_has_top_pills_and_turns_in_screens() {
+        let (f, i) = (fonts(), info());
+        let row = |k: usize| AppRow {
+            package: format!("com.example.app{k}"),
+            label: format!("Application {k}"),
+            dir: format!("/data/app/com.example.app{k}-1"),
+            size: 1000,
+            installed: 0,
+            updated: 0,
+            system: false,
+            disabled: false,
+            icon: None,
+        };
+        let mut app = App::new(Screen::DataApps, W, H, PPD);
+        app.set_apps(false, Ok((0..40).map(row).collect()));
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::SearchApps), "the search pill is on the page");
+        assert!(frame.hits.iter().any(|h| h.action == Action::Open(Screen::SystemApps)), "the system-apps pill is on the page");
+        assert!(frame.hits.iter().any(|h| h.action == Action::AppPage(1)), "more apps than a screen turn a page");
+        let first: Vec<usize> = frame
+            .hits
+            .iter()
+            .filter_map(|h| match h.action {
+                Action::OpenDataApp(k) => Some(k),
+                _ => None,
+            })
+            .collect();
+        tap(&mut app, &f, &i, Action::AppPage(1));
+        assert_eq!(app.state.app_page, 1);
+        let frame = app.frame(&f, &i);
+        let second: Vec<usize> = frame
+            .hits
+            .iter()
+            .filter_map(|h| match h.action {
+                Action::OpenDataApp(k) => Some(k),
+                _ => None,
+            })
+            .collect();
+        assert!(!second.is_empty(), "the next screen lists apps");
+        assert_ne!(first, second, "the page shows another screen of them");
     }
 
     #[test]
@@ -875,4 +941,6 @@ mod tests {
         assert_eq!(other.state.home_sections, default_sections(), "the home page's sections come back too");
         assert!(!other.apply_layout("tile=not-a-tile"), "a file naming no tile the pages offer changes nothing");
     }
+
+
 }

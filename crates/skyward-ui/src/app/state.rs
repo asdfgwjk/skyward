@@ -16,6 +16,14 @@ pub enum Missing {
     Details,
 }
 
+/// What the search field is looking through: the whole of what the phone
+/// offers, or the applications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchScope {
+    Features,
+    Apps,
+}
+
 /// One of the modules LSPosed loads: the package it is installed from, what
 /// its own APK calls itself where that could be read, and whether the next
 /// start loads it.
@@ -106,8 +114,13 @@ pub struct State {
     pub system_apps: Option<Result<Vec<AppRow>, String>>,
     pub app_open: Option<AppRow>,
     pub app_armed: bool,
-    /// The search typed on the application and module pages.
-    pub apps_search: String,
+    /// The screen of the user's and the system's applications each page
+    /// shows.
+    pub app_page: usize,
+    pub sys_page: usize,
+    /// What the search field is looking through.
+    pub search_scope: SearchScope,
+    /// The search typed on the module page.
     pub modules_search: String,
     /// The folder the file manager was in before the OTG page borrowed it,
     /// to go back to.
@@ -464,7 +477,9 @@ impl Default for State {
             system_apps: None,
             app_open: None,
             app_armed: false,
-            apps_search: String::new(),
+            app_page: 0,
+            sys_page: 0,
+            search_scope: SearchScope::Features,
             modules_search: String::new(),
             files_before_usb: None,
             record: Record::default(),

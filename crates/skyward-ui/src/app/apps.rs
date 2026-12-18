@@ -74,6 +74,17 @@ fn parse_hex(value: &str) -> Option<i64> {
 }
 
 impl App {
+    /// The first application the query names, for the search page's return
+    /// key: by its display name or by its package.
+    pub fn first_app_match(&self, query: &str) -> Option<usize> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return None;
+        }
+        let Some(Ok(list)) = &self.state.data_apps else { return None };
+        list.iter().position(|app| app.label.to_lowercase().contains(&query) || app.package.to_lowercase().contains(&query))
+    }
+
     pub fn set_apps(&mut self, system: bool, result: Result<Vec<AppRow>, String>) {
         if system {
             self.state.system_apps = Some(result);
@@ -132,7 +143,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::testing::*;
 
     #[test]
     fn package_times_are_read_in_seconds() {
@@ -145,42 +155,5 @@ mod tests {
         assert_eq!(times["com.example.one"], (0x18f2c1a4c11 / 1000, 0x18f2c1a4c11 / 1000));
         assert_eq!(times["com.example.two"], (1_763_000_000, 1_763_100_000));
         assert_eq!(times["com.example.three"], (0, 0));
-    }
-
-    #[test]
-    fn the_application_list_can_scroll_to_its_last_app() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::DataApps, W, H, PPD);
-        let rows: Vec<AppRow> = (0..24)
-            .map(|k| AppRow {
-                package: format!("com.example.long.package.name.{k}"),
-                label: format!("Application {k}"),
-                dir: format!("/data/app/~~{}==/com.example.long.package.name.{k}-{}==/base.apk", "a".repeat(64), "b".repeat(64)),
-                size: 1_000_000,
-                installed: 0,
-                updated: 0,
-                system: false,
-                disabled: false,
-                icon: None,
-            })
-            .collect();
-        app.set_apps(false, Ok(rows));
-        let t = app.theme();
-        let fr = app.frame(&f, &i);
-        assert!(fr.rows.is_some(), "the app rows are drawn a row at a time");
-        assert!(fr.hits.iter().any(|h| h.action == Action::Open(Screen::SystemApps)), "the system apps switch is on the page");
-        let height = fr.height(&t);
-        let last = fr
-            .hits
-            .iter()
-            .rev()
-            .find(|h| matches!(h.action, Action::OpenDataApp(_)))
-            .expect("the app rows");
-        assert!(last.rect.y > t.m.h as f32, "the list is taller than a screen");
-        assert!(
-            last.rect.y + last.rect.h <= height,
-            "the page reaches the last app: last at {}, page {height}",
-            last.rect.y + last.rect.h
-        );
     }
 }

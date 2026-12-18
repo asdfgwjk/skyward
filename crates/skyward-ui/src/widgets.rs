@@ -2077,6 +2077,35 @@ pub fn row_height(c: &Canvas, t: &Theme, f: &Fonts, row: &Row) -> f32 {
     layout(c, t, f, row).h.ceil()
 }
 
+/// The height a row takes before rounding: the pages that turn a screen at
+/// a time measure with this, as their own layout does.
+pub fn one_height(c: &Canvas, t: &Theme, f: &Fonts, row: &Row) -> f32 {
+    layout(c, t, f, row).h
+}
+
+/// The size of the pill buttons a page puts beside its title or back arrow.
+pub const PILL_DP: f32 = 34.0;
+pub const PILL_PAD_DP: f32 = 15.0;
+pub const PILL_TEXT_DP: f32 = 14.0;
+pub const PILL_GAP_DP: f32 = 9.0;
+
+/// One pill at `x`, `y`: the label centred in a rounded rect. Returns how
+/// wide it was drawn.
+#[allow(clippy::too_many_arguments)]
+pub fn pill(c: &mut Canvas, t: &Theme, f: &Fonts, x: f32, y: f32, label: &str, fill: Rgba, ink: Rgba) -> f32 {
+    let m = &t.m;
+    let (h, pad, px) = (m.dp(PILL_DP), m.dp(PILL_PAD_DP), m.dp(PILL_TEXT_DP));
+    let w = c.text_width(&f.value, label, px) + pad * 2.0;
+    c.fill_round_rect(x, y, w, h, h / 2.0, fill);
+    c.text_center(&f.value, label, x + w / 2.0, y + h / 2.0, px, ink);
+    w
+}
+
+/// How wide [`pill`] would draw `label`, without drawing it.
+pub fn pill_width(c: &Canvas, t: &Theme, f: &Fonts, label: &str) -> f32 {
+    c.text_width(&f.value, label, t.m.dp(PILL_TEXT_DP)) + t.m.dp(PILL_PAD_DP) * 2.0
+}
+
 /// Draw one row as part of a card that is drawn a row at a time: the
 /// page's background, the card's segment, its top and bottom rounded only
 /// at the ends, and the row itself.
