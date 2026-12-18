@@ -1,10 +1,10 @@
-//! Application icons read from the APKs the app pages list.
+//! Application names and icons read from the APKs the app pages list.
 //!
 //! An installed app's real icon is a resource inside its APK: a bitmap,
 //! a VectorDrawable, or an adaptive icon that layers a background and a
 //! foreground. The APK carries the manifest and resource table that say
-//! which one, so this module reads those and draws the result into the
-//! small square the list rows show.
+//! which one and what the app calls itself, so this module reads those and
+//! draws the icon into the small square the list rows show.
 
 use crate::canvas::Canvas;
 use crate::color::Rgba;
@@ -34,32 +34,80 @@ pub struct AppIcon {
     pub rgba: Vec<u8>,
 }
 
+/// What an APK says about itself: the name it shows and its launcher icon.
+#[derive(Clone, Debug, Default)]
+pub struct ApkMeta {
+    pub label: Option<String>,
+    pub icon: Option<AppIcon>,
+}
+
+/// Read the name and icon the APK at `apk` declares, opening and parsing it
+/// once for both.
+pub fn read_apk(apk: &Path) -> ApkMeta {
+    let Ok(file) = File::open(apk) else { return ApkMeta::default() };
+    let Ok(mut zip) = ZipArchive::new(file) else { return ApkMeta::default() };
+    let Some(manifest) = zip_bytes(&mut zip, "AndroidManifest.xml") else { return ApkMeta::default() };
+    let Some(root) = parse_axml(&manifest) else { return ApkMeta::default() };
+    let Some(application) = find_node(&root, "application") else { return ApkMeta::default() };
+    let table = zip_bytes(&mut zip, "resources.arsc").and_then(ResourceTable::parse);
+    let label = label_of(application, table.as_ref());
+    let mut attrs = Vec::new();
+    for name in ["icon", "roundIcon"] {
+        if let Some(value) = application.attr(name) {
+            attrs.push(value.clone());
+        }
+    }
+    let mut icon = None;
+    'read: for value in &attrs {
+        for source in sources_for_value(&mut zip, table.as_ref(), value, 0) {
+            if let Some(rgba) = render_source(&source) {
+                icon = Some(AppIcon { side: SIDE as u16, rgba });
+                break 'read;
+            }
+        }
+    }
+    ApkMeta { label, icon }
+}
+
+/// The `label` of the `application` in a compiled manifest: words, or the
+/// string resource they name.
+fn label_of(application: &Node, table: Option<&ResourceTable>) -> Option<String> {
+    match application.attr("label")? {
+        Val::Str(text) => clean_label(text),
+        Val::Ref(id) => {
+            let table = table?;
+            resolve_label(table, *id, 0)
+        }
+        _ => None,
+    }
+}
+
+fn resolve_label(table: &ResourceTable, id: u32, depth: u8) -> Option<String> {
+    if depth > 4 {
+        return None;
+    }
+    for (_, value) in table.candidates(id) {
+        let found = match value {
+            ResValue::Str(index) => table.string(index).and_then(clean_label),
+            ResValue::Ref(next) => resolve_label(table, next, depth + 1),
+            _ => None,
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+fn clean_label(text: &str) -> Option<String> {
+    let label = text.trim();
+    (!label.is_empty()).then(|| label.to_string())
+}
+
 impl AppIcon {
     /// Read the launcher icon the APK at `apk` declares.
     pub fn from_apk(apk: &Path) -> Option<Self> {
-        let file = File::open(apk).ok()?;
-        let mut zip = ZipArchive::new(file).ok()?;
-        let manifest = zip_bytes(&mut zip, "AndroidManifest.xml")?;
-        let root = parse_axml(&manifest)?;
-        let application = find_node(&root, "application")?;
-        let mut attrs = Vec::new();
-        for name in ["icon", "roundIcon"] {
-            if let Some(value) = application.attr(name) {
-                attrs.push(value.clone());
-            }
-        }
-        if attrs.is_empty() {
-            return None;
-        }
-        let table = zip_bytes(&mut zip, "resources.arsc").and_then(ResourceTable::parse);
-        for value in &attrs {
-            for source in sources_for_value(&mut zip, table.as_ref(), value, 0) {
-                if let Some(rgba) = render_source(&source) {
-                    return Some(AppIcon { side: SIDE as u16, rgba });
-                }
-            }
-        }
-        None
+        read_apk(apk).icon
     }
 
     /// Draw the icon in its row's icon box at `x`, `y`.
@@ -1031,6 +1079,22 @@ mod tests {
         };
         assert_eq!(at(SIDE as usize / 2, SIDE as usize / 2), [230, 40, 40, 255], "the APK's own raster icon is returned");
         assert_eq!(at(0, 0)[3], 0, "and its transparent corner is kept");
+    }
+
+    #[test]
+    fn an_apk_name_is_read_from_a_literal_label() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app-label.apk");
+        let meta = read_apk(&path);
+        assert_eq!(meta.label.as_deref(), Some("Sample App"));
+        assert!(meta.icon.is_none(), "the fixture has no icon");
+    }
+
+    #[test]
+    fn an_apk_name_is_read_through_its_resource_table() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/app-label-res.apk");
+        let meta = read_apk(&path);
+        assert_eq!(meta.label.as_deref(), Some("res/icon.png"), "the resource id is looked up");
+        assert!(meta.icon.is_none(), "the fixture has no icon");
     }
 
     #[test]

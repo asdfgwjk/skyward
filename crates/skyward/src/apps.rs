@@ -2,7 +2,7 @@
 //! system came with, read for the app pages.
 
 use anyhow::{Context, Result};
-use skyward_ui::appicon::AppIcon;
+use skyward_ui::appicon::{AppIcon, read_apk};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppEntry {
     pub package: String,
+    pub label: String,
     pub dir: String,
     pub size: u64,
     pub installed: i64,
@@ -19,8 +20,18 @@ pub struct AppEntry {
     pub icon: Option<AppIcon>,
 }
 
-/// Where the system keeps the applications it came with.
-const SYSTEM_DIRS: [&str; 6] = ["/system/app", "/system/priv-app", "/product/app", "/product/priv-app", "/system_ext/app", "/vendor/app"];
+/// Where the system keeps the applications it came with, under the mounts
+/// the recovery gives its partitions.
+const SYSTEM_DIRS: [&str; 8] = [
+    "/mnt/system/system/app",
+    "/mnt/system/system/priv-app",
+    "/mnt/product/app",
+    "/mnt/product/priv-app",
+    "/mnt/system_ext/app",
+    "/mnt/system_ext/priv-app",
+    "/vendor/app",
+    "/odm/app",
+];
 
 
 /// The APK under `dir` with the most bytes in it.
@@ -140,8 +151,9 @@ pub fn read(system: bool) -> Result<Vec<AppEntry>> {
                     .as_deref()
                     .and_then(manifest_package)
                     .unwrap_or_else(|| name.split('.').next().unwrap_or(&name).to_string());
-                let icon = apk.as_deref().and_then(AppIcon::from_apk);
-                out.push(entry_of(package, &path, true, &times, &states, icon));
+                let meta = apk.as_deref().map(read_apk).unwrap_or_default();
+                let label = meta.label.unwrap_or_else(|| package.clone());
+                out.push(entry_of(package, label, &path, true, &times, &states, meta.icon));
             }
         }
     } else {
@@ -160,8 +172,9 @@ pub fn read(system: bool) -> Result<Vec<AppEntry>> {
                     .as_deref()
                     .and_then(manifest_package)
                     .unwrap_or_else(|| name.split('-').next().unwrap_or(&name).to_string());
-                let icon = apk.as_deref().and_then(AppIcon::from_apk);
-                out.push(entry_of(package, &path, false, &times, &states, icon));
+                let meta = apk.as_deref().map(read_apk).unwrap_or_default();
+                let label = meta.label.unwrap_or_else(|| package.clone());
+                out.push(entry_of(package, label, &path, false, &times, &states, meta.icon));
             }
         }
     }
@@ -171,6 +184,7 @@ pub fn read(system: bool) -> Result<Vec<AppEntry>> {
 
 fn entry_of(
     package: String,
+    label: String,
     path: &Path,
     system: bool,
     times: &BTreeMap<String, (i64, i64)>,
@@ -181,6 +195,7 @@ fn entry_of(
     AppEntry {
         disabled: states.get(&package).copied().unwrap_or(false),
         package,
+        label,
         dir: path.display().to_string(),
         size: size_of(path),
         installed,
@@ -206,28 +221,13 @@ fn size_of(dir: &Path) -> u64 {
     total
 }
 
-/// The install and update times the package manager keeps, by package:
-/// `first-install-time` and `last-update-time`, in seconds.
+/// The install and update times the package manager keeps, by package, in
+/// Unix seconds.
 fn install_times() -> BTreeMap<String, (i64, i64)> {
-    let mut out = BTreeMap::new();
     let Ok(xml) = std::fs::read_to_string("/data/system/packages.xml") else {
-        return out;
+        return BTreeMap::new();
     };
-    for chunk in xml.split("<package ").skip(1) {
-        let Some(end) = chunk.find('>') else { continue };
-        let head = &chunk[..end];
-        let field = |name: &str| -> Option<&str> {
-            let at = head.find(&format!("{name}=\""))?;
-            let rest = &head[at + name.len() + 2..];
-            let close = rest.find('"')?;
-            Some(&rest[..close])
-        };
-        let Some(name) = field("name") else { continue };
-        let first = field("first-install-time").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-        let last = field("last-update-time").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-        out.insert(name.to_string(), (first, last));
-    }
-    out
+    skyward_ui::app::install_times(&xml)
 }
 
 /// Copy the application's largest APK into the folder the pages use, and
@@ -261,11 +261,21 @@ fn find_apk(dir: &Path, best: &mut Option<(u64, PathBuf)>) {
     }
 }
 
-/// Remove a user application's folder, and only under `/data/app`.
-pub fn remove_app(dir: &str) -> Result<()> {
+/// Remove a user application: what it kept in `/data/data` and its folder
+/// under `/data/app`, and nothing outside those places.
+pub fn remove_app(package: &str, dir: &str) -> Result<()> {
     let path = Path::new(dir);
     if !dir.starts_with("/data/app/") {
         anyhow::bail!("only applications in /data/app can be removed");
+    }
+    if package.is_empty() || package == "." || package == ".." || package.contains('/') || package.contains('\\') {
+        anyhow::bail!("not a package name: {package}");
+    }
+    let data = PathBuf::from("/data/data").join(package);
+    match std::fs::remove_dir_all(&data) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("remove {}", data.display())),
     }
     std::fs::remove_dir_all(path).with_context(|| format!("remove {dir}"))
 }

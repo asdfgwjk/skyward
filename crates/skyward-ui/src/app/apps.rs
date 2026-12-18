@@ -7,6 +7,8 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppRow {
     pub package: String,
+    /// The name the APK gives itself, or the package where it gives none.
+    pub label: String,
     pub dir: String,
     pub size: u64,
     pub installed: i64,
@@ -17,11 +19,58 @@ pub struct AppRow {
 }
 
 impl AppRow {
-    /// The short name the row shows: the package, which is what the pages
-    /// can read without opening the APK.
+    /// The short name the row shows: the name the APK gives itself, or the
+    /// package where it gives none.
     pub fn label(&self) -> &str {
-        &self.package
+        &self.label
     }
+}
+
+/// The install and update times `/data/system/packages.xml` records for
+/// each package, in Unix seconds: `first-install-time` and
+/// `last-update-time` where a build writes the long names, or the package
+/// manager's older hexadecimal `it` and `ut`, which are milliseconds.
+pub fn install_times(xml: &str) -> std::collections::BTreeMap<String, (i64, i64)> {
+    let mut out = std::collections::BTreeMap::new();
+    for chunk in xml.split("<package ").skip(1) {
+        let Some(end) = chunk.find('>') else { continue };
+        let head = &chunk[..end];
+        let field = |name: &str| -> Option<&str> {
+            let at = head.find(&format!("{name}=\""))?;
+            let rest = &head[at + name.len() + 2..];
+            let close = rest.find('"')?;
+            Some(&rest[..close])
+        };
+        let Some(name) = field("name") else { continue };
+        let first = field("first-install-time")
+            .and_then(parse_time)
+            .filter(|v| *v > 0)
+            .or_else(|| field("it").and_then(parse_hex))
+            .unwrap_or(0);
+        let last = field("last-update-time")
+            .and_then(parse_time)
+            .filter(|v| *v > 0)
+            .or_else(|| field("ut").and_then(parse_hex))
+            .unwrap_or(0);
+        out.insert(name.to_string(), (seconds(first), seconds(last)));
+    }
+    out
+}
+
+fn seconds(value: i64) -> i64 {
+    if value > 100_000_000_000 {
+        value / 1000
+    } else {
+        value
+    }
+}
+
+fn parse_time(value: &str) -> Option<i64> {
+    value.parse::<i64>().ok().or_else(|| parse_hex(value))
+}
+
+fn parse_hex(value: &str) -> Option<i64> {
+    i64::from_str_radix(value.strip_prefix("0x").unwrap_or(value), 16).ok()
 }
 
 impl App {
@@ -86,12 +135,26 @@ mod tests {
     use crate::app::testing::*;
 
     #[test]
+    fn package_times_are_read_in_seconds() {
+        let xml = r#"<packages>
+            <package name="com.example.one" it="18f2c1a4c11" ut="18f2c1a4c11" />
+            <package name="com.example.two" first-install-time="1763000000000" last-update-time="1763100000000" />
+            <package name="com.example.three" />
+        </packages>"#;
+        let times = install_times(xml);
+        assert_eq!(times["com.example.one"], (0x18f2c1a4c11 / 1000, 0x18f2c1a4c11 / 1000));
+        assert_eq!(times["com.example.two"], (1_763_000_000, 1_763_100_000));
+        assert_eq!(times["com.example.three"], (0, 0));
+    }
+
+    #[test]
     fn the_application_list_can_scroll_to_its_last_app() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::DataApps, W, H, PPD);
         let rows: Vec<AppRow> = (0..24)
             .map(|k| AppRow {
                 package: format!("com.example.long.package.name.{k}"),
+                label: format!("Application {k}"),
                 dir: format!("/data/app/~~{}==/com.example.long.package.name.{k}-{}==/base.apk", "a".repeat(64), "b".repeat(64)),
                 size: 1_000_000,
                 installed: 0,

@@ -423,8 +423,9 @@ mod tests {
     #[test]
     fn the_application_and_module_pages_narrow_their_lists() {
         let (f, i) = (fonts(), info());
-        let row = |package: &str| AppRow {
+        let row = |package: &str, label: &str| AppRow {
             package: package.into(),
+            label: label.into(),
             dir: format!("/data/app/{package}-1"),
             size: 10,
             installed: 0,
@@ -434,13 +435,17 @@ mod tests {
             icon: None,
         };
         let mut app = App::new(Screen::DataApps, W, H, PPD);
-        app.set_apps(false, Ok(vec![row("com.alpha.one"), row("com.beta.two")]));
-        app.state.apps_search = "beta".into();
+        app.set_apps(false, Ok(vec![row("com.alpha.one", "Alpha"), row("com.beta.two", "Second")]));
+        app.state.apps_search = "second".into();
         let frame = app.frame(&f, &i);
         let hits = &frame.hits;
-        assert!(hits.iter().any(|h| h.action == Action::OpenDataApp(1)), "the matching app is listed");
+        assert!(hits.iter().any(|h| h.action == Action::OpenDataApp(1)), "a matching name is listed");
         assert!(!hits.iter().any(|h| h.action == Action::OpenDataApp(0)), "the other is narrowed out");
         assert!(hits.iter().any(|h| h.action == Action::TypeInto(Field::AppsSearch)), "and the page has its search field");
+        app.state.apps_search = "com.alpha".into();
+        app.refresh();
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::OpenDataApp(0)), "a matching package is listed too");
 
         let module = |name: &str| ModuleRow {
             id: name.into(),
@@ -715,7 +720,7 @@ mod tests {
     fn the_app_pages_list_what_is_installed_and_work_on_one() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::DataApps, W, H, PPD);
-        let row = |package: &str, dir: &str, size: u64, disabled: bool| AppRow { package: package.into(), dir: dir.into(), size, installed: 0, updated: 0, system: false, disabled, icon: None };
+        let row = |package: &str, dir: &str, size: u64, disabled: bool| AppRow { package: package.into(), label: package.into(), dir: dir.into(), size, installed: 0, updated: 0, system: false, disabled, icon: None };
         app.set_apps(false, Ok(vec![row("com.example.one", "/data/app/com.example.one-1", 1000, false), row("com.example.two", "/data/app/com.example.two-2", 2000, true)]));
         tap(&mut app, &f, &i, Action::OpenDataApp(1));
         assert_eq!(app.screen(), Screen::AppInfo);
@@ -737,7 +742,7 @@ mod tests {
         app.act(Action::Back, 0);
         app.act(Action::Open(Screen::SystemApps), 0);
         // Entering the page asks the runtime to read the system's apps.
-        app.set_apps(true, Ok(vec![AppRow { package: "com.android.settings".into(), dir: "/system/app/Settings".into(), size: 3000, installed: 0, updated: 0, system: true, disabled: false, icon: None }]));
+        app.set_apps(true, Ok(vec![AppRow { package: "com.android.settings".into(), label: "Settings".into(), dir: "/system/app/Settings".into(), size: 3000, installed: 0, updated: 0, system: true, disabled: false, icon: None }]));
         tap(&mut app, &f, &i, Action::OpenSystemApp(0));
         assert_eq!(app.screen(), Screen::AppInfo);
         let page = app.frame(&f, &i);

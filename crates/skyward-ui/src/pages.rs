@@ -1412,7 +1412,7 @@ fn apps_page(cx: &Ctx, system: bool) -> Frame {
             })
             .map(|(at, _)| at)
             .collect();
-        details = shown.iter().map(|&at| format!("{} · {}", fmt::bytes(rows[at].size), rows[at].dir)).collect();
+        details = shown.iter().map(|&at| format!("{} · {}", rows[at].package, fmt::bytes(rows[at].size))).collect();
     }
     let widgets_rows: Vec<Row> = match listed {
         Some(Ok(rows)) if !shown.is_empty() => shown
@@ -1550,6 +1550,11 @@ pub fn app_info(cx: &Ctx) -> Frame {
         return Frame::new(t, fit(c, t, top), Vec::new(), l.among("应用", "應用", "Application"), top);
     };
     let zone = s.zone();
+    let installed = if app.installed > 0 {
+        fmt::date(l, app.installed, zone)
+    } else {
+        l.among("未知", "未知", "Unknown").to_string()
+    };
     let when = if app.updated > 0 {
         fmt::date(l, app.updated, zone)
     } else {
@@ -1558,7 +1563,9 @@ pub fn app_info(cx: &Ctx) -> Frame {
     let used = fmt::bytes(app.size);
     let rows = vec![
         Row::new(l.among("包名", "包名", "Package")).icon(SLATE, Icon::Layers).subtitle(app.package.as_str()),
+        Row::new(l.among("位置", "位置", "Where")).icon(SLATE, Icon::Folder).subtitle(app.dir.as_str()),
         Row::new(l.among("占用", "佔用", "Space used")).icon(SLATE, Icon::Folder).trail(Trail::Value(&used)),
+        Row::new(l.among("安装", "安裝", "Installed")).icon(SLATE, Icon::Install).trail(Trail::Value(&installed)),
         Row::new(l.among("更新", "更新", "Updated")).icon(SLATE, Icon::Clock).trail(Trail::Value(&when)),
     ];
     let list = widgets::list(&mut c, t, f, top, &rows);
@@ -1570,7 +1577,7 @@ pub fn app_info(cx: &Ctx) -> Frame {
         // application is not taken away by a single touch.
         let track = widgets::confirm(&mut c, t, f, y + m.card_gap + m.dp(18.0), l.among("滑动以卸载应用", "滑動以卸載應用程式", "Slide to uninstall"), true, s.confirm);
         out.push(Hit { rect: track, action: Action::Confirm(Confirm::AppRemove) });
-        y = widgets::footnote(&mut c, t, f, track.y + track.h, l.among("卸载后无法恢复", "卸載後無法復原", "Once removed, it can't be brought back"));
+        y = widgets::footnote(&mut c, t, f, track.y + track.h, l.among("卸载会删掉它的安装目录和 /data/data 里的数据", "卸載會刪掉它的安裝目錄和 /data/data 裡的資料", "Uninstalling removes its folder and what it kept in /data/data"));
     }
     Frame::new(t, fit(c, t, y), out, app.label().to_string(), top)
 }

@@ -3760,6 +3760,7 @@ impl Pages<'_> {
                         list.into_iter()
                             .map(|app| skyward_ui::app::AppRow {
                                 package: app.package,
+                                label: app.label,
                                 dir: app.dir,
                                 size: app.size,
                                 installed: app.installed,
@@ -3778,8 +3779,7 @@ impl Pages<'_> {
                 self.app.app_exported(result, now);
             }
             Effect::RemoveApp { dir, package } => {
-                let _ = package;
-                let result = apps::remove_app(&dir).map_err(|e| format!("{e:#}"));
+                let result = apps::remove_app(&package, &dir).map_err(|e| format!("{e:#}"));
                 self.app.app_removed(result, now);
             }
             Effect::ToggleApp { package, disable } => {
