@@ -4954,24 +4954,14 @@ pub fn advanced(cx: &Ctx) -> Frame {
     let (t, f, l) = (cx.t, cx.f, cx.state.lang);
     let mut c = page(cx);
     let top = t.m.content_top;
+    // Tasks, the transfer, downloading, the browser and screen recording are
+    // in the home page's Tools group already; Advanced keeps the two that are
+    // not there.
     let tools = widgets::list(&mut c, t, f, top, &[
-        Row::new(l.among("任务", "任務", "Tasks")).icon(SLATE, Icon::Clock),
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
-        Row::new(l.pick(texts::page::WIRELESS_TRANSFER)).icon(BLUE, Icon::Globe),
-        Row::new(l.among("网络下载", "網路下載", "Download")).icon(GREEN, Icon::Globe),
-        Row::new(l.among("录屏", "錄影", "Screen recording")).icon(ORANGE, Icon::Record),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
-        Row::new(l.among("浏览器", "瀏覽器", "Browser")).icon(BLUE, Icon::Globe),
     ]);
-    let out = hits(&tools.rows, &[
-        Action::Open(Screen::Tasks),
-        Action::Open(Screen::Terminal),
-        Action::Open(Screen::Serve),
-        Action::Open(Screen::Fetch),
-        Action::Open(Screen::Record),
-        Action::Open(Screen::Relabel),
-        Action::Open(Screen::Web),
-    ]);
+    let out = hits(&tools.rows, &[Action::Open(Screen::Terminal), Action::Open(Screen::Relabel)]);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
 }
 

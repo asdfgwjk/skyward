@@ -602,17 +602,18 @@ mod tests {
     #[test]
     fn every_unfinished_entry_now_opens_its_page() {
         let (f, i) = (fonts(), DeviceInfo { slot: Some(Slot::B), ..info() });
-        let routes: [(Screen, Screen); 17] = [
+        let routes: [(Screen, Screen); 18] = [
             (Screen::Home, Screen::Search),
             (Screen::Home, Screen::Backup),
             (Screen::Home, Screen::Restore),
             (Screen::Home, Screen::Advanced),
             (Screen::Home, Screen::Files),
+            (Screen::Home, Screen::Tasks),
+            (Screen::Home, Screen::Serve),
+            (Screen::Home, Screen::Fetch),
+            (Screen::Home, Screen::Web),
+            (Screen::Home, Screen::Record),
             (Screen::Advanced, Screen::Terminal),
-            (Screen::Advanced, Screen::Serve),
-            (Screen::Advanced, Screen::Fetch),
-            (Screen::Advanced, Screen::Web),
-            (Screen::Advanced, Screen::Record),
             (Screen::Advanced, Screen::Relabel),
             (Screen::Settings, Screen::Language),
             (Screen::Settings, Screen::TimeZone),

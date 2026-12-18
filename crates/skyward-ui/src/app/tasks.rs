@@ -207,7 +207,7 @@ mod tests {
     #[test]
     fn nothing_under_way_says_so() {
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Advanced, W, H, PPD);
+        let mut app = App::new(Screen::Home, W, H, PPD);
         assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Tasks)), Vec::new());
         assert_eq!(app.screen(), Screen::Tasks);
         let fr = app.frame(&f, &i);
@@ -236,12 +236,12 @@ mod tests {
     #[test]
     fn how_the_last_install_ended_waits_on_the_tasks_page() {
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Advanced, W, H, PPD);
+        let mut app = App::new(Screen::Home, W, H, PPD);
         app.start_sideload();
         app.install(Event::Installing { version: None }, 0);
         app.install(Event::Finished(Outcome::Failed(skyward_install::Failure::Engine(9))), 0);
         assert_eq!(app.key(Key::Back, 1000), Vec::new(), "the end is left here, for the tasks page");
-        assert_eq!(app.screen(), Screen::Advanced);
+        assert_eq!(app.screen(), Screen::Home);
         assert!(!app.busy(), "nothing is under way");
         assert_eq!(tap_at(&mut app, &f, &i, Action::Open(Screen::Tasks), 2000), Vec::new());
         let fr = app.frame(&f, &i);

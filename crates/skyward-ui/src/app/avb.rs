@@ -80,17 +80,29 @@ mod advanced_tests {
     use crate::app::testing::*;
 
     #[test]
-    fn advanced_keeps_the_tools_that_were_asked_for() {
+    fn advanced_keeps_only_the_tools_the_tools_group_does_not_hold() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Advanced, W, H, PPD);
         app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
         let acts: Vec<Action> = app.frame.as_ref().unwrap().hits.iter().map(|h| h.action).collect();
-        for wanted in [Screen::Terminal, Screen::Serve, Screen::Fetch, Screen::Record, Screen::Relabel] {
+        for wanted in [Screen::Terminal, Screen::Relabel] {
             assert!(acts.contains(&Action::Open(wanted)), "advanced opens {wanted:?}");
         }
-        // These moved out of the advanced page; the home page still holds
-        // their entries.
-        for gone in [Screen::Files, Screen::Root, Screen::Partitions, Screen::Avb, Screen::Usb, Screen::Logs, Screen::Update] {
+        // These are in the home page's Tools group, or moved out before.
+        for gone in [
+            Screen::Tasks,
+            Screen::Serve,
+            Screen::Fetch,
+            Screen::Record,
+            Screen::Web,
+            Screen::Files,
+            Screen::Root,
+            Screen::Partitions,
+            Screen::Avb,
+            Screen::Usb,
+            Screen::Logs,
+            Screen::Update,
+        ] {
             assert!(!acts.contains(&Action::Open(gone)), "advanced no longer opens {gone:?}");
         }
         assert!(!acts.contains(&Action::Open(Screen::Modules)), "the modules moved into the root manager");
