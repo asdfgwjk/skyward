@@ -44,8 +44,9 @@ pub enum Task {
     /// for where it is when the addresses it gave have run out.
     Download { server: String, installed: Installed, release: Release, path: PathBuf },
     /// Ask GitHub for Skyward's newest release and its build for the phone
-    /// `codename` names; where that fails, `probe` says whether the network
-    /// is why.
+    /// `codename` names (the name its release asset uses, which can be its
+    /// product name rather than the codename its image is packed for); where
+    /// that fails, `probe` says whether the network is why.
     CheckSkyward { probe: String, codename: String, repo: String },
     /// Download `build` to `path`, check that its image is Skyward for the
     /// phone `codename` names, and write the image into the recovery

@@ -377,6 +377,11 @@ pub struct Device {
     /// as the product code in its build fingerprint.
     #[serde(default)]
     pub aliases: Vec<String>,
+    /// The name Skyward's release assets use for this phone, when it differs
+    /// from the codename above: the Ace 6's images are named for `ossi`, its
+    /// product name, while the image itself is packed for PLQ110.
+    #[serde(default)]
+    pub skyward_name: Option<String>,
     #[serde(default = "default_true")]
     pub ab: bool,
     /// SoC marketing name shown on the About page.
@@ -991,6 +996,7 @@ period_us = \"/sys/p\"\n";
         let cfg = DeviceConfig::parse(include_str!("../../../devices/PLQ110.toml")).unwrap();
         assert_eq!(cfg.device.codename, "PLQ110");
         assert_eq!(cfg.device.model, "OnePlus Ace 6");
+        assert_eq!(cfg.device.skyward_name.as_deref(), Some("ossi"), "its Skyward releases name it for its product");
         assert!(!cfg.device.mtp, "MTP beside adb resets this phone's port, so only adb is offered");
         assert!(cfg.device.selinux_permissive, "the recovery domain cannot reach the tee nodes");
         assert_eq!((cfg.display.width, cfg.display.height, cfg.display.corner_radius), (1272, 2800, 134));

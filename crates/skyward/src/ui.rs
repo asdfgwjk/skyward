@@ -4109,7 +4109,16 @@ impl Pages<'_> {
                     .as_ref()
                     .and_then(|u| u.skyward.clone())
                     .unwrap_or_else(|| skyward_net::github::DEFAULT_REPO.to_string());
-                let task = updates::Task::CheckSkyward { probe, codename: cfg.device.codename.clone(), repo };
+                // A release asset can be named for the phone's product rather
+                // than the codename its image is packed for; the Ace 6's are
+                // named for ossi.
+                let release_name = cfg
+                    .device
+                    .skyward_name
+                    .clone()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| cfg.device.codename.clone());
+                let task = updates::Task::CheckSkyward { probe, codename: release_name, repo };
                 self.skyward_checker = Some(updates::Worker::start(task, self.servers.clone())?);
             }
             // The zip goes into the recovery's own folder, which is

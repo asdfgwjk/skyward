@@ -24,6 +24,9 @@ model = "OnePlus Ace 6"
 # fingerprint is OnePlus/PLQ110/OP6113L1, and some full packages carry only
 # the product in pre-device.
 aliases = ["OP6113L1", "PLQ110"]
+# Skyward's own releases name this phone ossi, its product name, while the
+# image inside is still packed for PLQ110. This selects the release asset.
+skyward_name = "ossi"
 ota_devices = ["OP6113L1"]
 ab = true
 # File transfer over the port, and adb, one at a time. The stock recovery's
