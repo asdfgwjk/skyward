@@ -1,6 +1,6 @@
-//! A newer build of Skyward, as its release zips it: the image in the zip,
-//! checked to be Skyward for this phone, and the recovery partitions it
-//! goes into, those of the slot that starts next and of any other slot
+//! A newer build of Skyward, as its release carries it, zipped or as the raw
+//! image: checked to be Skyward for this phone, and the recovery partitions
+//! it goes into, those of the slot that starts next and of any other slot
 //! that holds Skyward.
 
 use crate::image;
@@ -11,6 +11,16 @@ use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 
 const PARTITION: &str = "recovery";
+
+/// The image at `path`: the raw image itself for an `.img` name, or the only
+/// entry of the zip at it, read whole.
+pub fn image_at(path: &Path) -> Result<Vec<u8>> {
+    if path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("img")) {
+        std::fs::read(path).with_context(|| format!("read {}", path.display()))
+    } else {
+        unzip(path)
+    }
+}
 
 /// The image the zip at `path` holds, its only entry, read whole.
 pub fn unzip(path: &Path) -> Result<Vec<u8>> {
@@ -92,6 +102,16 @@ mod tests {
         let unzipped = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(unzipped.path(), &image).unwrap();
         assert!(unzip(unzipped.path()).is_err(), "an image that is not zipped");
+    }
+
+    #[test]
+    fn a_raw_image_is_taken_as_it_is() {
+        let image = skyward_for("ishtar");
+        let raw = tempfile::Builder::new().suffix(".img").tempfile().unwrap();
+        std::fs::write(raw.path(), &image).unwrap();
+        assert_eq!(image_at(raw.path()).unwrap(), image);
+        let zip = zipped(&[("skyward-v0.1.4-ishtar-OS3.0.308.0.WMACNXM.img", &image)]);
+        assert_eq!(image_at(zip.path()).unwrap(), image);
     }
 
     #[test]

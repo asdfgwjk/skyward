@@ -17,6 +17,10 @@
 #       (default devices/PLQ110.toml), KEEP=a,b leaves those ramdisk
 #       files as the base has them, and BINARY=/SYSTEM_INIT= carry given
 #       programs instead of the ones built here.
+#   SKYWARD_BUILD_TAG=theme-home-0.6.2-r27-custom-update ./scripts/build-plq110.sh
+#       name the release this image is for; it lets the online updater
+#       order builds of one version. A tree checked out at a release tag
+#       uses that tag when this is not given.
 #
 # Needs Rust 1.100.0 and the Android NDK r29 (its own clang is the linker),
 # and runs from anywhere inside the checkout.
@@ -35,6 +39,14 @@ NOTO_OFL_SHA=0dab92d0544f7b233403f14b84a663bdbfa746982eda629e7f4f9ffe1b036feb
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 cd "$REPO"
+# The release tag this build answers to, for ordering same-version builds
+# online. A build from a tagged tree carries its tag; SKYWARD_BUILD_TAG can
+# name it when the image is built before the tag is made.
+if [ -z "${SKYWARD_BUILD_TAG:-}" ] && command -v git >/dev/null 2>&1; then
+    tag=$(git -C "$REPO" describe --tags --exact-match 2>/dev/null || true)
+    [ -z "$tag" ] || SKYWARD_BUILD_TAG=$tag
+fi
+[ -z "${SKYWARD_BUILD_TAG:-}" ] || export SKYWARD_BUILD_TAG
 BUILD=${BUILD:-$REPO/.build}
 STOCK=${STOCK:-$BUILD/stock-recovery-plq110.img}
 BASELINE=${BASELINE:-}

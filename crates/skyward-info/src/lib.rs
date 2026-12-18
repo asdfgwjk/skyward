@@ -14,6 +14,10 @@ use std::sync::Mutex;
 /// Version of this build, shown on the About page.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The release tag this build was made from, when it was built from a tag:
+/// a port's same-version releases are ordered by the `rNN` in it.
+pub const BUILD_TAG: Option<&str> = option_env!("SKYWARD_BUILD_TAG");
+
 /// The version as the pages write it: upstream's number, and after it the
 /// phone this build was made for, so that a port is told apart from the
 /// build it came from. Cargo's own version stays a plain number, which the

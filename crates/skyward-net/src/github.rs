@@ -1,4 +1,4 @@
-//! Skyward's own releases on GitHub: which is the newest, and the zip in
+//! Skyward's own releases on GitHub: which is the newest, and the build in
 //! it for one phone, as the release workflow names each phone's.
 
 use anyhow::{bail, ensure, Context, Result};
@@ -21,19 +21,21 @@ const API_VERSION: &str = "2022-11-28";
 /// The newest release, as the build of Skyward that asked sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Newest {
-    /// Its version, such as 0.1.4.
+    /// Its version, such as 0.1.4 or 0.6.2-r25.
     pub version: String,
     /// It is newer than the build that asked.
     pub newer: bool,
-    /// Its zip for the phone; none when it has none.
+    /// Its build for the phone; none when it has none.
     pub build: Option<Build>,
 }
 
-/// A phone's zip in a release, which holds Skyward's image for the phone.
+/// A phone's build in a release, which is Skyward's image for the phone,
+/// either zipped or as the raw partition image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Build {
-    /// The zip's own name, such as
-    /// skyward-v0.1.4-ishtar-OS3.0.308.0.WMACNXM.zip.
+    /// The file's own name, such as
+    /// skyward-v0.1.4-ishtar-OS3.0.308.0.WMACNXM.zip or
+    /// skyward-0.6.2-ossi-ace6-theme-home-r25.img.
     pub name: String,
     /// Where GitHub's API hands it out, which [`locate`] asks for where the
     /// file itself is.
@@ -45,8 +47,8 @@ pub struct Build {
     pub sha256: String,
 }
 
-/// Mirror prefixes that hand a github.com file over themselves. A build's zip
-/// is a release asset, so these pass the whole link through; a mirror that
+/// Mirror prefixes that hand a github.com file over themselves. A build is a
+/// release asset, so these pass the whole link through; a mirror that
 /// cannot reach it is passed over by the download when it is too slow.
 ///
 /// 2026-12-02 实测（同一时段，256 KB / 3 秒）：直连 github.com 0 字节、
@@ -65,7 +67,7 @@ const MIRRORS: [&str; 8] = [
 ];
 
 impl Build {
-    /// Where to download the zip from, in the order to try: the file's own
+    /// Where to download the build from, in the order to try: the file's own
     /// short-lived address, where GitHub's API gave one, then the release's
     /// link on github.com, which some networks do not reach, and then the
     /// same link handed over by the mirrors.
@@ -101,47 +103,119 @@ struct Message {
     message: String,
 }
 
+/// A version written in a tag, such as `0.1.4` in `v0.1.4` or in
+/// `theme-home-0.6.2-r25-popup-control`.
+fn version_in_tag(tag: &str) -> Option<&str> {
+    let b = tag.as_bytes();
+    for start in 0..b.len() {
+        if !b[start].is_ascii_digit() || (start > 0 && b[start - 1].is_ascii_digit()) {
+            continue;
+        }
+        let mut at = start;
+        let mut parts = 0;
+        while parts < 3 {
+            let from = at;
+            while at < b.len() && b[at].is_ascii_digit() {
+                at += 1;
+            }
+            if at == from {
+                break;
+            }
+            parts += 1;
+            if parts < 3 {
+                if at < b.len() && b[at] == b'.' {
+                    at += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        if parts == 3 {
+            return Some(&tag[start..at]);
+        }
+    }
+    None
+}
+
+/// The `rNN` build revision a port's release tag carries, such as 25 in
+/// `theme-home-0.6.2-r25-popup-control`.
+fn revision_in_tag(tag: &str) -> Option<u64> {
+    tag.split(|c: char| !c.is_ascii_alphanumeric()).find_map(|part| {
+        let digits = part.strip_prefix('r')?;
+        (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok()).flatten()
+    })
+}
+
+/// Whether an asset's name names `codename` as a whole word, so that
+/// `ish` is not taken for `ishtar`.
+fn names_phone(name: &str, codename: &str) -> bool {
+    name.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| part.eq_ignore_ascii_case(codename))
+}
+
 /// The newest release that `answer`, GitHub's answer at [`latest`], tells
-/// of, and its zip for the phone `codename` names, as the build of version
+/// of, and its build for the phone `codename` names, as the build of version
 /// `running` sees it.
 pub fn newest(answer: &str, codename: &str, running: &str) -> Result<Newest> {
+    newest_with(answer, codename, running, None)
+}
+
+/// As [`newest`], with the release tag this build was made from when it has
+/// one: a port's same-version builds are ordered by the tag's `rNN`.
+fn newest_with(answer: &str, codename: &str, running: &str, built: Option<&str>) -> Result<Newest> {
     let release: Release = serde_json::from_str(answer).context("read GitHub's answer")?;
     let tag = release.tag_name;
-    let version = tag.strip_prefix('v').with_context(|| format!("the newest release is tagged {tag}, which is not v and a version"))?;
-    // A port's tags carry the phone's name after the version, as
-    // `v0.3.2-ossi`. That is not a pre-release of 0.3.2 but the version of a
-    // build made for one phone, so it is taken off before the number is read:
-    // left on, semver would rank it below 0.3.2 and no update would ever be
-    // newer than the build that already has it.
-    let version = match version.rsplit_once('-') {
-        Some((number, _)) if number.chars().next().is_some_and(|c| c.is_ascii_digit()) => number,
-        _ => version,
-    };
-    let newest = semver::Version::parse(version).with_context(|| format!("the newest release is tagged {tag}"))?;
+    let text = version_in_tag(&tag).with_context(|| format!("the newest release is tagged {tag}, which has no version"))?;
+    let newest = semver::Version::parse(text).with_context(|| format!("the newest release is tagged {tag}"))?;
     let this = semver::Version::parse(running).with_context(|| format!("this build's version is {running}"))?;
-    // Each zip is named skyward-, the phone's codename, the tag, and whatever
-    // else the release adds. Upstream names them the other way about, the tag
-    // before the codename, so both are looked for.
-    let start = format!("skyward-{codename}-{tag}-");
-    let also = format!("skyward-{tag}-{codename}-");
-    let build = match release
-        .assets
-        .into_iter()
-        .find(|a| (a.name.starts_with(&start) || a.name.starts_with(&also)) && a.name.ends_with(".zip"))
-    {
+    let revision = revision_in_tag(&tag);
+    // A port's tag carries the phone's name after the version, as
+    // `v0.3.2-ossi`, which is not a prerelease of 0.3.2. Such tags are read
+    // as their release version. A port's `theme-home-…-rNN-…` tag names a
+    // build of the same version: its revision is compared with the revision
+    // of the tag this build was made from.
+    let (newer, version) = match revision {
+        Some(revision) => {
+            let current = semver::Version::new(this.major, this.minor, this.patch);
+            let made_at = built.and_then(revision_in_tag);
+            let newer = newest > current || (newest == current && made_at.is_some_and(|made| revision > made));
+            (newer, format!("{newest}-r{revision}"))
+        }
+        None => (newest > this, newest.to_string()),
+    };
+    // A release can hold each phone's build as a zip or as the raw image.
+    // Upstream names the zips with the codename and the tag either way about;
+    // this port names the raw image with the version, the codename and its
+    // own tag, as skyward-0.6.2-ossi-ace6-theme-home-r25.img. A zip is
+    // preferred where both are there.
+    let zip = release.assets.iter().find(|a| {
+        let name = a.name.to_ascii_lowercase();
+        name.starts_with("skyward-") && name.ends_with(".zip") && names_phone(&a.name, codename)
+    });
+    let image = release.assets.iter().find(|a| {
+        let name = a.name.to_ascii_lowercase();
+        name.starts_with("skyward-") && name.ends_with(".img") && names_phone(&a.name, codename)
+    });
+    let build = match zip.or(image) {
         None => None,
         Some(a) => {
             let sha256 = a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).with_context(|| format!("GitHub gives no SHA-256 of {}", a.name))?;
             ensure!(sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()), "GitHub gives {} the SHA-256 {sha256}", a.name);
-            Some(Build { sha256: sha256.to_lowercase(), name: a.name, url: a.url, link: a.browser_download_url, size: a.size })
+            Some(Build {
+                sha256: sha256.to_lowercase(),
+                name: a.name.clone(),
+                url: a.url.clone(),
+                link: a.browser_download_url.clone(),
+                size: a.size,
+            })
         }
     };
-    Ok(Newest { version: version.to_string(), newer: newest > this, build })
+    Ok(Newest { version, newer, build })
 }
 
-/// Ask GitHub for Skyward's newest release, and its zip for the phone
-/// `codename` names, as the build of version `running`.
-pub fn ask(agent: &ureq::Agent, repo: &str, codename: &str, running: &str) -> Result<Newest> {
+/// Ask GitHub for Skyward's newest release, and its build for the phone
+/// `codename` names, as the build of version `running` whose release tag is
+/// `built` sees it.
+pub fn ask(agent: &ureq::Agent, repo: &str, codename: &str, running: &str, built: Option<&str>) -> Result<Newest> {
     let url = latest(repo);
     let mut response = agent
         .get(&url)
@@ -155,7 +229,7 @@ pub fn ask(agent: &ureq::Agent, repo: &str, codename: &str, running: &str) -> Re
     if !status.is_success() {
         bail!(refusal(status, &body));
     }
-    newest(&body, codename, running)
+    newest_with(&body, codename, running, built)
 }
 
 /// Where the file a build's `url` hands out is now, as GitHub's API sends
@@ -202,6 +276,44 @@ mod tests {
     #[test]
     fn the_default_release_repository_is_the_ports_own() {
         assert_eq!(latest(DEFAULT_REPO), "https://api.github.com/repos/asdfgwjk/skyward/releases/latest");
+    }
+
+    /// The port's own release: a `theme-home-...-rNN-...` tag and a raw image
+    /// for the phone beside its checksum and patch.
+    const ANSWERED_PORT: &str = r#"{"tag_name":"theme-home-0.6.2-r25-popup-control","assets":[{"url":"https://api.github.com/repos/asdfgwjk/skyward/releases/assets/900961543","name":"skyward-0.6.2-ossi-ace6-theme-home-r25.img","size":104857600,"digest":"sha256:4ca0446c71b89a03bc3ae34f7bbe0a950806ead8cce56072f4e913b5ecc4f857","browser_download_url":"https://github.com/asdfgwjk/skyward/releases/download/theme-home-0.6.2-r25-popup-control/skyward-0.6.2-ossi-ace6-theme-home-r25.img"},{"url":"https://api.github.com/repos/asdfgwjk/skyward/releases/assets/900961544","name":"skyward-0.6.2-ossi-ace6-theme-home-r25.img.sha256","size":123,"digest":"sha256:02410438b4445988a5ee8cbbb1dfd4d8ec245dea425e7c78aa23fcbcdf7c88d8","browser_download_url":"https://github.com/asdfgwjk/skyward/releases/download/theme-home-0.6.2-r25-popup-control/skyward-0.6.2-ossi-ace6-theme-home-r25.img.sha256"},{"url":"https://api.github.com/repos/asdfgwjk/skyward/releases/assets/900961545","name":"skyward-0.6.2-ossi.patch","size":3319278,"digest":"sha256:0c5657f0c2b9927070863ff7f2159db22dee5f174d10843a233ac3be8d3fec20","browser_download_url":"https://github.com/asdfgwjk/skyward/releases/download/theme-home-0.6.2-r25-popup-control/skyward-0.6.2-ossi.patch"}]}"#;
+
+    #[test]
+    fn a_ports_tag_offers_its_raw_image_and_orders_its_revisions() {
+        let n = newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", Some("theme-home-0.6.2-r27-custom-update")).unwrap();
+        assert_eq!(n.version, "0.6.2-r25");
+        assert!(!n.newer, "r25 is older than the build's r27");
+        let build = n.build.expect("the raw image is offered");
+        assert_eq!(build.name, "skyward-0.6.2-ossi-ace6-theme-home-r25.img");
+        assert_eq!(build.sha256, "4ca0446c71b89a03bc3ae34f7bbe0a950806ead8cce56072f4e913b5ecc4f857");
+        assert_eq!(build.size, 104857600);
+        assert_eq!(build.link, "https://github.com/asdfgwjk/skyward/releases/download/theme-home-0.6.2-r25-popup-control/skyward-0.6.2-ossi-ace6-theme-home-r25.img");
+        assert!(newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", Some("theme-home-0.6.2-r24-old")).unwrap().newer, "r25 follows r24");
+        assert!(!newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", Some("theme-home-0.6.2-r25-popup-control")).unwrap().newer, "the release this build is");
+        assert!(!newest_with(ANSWERED_PORT, "ossi", "0.6.2-ossi", None).unwrap().newer, "a build without a release tag is not known to be older");
+        assert_eq!(newest_with(ANSWERED_PORT, "ishtar", "0.6.2-ossi", Some("theme-home-0.6.2-r27-x")).unwrap().build, None, "the image is for ossi only");
+    }
+
+    #[test]
+    fn a_newer_version_outranks_a_lower_revision() {
+        let next = ANSWERED_PORT.replace("theme-home-0.6.2-r25-popup-control", "theme-home-0.6.3-r1-next");
+        let n = newest_with(&next, "ossi", "0.6.2-ossi", Some("theme-home-0.6.2-r27-custom-update")).unwrap();
+        assert_eq!(n.version, "0.6.3-r1");
+        assert!(n.newer, "a newer version is newer than every build of the old one");
+    }
+
+    #[test]
+    fn the_version_and_revision_are_read_from_the_tag() {
+        assert_eq!(version_in_tag("theme-home-0.6.2-r25-popup-control"), Some("0.6.2"));
+        assert_eq!(version_in_tag("v0.1.4"), Some("0.1.4"));
+        assert_eq!(version_in_tag("nightly"), None);
+        assert_eq!(revision_in_tag("theme-home-0.6.2-r25-popup-control"), Some(25));
+        assert_eq!(revision_in_tag("v0.3.2-ossi"), None);
+        assert_eq!(revision_in_tag("theme-home-0.6.2-r0-rc1"), Some(0));
     }
 
     #[test]
