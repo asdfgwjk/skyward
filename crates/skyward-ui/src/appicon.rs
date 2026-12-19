@@ -37,6 +37,8 @@ pub struct AppIcon {
 /// What an APK says about itself: the name it shows and its launcher icon.
 #[derive(Clone, Debug, Default)]
 pub struct ApkMeta {
+    /// The package the manifest names, when the manifest could be read.
+    pub package: Option<String>,
     pub label: Option<String>,
     pub icon: Option<AppIcon>,
 }
@@ -48,7 +50,12 @@ pub fn read_apk(apk: &Path) -> ApkMeta {
     let Ok(mut zip) = ZipArchive::new(file) else { return ApkMeta::default() };
     let Some(manifest) = zip_bytes(&mut zip, "AndroidManifest.xml") else { return ApkMeta::default() };
     let Some(root) = parse_axml(&manifest) else { return ApkMeta::default() };
-    let Some(application) = find_node(&root, "application") else { return ApkMeta::default() };
+    // The package is on the manifest element itself; a manifest without an
+    // application still names the package it belongs to.
+    let package = root.string("package").map(str::to_string);
+    let Some(application) = find_node(&root, "application") else {
+        return ApkMeta { package, ..ApkMeta::default() };
+    };
     let table = zip_bytes(&mut zip, "resources.arsc").and_then(ResourceTable::parse);
     let label = label_of(application, table.as_ref());
     let mut attrs = Vec::new();
@@ -66,7 +73,7 @@ pub fn read_apk(apk: &Path) -> ApkMeta {
             }
         }
     }
-    ApkMeta { label, icon }
+    ApkMeta { package, label, icon }
 }
 
 /// The `label` of the `application` in a compiled manifest: words, or the

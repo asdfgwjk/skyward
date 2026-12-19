@@ -134,11 +134,53 @@ fn axml_package(data: &[u8]) -> Option<String> {
     None
 }
 
+/// One APK and its folder, before its metadata is read.
+struct Job {
+    apk: PathBuf,
+    dir: PathBuf,
+    /// The package to name where the APK does not name itself.
+    fallback: String,
+    system: bool,
+}
+
+/// What reading one APK and its folder found.
+struct Scanned {
+    apk: PathBuf,
+    dir: PathBuf,
+    package: String,
+    label: String,
+    size: u64,
+    icon: Option<AppIcon>,
+    system: bool,
+}
+
+/// Read one application's APK, its icon and the size of its folder. This is
+/// the slow part of the list, and it touches nothing but that application's
+/// files, so many of these run at once away from the page.
+fn scan_job(job: &Job) -> Option<Scanned> {
+    let meta = read_apk(&job.apk);
+    let package = meta.package.clone().or_else(|| manifest_package(&job.apk)).unwrap_or_else(|| job.fallback.clone());
+    if package.is_empty() {
+        return None;
+    }
+    let label = meta.label.unwrap_or_else(|| package.clone());
+    let size = size_of(&job.dir);
+    Some(Scanned {
+        apk: job.apk.clone(),
+        dir: job.dir.clone(),
+        package,
+        label,
+        size,
+        icon: meta.icon,
+        system: job.system,
+    })
+}
+
 /// The user's own applications, newest installed first, or the system's.
 pub fn read(system: bool) -> Result<Vec<AppEntry>> {
-    let mut times = install_times();
+    let times = install_times();
     let states = crate::appstate::states();
-    let mut out = Vec::new();
+    let mut jobs = Vec::new();
     if system {
         for base in SYSTEM_DIRS {
             let Ok(entries) = std::fs::read_dir(base) else { continue };
@@ -158,19 +200,12 @@ pub fn read(system: bool) -> Result<Vec<AppEntry>> {
                     continue;
                 };
                 let Some(apk) = apk else { continue };
-                let package = manifest_package(&apk).unwrap_or_else(|| {
-                    if dir.is_file() {
-                        apk.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-                    } else {
-                        name
-                    }
-                });
-                if package.is_empty() {
-                    continue;
-                }
-                let meta = read_apk(&apk);
-                let label = meta.label.unwrap_or_else(|| package.clone());
-                out.push(entry_of(package, label, &dir, true, &times, &states, meta.icon));
+                let fallback = if dir.is_file() {
+                    apk.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                } else {
+                    name
+                };
+                jobs.push(Job { apk, dir, fallback, system: true });
             }
         }
     } else {
@@ -204,16 +239,32 @@ pub fn read(system: bool) -> Result<Vec<AppEntry>> {
         for path in dirs {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let Some(apk) = apk_file(&path) else { continue };
-            let package = manifest_package(&apk).unwrap_or_else(|| name.split('-').next().unwrap_or(&name).to_string());
-            let meta = read_apk(&apk);
-            let label = meta.label.unwrap_or_else(|| package.clone());
-            if times.get(&package).is_none_or(|(installed, _)| *installed == 0)
-                && let Some(when) = modified(&apk)
-            {
-                times.insert(package.clone(), (when, when));
-            }
-            out.push(entry_of(package, label, &path, false, &times, &states, meta.icon));
+            let fallback = name.split('-').next().unwrap_or(&name).to_string();
+            jobs.push(Job { apk, dir: path, fallback, system: false });
         }
+    }
+    // Reading APK manifests, rendering icons and measuring app folders are
+    // independent per application. Four threads make the list much quicker
+    // without taking every core from the page loop.
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(4).min(jobs.len().max(1));
+    let chunk = jobs.len().div_ceil(workers).max(1);
+    let scanned: Vec<Scanned> = std::thread::scope(|scope| {
+        let handles: Vec<_> = jobs
+            .chunks(chunk)
+            .map(|part| scope.spawn(move || part.iter().filter_map(scan_job).collect::<Vec<_>>()))
+            .collect();
+        handles.into_iter().flat_map(|handle| handle.join().unwrap_or_default()).collect()
+    });
+    let mut times = times;
+    let mut out = Vec::with_capacity(scanned.len());
+    for found in scanned {
+        if !found.system
+            && times.get(&found.package).is_none_or(|(installed, _)| *installed == 0)
+            && let Some(when) = modified(&found.apk)
+        {
+            times.insert(found.package.clone(), (when, when));
+        }
+        out.push(entry_of(found.package, found.label, &found.dir, found.system, &times, &states, found.icon, found.size));
     }
     out.sort_by(|a, b| b.installed.cmp(&a.installed).then_with(|| a.package.cmp(&b.package)));
     Ok(out)
@@ -234,6 +285,7 @@ fn entry_of(
     times: &BTreeMap<String, (i64, i64)>,
     states: &BTreeMap<String, bool>,
     icon: Option<AppIcon>,
+    size: u64,
 ) -> AppEntry {
     let (installed, updated) = times.get(&package).copied().unwrap_or((0, 0));
     AppEntry {
@@ -241,7 +293,7 @@ fn entry_of(
         package,
         label,
         dir: path.display().to_string(),
-        size: size_of(path),
+        size,
         installed,
         updated,
         system,
@@ -327,4 +379,39 @@ pub fn remove_app(package: &str, dir: &str) -> Result<()> {
         Err(e) => return Err(e).with_context(|| format!("remove {}", data.display())),
     }
     std::fs::remove_dir_all(path).with_context(|| format!("remove {dir}"))
+}
+
+/// Reading an application list on a thread of its own, so the pages and the
+/// touch loop stay live while a phone with many apps is scanned.
+pub enum Event {
+    Read { system: bool, result: Result<Vec<AppEntry>, String> },
+}
+
+pub struct Worker {
+    worker: skyward_sys::worker::Worker<Event>,
+}
+
+impl Worker {
+    pub fn start(system: bool) -> Result<Worker> {
+        let worker = skyward_sys::worker::Worker::start("apps", move |tell| {
+            let result = read(system).map_err(|e| format!("{e:#}"));
+            tell.tell(Event::Read { system, result });
+        })?;
+        Ok(Worker { worker })
+    }
+
+    /// Readable while a list waits.
+    pub fn fd(&self) -> std::os::fd::RawFd {
+        self.worker.fd()
+    }
+
+    /// The lists read since the last call.
+    pub fn events(&self) -> Vec<Event> {
+        self.worker.events()
+    }
+
+    /// Whether the read thread has ended.
+    pub fn ended(&self) -> bool {
+        self.worker.ended()
+    }
 }

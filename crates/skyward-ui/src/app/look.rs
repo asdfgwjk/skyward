@@ -815,6 +815,19 @@ mod tests {
         );
         app.app_removed(Ok(()), 0);
         assert_eq!(app.screen(), Screen::AppInfo);
+        assert_eq!(
+            app.state
+                .data_apps
+                .as_ref()
+                .expect("the list is kept")
+                .as_ref()
+                .expect("the list was read")
+                .iter()
+                .map(|app| app.package.as_str())
+                .collect::<Vec<_>>(),
+            ["com.example.one"],
+            "the removed app leaves the list at once"
+        );
         // A system application has no slide, and says why.
         app.act(Action::Back, 0);
         app.act(Action::Open(Screen::SystemApps), 0);

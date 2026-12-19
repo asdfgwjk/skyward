@@ -1659,6 +1659,10 @@ struct Pages<'a> {
     magisk_worker: Option<root::Worker>,
     /// Installing a module's zip through the phone's root manager.
     modules_worker: Option<modules::Worker>,
+    /// Reading the application lists away from the page loop, and the
+    /// lists waiting to be read.
+    app_reader: Option<apps::Worker>,
+    app_reads: VecDeque<bool>,
     /// The browser engine, once its runtime is in place and it is started.
     browser: Option<wpe::Host>,
     /// Fetching and unpacking the browser's runtime, and starting the engine.
@@ -1968,6 +1972,8 @@ impl<'a> Pages<'a> {
             root_worker: None,
             magisk_worker: None,
             modules_worker: None,
+            app_reader: None,
+            app_reads: VecDeque::new(),
             browser: None,
             web_worker: None,
             web_pending: false,
@@ -2229,6 +2235,7 @@ impl<'a> Pages<'a> {
         self.root_told(now)?;
         self.magisk_told(now)?;
         self.modules_told(now);
+        self.app_told()?;
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
@@ -2664,6 +2671,9 @@ impl<'a> Pages<'a> {
         if let Some(w) = &self.modules_worker {
             fds.push(w.fd());
         }
+        if let Some(w) = &self.app_reader {
+            fds.push(w.fd());
+        }
         if let Some(b) = &self.browser {
             fds.push(b.fd());
         }
@@ -2702,6 +2712,8 @@ impl<'a> Pages<'a> {
             || self.root_worker.is_some()
             || self.magisk_worker.is_some()
             || self.modules_worker.is_some()
+            || self.app_reader.is_some()
+            || !self.app_reads.is_empty()
             || self.browser.is_some()
             || self.web_pending
             || self.wpe_worker.is_some()
@@ -3014,6 +3026,56 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
 
     /// A module zip installed through the phone's root manager; the page is
     /// read again so it shows where the module waits.
+    /// Take the application list read on its thread, and start the next
+    /// list waiting to be read. The page stays live meanwhile.
+    fn app_told(&mut self) -> Result<()> {
+        let told = self.app_reader.as_ref().map(apps::Worker::events).unwrap_or_default();
+        let mut ended = false;
+        for event in told {
+            match event {
+                apps::Event::Read { system, result } => {
+                    let rows = result.map(|list| {
+                        list.into_iter()
+                            .map(|app| skyward_ui::app::AppRow {
+                                package: app.package,
+                                label: app.label,
+                                dir: app.dir,
+                                size: app.size,
+                                installed: app.installed,
+                                updated: app.updated,
+                                system: app.system,
+                                disabled: app.disabled,
+                                icon: app.icon,
+                            })
+                            .collect()
+                    });
+                    self.app.set_apps(system, rows);
+                    ended = true;
+                }
+            }
+        }
+        // A thread that went away without telling is not allowed to leave
+        // the queue stuck.
+        if !ended && self.app_reader.as_ref().is_some_and(apps::Worker::ended) {
+            ended = true;
+        }
+        if ended {
+            self.app_reader = None;
+            self.start_app_read()?;
+        }
+        Ok(())
+    }
+
+    /// Start the next application list read if none is running.
+    fn start_app_read(&mut self) -> Result<()> {
+        if self.app_reader.is_some() {
+            return Ok(());
+        }
+        let Some(system) = self.app_reads.pop_front() else { return Ok(()) };
+        self.app_reader = Some(apps::Worker::start(system)?);
+        Ok(())
+    }
+
     fn modules_told(&mut self, now: u64) {
         let told = self.modules_worker.as_ref().map(modules::Worker::events).unwrap_or_default();
         let mut ended = false;
@@ -3888,24 +3950,8 @@ impl Pages<'_> {
                 self.decryptor = Some(Decryptor::start(job)?);
             }
             Effect::ReadApps { system } => {
-                let rows = apps::read(system)
-                    .map(|list| {
-                        list.into_iter()
-                            .map(|app| skyward_ui::app::AppRow {
-                                package: app.package,
-                                label: app.label,
-                                dir: app.dir,
-                                size: app.size,
-                                installed: app.installed,
-                                updated: app.updated,
-                                system: app.system,
-                                disabled: app.disabled,
-                                icon: app.icon,
-                            })
-                            .collect()
-                    })
-                    .map_err(|e| format!("{e:#}"));
-                self.app.set_apps(system, rows);
+                self.app_reads.push_back(system);
+                self.start_app_read()?;
             }
             Effect::ExportApk { dir, package } => {
                 let result = apps::export_apk(&dir, &package).map(|path| path.display().to_string()).map_err(|e| format!("{e:#}"));
@@ -3913,7 +3959,12 @@ impl Pages<'_> {
             }
             Effect::RemoveApp { dir, package } => {
                 let result = apps::remove_app(&package, &dir).map_err(|e| format!("{e:#}"));
+                let removed = result.is_ok();
                 self.app.app_removed(result, now);
+                if removed {
+                    self.app_reads.push_back(false);
+                    self.start_app_read()?;
+                }
             }
             Effect::ToggleApp { package, disable } => {
                 let result = crate::appstate::queue(&package, disable).map_err(|e| format!("{e:#}"));

@@ -117,8 +117,14 @@ impl App {
         let l = self.state.lang;
         match result {
             Ok(()) => {
-                self.state.app_open = None;
-                self.state.data_apps = None;
+                // The row is gone at once; the runtime reads the list again
+                // behind it, keeping the page from sitting on "reading".
+                let removed = self.state.app_open.take().map(|app| app.package);
+                if let Some(package) = &removed
+                    && let Some(Ok(list)) = self.state.data_apps.as_mut()
+                {
+                    list.retain(|app| &app.package != package);
+                }
                 self.say(l.among("已卸载", "已卸載", "Uninstalled"), now);
             }
             Err(why) => self.say(&format!("{}：{why}", l.among("卸载失败", "卸載失敗", "Couldn't uninstall")), now),
