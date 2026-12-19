@@ -3539,6 +3539,7 @@ pub enum WebMark {
     Reload,
     Download,
     Keyboard,
+    Menu,
 }
 
 /// `mark` centred on `(cx, cy)`, half its size `r`, its lines `t` wide.
@@ -3583,6 +3584,12 @@ pub fn web_mark(c: &mut Canvas, mark: WebMark, cx: f32, cy: f32, r: f32, t: f32,
             c.line(cx - r * 0.6, tray, cx + r * 0.6, tray, t, ink);
             c.line(cx - r * 0.6, tray, cx - r * 0.6, tray - r * 0.24, t, ink);
             c.line(cx + r * 0.6, tray, cx + r * 0.6, tray - r * 0.24, t, ink);
+        }
+        WebMark::Menu => {
+            let dot = (t * 1.15).max(1.5);
+            for k in -1..=1 {
+                c.fill_circle(cx + k as f32 * r * 0.62, cy, dot, ink);
+            }
         }
         WebMark::Keyboard => {
             c.stroke_round_rect(cx - r * 0.78, cy - r * 0.44, r * 1.56, r * 0.88, r * 0.18, t, ink);

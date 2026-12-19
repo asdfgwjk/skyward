@@ -151,6 +151,9 @@ impl App {
         if self.shrink.take().is_some() {
             self.dirty = true;
         }
+        if self.foot.take().is_some() {
+            self.dirty = true;
+        }
         self.end_split_transitions();
     }
 }

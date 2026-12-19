@@ -2,6 +2,7 @@
 //! coming up do.
 
 use super::*;
+use super::foot::{FOOT_AWAY, FOOT_BACK, FOOT_DP, FOOT_FLING, FOOT_MARK, Foot};
 
 impl App {
     /// Drag the tile the rows show at `(x, y)` to the row the finger is on,
@@ -396,10 +397,33 @@ impl App {
                                 Drag::Press { x: x0, y: y0, action, edge: at_edge, at }
                             }
                         }
+                        // A finger at the foot of the browser page lifts it
+                        // toward the home page, as the extra desktop's pages
+                        // do. A tap on a bar control still works; only the
+                        // upward drag becomes a pull.
+                        _ if self.foot_ready()
+                            && y0 > m.h as f32 - m.dp(FOOT_DP)
+                            && dy < -slop
+                            && dy.abs() > dx.abs() =>
+                        {
+                            self.glide = None;
+                            self.fling = None;
+                            self.bounce = None;
+                            self.pull = 0.0;
+                            self.field = None;
+                            self.foot = Some(Foot {
+                                pull: motion::rubber(-dy, self.h as f32).clamp(0.0, self.lift_top()),
+                                to: 0.0,
+                                spring: None,
+                            });
+                            self.dirty = true;
+                            Drag::Foot { from: y0 }
+                        }
                         // With a keypad up the page stays put: the keypad
                         // is drawn at the foot of the screen, and a page
                         // sliding under it would take the keypad with it.
-                        _ if self.state.typing => Drag::Press { x: x0, y: y0, action, edge: at_edge, at },                        _ if dy.abs() > slop => {
+                        _ if self.state.typing => Drag::Press { x: x0, y: y0, action, edge: at_edge, at },
+                        _ if dy.abs() > slop => {
                             let history = self.frame.as_ref().and_then(|fr| fr.scrollback).filter(|(r, _)| r.contains(x0, y0 + scroll));
                             if let Some((_, pitch)) = history {
                                 self.scroll_history(y0, y, 0.0, pitch)
@@ -424,6 +448,18 @@ impl App {
                     self.tracker.add(now, y);
                     self.drag_by(last - y);
                     self.drag = Drag::Scroll { last: y };
+                }
+                Drag::Foot { from } => {
+                    self.tracker.add(now, y);
+                    let top = self.lift_top();
+                    if let Some(foot) = self.foot.as_mut() {
+                        // Past the top the page holds still: the finger has
+                        // left it behind. Short of it the page gives less and
+                        // less, as a page scrolled past its end does.
+                        foot.pull = motion::rubber(from - y, self.h as f32).clamp(0.0, top);
+                    }
+                    self.dirty = true;
+                    self.drag = Drag::Foot { from };
                 }
                 Drag::Web { id, .. } => {
                     if let Some((lx, ly)) = self.frame.as_ref().and_then(|fr| web_point(fr, x, y + scroll)) {
@@ -548,6 +584,30 @@ impl App {
                     match glide {
                         Some(glide) if !(folding(scroll) && folding(glide.at(u64::MAX).0)) => self.fling = Some(glide),
                         _ => self.settle_fold(now),
+                    }
+                }
+                Drag::Foot { .. } => {
+                    // A pull let go: past the mark it takes the page off for
+                    // the home page, and so does a throw short of it; short
+                    // of both the page sinks back. A page going carries on up
+                    // with the throw, no further than the lift allows, and
+                    // then the fold picks it up.
+                    let speed = -self.tracker.velocity(now);
+                    let h = self.h as f32;
+                    let top = self.lift_top();
+                    let fling = h * FOOT_FLING;
+                    if let Some(foot) = self.foot.as_mut() {
+                        let going = foot.pull >= top - 0.5 || foot.pull > h * FOOT_MARK || speed > fling;
+                        let to = if going {
+                            let over = ((speed - fling) / fling).clamp(0.0, 1.0);
+                            (foot.pull + (top - foot.pull) * over).min(top)
+                        } else {
+                            0.0
+                        };
+                        foot.to = to;
+                        let period = if to <= 0.5 { FOOT_BACK } else { FOOT_AWAY * (0.5 + 0.5 * (to / top).min(1.0)) };
+                        foot.spring = Some(Spring::new(now, foot.pull - to, speed, period));
+                        self.dirty = true;
                     }
                 }
                 Drag::Edge { armed: true, .. } => fx.extend(self.act(Action::Back, now)),

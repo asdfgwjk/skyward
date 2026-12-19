@@ -140,6 +140,12 @@ pub struct Settings {
     /// The title the home page shows, where one was written.
     #[serde(default)]
     pub home_title: String,
+    /// The browser's bookmarks, newest first.
+    #[serde(default)]
+    pub web_bookmarks: Vec<String>,
+    /// The addresses the browser remembers visiting, newest first.
+    #[serde(default)]
+    pub web_history: Vec<String>,
 }
 
 /// How dark a wallpaper starts out, so the clock reads on it.
@@ -319,6 +325,8 @@ impl Settings {
                 })
                 .collect(),
             home_title: state.home_title.clone(),
+            web_bookmarks: state.web.bookmarks.clone(),
+            web_history: state.web.history.clone(),
         }
     }
 
@@ -376,6 +384,27 @@ impl Settings {
         if let Some(zone) = self.system_time_zone.as_deref().and_then(|name| SystemZone::named(name).ok()) {
             state.system_zone = Some(zone);
         }
+        let web_address = |url: &String| url.starts_with("http://") || url.starts_with("https://");
+        let mut bookmarks: Vec<String> = Vec::new();
+        for url in self.web_bookmarks.iter().filter(|url| web_address(url)) {
+            if !bookmarks.contains(url) {
+                bookmarks.push(url.clone());
+                if bookmarks.len() >= crate::app::WEB_BOOKMARKS_MAX {
+                    break;
+                }
+            }
+        }
+        state.web.bookmarks = bookmarks;
+        let mut history: Vec<String> = Vec::new();
+        for url in self.web_history.iter().filter(|url| web_address(url)) {
+            if !history.contains(url) {
+                history.push(url.clone());
+                if history.len() >= crate::app::WEB_HISTORY_MAX {
+                    break;
+                }
+            }
+        }
+        state.web.history = history;
         state.vibrate = self.vibrate;
         state.double_tap = self.double_tap;
         state.remember_password = self.remember_password;

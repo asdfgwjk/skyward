@@ -46,6 +46,7 @@ mod draw;
 mod editing;
 mod entry;
 mod filesystem;
+mod foot;
 mod frame;
 mod input;
 mod install;
@@ -721,6 +722,26 @@ pub enum Action {
     WebKeysOff,
     /// Show the engine's downloads over the page, or put them away.
     WebDownloads,
+    /// Open or put away the browser's own menu.
+    WebMenu,
+    /// Put away the browser's menu or saved list.
+    WebPanelClose,
+    /// Show another page of the browser's saved list.
+    WebPanelPage(usize),
+    /// Open the browser's home page.
+    WebHome,
+    /// Save the page shown as a bookmark, or take it out of the bookmarks.
+    WebBookmark,
+    /// Show the browser's bookmarks.
+    WebBookmarks,
+    /// Show the addresses the browser remembers visiting.
+    WebHistory,
+    /// Open an entry of the bookmarks or history list shown.
+    WebSaved(usize),
+    /// Take an entry out of the browser's bookmarks.
+    WebBookmarkRemove(usize),
+    /// Forget the addresses the browser remembers visiting.
+    WebHistoryClear,
     /// Call off the browser's download of this id.
     WebDownloadCancel(u32),
     /// Go back one page in the browser.
@@ -1107,6 +1128,9 @@ enum Drag {
     ControlPanel { y0: f32 },
     /// A finger on the browser's picture, by the finger's id.
     Web { id: u8 },
+    /// A finger at the foot of the browser page, pulling it up toward the
+    /// home page, down from where it landed.
+    Foot { from: f32 },
 }
 
 /// Where the keys are on a page.
@@ -1563,6 +1587,9 @@ struct PopupReturn {
     /// The icon's square on the screen, in pixels.
     target: Rect,
     icon: Option<Canvas>,
+    /// The home page and its pop-up as they stood under the page, for a
+    /// pull from its foot to reveal.
+    under: Option<Canvas>,
 }
 
 /// A page folding back into the home pop-up tile it came from.
@@ -1574,6 +1601,8 @@ struct Shrink {
     icon: Option<Canvas>,
     /// When the first frame of the fold was asked for.
     start: u64,
+    /// How far up the page had already been pulled when the fold began.
+    lifted: f32,
 }
 
 /// Whether a control is a row: as wide as the cards it lies on.
@@ -1788,6 +1817,12 @@ pub struct App {
     home_return: Option<PopupReturn>,
     /// A page folding back into that tile while the pop-up stays open.
     shrink: Option<Shrink>,
+    /// A finger at the foot of the browser page, lifting it toward the
+    /// home page and its pop-up.
+    foot: Option<foot::Foot>,
+    /// How far the page had been pulled up when a foot pull let it go, for
+    /// the fold to start from there.
+    fold_from: f32,
     /// While a page slides: the page shown drawn on its own, and how it
     /// showed, to slide it again as it was while it shows the same.
     layer: Option<(View, Canvas)>,
@@ -1901,6 +1936,8 @@ impl App {
             turn: None,
             home_return: None,
             shrink: None,
+            foot: None,
+            fold_from: 0.0,
             layer: None,
             stale: Vec::new(),
             cols: 0,
@@ -1957,6 +1994,8 @@ impl App {
         self.layer = None;
         self.turn = None;
         self.shrink = None;
+        self.foot = None;
+        self.fold_from = 0.0;
         self.drawn.clear();
         self.spare.clear();
         self.chip = None;
@@ -2177,6 +2216,7 @@ impl App {
                 || self.morph.is_some()
                 || self.turn.is_some()
                 || self.shrink.is_some()
+                || self.foot.as_ref().is_some_and(|foot| foot.spring.is_some())
                 || self.lock_slide.is_some()
                 || self.power_menu_moving(now)
                 || self.control_slide.is_some()
@@ -2275,6 +2315,7 @@ impl App {
         if self.record_tick(now) {
             self.dirty = true;
         }
+        fx.extend(self.settle_foot(now));
         if self.lock_tick(now) {
             self.dirty = true;
         }

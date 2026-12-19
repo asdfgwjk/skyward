@@ -13,8 +13,8 @@ use crate::app::{
     SkywardEnd, SkywardJob, SkywardStage, Slider, Source,
     SearchScope, State, Switch, SystemsWork, TARGETS, TIME_ZONES,
     Target, Task, UTC, UsbDrive, UsbLink,
-    WIPES, Wipe, Web, WebFocus, WebFrame,
-    WebStanding, FRAME_HEIGHT, FRAME_WIDTH, installs, listed,
+    WIPES, Wipe, Web, WebFocus, WebFrame, WebPanel,
+    WebStanding, FRAME_HEIGHT, FRAME_WIDTH, WEB_LIST_ROWS, installs, listed,
     starting, Missing, Part,
 };
 use crate::canvas::Canvas;
@@ -7304,7 +7304,7 @@ pub fn web(cx: &Ctx) -> Frame {
     // the browser this page copies lists them, or every one of them with
     // the bar's own button.
     let listed = s.web.downloads_open;
-    if !s.web.downloads.is_empty() && (!s.web.keyboard || listed) {
+    if s.web.panel == WebPanel::None && !s.web.downloads.is_empty() && (!s.web.keyboard || listed) {
         let most = if listed { s.web.downloads.len().min(4) } else { s.web.downloads.len().min(2) };
         let row_h = m.dp(52.0);
         let card = Rect::new(
@@ -7341,12 +7341,17 @@ pub fn web(cx: &Ctx) -> Frame {
             }
         }
     }
+    // The browser's menu and its saved lists, over the page and under the
+    // bar. A touch beside them puts them away; the bar stays reachable.
+    if s.web.panel != WebPanel::None {
+        out.extend(web_panel(&mut c, t, f, l, s, top, bar_top));
+    }
     // The bar: a white square of each control on a soft grey ground, the
     // address between them, at the foot of the space above the keys.
     let mut bar_hits = Vec::new();
     c.fill_rect(0.0, bar_top, w, bar_h, t.pal.track);
-    let side = m.dp(5.0);
-    let gap = m.dp(4.0);
+    let side = m.dp(4.0);
+    let gap = m.dp(3.0);
     let btn = m.dp(32.0);
     let by = bar_top + (bar_h - btn) / 2.0;
     let radius = m.dp(9.0);
@@ -7376,6 +7381,7 @@ pub fn web(cx: &Ctx) -> Frame {
     let field_x = x + m.dp(2.0);
     let mut rx = w - side;
     for (kind, action) in [
+        (widgets::WebMark::Menu, Action::WebMenu),
         (widgets::WebMark::Keyboard, Action::WebOpen),
         (widgets::WebMark::Download, Action::WebDownloads),
         (widgets::WebMark::Reload, Action::WebReload),
@@ -7406,7 +7412,7 @@ pub fn web(cx: &Ctx) -> Frame {
     };
     let mut text = shown.as_str();
     let px = m.dp(14.0);
-    let room = field.w - m.dp(24.0);
+    let room = field.w - m.dp(20.0);
     while !text.is_empty() && c.text_width(&f.body, text, px) > room {
         let mut rest = text.chars();
         rest.next();
@@ -7436,6 +7442,140 @@ pub fn web(cx: &Ctx) -> Frame {
         done.text_field = Some(field);
     }
     done
+}
+
+/// The browser's menu or one of its saved lists, drawn over the page and
+/// under the bar. The bar's own hits are added after these, so its controls
+/// stay reachable while a sheet is open.
+fn web_panel(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, s: &State, top: f32, bottom: f32) -> Vec<Hit> {
+    let m = &t.m;
+    let w = m.w as f32;
+    let web = &s.web;
+    let mut out = Vec::new();
+    let dim = Rgba::rgb(0, 0, 0).with_alpha(90);
+    c.fill_rect(0.0, top, w, (bottom - top).max(0.0), dim);
+    out.push(Hit { rect: Rect::new(0.0, top, w, (bottom - top).max(0.0)), action: Action::WebPanelClose });
+    let card_x = m.margin;
+    let card_w = w - m.margin * 2.0;
+    let row_h = m.dp(56.0);
+    match web.panel {
+        WebPanel::None => {}
+        WebPanel::Menu => {
+            let rows = 4.0;
+            let pad = m.dp(8.0);
+            let card_h = row_h * rows + pad * 2.0;
+            let card_y = (bottom - card_h - m.dp(10.0)).max(top + m.dp(8.0));
+            c.fill_round_rect(card_x, card_y, card_w, card_h, m.card_radius, t.pal.card);
+            let uri = web.uri.as_str();
+            let saveable = uri.starts_with("http://") || uri.starts_with("https://");
+            let saved = web.bookmarks.iter().any(|url| url == uri);
+            let bookmark = if saved {
+                l.pick3(["移除书签", "移除書籤", "Remove bookmark"])
+            } else {
+                l.pick3(["添加书签", "新增書籤", "Add bookmark"])
+            };
+            let items: [(&str, Action, bool); 4] = [
+                (l.pick3(["主页", "主頁", "Home"]), Action::WebHome, true),
+                (bookmark, Action::WebBookmark, saveable),
+                (l.pick3(["书签", "書籤", "Bookmarks"]), Action::WebBookmarks, true),
+                (l.pick3(["历史", "歷史", "History"]), Action::WebHistory, true),
+            ];
+            for (k, (label, action, live)) in items.iter().enumerate() {
+                let y = card_y + pad + k as f32 * row_h;
+                let ink = if *live { t.pal.text } else { t.pal.placeholder };
+                c.text_vc(&f.body, label, card_x + m.dp(18.0), y + row_h / 2.0, m.row_title_px, ink, None);
+                if *live {
+                    out.push(Hit { rect: Rect::new(card_x, y, card_w, row_h), action: *action });
+                }
+            }
+        }
+        WebPanel::Bookmarks | WebPanel::History => {
+            let card_y = top + m.dp(8.0);
+            let card_h = (bottom - card_y - m.dp(8.0)).max(m.dp(120.0));
+            c.fill_round_rect(card_x, card_y, card_w, card_h, m.card_radius, t.pal.card);
+            let (title, clear) = if web.panel == WebPanel::Bookmarks {
+                (l.pick3(["书签", "書籤", "Bookmarks"]), None)
+            } else {
+                (l.pick3(["历史", "歷史", "History"]), Some(l.pick3(["清除", "清除", "Clear"])))
+            };
+            c.text_vc(&f.heading, title, card_x + m.dp(18.0), card_y + m.dp(28.0), m.dp(20.0), t.pal.text, None);
+            if let Some(label) = clear
+                && !web.history.is_empty()
+            {
+                let clear_w = c.text_width(&f.body, label, m.sub_px) + m.dp(20.0);
+                let rect = Rect::new(card_x + card_w - clear_w - m.dp(8.0), card_y + m.dp(8.0), clear_w, m.dp(40.0));
+                c.text_center(&f.body, label, rect.x + rect.w / 2.0, card_y + m.dp(28.0), m.sub_px, t.pal.accent);
+                out.push(Hit { rect, action: Action::WebHistoryClear });
+            }
+            let list = if web.panel == WebPanel::Bookmarks { &web.bookmarks } else { &web.history };
+            let rows = WEB_LIST_ROWS;
+            let total = list.len();
+            let pages = total.div_ceil(rows).max(1);
+            let page = web.panel_page.min(pages - 1);
+            let first = page * rows;
+            let last = (first + rows).min(total);
+            let title_h = m.dp(52.0);
+            let pager_h = m.dp(48.0);
+            let list_top = card_y + title_h;
+            let room = (card_y + card_h - pager_h - list_top).max(m.dp(40.0));
+            let row_h = (room / rows as f32).clamp(m.dp(40.0), m.dp(64.0));
+            for at in first..last {
+                let y = list_top + (at - first) as f32 * row_h;
+                let url = &list[at];
+                let site = web_site(url);
+                let mut site = site.as_str();
+                let room_w = card_w - m.dp(44.0);
+                while !site.is_empty() && c.text_width(&f.body, site, m.row_title_px) > room_w {
+                    let mut rest = site.chars();
+                    rest.next();
+                    site = rest.as_str();
+                }
+                c.text_vc(&f.body, site, card_x + m.dp(18.0), y + row_h * 0.32, m.row_title_px, t.pal.text, None);
+                let mut tail = url.as_str();
+                while !tail.is_empty() && c.text_width(&f.body, tail, m.sub_px * 0.85) > room_w {
+                    let mut rest = tail.chars();
+                    rest.next();
+                    tail = rest.as_str();
+                }
+                c.text_vc(&f.body, tail, card_x + m.dp(18.0), y + row_h * 0.68, m.sub_px * 0.85, t.pal.placeholder, None);
+                out.push(Hit { rect: Rect::new(card_x, y, card_w, row_h), action: Action::WebSaved(at) });
+                if web.panel == WebPanel::Bookmarks {
+                    let remove = Rect::new(card_x + card_w - m.dp(44.0), y, m.dp(40.0), row_h);
+                    let (cx, cy) = (remove.x + remove.w / 2.0, remove.y + remove.h / 2.0);
+                    let k = m.dp(5.5);
+                    c.line(cx - k, cy - k, cx + k, cy + k, m.dp(1.5), t.pal.placeholder);
+                    c.line(cx - k, cy + k, cx + k, cy - k, m.dp(1.5), t.pal.placeholder);
+                    out.push(Hit { rect: remove, action: Action::WebBookmarkRemove(at) });
+                }
+            }
+            if total == 0 {
+                let note = if web.panel == WebPanel::Bookmarks {
+                    l.pick3(["没有书签", "沒有書籤", "No bookmarks"])
+                } else {
+                    l.pick3(["没有历史", "沒有歷史", "No history"])
+                };
+                c.text_center(&f.body, note, w / 2.0, list_top + row_h * 2.0, m.row_title_px, t.pal.placeholder);
+            }
+            if pages > 1 {
+                let pager_y = card_y + card_h - pager_h;
+                let count = format!("{}/{}", page + 1, pages);
+                c.text_center(&f.body, &count, w / 2.0, pager_y + pager_h / 2.0, m.sub_px, t.pal.placeholder);
+                if page > 0 {
+                    let rect = Rect::new(card_x, pager_y, m.dp(130.0), pager_h);
+                    let label = l.pick3(["上一页", "上一頁", "Previous"]);
+                    c.text_center(&f.body, label, rect.x + rect.w / 2.0, pager_y + pager_h / 2.0, m.sub_px, t.pal.accent);
+                    out.push(Hit { rect, action: Action::WebPanelPage(page - 1) });
+                }
+                if page + 1 < pages {
+                    let rect = Rect::new(card_x + card_w - m.dp(130.0), pager_y, m.dp(130.0), pager_h);
+                    let label = l.pick3(["下一页", "下一頁", "Next"]);
+                    c.text_center(&f.body, label, rect.x + rect.w / 2.0, pager_y + pager_h / 2.0, m.sub_px, t.pal.accent);
+                    out.push(Hit { rect, action: Action::WebPanelPage(page + 1) });
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The name of the site an address leads to, without the scheme or the

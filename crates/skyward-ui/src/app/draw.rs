@@ -393,6 +393,19 @@ impl App {
         self.compose_detail(out, f, info, now);
         let t = self.theme();
         self.draw_back_cue(out, &t, now);
+        // A browser page pulled up by its foot shows the home page and its
+        // pop-up under it as the page rises. The picture stops to the page
+        // the bar stands over, and the status bar stays where it is.
+        if let Some(foot) = self.foot.as_ref()
+            && foot.pull > 0.5
+            && self.screen() == Screen::Web
+            && let Some(under) = self.home_return.as_ref().and_then(|origin| origin.under.as_ref())
+            && (under.w, under.h) == (out.w, out.h)
+        {
+            let page = out.clone();
+            let at = (self.h as f32 - foot.pull).round().clamp(0.0, self.h as f32) as i32;
+            out.lift(&page, under, at, 0.0, self.corners);
+        }
         // The control center covers the whole panel, its own clock at the
         // top: the status bar goes with the page under it.
         if self.screen() != Screen::Control {
@@ -437,7 +450,10 @@ impl App {
         let card = Ease::Out(SHRINK_CARD_MS, 2).progress(ms);
         let scale = 1.0 + (SHRINK_CARD_SCALE - 1.0) * card;
         let (pw, ph) = (w * scale, h * scale);
-        let page = Rect::new((w - pw) / 2.0, (h - ph) / 2.0, pw, ph);
+        // A pull from the foot that let go still carries the page as far up
+        // as the finger held it, and lets it down as the card forms.
+        let lift = shrink.lifted * (1.0 - card);
+        let page = Rect::new((w - pw) / 2.0, (h - ph) / 2.0 - lift, pw, ph);
         let page_alpha = if ms < SHRINK_PAGE_FADES_FROM {
             1.0
         } else {

@@ -68,6 +68,24 @@ pub enum WebFocus {
     Page,
 }
 
+/// What the browser's menu or one of its saved lists has open over the
+/// page. Only one can be open at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WebPanel {
+    #[default]
+    None,
+    Menu,
+    Bookmarks,
+    History,
+}
+
+/// How many saved addresses one page of a browser list shows.
+pub const WEB_LIST_ROWS: usize = 6;
+/// How many bookmarks the browser keeps.
+pub const WEB_BOOKMARKS_MAX: usize = 100;
+/// How many addresses the browser remembers visiting.
+pub const WEB_HISTORY_MAX: usize = 200;
+
 /// The browser's share of the page's state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Web {
@@ -108,6 +126,15 @@ pub struct Web {
     pub fresh: bool,
     /// The list of the engine's downloads is open over the page.
     pub downloads_open: bool,
+    /// What the browser's menu or one of its saved lists shows over the
+    /// page, if anything.
+    pub panel: WebPanel,
+    /// Which page of a longer saved list is shown.
+    pub panel_page: usize,
+    /// The addresses saved, newest first.
+    pub bookmarks: Vec<String>,
+    /// The addresses visited, newest first.
+    pub history: Vec<String>,
 }
 
 /// One of the engine's downloads, as the page lists it.
@@ -142,6 +169,10 @@ impl Default for Web {
             focus: WebFocus::None,
             fresh: false,
             downloads_open: false,
+            panel: WebPanel::None,
+            panel_page: 0,
+            bookmarks: Vec::new(),
+            history: Vec::new(),
         }
     }
 }
@@ -267,6 +298,7 @@ impl App {
             }
         }
         self.state.web.uri = uri.clone();
+        self.remember_web_visit(&uri);
         // The bar follows the engine, except while a finger is on it: what
         // is typed there is the next address, not this one.
         if self.state.web.focus != WebFocus::Address {
@@ -321,6 +353,8 @@ impl App {
     /// The address bar was touched: the keys come up for it, and the
     /// address it holds is taken away by the first key typed.
     pub fn web_address(&mut self) {
+        self.state.web.panel = WebPanel::None;
+        self.state.web.panel_page = 0;
         self.state.web.focus = WebFocus::Address;
         self.state.web.keyboard = true;
         self.state.web.fresh = true;
@@ -344,6 +378,8 @@ impl App {
     /// The engine ended, with the reason it gave if it gave one.
     pub fn web_closed(&mut self, reason: Option<String>) {
         self.state.web.stage = WebStanding::Stopped(reason.unwrap_or_default());
+        self.state.web.panel = WebPanel::None;
+        self.state.web.panel_page = 0;
         self.state.web.keyboard = false;
         self.state.typing = false;
         self.state.composing.clear();
@@ -403,6 +439,120 @@ impl App {
             return;
         }
         self.web_frame = Some(frame);
+        self.refresh();
+    }
+
+    /// Remember a page the engine loaded, newest first, once.
+    fn remember_web_visit(&mut self, uri: &str) {
+        if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+            return;
+        }
+        let list = &mut self.state.web.history;
+        if list.first().map(String::as_str) == Some(uri) {
+            return;
+        }
+        if let Some(at) = list.iter().position(|url| url == uri) {
+            list.remove(at);
+        }
+        list.insert(0, uri.to_string());
+        list.truncate(WEB_HISTORY_MAX);
+    }
+
+    /// Open or put away the browser's own menu. It covers the downloads
+    /// list, since only one sheet stands over the page at a time.
+    pub(super) fn web_menu(&mut self) {
+        self.state.web.downloads_open = false;
+        self.state.web.panel = if self.state.web.panel == WebPanel::Menu { WebPanel::None } else { WebPanel::Menu };
+        self.state.web.panel_page = 0;
+        self.refresh();
+    }
+
+    /// Put away whatever sheet the browser has open over its page.
+    pub(super) fn web_panel_close(&mut self) {
+        self.state.web.panel = WebPanel::None;
+        self.state.web.panel_page = 0;
+        self.refresh();
+    }
+
+    /// Show one of the browser's saved lists, or its menu.
+    pub(super) fn web_panel(&mut self, panel: WebPanel) {
+        self.state.web.downloads_open = false;
+        self.state.web.panel = panel;
+        self.state.web.panel_page = 0;
+        self.refresh();
+    }
+
+    /// Show another page of the saved list open now.
+    pub(super) fn web_panel_page(&mut self, page: usize) {
+        self.state.web.panel_page = page;
+        self.refresh();
+    }
+
+    /// Put the downloads list up or away; it is the page's only sheet.
+    pub(super) fn web_downloads(&mut self) {
+        self.state.web.downloads_open = !self.state.web.downloads_open;
+        if self.state.web.downloads_open {
+            self.state.web.panel = WebPanel::None;
+            self.state.web.panel_page = 0;
+        }
+        self.refresh();
+    }
+
+    /// Open the browser's home page.
+    pub(super) fn web_home(&mut self) -> Vec<Effect> {
+        self.state.web.panel = WebPanel::None;
+        self.state.web.panel_page = 0;
+        self.state.web.downloads_open = false;
+        self.open_web_address(HOME.to_string())
+    }
+
+    /// Add the page shown to the bookmarks, or take it out again.
+    pub(super) fn web_toggle_bookmark(&mut self) {
+        let uri = self.state.web.uri.clone();
+        if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+            return;
+        }
+        let list = &mut self.state.web.bookmarks;
+        if let Some(at) = list.iter().position(|url| url == &uri) {
+            list.remove(at);
+        } else {
+            list.insert(0, uri);
+            list.truncate(WEB_BOOKMARKS_MAX);
+        }
+        self.state.web.panel = WebPanel::None;
+        self.state.web.panel_page = 0;
+        self.refresh();
+    }
+
+    /// Open the entry at `at` of the bookmarks or history list shown.
+    pub(super) fn web_open_saved(&mut self, at: usize) -> Vec<Effect> {
+        let url = match self.state.web.panel {
+            WebPanel::Bookmarks => self.state.web.bookmarks.get(at).cloned(),
+            WebPanel::History => self.state.web.history.get(at).cloned(),
+            _ => None,
+        };
+        let Some(url) = url else { return Vec::new() };
+        self.state.web.panel = WebPanel::None;
+        self.state.web.panel_page = 0;
+        self.state.web.downloads_open = false;
+        self.open_web_address(url)
+    }
+
+    /// Take one bookmark out of the saved list.
+    pub(super) fn web_remove_bookmark(&mut self, at: usize) {
+        if at < self.state.web.bookmarks.len() {
+            self.state.web.bookmarks.remove(at);
+            let rows = WEB_LIST_ROWS;
+            let pages = self.state.web.bookmarks.len().div_ceil(rows).max(1);
+            self.state.web.panel_page = self.state.web.panel_page.min(pages - 1);
+            self.refresh();
+        }
+    }
+
+    /// Forget every address the browser remembers visiting.
+    pub(super) fn web_clear_history(&mut self) {
+        self.state.web.history.clear();
+        self.state.web.panel_page = 0;
         self.refresh();
     }
 
@@ -708,4 +858,78 @@ mod tests {
         let at = "https://example.com/b";
         assert_eq!(fx, vec![Effect::WebSend(WebOut::Open(at.into())), Effect::WebStart { url: at.into() }]);
     }
+
+    #[test]
+    fn the_browser_menu_saves_lists_and_opens_them() {
+        let mut app = App::new(Screen::Web, W, H, PPD);
+        app.web_status(100, false, false, "https://example.com/a".into());
+        app.act(Action::WebBookmark, 0);
+        assert_eq!(app.state.web.bookmarks, ["https://example.com/a"], "the page shown is saved");
+        assert_eq!(app.state.web.history, ["https://example.com/a"], "the page shown is remembered");
+        app.web_status(100, true, false, "https://example.org/b".into());
+        assert_eq!(app.state.web.history, ["https://example.org/b", "https://example.com/a"]);
+        app.web_status(100, true, true, "https://example.com/a".into());
+        assert_eq!(
+            app.state.web.history,
+            ["https://example.com/a", "https://example.org/b"],
+            "the page is remembered once, newest first"
+        );
+        app.act(Action::WebBookmark, 0);
+        assert!(app.state.web.bookmarks.is_empty(), "saving the page again takes it out");
+        app.act(Action::WebMenu, 0);
+        assert_eq!(app.state.web.panel, WebPanel::Menu);
+        app.act(Action::WebBookmarks, 0);
+        assert_eq!(app.state.web.panel, WebPanel::Bookmarks);
+        app.act(Action::WebHistory, 0);
+        assert_eq!(app.state.web.panel, WebPanel::History);
+        let fx = app.act(Action::WebSaved(1), 0);
+        assert_eq!(app.state.web.panel, WebPanel::None, "opening an entry puts the list away");
+        assert_eq!(app.state.web.uri, "https://example.org/b");
+        assert!(fx.contains(&Effect::WebSend(WebOut::Open("https://example.org/b".into()))));
+        app.act(Action::WebHistory, 0);
+        app.act(Action::WebHistoryClear, 0);
+        assert!(app.state.web.history.is_empty(), "the history's clear button forgets every address");
+        assert_eq!(app.state.web.panel, WebPanel::History, "and leaves the list it cleared showing");
+    }
+
+    #[test]
+    fn the_browser_menu_and_lists_draw_their_controls() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Web, W, H, PPD);
+        app.state.web.bookmarks = vec!["https://example.com/a".into(), "https://example.org/b".into()];
+        app.state.web.history = vec!["https://example.net/c".into()];
+        app.state.web.uri = "https://example.com/a".into();
+        let hits = |app: &mut App, f: &crate::font::Fonts, i: &skyward_info::DeviceInfo| -> Vec<Action> {
+            app.frame(f, i).hits.iter().map(|hit| hit.action).collect()
+        };
+        assert!(hits(&mut app, &f, &i).contains(&Action::WebMenu), "the bar carries the menu button");
+        app.act(Action::WebMenu, 0);
+        let shown = hits(&mut app, &f, &i);
+        assert!(shown.contains(&Action::WebBookmark), "the open page can be saved");
+        assert!(shown.contains(&Action::WebBookmarks));
+        assert!(shown.contains(&Action::WebHistory));
+        assert!(shown.contains(&Action::WebPanelClose));
+        app.act(Action::WebBookmarks, 0);
+        let shown = hits(&mut app, &f, &i);
+        assert_eq!(shown.iter().filter(|a| matches!(a, Action::WebSaved(_))).count(), 2);
+        assert_eq!(shown.iter().filter(|a| matches!(a, Action::WebBookmarkRemove(_))).count(), 2);
+        app.act(Action::WebBookmarkRemove(0), 0);
+        assert_eq!(app.state.web.bookmarks, ["https://example.org/b"]);
+        app.act(Action::WebHistory, 0);
+        assert!(hits(&mut app, &f, &i).contains(&Action::WebHistoryClear), "history has a clear button");
+    }
+
+    #[test]
+    fn the_browser_lists_are_kept_between_starts() {
+        let mut app = App::new(Screen::Web, W, H, PPD);
+        app.state.web.bookmarks = vec!["https://example.com/a".into(), "file:///not-web".into()];
+        app.state.web.history = vec!["https://example.org/b".into()];
+        let kept = crate::settings::Settings::of(&app.state);
+        let read = crate::settings::Settings::read(&kept.text()).unwrap();
+        let mut back = App::new(Screen::Web, W, H, PPD);
+        read.apply(&mut back.state);
+        assert_eq!(back.state.web.bookmarks, ["https://example.com/a"], "only web addresses are kept");
+        assert_eq!(back.state.web.history, ["https://example.org/b"]);
+    }
+
 }

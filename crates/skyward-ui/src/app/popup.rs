@@ -30,7 +30,7 @@ impl App {
                 })
             });
         let (target, icon) = found.unwrap_or((fallback, None));
-        self.home_return = Some(PopupReturn { target, icon });
+        self.home_return = Some(PopupReturn { target, icon, under: None });
     }
 
     /// The home pop-up was put away: there is no tile for a page to return to
@@ -38,6 +38,8 @@ impl App {
     pub(super) fn forget_home_return(&mut self) {
         self.home_return = None;
         self.shrink = None;
+        self.foot = None;
+        self.fold_from = 0.0;
     }
 }
 

@@ -682,6 +682,58 @@ impl Canvas {
         }
     }
 
+    /// Show a page lifted by its foot: the page `front` has left by `at`
+    /// pixels, over the page `behind`, darkened by `dim` (black laid over
+    /// it, 0 to 1), with the screen's corners rounded by `radius`. Both
+    /// pages are as big as this canvas, and each of its pixels is written
+    /// once.
+    pub fn lift(&mut self, front: &Canvas, behind: &Canvas, at: i32, dim: f32, radius: f32) {
+        assert!(
+            (front.w, front.h) == (self.w, self.h) && (behind.w, behind.h) == (self.w, self.h),
+            "the pages are one size"
+        );
+        assert!(self.whole() && front.whole() && behind.whole(), "pages lift whole");
+        let (w, h) = (self.w as i32, self.h as i32);
+        let at = at.clamp(0, h);
+        let keep = ((1.0 - dim.clamp(0.0, 1.0)) * 256.0).round() as u32;
+        let row = w as usize * 4;
+        for y in 0..h {
+            let rows = y as usize * row..(y as usize + 1) * row;
+            let line = self.data[rows.clone()].as_chunks_mut::<4>().0;
+            let back = behind.data[rows].as_chunks::<4>().0;
+            // Below the page's foot only the page behind shows, darkened.
+            if y >= at {
+                for (d, s) in line.iter_mut().zip(back) {
+                    *d = darken(*s, keep);
+                }
+                continue;
+            }
+            // The page's own row, which stands as far below this one as the
+            // page has left to go: its foot is on row `at`.
+            let from = (y + h - at) as usize;
+            let ahead = front.data[from * row..(from + 1) * row].as_chunks::<4>().0;
+            // Its own row, whole once past the corners it rounds off.
+            if (at - y) as f32 >= radius {
+                line.copy_from_slice(ahead);
+                continue;
+            }
+            for (x, d) in line.iter_mut().enumerate() {
+                let cover = lift_cover(x as i32, y, at, w, radius);
+                let over = ahead[x];
+                let under = darken(back[x], keep);
+                *d = if cover >= 1.0 {
+                    over
+                } else if cover <= 0.0 {
+                    under
+                } else {
+                    let a = (cover * 256.0).round() as u32;
+                    let mix = |f: u8, b: u8| ((f as u32 * a + b as u32 * (256 - a) + 128) >> 8) as u8;
+                    [mix(over[0], under[0]), mix(over[1], under[1]), mix(over[2], under[2]), 255]
+                };
+            }
+        }
+    }
+
     /// Lay the whole page `front` shrunk into the rounded rectangle
     /// `target`, over this canvas, at `alpha` of its strength. This is the
     /// page folding back into the tile it was opened from: every pixel of
@@ -1513,6 +1565,20 @@ fn darken(p: [u8; 4], keep: u32) -> [u8; 4] {
     (rb | (g << 8) | 0xff00_0000).to_le_bytes()
 }
 
+/// How much of pixel (`x`, `y`) the foot of a lifted page covers: its
+/// lower corners rounded to `radius`, its foot standing on row `at`.
+fn lift_cover(x: i32, y: i32, at: i32, w: i32, radius: f32) -> f32 {
+    let (px, py, half) = (x as f32 + 0.5, y as f32 + 0.5, w as f32 / 2.0);
+    let qx = (px - half).abs() - (half - radius);
+    let qy = py + radius - at as f32;
+    let d = if qx > 0.0 && qy > 0.0 {
+        qx.hypot(qy) - radius
+    } else {
+        qx.max(qy) - radius
+    };
+    (0.5 - d).clamp(0.0, 1.0)
+}
+
 /// How much of pixel (`x`, `y`) a page whose left edge stands at `front`
 /// covers, its left corners rounded to `radius` at the top and the foot of
 /// a screen `h` tall.
@@ -1863,6 +1929,23 @@ mod tests {
         assert_eq!(dst.data[at(3, 1)..at(3, 1) + 4], [90, 120, 150, 255]);
         assert_eq!(dst.data[at(4, 2)..at(4, 2) + 4], [90, 120, 150, 255]);
         assert_eq!(dst.data[at(5, 2)], 0);
+    }
+
+    #[test]
+    fn a_page_lifts_by_its_foot_over_the_page_behind() {
+        let mut page = Canvas::filled(8, 8, Rgba::rgb(255, 0, 0));
+        page.fill_rect(0.0, 4.0, 8.0, 4.0, Rgba::rgb(0, 255, 0));
+        let behind = Canvas::filled(8, 8, Rgba::rgb(0, 0, 255));
+        let mut out = Canvas::filled(8, 8, Rgba::rgb(0, 0, 0));
+        out.lift(&page, &behind, 4, 0.0, 0.0);
+        assert_eq!(out.data[..4], [0, 255, 0, 255], "the page's top row stands four rows up");
+        assert_eq!(out.data[((3 * 8) * 4)..][..4], [0, 255, 0, 255], "and its foot on the row before the page behind");
+        assert_eq!(out.data[((4 * 8) * 4)..][..4], [0, 0, 255, 255], "below the foot the page behind shows");
+        let mut rounded = Canvas::filled(8, 8, Rgba::rgb(0, 0, 0));
+        rounded.lift(&page, &behind, 4, 0.0, 2.0);
+        let corner = rounded.data[((3 * 8) * 4)..][..4].to_vec();
+        assert_ne!(corner, [0, 255, 0, 255], "the lifted foot's corner is round");
+        assert_eq!(rounded.data[((2 * 8 + 4) * 4)..][..4], [0, 255, 0, 255]);
     }
 
     #[test]

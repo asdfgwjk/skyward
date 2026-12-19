@@ -1357,11 +1357,20 @@ impl App {
             // say, and the address bar is typed on below.
             Action::WebOpen => self.web_address(),
             Action::WebKeysOff => self.web_keys_off(),
-            Action::WebDownloads => {
-                self.state.web.downloads_open = !self.state.web.downloads_open;
-                self.refresh();
-            }
+            Action::WebDownloads => self.web_downloads(),
+            Action::WebMenu => self.web_menu(),
+            Action::WebPanelClose => self.web_panel_close(),
+            Action::WebPanelPage(page) => self.web_panel_page(page),
+            Action::WebHome => return self.web_home(),
+            Action::WebBookmark => self.web_toggle_bookmark(),
+            Action::WebBookmarks => self.web_panel(WebPanel::Bookmarks),
+            Action::WebHistory => self.web_panel(WebPanel::History),
+            Action::WebSaved(at) => return self.web_open_saved(at),
+            Action::WebBookmarkRemove(at) => self.web_remove_bookmark(at),
+            Action::WebHistoryClear => self.web_clear_history(),
             Action::WebBack => {
+                self.state.web.panel = WebPanel::None;
+                self.state.web.panel_page = 0;
                 if let Some(target) = self.state.web.back.pop() {
                     let current = std::mem::replace(&mut self.state.web.loaded, target.clone());
                     if !current.is_empty() && current != target {
@@ -1376,6 +1385,8 @@ impl App {
                 return vec![Effect::WebSend(WebOut::Back)];
             }
             Action::WebForward => {
+                self.state.web.panel = WebPanel::None;
+                self.state.web.panel_page = 0;
                 if let Some(target) = self.state.web.forward.pop() {
                     let current = std::mem::replace(&mut self.state.web.loaded, target.clone());
                     if !current.is_empty() && current != target {
@@ -1390,6 +1401,8 @@ impl App {
                 return vec![Effect::WebSend(WebOut::Forward)];
             }
             Action::WebReload => {
+                self.state.web.panel = WebPanel::None;
+                self.state.web.panel_page = 0;
                 // WebKit's own reload can be a no-op on some page states.
                 // Open the last address loaded instead, as the Aurora port
                 // does; fall back to the worker's reload when none is known.
@@ -1406,6 +1419,9 @@ impl App {
             Action::WebStop => return vec![Effect::WebSend(WebOut::Stop)],
             Action::WebDownloadCancel(id) => return vec![Effect::WebSend(WebOut::CancelDownload(id))],
             Action::WebClose => {
+                self.state.web.panel = WebPanel::None;
+                self.state.web.panel_page = 0;
+                self.state.web.downloads_open = false;
                 let mut effects = self.back(now);
                 effects.push(Effect::WebClose);
                 return effects;
