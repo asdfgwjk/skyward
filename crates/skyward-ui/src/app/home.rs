@@ -293,7 +293,7 @@ pub fn flattened(sections: &[Section]) -> Vec<Entry> {
 mod tests {
     use super::*;
     use crate::app::testing::*;
-    use crate::app::{Action, App, Cap, Drag, Field, Screen, Touch};
+    use crate::app::{Action, App, Cap, Drag, Field, Screen, Shrink, Touch};
     use crate::canvas::Canvas;
 
     #[test]
@@ -369,6 +369,21 @@ mod tests {
         assert_eq!(app.screen(), Screen::Home, "Back closes the pop-up, not the home page");
         assert!(app.state.home_group.is_none());
         assert!(app.frame(&f, &i).menu.is_none());
+    }
+
+    #[test]
+    fn a_fold_asks_for_a_frame_on_every_tick() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.shrink = Some(Shrink {
+            page: Canvas::new(W, H),
+            target: crate::geom::Rect::new(0.0, 0.0, 30.0, 30.0),
+            icon: None,
+            start: 0,
+            lifted: 0.0,
+        });
+        app.take_dirty();
+        app.tick(1);
+        assert!(app.take_dirty(), "the fold drives its own frames, even with nothing else changing");
     }
 
     #[test]

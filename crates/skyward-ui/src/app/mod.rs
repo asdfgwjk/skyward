@@ -2406,7 +2406,7 @@ impl App {
             self.dirty = true;
         }
         self.tick_lock(now);
-        if self.blink_at(now).is_some_and(|(on, _)| on != self.caret_shown) || self.morph.is_some() || self.turn.is_some() {
+        if self.blink_at(now).is_some_and(|(on, _)| on != self.caret_shown) || self.morph.is_some() || self.turn.is_some() || self.shrink.is_some() {
             self.dirty = true;
         }
         if let Some(p) = self.row_press {
