@@ -130,7 +130,10 @@ impl Entry {
     }
 
     pub fn action(self) -> crate::app::Action {
-        crate::app::Action::Open(self.screen())
+        match self {
+            Entry::Browser => crate::app::Action::Browser,
+            _ => crate::app::Action::Open(self.screen()),
+        }
     }
 
     pub fn name(self, l: crate::lang::Lang) -> &'static str {
@@ -293,7 +296,7 @@ pub fn flattened(sections: &[Section]) -> Vec<Entry> {
 mod tests {
     use super::*;
     use crate::app::testing::*;
-    use crate::app::{Action, App, Cap, Drag, Field, Screen, Shrink, Touch};
+    use crate::app::{Action, App, Cap, Drag, Effect, Field, Screen, Shrink, Touch};
     use crate::canvas::Canvas;
 
     #[test]
@@ -416,13 +419,29 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_tile_opens_the_wpe_browser_over_the_popup() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let mut out = crate::canvas::Canvas::new(W, H);
+        app.act(Action::HomeGroup(HomeGroupId::Section(1)), 0);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        let effects = tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Browser));
+        assert!(matches!(effects.as_slice(), [Effect::Browser]), "{effects:?}");
+        assert_eq!(app.screen(), Screen::Home, "the browser stands over the popup, it is not a page");
+        assert!(app.state.home_group.is_some(), "the pop-up stays where the browser will return to");
+    }
+
+    #[test]
     fn a_browser_page_pulls_up_by_its_foot_and_folds_into_its_tile() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         let mut out = crate::canvas::Canvas::new(W, H);
         app.act(Action::HomeGroup(HomeGroupId::Section(1)), 0);
         app.compose(&mut out, &f, &i, "12:00", 0);
-        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Browser));
+        // The AERA page is no longer opened from the browser tile; its foot
+        // gesture is still checked here as a page the pop-up opened.
+        app.remember_home_return(Entry::Browser);
+        app.act(Action::Open(Screen::Web), 0);
         assert_eq!((app.screen(), app.state.home_group.is_some()), (Screen::Web, true));
         assert!(app.home_return.as_ref().is_some_and(|origin| origin.under.is_some()), "the pull can show the pop-up behind");
         app.compose(&mut out, &f, &i, "12:00", 1000);
@@ -453,7 +472,8 @@ mod tests {
         let mut out = crate::canvas::Canvas::new(W, H);
         app.act(Action::HomeGroup(HomeGroupId::Section(1)), 0);
         app.compose(&mut out, &f, &i, "12:00", 0);
-        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Browser));
+        app.remember_home_return(Entry::Browser);
+        app.act(Action::Open(Screen::Web), 0);
         app.compose(&mut out, &f, &i, "12:00", 1000);
         let (x, y) = (W as f32 / 2.0, H as f32 - 5.0);
         app.touch(Touch::Down(x, y), &f, 1000);

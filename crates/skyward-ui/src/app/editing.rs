@@ -102,7 +102,7 @@ impl App {
             Cap::Char(ch) => Some(Some(ch)),
             Cap::Space => Some(Some(' ')),
             Cap::Backspace => Some(None),
-            Cap::Enter | Cap::Shift | Cap::Show(_) => None,
+            Cap::Enter | Cap::Shift | Cap::Show(_) | Cap::Lang | Cap::Hide => None,
         };
         match (typed, cap) {
             (Some(ch), _) if in_bar => ed.bar_typed(ch),

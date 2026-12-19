@@ -146,6 +146,29 @@ pub struct Settings {
     /// The addresses the browser remembers visiting, newest first.
     #[serde(default)]
     pub web_history: Vec<String>,
+    /// The WPE browser's choices.
+    #[serde(default)]
+    pub browser: Browser,
+}
+
+/// The WPE browser's choices, changed in its own settings sheet and kept
+/// with the rest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Browser {
+    /// Default page zoom in percent, 50..=200; 100 is the mobile layout's
+    /// own zoom.
+    pub zoom_percent: u32,
+    /// Two fingers pinch-zoom the page.
+    pub pinch: bool,
+    /// Desktop layout (desktop user-agent) instead of mobile.
+    pub desktop: bool,
+}
+
+impl Default for Browser {
+    fn default() -> Self {
+        Browser { zoom_percent: 100, pinch: true, desktop: false }
+    }
 }
 
 /// How dark a wallpaper starts out, so the clock reads on it.
@@ -327,6 +350,11 @@ impl Settings {
             home_title: state.home_title.clone(),
             web_bookmarks: state.web.bookmarks.clone(),
             web_history: state.web.history.clone(),
+            browser: Browser {
+                zoom_percent: state.browser_zoom_percent,
+                pinch: state.browser_pinch,
+                desktop: state.browser_desktop,
+            },
         }
     }
 
@@ -405,6 +433,11 @@ impl Settings {
             }
         }
         state.web.history = history;
+        if (50..=200).contains(&self.browser.zoom_percent) {
+            state.browser_zoom_percent = self.browser.zoom_percent;
+        }
+        state.browser_pinch = self.browser.pinch;
+        state.browser_desktop = self.browser.desktop;
         state.vibrate = self.vibrate;
         state.double_tap = self.double_tap;
         state.remember_password = self.remember_password;

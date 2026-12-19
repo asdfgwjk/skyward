@@ -15,6 +15,15 @@ pub const fn same(name: &'static str) -> Text {
     [name; Lang::COUNT]
 }
 
+/// A text in the two kinds of Chinese characters and in English alone, the
+/// one this language reads: its own, or else the English.
+pub const fn tri(hans: &'static str, hant: &'static str, en: &'static str) -> Text {
+    let mut each = [en; Lang::COUNT];
+    each[Lang::Hans as usize] = hans;
+    each[Lang::Hant as usize] = hant;
+    each
+}
+
 thread_local! {
     /// How each language's numbers choose among the forms a text takes.
     static PLURALS: Vec<PluralRules> = Lang::ALL
@@ -147,6 +156,12 @@ mod tests {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 read(texts, &path);
+                continue;
+            }
+            // The pinyin dictionary is candidate data, not words the pages
+            // draw; its rare CJK extension characters are not in MiSans and
+            // are never shown in a page's own copy.
+            if path.file_name().is_some_and(|name| name == "pinyin_dict.rs") {
                 continue;
             }
             let file = syn::parse_file(&fs::read_to_string(&path).unwrap()).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));

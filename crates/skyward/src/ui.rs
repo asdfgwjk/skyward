@@ -17,6 +17,7 @@ use crate::settings;
 use crate::systems;
 use crate::updates;
 use crate::wipe::{self, Eraser, Measurer, Step};
+mod browser_host;
 use crate::wpe;
 use crate::wlan;
 use anyhow::{anyhow, ensure, Context, Result};
@@ -1505,6 +1506,22 @@ struct Sheet {
     closing: bool,
 }
 
+/// The WPE browser bundle work under way: the worker that downloads and
+/// unpacks it on a thread of its own, and the progress the prompt shows,
+/// so a new event does not rewrite the sheet with nothing new to say.
+struct WpeWork {
+    worker: crate::wpe_test::Worker,
+    /// The work was asked to stop: the worker is ending, and the prompt is
+    /// already put away.
+    cancelling: bool,
+    phase: crate::wpe_test::Phase,
+    index: usize,
+    total_chunks: usize,
+    done: u64,
+    total: u64,
+    temporary: bool,
+}
+
 struct Pages<'a> {
     cfg: &'a DeviceConfig,
     /// The phone's own programs that the recovery keeps running.
@@ -1651,6 +1668,18 @@ struct Pages<'a> {
     /// A runtime download failed with no DNS server; start it again when
     /// the network gives one.
     web_retry_dns: bool,
+    /// The WPE browser runtime's download or unpacking, while it runs.
+    wpe_worker: Option<WpeWork>,
+    /// The WPE browser session, while it stands over the pages.
+    wpe_browser: Option<crate::wpe_browser_ui::Browser>,
+    /// The verified bundle root the WPE browser was launched from.
+    wpe_root: PathBuf,
+    /// Whether the pages' own overlays cover the WPE browser.
+    wpe_overlay: bool,
+    /// Whether a toast showed at the last browser frame.
+    wpe_toast: bool,
+    /// Confirmations already given for a temporary-folder download.
+    wpe_temp_confirms: u8,
     /// The install that asked for the new slot to be patched would have
     /// left once it finished; it waits for the patch.
     auto_root_leaves: bool,
@@ -1943,6 +1972,12 @@ impl<'a> Pages<'a> {
             web_worker: None,
             web_pending: false,
             web_retry_dns: false,
+            wpe_worker: None,
+            wpe_browser: None,
+            wpe_root: PathBuf::from(crate::wpe_test::ROOT),
+            wpe_overlay: false,
+            wpe_toast: false,
+            wpe_temp_confirms: 0,
             auto_root_leaves: false,
             auto_root_slots: Vec::new(),
             shell: None,
@@ -2148,6 +2183,8 @@ impl<'a> Pages<'a> {
         }
         self.web_told();
         self.web_network_retry();
+        self.wpe_told(now)?;
+        self.browser_told(now);
         if self.app.screen() == Screen::Web {
             self.web_poll();
         }
@@ -2308,12 +2345,46 @@ impl<'a> Pages<'a> {
 
     fn show(&mut self, now: u64) -> Result<(bool, bool)> {
         let panel = self.app.panel(now);
+        // The browser stands over the pages, and the pages' overlays over
+        // it: whichever of the two is on top is the one composed, and a
+        // change of top redraws.
+        let overlay = self.wpe_browser.is_some() && self.app.overlay_open(now);
+        if overlay != self.wpe_overlay {
+            self.wpe_overlay = overlay;
+            if overlay {
+                if let Some(browser) = &mut self.wpe_browser {
+                    browser.cancel_finger(now);
+                }
+                self.app.redraw();
+            } else if let Some(browser) = &mut self.wpe_browser {
+                browser.mark_dirty();
+            }
+        }
+        let browser_visible = self.wpe_browser.is_some() && !overlay;
+        let toast = self.app.toast(now).map(str::to_string);
+        if toast.is_some() != self.wpe_toast {
+            self.wpe_toast = toast.is_some();
+            if let Some(browser) = &mut self.wpe_browser {
+                browser.mark_dirty();
+            }
+        }
         let mut shown = false;
         if panel.is_some() {
             // A display turned off comes on again with a frame drawn for it.
-            if self.app.take_dirty() || !self.surface.is_on() {
+            // The browser redraws on its own changes and on the pages' —
+            // the clock turning, a battery reading — so its status bar stays
+            // live between snapshot frames.
+            let app_dirty = self.app.take_dirty();
+            let browser_dirty = browser_visible && self.wpe_browser.as_mut().is_some_and(|b| b.needs_draw(now));
+            if app_dirty || browser_dirty || !self.surface.is_on() {
                 let t0 = Instant::now();
-                if self.recorder.is_some() {
+                if browser_visible {
+                    let theme = self.app.theme();
+                    let bar = self.app.bar(&self.shown_clock, &self.info);
+                    if let Some(browser) = &mut self.wpe_browser {
+                        browser.draw(&mut self.screen, &theme, &self.fonts, &bar, toast.as_deref(), now);
+                    }
+                } else if self.recorder.is_some() {
                     // The take gets the page without the pill; the panel gets
                     // the pill over that same frame afterwards.
                     self.app.compose_for_recording(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
@@ -2521,7 +2592,18 @@ impl<'a> Pages<'a> {
         let floor = if shown { 0 } else { 1 };
         let until_due = self.app.deadline(now).map(|d| d.saturating_sub(now) as i32);
         let browser_active = self.browser.is_some() && self.app.screen() == Screen::Web;
-        let cap = if browser_active { 16 } else if self.web_pending { 100 } else { 1000 };
+        let wpe_active = self.wpe_browser.is_some() && lit;
+        let wpe_cap = if !wpe_active {
+            1000
+        } else if self.wpe_overlay {
+            100
+        } else {
+            self.wpe_browser
+                .as_ref()
+                .map_or(16, |b| b.present_due_in_ms(now).min(12) as i32)
+                .max(1)
+        };
+        let cap = if browser_active { 16 } else if wpe_active { wpe_cap } else if self.web_pending { 100 } else { 1000 };
         let timeout = if ahead { 0 } else { until_due.map_or(cap, |t| t.clamp(floor, cap)) };
         sleeper.allow(self.may_sleep()?);
         let mut fds = vec![self.inputs.fd(), uevents.fd(), sleeper.fd()];
@@ -2585,6 +2667,12 @@ impl<'a> Pages<'a> {
         if let Some(b) = &self.browser {
             fds.push(b.fd());
         }
+        if let Some(w) = &self.wpe_worker {
+            fds.push(w.worker.fd());
+        }
+        if let Some(b) = &self.wpe_browser {
+            fds.push(b.event_fd());
+        }
         if let Some(s) = &self.systems_worker {
             fds.push(s.fd());
         }
@@ -2616,6 +2704,8 @@ impl<'a> Pages<'a> {
             || self.modules_worker.is_some()
             || self.browser.is_some()
             || self.web_pending
+            || self.wpe_worker.is_some()
+            || self.wpe_browser.is_some()
             || systems_busy;
         let joining = self.app.state.wlan.as_ref().and_then(|w| w.joined.as_ref()).is_some_and(|j| matches!(j.stage, Joining::Joining | Joining::Addressing));
         let running = match &self.shell {
@@ -3528,6 +3618,10 @@ impl Pages<'_> {
     /// under it is the one the pull reveals. Gives whether the touch was the
     /// pull's.
     fn sheet_holds(&mut self, ev: &Event) -> bool {
+        // The WPE browser owns the panel; its own chrome answers the top.
+        if self.wpe_browser.is_some() || self.app.browser_prompt_open() {
+            return false;
+        }
         // The lock screen is dragged by the sheet's own finger; a touch at
         // its top is not the control center's pull.
         if self.app.screen() == Screen::Lock {
@@ -3615,12 +3709,51 @@ impl Pages<'_> {
                     self.app.gesture_wake(now);
                     Vec::new()
                 }
-                Incoming::Input(Event::Touch(t, at)) => match self.double_tap(t, now) {
-                    Some(effects) => effects,
-                    None => self.app.touch(t, &self.fonts, at),
-                },
-                Incoming::Input(Event::Key(k, true)) => self.app.key(k, now),
-                Incoming::Input(Event::Key(k, false)) => self.app.key_up(k, now),
+                Incoming::Input(Event::Finger(t, at)) => {
+                    // The browser takes every finger while it stands and no
+                    // overlay covers it; the keys stay the phone's, except
+                    // back, which is the browser's own.
+                    if self.wpe_browser.is_some() && self.app.display_on() && !self.app.overlay_open(now) {
+                        match self.wpe_browser.as_mut().map(|b| b.touch(t, at)) {
+                            Some(true) => vec![Effect::Haptic],
+                            _ => Vec::new(),
+                        }
+                    } else {
+                        Vec::new()
+                    }
+                }
+                Incoming::Input(Event::Touch(t, at)) => {
+                    if self.wpe_browser.is_some() && self.app.display_on() && !self.app.overlay_open(now) {
+                        Vec::new()
+                    } else {
+                        match self.double_tap(t, now) {
+                            Some(effects) => effects,
+                            None => self.app.touch(t, &self.fonts, at),
+                        }
+                    }
+                }
+                Incoming::Input(Event::Key(skyward_ui::app::Key::Back, true))
+                    if self.wpe_browser.is_some() && !self.app.overlay_open(now) =>
+                {
+                    if let Some(browser) = &mut self.wpe_browser {
+                        browser.hardware_back(now);
+                    }
+                    Vec::new()
+                }
+                Incoming::Input(Event::Key(k, true)) => {
+                    let effects = self.app.key(k, now);
+                    if self.wpe_browser.is_some() && !self.app.overlay_open(now) {
+                        self.app.keys_off();
+                    }
+                    effects
+                }
+                Incoming::Input(Event::Key(k, false)) => {
+                    let effects = self.app.key_up(k, now);
+                    if self.wpe_browser.is_some() && !self.app.overlay_open(now) {
+                        self.app.keys_off();
+                    }
+                    effects
+                }
             };
             // What the pages ask for in answer to the work done goes on
             // after it.
@@ -3995,6 +4128,13 @@ impl Pages<'_> {
                 }
             }
             Effect::WebClose => self.close_web(),
+            Effect::Browser => self.start_browser(now)?,
+            Effect::BrowserCancel => self.cancel_browser_work(now),
+            Effect::BrowserRetry => self.retry_browser(now)?,
+            Effect::BrowserTempConfirm => {
+                self.wpe_temp_confirms = self.wpe_temp_confirms.saturating_add(1);
+                self.start_browser(now)?;
+            }
             Effect::ReadModules => self.app.set_modules(modules::read()),
             Effect::ModuleSwitch { id, on } => {
                 ensure!(self.modules_worker.is_none(), "a module is being installed already");

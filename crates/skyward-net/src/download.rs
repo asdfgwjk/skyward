@@ -22,7 +22,10 @@ pub enum Sum {
 
 /// Where a package is downloaded to until it is whole and checked.
 pub fn partial(path: &Path) -> PathBuf {
-    let mut name = path.file_name().expect("a package has a name").to_os_string();
+    let mut name = path
+        .file_name()
+        .expect("a package has a name")
+        .to_os_string();
     name.push(".part");
     path.with_file_name(name)
 }
@@ -32,8 +35,14 @@ pub fn partial(path: &Path) -> PathBuf {
 pub enum Progress {
     /// What an earlier download left is read for its digest, before the
     /// rest is added to it.
-    Checking { done: u64, total: u64 },
-    Downloading { done: u64, total: u64 },
+    Checking {
+        done: u64,
+        total: u64,
+    },
+    Downloading {
+        done: u64,
+        total: u64,
+    },
 }
 
 /// Why a download did not end with the package whole.
@@ -170,14 +179,23 @@ pub struct NoRoom {
 
 impl std::fmt::Display for NoRoom {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} bytes more are needed, and {} are free", self.needed, self.free)
+        write!(
+            f,
+            "{} bytes more are needed, and {} are free",
+            self.needed, self.free
+        )
     }
 }
 
 impl std::error::Error for NoRoom {}
 
 /// The digest, by `D`, of what `file` holds, read from its start.
-fn hash_of<D: Digest>(file: &mut File, total: u64, stop: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<D> {
+fn hash_of<D: Digest>(
+    file: &mut File,
+    total: u64,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<D> {
     let mut hash = D::new();
     let mut buf = vec![0u8; CHUNK];
     let mut done = 0;
@@ -185,7 +203,9 @@ fn hash_of<D: Digest>(file: &mut File, total: u64, stop: &AtomicBool, progress: 
         if stop.load(Ordering::Relaxed) {
             bail!(crate::Stopped);
         }
-        let n = file.read(&mut buf).context("read what was downloaded before")?;
+        let n = file
+            .read(&mut buf)
+            .context("read what was downloaded before")?;
         if n == 0 {
             return Ok(hash);
         }
@@ -200,56 +220,134 @@ fn hash_of<D: Digest>(file: &mut File, total: u64, stop: &AtomicBool, progress: 
 /// as the package is only checked; a server that will not send from the
 /// middle sends it all again. `length` is how many bytes the package has,
 /// where that is known: what describes another is not the package's
-/// server, and is not downloaded from.
-pub fn fetch(agent: &ureq::Agent, url: &str, path: &Path, sum: &Sum, length: Option<u64>, stop: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+/// server, and is not downloaded from. Where neither the server nor the
+/// caller says how long it is, it is downloaded all the same and the
+/// digest is what says it is whole.
+pub fn fetch(
+    agent: &ureq::Agent,
+    url: &str,
+    path: &Path,
+    sum: &Sum,
+    length: Option<u64>,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<()> {
     match sum {
-        Sum::Md5(hex) => fetch_as::<Md5>(agent, url, path, hex, length, stop, progress),
-        Sum::Sha256(hex) => fetch_as::<Sha256>(agent, url, path, hex, length, stop, progress),
+        Sum::Md5(hex) => fetch_as::<Md5>(agent, url, path, hex, length, true, stop, progress),
+        Sum::Sha256(hex) => fetch_as::<Sha256>(agent, url, path, hex, length, true, stop, progress),
+    }
+}
+
+/// [`fetch`] where the caller already pins both the length and
+/// the digest, as a bundle manifest does per chunk: the HEAD
+/// that asks the server to describe the package is skipped,
+/// because the GET's own length is still held against the
+/// pinned one before anything downloaded before is thrown
+/// away, and the digest still decides wholeness. That halves
+/// the requests per chunk where the address redirects (a
+/// Gitee raw address answers 302 to a signed host, so HEAD
+/// and GET each paid the redirect, the name lookup and the
+/// handshake), and a part already whole is verified with no
+/// network at all. The one thing given up: a server answering
+/// the GET with no length and the wrong bytes now costs the
+/// part it overwrites, where the HEAD would have refused it
+/// first — the retry simply fetches the chunk again, and the
+/// digest never lets wrong bytes take the name.
+pub fn fetch_sized(
+    agent: &ureq::Agent,
+    url: &str,
+    path: &Path,
+    sum: &Sum,
+    length: u64,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<()> {
+    match sum {
+        Sum::Md5(hex) => fetch_as::<Md5>(agent, url, path, hex, Some(length), false, stop, progress),
+        Sum::Sha256(hex) => fetch_as::<Sha256>(agent, url, path, hex, Some(length), false, stop, progress),
     }
 }
 
 /// [`fetch`], with the digest by `D` in hex.
+#[allow(clippy::too_many_arguments)]
 fn fetch_as<D: Digest>(
     agent: &ureq::Agent,
     url: &str,
     path: &Path,
     sum: &str,
     length: Option<u64>,
+    ask_head: bool,
     stop: &AtomicBool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<()> {
     let part = partial(path);
     let dir = path.parent().context("a package's path is in a folder")?;
     fs::create_dir_all(dir).with_context(|| format!("make {}", dir.display()))?;
-    let head = agent.head(url).call().context(Unreached("ask the server about the package"))?;
-    match head.status().as_u16() {
-        200 => {}
-        status => bail!(Refused(status)),
-    }
-    let total = content_length(head.headers()).ok_or(Misdescribed::NoLength)?;
-    if let Some(has) = length
-        && total != has
+    // Where the caller pins the length and digest, no HEAD is
+    // asked (see `fetch_sized`): `said` stands empty and the
+    // pinned length alone describes the package.
+    let head = if ask_head {
+        let head = agent.head(url).call().context(Unreached("ask the server about the package"))?;
+        match head.status().as_u16() {
+            200 => {}
+            status => bail!(Refused(status)),
+        }
+        Some(head)
+    } else {
+        None
+    };
+    // The length is a hint, not a promise: some servers answer
+    // without Content-Length — jsDelivr's edge the phone reaches
+    // serves credits.html that way, chunked or compressed on the
+    // fly, while the same URL from this computer carries
+    // Content-Length: 2031 — and the download must still work.
+    // Where the caller knows the length, that stands in for the
+    // server's silence, and a server that says another length is
+    // not describing this package. Where the length is unknown
+    // altogether, 0 stands for it in progress, and the digest at
+    // the end is what says the file is whole.
+    let said = head.as_ref().and_then(|head| content_length(head.headers()));
+    if let (Some(said), Some(has)) = (said, length)
+        && said != has
     {
-        bail!(Misdescribed::Length { said: total, has });
+        bail!(Misdescribed::Length { said, has });
     }
+    let mut total = said.or(length);
     // Over plain HTTP the network between may answer in the server's
     // stead. An answer that has what was downloaded before thrown away is
     // taken at its word where it is the server's own for sure: it gave the
     // length the package is known to have, or came over HTTPS.
     let vouched = length.is_some() || url.starts_with("https://");
-    let mut file = OpenOptions::new().create(true).read(true).append(true).open(&part).with_context(|| format!("open {}", part.display()))?;
-    let mut have = file.metadata().with_context(|| format!("read {}", part.display()))?.len();
-    if have > total {
-        ensure!(vouched, Misdescribed::Unvouched);
-        file.set_len(0).with_context(|| format!("empty {}", part.display()))?;
-        have = 0;
-    }
-    let room = skyward_block::mount::space(dir).with_context(|| format!("read the free space of {}", dir.display()))?.available;
-    if total - have > room {
-        bail!(NoRoom { needed: total - have, free: room });
+    let mut file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(&part)
+        .with_context(|| format!("open {}", part.display()))?;
+    let mut have = file
+        .metadata()
+        .with_context(|| format!("read {}", part.display()))?
+        .len();
+    if let Some(total) = total {
+        if have > total {
+            ensure!(vouched, Misdescribed::Unvouched);
+            file.set_len(0)
+                .with_context(|| format!("empty {}", part.display()))?;
+            have = 0;
+        }
+        let room = skyward_block::mount::space(dir)
+            .with_context(|| format!("read the free space of {}", dir.display()))?
+            .available;
+        if total - have > room {
+            bail!(NoRoom {
+                needed: total - have,
+                free: room
+            });
+        }
     }
     let mut hash = hash_of::<D>(&mut file, have, stop, progress)?;
-    if have < total {
+    let done_known = total.is_some_and(|total| have >= total);
+    if !done_known {
         let mut asked = agent.get(url);
         if have > 0 {
             asked = asked.header("Range", format!("bytes={have}-"));
@@ -261,11 +359,17 @@ fn fetch_as<D: Digest>(
             status => bail!(Refused(status)),
         };
         // What comes is the package from there on only where it is as
-        // long as the rest of it.
-        if let Some(said) = content_length(response.headers())
-            && from + said != total
-        {
-            bail!(Misdescribed::Length { said: from + said, has: total });
+        // long as the rest of it. A whole answer says its own length
+        // where the HEAD did not; take it, so the progress has a total
+        // after all, and a part answer's length with where it starts.
+        if let Some(said) = content_length(response.headers()) {
+            match total {
+                Some(total) if from + said != total => {
+                    bail!(Misdescribed::Length { said: from + said, has: total });
+                }
+                None => total = Some(from + said),
+                Some(_) => {}
+            }
         }
         if from < have {
             ensure!(vouched, Misdescribed::Unvouched);
@@ -276,22 +380,51 @@ fn fetch_as<D: Digest>(
         let mut body = response.body_mut().with_config().limit(u64::MAX).reader();
         let mut buf = vec![0u8; CHUNK];
         let mut done = have;
-        progress(Progress::Downloading { done, total });
-        while done < total {
-            if stop.load(Ordering::Relaxed) {
-                bail!(crate::Stopped);
+        progress(Progress::Downloading {
+            done,
+            total: total.unwrap_or(0),
+        });
+        match total {
+            Some(total) => {
+                while done < total {
+                    if stop.load(Ordering::Relaxed) {
+                        bail!(crate::Stopped);
+                    }
+                    let n = body.read(&mut buf).context(Unreached("download the package"))?;
+                    if n == 0 {
+                        return Err(anyhow!("the server stopped sending at {done} of {total} bytes").context(Unreached("download the package")));
+                    }
+                    let n = n.min((total - done) as usize);
+                    file.write_all(&buf[..n])
+                        .with_context(|| format!("write {}", part.display()))?;
+                    hash.update(&buf[..n]);
+                    done += n as u64;
+                    progress(Progress::Downloading { done, total });
+                }
             }
-            let n = body.read(&mut buf).context(Unreached("download the package"))?;
-            if n == 0 {
-                return Err(anyhow!("the server stopped sending at {done} of {total} bytes").context(Unreached("download the package")));
+            None => {
+                // No length anywhere: read until the server closes
+                // the body — the end of a chunked answer, or EOF. A
+                // body cut short is not caught here; the digest
+                // below refuses it, and the retry tries again.
+                loop {
+                    if stop.load(Ordering::Relaxed) {
+                        bail!(crate::Stopped);
+                    }
+                    let n = body.read(&mut buf).context(Unreached("download the package"))?;
+                    if n == 0 {
+                        break;
+                    }
+                    file.write_all(&buf[..n])
+                        .with_context(|| format!("write {}", part.display()))?;
+                    hash.update(&buf[..n]);
+                    done += n as u64;
+                    progress(Progress::Downloading { done, total: 0 });
+                }
             }
-            let n = n.min((total - done) as usize);
-            file.write_all(&buf[..n]).with_context(|| format!("write {}", part.display()))?;
-            hash.update(&buf[..n]);
-            done += n as u64;
-            progress(Progress::Downloading { done, total });
         }
-        file.sync_all().with_context(|| format!("write {} through", part.display()))?;
+        file.sync_all()
+            .with_context(|| format!("write {} through", part.display()))?;
     }
     if hex::encode(hash.finalize()) != sum.to_lowercase() {
         drop(file);
@@ -303,7 +436,12 @@ fn fetch_as<D: Digest>(
 
 /// The length a response says its body has.
 pub(crate) fn content_length(headers: &ureq::http::HeaderMap) -> Option<u64> {
-    headers.get(ureq::http::header::CONTENT_LENGTH)?.to_str().ok()?.parse().ok()
+    headers
+        .get(ureq::http::header::CONTENT_LENGTH)?
+        .to_str()
+        .ok()?
+        .parse()
+        .ok()
 }
 
 #[cfg(test)]
@@ -391,6 +529,46 @@ mod tests {
     }
 
     #[test]
+    fn a_sized_fetch_asks_no_head() {
+        // The server refuses every HEAD and serves one GET:
+        // a fetch that asked a HEAD would be refused, and one
+        // that asked twice would wait on a server that has
+        // stopped. The pinned length and digest are enough.
+        let body: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+        let sum = Sum::Sha256(hex::encode(Sha256::digest(&body)));
+        let head = b"HTTP/1.1 500 No Head Here\r\nContent-Length: 0\r\n\r\n".to_vec();
+        let mut get = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        get.extend_from_slice(&body);
+        let (url, _server) = method_server(head, get, 1);
+        let (dir, path) = package("sized");
+        let stop = AtomicBool::new(false);
+        fetch_sized(&agent(), &url, &path, &sum, body.len() as u64, &stop, &mut |_| {}).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), body, "whole, on the one GET");
+        fs::remove_dir_all(&dir).unwrap();
+
+        // And a part already whole is verified with no
+        // request at all: the address need not even answer.
+        let (dir, path) = package("sized-whole");
+        fs::write(partial(&path), &body).unwrap();
+        fetch_sized(
+            &agent(),
+            "http://127.0.0.1:1/a.zip",
+            &path,
+            &sum,
+            body.len() as u64,
+            &stop,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), body, "the standing part, checked and named");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn what_does_not_describe_the_package_leaves_what_was_downloaded() {
         // What a router that reaches nothing answers every address with.
         let (url, asked) = serving(b"<html>no internet</html>".to_vec(), None);
@@ -432,7 +610,10 @@ mod tests {
 
     #[test]
     fn a_part_is_named_after_its_package() {
-        assert_eq!(partial(Path::new("/sdcard/downloaded_rom/a.zip")), Path::new("/sdcard/downloaded_rom/a.zip.part"));
+        assert_eq!(
+            partial(Path::new("/sdcard/downloaded_rom/a.zip")),
+            Path::new("/sdcard/downloaded_rom/a.zip.part")
+        );
     }
 
     #[test]
@@ -442,13 +623,181 @@ mod tests {
         let path = dir.join("a.part");
         fs::write(&path, vec![7u8; CHUNK + 5]).unwrap();
         let mut seen = Vec::new();
-        let hash = hash_of::<Md5>(&mut File::open(&path).unwrap(), (CHUNK + 5) as u64, &AtomicBool::new(false), &mut |p| seen.push(p)).unwrap();
+        let hash = hash_of::<Md5>(
+            &mut File::open(&path).unwrap(),
+            (CHUNK + 5) as u64,
+            &AtomicBool::new(false),
+            &mut |p| seen.push(p),
+        )
+        .unwrap();
         assert_eq!(hash.finalize(), Md5::digest(vec![7u8; CHUNK + 5]));
-        assert_eq!(seen.last(), Some(&Progress::Checking { done: (CHUNK + 5) as u64, total: (CHUNK + 5) as u64 }));
-        let hash = hash_of::<Sha256>(&mut File::open(&path).unwrap(), (CHUNK + 5) as u64, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(
+            seen.last(),
+            Some(&Progress::Checking {
+                done: (CHUNK + 5) as u64,
+                total: (CHUNK + 5) as u64
+            })
+        );
+        let hash = hash_of::<Sha256>(
+            &mut File::open(&path).unwrap(),
+            (CHUNK + 5) as u64,
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(hash.finalize(), Sha256::digest(vec![7u8; CHUNK + 5]));
-        let stopped = hash_of::<Md5>(&mut File::open(&path).unwrap(), 1, &AtomicBool::new(true), &mut |_| {});
+        let stopped = hash_of::<Md5>(
+            &mut File::open(&path).unwrap(),
+            1,
+            &AtomicBool::new(true),
+            &mut |_| {},
+        );
         assert!(stopped.unwrap_err().is::<crate::Stopped>());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A server on this computer that answers each request with the
+    /// answer for its method: `head` for a HEAD, `get` for a GET. It
+    /// serves `requests` requests, then stops; a read timeout keeps a
+    /// test that stops early from hanging it. The handle is dropped,
+    /// not joined: a server left waiting on a request the test never
+    /// made goes with the test process.
+    fn method_server(
+        head: Vec<u8>,
+        get: Vec<u8>,
+        requests: usize,
+    ) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/credits.html", listener.local_addr().unwrap());
+        let held = std::thread::spawn(move || {
+            let mut served = 0;
+            while served < requests {
+                let Ok((mut s, _)) = listener.accept() else {
+                    return;
+                };
+                let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+                loop {
+                    let mut request = Vec::new();
+                    let mut chunk = [0u8; 512];
+                    let mut got = 0;
+                    while !request.ends_with(b"\r\n\r\n") {
+                        match s.read(&mut chunk) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                request.extend_from_slice(&chunk[..n]);
+                                got += n;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    if got == 0 {
+                        break;
+                    }
+                    let answer = if request.starts_with(b"HEAD") {
+                        &head
+                    } else {
+                        &get
+                    };
+                    if s.write_all(answer).is_err() {
+                        return;
+                    }
+                    served += 1;
+                    if served >= requests {
+                        return;
+                    }
+                }
+            }
+        });
+        (url, held)
+    }
+
+    /// `body` as a chunked answer, in two chunks, with no
+    /// Content-Length anywhere: what the phone's jsDelivr edge
+    /// serves for credits.html.
+    fn chunked(body: &[u8]) -> Vec<u8> {
+        let mut out =
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n"
+                .to_vec();
+        let (first, rest) = body.split_at(body.len() / 2);
+        for part in [first, rest] {
+            out.extend_from_slice(format!("{:x}\r\n", part.len()).as_bytes());
+            out.extend_from_slice(part);
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0\r\n\r\n");
+        out
+    }
+
+    #[test]
+    fn a_file_without_a_content_length_downloads_whole() {
+        let body = b"<!DOCTYPE html>\n<title>credits</title>\n<p>one</p>\n<p>two</p>\n";
+        let sum = hex::encode(Sha256::digest(body));
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n".to_vec();
+        let (url, _server) = method_server(head, chunked(body), 2);
+        let dir = std::env::temp_dir().join(format!("skyward-net-nolength-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("credits.html");
+        let agent = crate::http::agent(Default::default());
+        let stop = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        fetch(&agent, &url, &path, &Sum::Sha256(sum), None, &stop, &mut |p| {
+            seen.push(p)
+        })
+        .unwrap();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            body,
+            "the whole file, byte for byte"
+        );
+        assert!(
+            seen.iter()
+                .any(|p| matches!(p, Progress::Downloading { done, total: 0 } if *done > 0)),
+            "bytes were reported while the total was unknown: {seen:?}"
+        );
+        assert!(
+            seen.iter().all(|p| match p {
+                Progress::Downloading { done, total } => *total == 0 || *done <= *total,
+                Progress::Checking { done, total } => *done <= *total,
+            }),
+            "no progress claims more than its total: {seen:?}"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_with_a_content_length_still_downloads_whole() {
+        let body = b"<!DOCTYPE html>\n<title>credits</title>\n<p>one</p>\n<p>two</p>\n";
+        let sum = hex::encode(Sha256::digest(body));
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        let mut get = head.clone();
+        get.extend_from_slice(body);
+        let (url, _server) = method_server(head, get, 2);
+        let dir = std::env::temp_dir().join(format!("skyward-net-length-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("credits.html");
+        let agent = crate::http::agent(Default::default());
+        let stop = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        fetch(&agent, &url, &path, &Sum::Sha256(sum), None, &stop, &mut |p| {
+            seen.push(p)
+        })
+        .unwrap();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            body,
+            "the whole file, byte for byte"
+        );
+        assert!(
+            seen.iter().any(
+                |p| matches!(p, Progress::Downloading { total, .. } if *total == body.len() as u64)
+            ),
+            "the known total was reported: {seen:?}"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

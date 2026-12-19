@@ -57,6 +57,11 @@ impl App {
             self.drag = Drag::Waking;
             return Vec::new();
         }
+        // The browser's prompt takes every touch while it shows; the power
+        // menu, the charging screen and the lock above it answer first.
+        if self.browser_prompt.is_some() {
+            return self.browser_prompt_touch(ev, f, now);
+        }
         // A finger on the glass puts the keys' light out, whatever a key
         // held down was doing comes to nothing, and a page sliding comes to
         // rest.

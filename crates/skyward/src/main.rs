@@ -68,6 +68,21 @@ mod wlan;
 #[allow(dead_code, clippy::all)]
 mod wpe;
 
+// The WPE browser's checking, unpacking and result-reading are plain
+// file work, tried on a computer; only its download and worker are the
+// phone's.
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code)]
+mod wpe_test;
+// The browser session's protocol, layout and plumbing are plain process
+// and file work, tried on a computer; its drawing and touch handling are
+// the phone's.
+#[cfg(any(target_os = "android", test))]
+#[allow(dead_code)]
+mod wpe_browser;
+#[cfg(target_os = "android")]
+mod wpe_browser_ui;
+
 #[derive(Parser)]
 #[command(name = "skyward", version, about = "Skyward recovery")]
 struct Cli {

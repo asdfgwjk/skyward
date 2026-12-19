@@ -41,6 +41,7 @@ pub use avb::AvbSlot;
 pub use partition::{PartExport, PartRow};
 mod control_panel;
 mod backup;
+mod browser_prompt;
 mod decrypt;
 mod draw;
 mod editing;
@@ -756,6 +757,16 @@ pub enum Action {
     WebStop,
     /// Close the browser and leave its page.
     WebClose,
+    /// Run the WPE browser: download and unpack its runtime where needed,
+    /// then launch it over the pages.
+    Browser,
+    /// Stop the WPE browser's download or launch work and put its prompt
+    /// away.
+    BrowserCancel,
+    /// Try the WPE browser again after it failed or finished.
+    BrowserRetry,
+    /// Confirm downloading the WPE runtime into the temporary folder.
+    BrowserTempConfirm,
     /// A finger on the browser's picture.
     WebTouch,
     /// Bring the compact bar back over the page.
@@ -964,8 +975,19 @@ pub enum Effect {
     WebSend(WebOut),
     /// Stop the browser loading, but keep the engine running.
     WebStop,
-    /// Close the browser's engine.
-    WebClose,    /// Install the update held for the user to agree to.
+    /// Close the browser and leave its page.
+    WebClose,
+    /// Run the WPE browser: download and unpack its runtime where needed,
+    /// then launch it over the pages.
+    Browser,
+    /// Stop the WPE browser's download or launch work and put its prompt
+    /// away.
+    BrowserCancel,
+    /// Try the WPE browser again after it failed or finished.
+    BrowserRetry,
+    /// Confirm downloading the WPE runtime into the temporary folder.
+    BrowserTempConfirm,
+    /// Install the update held for the user to agree to.
     Install,
     /// Forget what the system asked of the recovery, so that the next start
     /// goes where its reboot reason says.
@@ -1652,6 +1674,9 @@ pub struct App {
     /// The softened copy of the page the power menu stands on, made once
     /// while it stands.
     power_blur: Option<Canvas>,
+    /// The card the runtime raises while the WPE browser is being fetched,
+    /// unpacked or opened, and any failure it has to show.
+    browser_prompt: Option<browser_prompt::BrowserPrompt>,
     /// The page the lock lies over, at the scroll it had, and its drawn
     /// canvas; the lock's own offset, the finger dragging it, and the slide
     /// carrying it once the finger lets go.
@@ -1867,6 +1892,7 @@ impl App {
             power_menu: None,
             power_hits: Vec::new(),
             power_blur: None,
+            browser_prompt: None,
             lock_under: None,
             lock_under_canvas: None,
             control_under: None,

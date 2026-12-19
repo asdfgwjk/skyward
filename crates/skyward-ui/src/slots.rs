@@ -2,7 +2,22 @@
 //! kernel's multitouch protocol B reports them, told as touches: a finger
 //! goes by its slot's number.
 
-use crate::app::Touch;
+/// One finger, told by the slot it is in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Touch {
+    Down(u32, f32, f32),
+    Move(u32, f32, f32),
+    Up(u32),
+}
+
+impl Touch {
+    /// The finger's number.
+    pub fn finger(self) -> u32 {
+        match self {
+            Touch::Down(finger, ..) | Touch::Move(finger, ..) | Touch::Up(finger) => finger,
+        }
+    }
+}
 
 /// One slot, and the finger the panel follows in it.
 #[derive(Clone, Copy, Debug, PartialEq)]

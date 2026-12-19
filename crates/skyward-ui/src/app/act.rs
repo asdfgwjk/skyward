@@ -7,6 +7,10 @@ impl App {
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
         match action {
+            Action::Browser => return vec![Effect::Browser],
+            Action::BrowserCancel => return vec![Effect::BrowserCancel],
+            Action::BrowserRetry => return vec![Effect::BrowserRetry],
+            Action::BrowserTempConfirm => return vec![Effect::BrowserTempConfirm],
             Action::PowerMenu => {
                 if self.screen() == Screen::Control {
                     self.stack.pop();
@@ -1623,6 +1627,7 @@ impl App {
                 self.state.layer = layer;
                 Vec::new()
             }
+            Cap::Lang | Cap::Hide => Vec::new(),
         }
     }
 
@@ -1715,6 +1720,7 @@ impl App {
                 self.state.layer = if self.state.layer == Layer::Shifted { Layer::Letters } else { Layer::Shifted };
             }
             Cap::Show(layer) => self.state.layer = layer,
+            Cap::Lang | Cap::Hide => {}
             Cap::Enter => match self.screen() {
                 Screen::Search => match self.state.search_scope {
                     SearchScope::Features => {

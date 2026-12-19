@@ -218,6 +218,14 @@ pub struct State {
     /// The browser page: its address, what the engine draws, and how far it
     /// has come.
     pub web: Web,
+    /// The WPE browser's default page zoom, in percent of the mobile
+    /// layout's own zoom (100 is the layout as designed).
+    pub browser_zoom_percent: u32,
+    /// Two fingers pinch-zoom the WPE browser page.
+    pub browser_pinch: bool,
+    /// The WPE browser asks sites for their desktop layout instead of the
+    /// mobile one.
+    pub browser_desktop: bool,
     /// The modules the phone's root manager keeps, read when the page
     /// opens, or why they could not be read.
     pub modules: Option<Result<Vec<ModuleRow>, String>>,
@@ -523,6 +531,9 @@ impl Default for State {
             magisk: None,
             magisk_job: None,
             web: Web::default(),
+            browser_zoom_percent: 100,
+            browser_pinch: true,
+            browser_desktop: false,
             modules: None,
             module_at: None,
             lsp: Vec::new(),

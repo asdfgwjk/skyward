@@ -14,25 +14,46 @@ use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 pub type Servers = Arc<Mutex<Vec<Ipv4Addr>>>;
 
 /// How long reaching a server may take.
-const CONNECT: Duration = Duration::from_secs(6);
+const CONNECT: Duration = Duration::from_secs(15);
 
 /// How long a connection may go without a byte either way before it is
 /// taken as lost: a download read as it comes has no end to wait for.
-const STALL: Duration = Duration::from_secs(12);
+const STALL: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 struct Lookup(Servers);
 
 impl Resolver for Lookup {
-    fn resolve(&self, uri: &Uri, _config: &Config, _timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        let host = uri.host().ok_or_else(|| ureq::Error::BadUri(format!("{uri} names no host")))?;
-        let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("http") { 80 } else { 443 });
-        let servers = self.0.lock().expect("the DNS servers are not held by a thread that panicked").clone();
-        let found = dns::lookup(host, &servers).map_err(|e| ureq::Error::Io(std::io::Error::other(format!("{e:#}"))))?;
+    fn resolve(
+        &self,
+        uri: &Uri,
+        _config: &Config,
+        _timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let host = uri
+            .host()
+            .ok_or_else(|| ureq::Error::BadUri(format!("{uri} names no host")))?;
+        let port = uri
+            .port_u16()
+            .unwrap_or(if uri.scheme_str() == Some("http") {
+                80
+            } else {
+                443
+            });
+        let servers = self
+            .0
+            .lock()
+            .expect("the DNS servers are not held by a thread that panicked")
+            .clone();
+        let found = dns::lookup(host, &servers)
+            .map_err(|e| ureq::Error::Io(std::io::Error::other(format!("{e:#}"))))?;
         let mut out = self.empty();
         // As many as it holds; the rest are not tried.
         for address in found {
-            if out.try_push(SocketAddr::new(IpAddr::V4(address), port)).is_err() {
+            if out
+                .try_push(SocketAddr::new(IpAddr::V4(address), port))
+                .is_err()
+            {
                 break;
             }
         }
@@ -43,11 +64,18 @@ impl Resolver for Lookup {
 /// An agent that looks names up in `servers`, and gives a server's answer
 /// whatever its status: the caller says what a status means.
 pub fn agent(servers: Servers) -> ureq::Agent {
+    agent_timed(servers, CONNECT, STALL)
+}
+
+/// [`agent`], with the connect and per-read stall bounds named:
+/// a probe that only asks how fast a mirror answers must not
+/// wait a download's patience for one that does not.
+pub fn agent_timed(servers: Servers, connect: Duration, stall: Duration) -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .proxy(None)
-        .timeout_connect(Some(CONNECT))
-        .timeout_per_read(Some(STALL))
-        .timeout_per_write(Some(STALL))
+        .timeout_connect(Some(connect))
+        .timeout_per_read(Some(stall))
+        .timeout_per_write(Some(stall))
         .http_status_as_error(false)
         .build();
     ureq::Agent::with_parts(config, DefaultConnector::new(), Lookup(servers))

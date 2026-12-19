@@ -3348,6 +3348,12 @@ pub enum Cap {
     Backspace,
     Space,
     Enter,
+    /// Switch the input method: pinyin on, or back to letters.
+    Lang,
+    /// Put the keyboard away: the page takes the whole screen again,
+    /// and tapping its field (or the pill left at the foot) brings
+    /// the keyboard back.
+    Hide,
     /// Show another layer.
     Show(Layer),
 }
@@ -3466,6 +3472,173 @@ pub fn keyboard(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: 
                 c.text_center(&f.heading, &label.to_string(), cx, cy, glyph_px, ink);
             }
             Cap::Space => c.text_center_in(&f.body, l.pick(texts::keyboard::SPACE), cx, cy, m.sub_px, ink, r.w - inset * 2.0),
+            Cap::Enter => c.text_center_in(&f.heading, enter, cx, cy, m.sub_px, Rgba::rgb(255, 255, 255), r.w - inset * 2.0),
+            Cap::Show(Layer::Digits) => c.text_center(&f.heading, "123", cx, cy, m.sub_px, ink),
+            Cap::Show(Layer::Symbols) => c.text_center(&f.heading, "#+=", cx, cy, m.sub_px, ink),
+            Cap::Show(_) => c.text_center(&f.heading, "abc", cx, cy, m.sub_px, ink),
+            Cap::Shift => {
+                // An upward arrow, solid while the next letter is a capital.
+                let s = m.dp(9.0);
+                let pts = [
+                    (cx, cy - s),
+                    (cx + s, cy),
+                    (cx + s * 0.45, cy),
+                    (cx + s * 0.45, cy + s * 0.9),
+                    (cx - s * 0.45, cy + s * 0.9),
+                    (cx - s * 0.45, cy),
+                    (cx - s, cy),
+                ];
+                if layer == Layer::Shifted {
+                    c.fill_convex(&pts[..3], ink);
+                    c.fill_convex(&[pts[0], pts[6], pts[5]], ink);
+                    c.fill_rect(cx - s * 0.45, cy - m.dp(0.5), s * 0.9, s * 0.9 + m.dp(0.5), ink);
+                } else {
+                    for k in 0..pts.len() {
+                        let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+                        c.line(a.0, a.1, b.0, b.1, m.dp(1.6), ink);
+                    }
+                }
+            }
+            Cap::Lang | Cap::Hide => {}
+            Cap::Backspace => {
+                // A key cap pointing left, with a cross in it.
+                let (hw, hh) = (m.dp(11.0), m.dp(8.0));
+                let pts = [(cx - hw, cy), (cx - hw * 0.45, cy - hh), (cx + hw, cy - hh), (cx + hw, cy + hh), (cx - hw * 0.45, cy + hh)];
+                for k in 0..pts.len() {
+                    let (a, b) = (pts[k], pts[(k + 1) % pts.len()]);
+                    c.line(a.0, a.1, b.0, b.1, m.dp(1.6), ink);
+                }
+                let (xc, s) = (cx + hw * 0.22, m.dp(3.6));
+                c.line(xc - s, cy - s, xc + s, cy + s, m.dp(1.6), ink);
+                c.line(xc - s, cy + s, xc + s, cy - s, m.dp(1.6), ink);
+            }
+        }
+    }
+    // A touch between keys belongs to the nearest one.
+    keys.into_iter().map(|(r, cap)| (Rect::new(r.x - gx / 2.0, r.y - gy / 2.0, r.w + gx, r.h + gy), cap)).collect()
+}
+
+/// The on-screen keyboard across the bottom of the screen, its top at
+/// `top`: four rows of keys in `layer`, those `pressed` drawn held down,
+/// and the return key saying what it does; its words in `l`. Where the
+/// pinyin input method is offered, `pinyin` says whether it is on, and
+/// the bottom row carries its language key left of the space bar and a
+/// hide key right of the full stop either way. Returns where each key
+/// answers a touch, the gaps between keys shared out among their
+/// neighbours.
+#[allow(clippy::too_many_arguments)]
+pub fn keyboard_full(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, layer: Layer, pressed: &[Cap], enter: &str, pinyin: Option<bool>) -> Vec<(Rect, Cap)> {
+    let m = &t.m;
+    let w = m.w as f32;
+    let kb_w = w.min(m.dp(680.0));
+    let kb_x = (w - kb_w) / 2.0;
+    let (panel, key, side, ink, shadow) = if t.dark {
+        (Rgba::rgb(18, 18, 18), Rgba::rgb(58, 58, 58), Rgba::rgb(38, 38, 38), Rgba::rgb(237, 237, 237), Rgba::rgb(0, 0, 0))
+    } else {
+        (Rgba::rgb(224, 226, 231), Rgba::rgb(255, 255, 255), Rgba::rgb(193, 198, 207), Rgba::rgb(0, 0, 0), Rgba::rgb(138, 141, 147))
+    };
+    c.fill_rect(0.0, top, w, keyboard_height(t), panel);
+    let (pad, gx, gy, kh) = (m.dp(KEYBOARD_PAD_X_DP), m.dp(KEY_GAP_X_DP), m.dp(KEY_GAP_Y_DP), m.dp(KEY_H_DP));
+    let kw = (kb_w - pad * 2.0 - gx * 9.0) / 10.0;
+    let side_w = kw * 1.35;
+    let row_top = |r: usize| top + m.dp(KEYBOARD_TOP_DP) + r as f32 * (kh + gy);
+    let mut keys: Vec<(Rect, Cap)> = Vec::new();
+    let [first, second, third] = rows(layer);
+    // Rows of plain keys are centred: the letters' second row sits half a
+    // key in, as on any phone keyboard.
+    let centred = |n: usize, width: f32| kb_x + (kb_w - (n as f32 * width + (n as f32 - 1.0) * gx)) / 2.0;
+    for (r, row) in [first, second].iter().enumerate() {
+        let n = row.chars().count();
+        let x0 = centred(n, kw);
+        for (k, ch) in row.chars().enumerate() {
+            keys.push((Rect::new(x0 + k as f32 * (kw + gx), row_top(r), kw, kh), Cap::Char(ch)));
+        }
+    }
+    let (left, right) = (kb_x + pad, kb_x + kb_w - pad - side_w);
+    let shift = match layer {
+        Layer::Letters | Layer::Shifted => Cap::Shift,
+        Layer::Digits => Cap::Show(Layer::Symbols),
+        Layer::Symbols => Cap::Show(Layer::Digits),
+    };
+    keys.push((Rect::new(left, row_top(2), side_w, kh), shift));
+    let n = third.chars().count();
+    let room = right - gx * 2.0 - (left + side_w + gx * 2.0);
+    let mid_w = ((room - (n as f32 - 1.0) * gx) / n as f32).min(kw * 1.4);
+    let x0 = centred(n, mid_w);
+    for (k, ch) in third.chars().enumerate() {
+        keys.push((Rect::new(x0 + k as f32 * (mid_w + gx), row_top(2), mid_w, kh), Cap::Char(ch)));
+    }
+    keys.push((Rect::new(right, row_top(2), side_w, kh), Cap::Backspace));
+    let switch = match layer {
+        Layer::Letters | Layer::Shifted => Cap::Show(Layer::Digits),
+        Layer::Digits | Layer::Symbols => Cap::Show(Layer::Letters),
+    };
+    // The return key is as wide as its word takes, of the room the space
+    // bar can spare it.
+    let inset = m.dp(KEY_WORD_INSET_DP);
+    let enter_w = (c.text_width(&f.heading, enter, m.sub_px) + inset * 2.0).clamp(kw * 2.2, kw * 2.8);
+    // The language key, left of the space bar, where the input method
+    // is offered: pinyin on, or back to letters. It takes its width
+    // out of the space bar, so the row keeps its shape when the key
+    // is not there.
+    let (lang_w, space_x) = match pinyin {
+        Some(_) => {
+            let lang_w = kw * 1.35;
+            (lang_w, left + side_w + gx + kw + gx + lang_w + gx)
+        }
+        None => (0.0, left + side_w + gx + kw + gx),
+    };
+    // The hide key stands right of the full stop, left of return,
+    // and takes its width out of the space bar like the language key.
+    let space_w = kb_x + kb_w - pad - enter_w - gx - kw - gx - kw - gx - space_x;
+    keys.push((Rect::new(left, row_top(3), side_w, kh), switch));
+    keys.push((Rect::new(left + side_w + gx, row_top(3), kw, kh), Cap::Char(',')));
+    if pinyin.is_some() {
+        keys.push((Rect::new(left + side_w + gx + kw + gx, row_top(3), lang_w, kh), Cap::Lang));
+    }
+    keys.push((Rect::new(space_x, row_top(3), space_w, kh), Cap::Space));
+    keys.push((Rect::new(space_x + space_w + gx, row_top(3), kw, kh), Cap::Char('.')));
+    keys.push((Rect::new(space_x + space_w + gx + kw + gx, row_top(3), kw, kh), Cap::Hide));
+    keys.push((Rect::new(kb_x + kb_w - pad - enter_w, row_top(3), enter_w, kh), Cap::Enter));
+
+    let radius = m.dp(KEY_RADIUS_DP);
+    let glyph_px = m.dp(21.0);
+    for &(r, cap) in &keys {
+        let plain = matches!(cap, Cap::Char(_) | Cap::Space);
+        let base = match cap {
+            Cap::Enter => t.pal.accent,
+            Cap::Lang if pinyin == Some(true) => t.pal.accent,
+            Cap::Shift if layer == Layer::Shifted => key,
+            _ if plain => key,
+            _ => side,
+        };
+        let fill = if pressed.contains(&cap) { mix(base, ink, 0.16) } else { base };
+        if !t.dark {
+            c.fill_round_rect(r.x, r.y + m.dp(1.0), r.w, r.h, radius, shadow.with_alpha(110));
+        }
+        c.fill_round_rect(r.x, r.y, r.w, r.h, radius, fill);
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        match cap {
+            Cap::Char(ch) => {
+                let label = if layer == Layer::Shifted { ch.to_ascii_uppercase() } else { ch };
+                c.text_center(&f.heading, &label.to_string(), cx, cy, glyph_px, ink);
+            }
+            Cap::Space => c.text_center_in(&f.body, l.pick(texts::keyboard::SPACE), cx, cy, m.sub_px, ink, r.w - inset * 2.0),
+            Cap::Lang => {
+                // "拼" to turn pinyin on, "EN" while it is on: the same
+                // words the candidate bar's toggle used to carry.
+                let label = if pinyin == Some(true) { "拼" } else { "EN" };
+                let ink = if pinyin == Some(true) { Rgba::rgb(255, 255, 255) } else { ink };
+                c.text_center(&f.heading, label, cx, cy, m.sub_px, ink);
+            }
+            Cap::Hide => {
+                // A chevron pointing down at a line: the keyboard
+                // folding away to the foot of the screen.
+                let (hw, hh) = (m.dp(8.0), m.dp(5.0));
+                c.line(cx - hw, cy - hh, cx, cy + hh * 0.4, m.dp(2.0), ink);
+                c.line(cx, cy + hh * 0.4, cx + hw, cy - hh, m.dp(2.0), ink);
+                c.line(cx - hw, cy + hh + m.dp(3.0), cx + hw, cy + hh + m.dp(3.0), m.dp(2.0), ink);
+            }
             Cap::Enter => c.text_center_in(&f.heading, enter, cx, cy, m.sub_px, Rgba::rgb(255, 255, 255), r.w - inset * 2.0),
             Cap::Show(Layer::Digits) => c.text_center(&f.heading, "123", cx, cy, m.sub_px, ink),
             Cap::Show(Layer::Symbols) => c.text_center(&f.heading, "#+=", cx, cy, m.sub_px, ink),
