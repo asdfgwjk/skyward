@@ -3,6 +3,21 @@
 //! already verified, then the launcher is opened over the pages.
 
 use super::*;
+use skyward_ui::app::Action;
+
+/// The rows a failed WPE browser offer: try again, close, or fall back to
+/// the page browser this phone had before. The last is a working browser
+/// even where the PD2031 runtime's graphics stack does not fit.
+fn failure_rows(again: skyward_ui::lang::Text) -> Vec<Vec<(skyward_ui::lang::Text, Action)>> {
+    use skyward_ui::lang::tri;
+    vec![
+        vec![(again, Action::BrowserRetry), (tri("关闭", "關閉", "Close"), Action::BrowserCancel)],
+        vec![(
+            tri("旧浏览器", "舊瀏覽器", "Legacy browser"),
+            Action::Open(skyward_ui::app::Screen::Web),
+        )],
+    ]
+}
 
 impl Pages<'_> {
     /// Start the WPE browser: where the bundle already stands verified it
@@ -132,7 +147,6 @@ impl Pages<'_> {
     /// pages. A launch that fails — a vendor graphics library gone, a FIFO
     /// that will not make — is said in the prompt with a retry, never faked.
     pub(super) fn launch_browser(&mut self, now: u64, start_url: Option<&str>, root: std::path::PathBuf) {
-        use skyward_ui::app::Action;
         use skyward_ui::lang::{Text, tri};
         self.app.close_browser_prompt(now);
         self.app.keys_off();
@@ -159,10 +173,7 @@ impl Pages<'_> {
                     format!("WPE 瀏覽器沒能啟動：\n{e:#}\n日誌：{}/run.log", root.display()),
                     format!("The WPE browser could not start:\n{e:#}\nLog: {}/run.log", root.display()),
                 );
-                let rows = vec![vec![
-                    (tri("重试", "重試", "Retry"), Action::BrowserRetry),
-                    (tri("关闭", "關閉", "Close"), Action::BrowserCancel),
-                ]];
+                let rows = failure_rows(tri("重试", "重試", "Retry"));
                 self.app.show_browser_prompt(title, body, rows, now);
             }
         }
@@ -172,7 +183,6 @@ impl Pages<'_> {
     /// asked for, its end, and a crash it has to report.
     pub(super) fn browser_told(&mut self, now: u64) {
         use crate::wpe_browser_ui::Outcome;
-        use skyward_ui::app::Action;
         use skyward_ui::lang::{Text, tri};
         // Choices changed in the browser's settings sheet go into the
         // pages' state, where the settings keeper writes them out.
@@ -211,10 +221,7 @@ impl Pages<'_> {
                 let _ = skyward_sys::kmsg(&format!("the WPE browser crashed: {why}"));
                 self.app.refresh();
                 let title: Text = tri("浏览器已退出", "瀏覽器已退出", "The browser exited");
-                let rows = vec![vec![
-                    (tri("重新打开", "重新打開", "Reopen"), Action::BrowserRetry),
-                    (tri("关闭", "關閉", "Close"), Action::BrowserCancel),
-                ]];
+                let rows = failure_rows(tri("重新打开", "重新打開", "Reopen"));
                 self.app.show_browser_prompt(title, why, rows, now);
             }
         }
@@ -307,12 +314,7 @@ impl Pages<'_> {
         // has already told its end.
         self.wpe_worker = None;
         self.app.close_browser_prompt(now);
-        let retry_rows = |again: Text| -> Vec<Vec<(Text, Action)>> {
-            vec![vec![
-                (again, Action::BrowserRetry),
-                (tri("关闭", "關閉", "Close"), Action::BrowserCancel),
-            ]]
-        };
+        let retry_rows = |again: Text| -> Vec<Vec<(Text, Action)>> { failure_rows(again) };
         match end {
             End::Ready(root) => self.launch_browser(now, None, root),
             End::Cancelled => {}

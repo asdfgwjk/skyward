@@ -1175,6 +1175,14 @@ impl Session {
         }
         let at = |name: &str| root.join(name).display().to_string();
         let stream = stream_path(root);
+        // The EGL route browser_env chose: PD2031's Mali shim, the mounted
+        // system's own EGL on an Adreno phone, or the bundle's stub. Keep it
+        // rather than forcing Mali below.
+        let egl_mode = env
+            .iter()
+            .find(|(key, _)| key == "WPE_EGL_MODE")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_else(|| "vendor".to_string());
         // The gralloc real-frame lever set, mirroring the frame
         // test's `run_ahb_inner` — the combination proven
         // on-device (568 frames at 47.72 fps) where the old
@@ -1230,7 +1238,7 @@ impl Session {
             ("WPE_SNAPSHOT_STREAM".to_string(), stream.display().to_string()),
             ("WPE_WIDTH".to_string(), w.to_string()),
             ("WPE_HEIGHT".to_string(), h.to_string()),
-            ("WPE_EGL_MODE".to_string(), "vendor".to_string()),
+            ("WPE_EGL_MODE".to_string(), egl_mode.clone()),
             ("WPE_FORMATS".to_string(), "both+ra24+rx24+rg24+rg16+ab24+ar24".to_string()),
             ("WPE_AHW".to_string(), "gralloc".to_string()),
             ("WPE_GRALLOC".to_string(), "1".to_string()),
@@ -1253,8 +1261,6 @@ impl Session {
             ("WPE_USE_EXPLICIT_SYNC".to_string(), "1".to_string()),
             ("ANDROID_ROOT".to_string(), "/system".to_string()),
             ("WPE_FORCE_FONT".to_string(), "0".to_string()),
-            ("WPE_EGL_SHIM".to_string(), "1".to_string()),
-            ("WPE_LOG_SHIM".to_string(), "1".to_string()),
             ("WEBKIT_FORCE_VBLANK_TIMER".to_string(), "1".to_string()),
             // SKD1 cumulative-damage writes (partial frames
             // write only their union rect, not 8.3 MB).
@@ -1266,6 +1272,12 @@ impl Session {
             ("WPE_UA".to_string(), prefs.user_agent().to_string()),
             ("WPE_ZOOM".to_string(), format!("{:.3}", prefs.launcher_zoom_for(w))),
         ]);
+        if egl_mode == "vendor" {
+            // The bundle's forwarding shim is for the PD2031's Mali driver;
+            // a system EGL (Adreno) needs no forwarding and no log shim.
+            env.push(("WPE_EGL_SHIM".to_string(), "1".to_string()));
+            env.push(("WPE_LOG_SHIM".to_string(), "1".to_string()));
+        }
         // A stale backing-mode record must not steer this
         // session's recvHandle wire format, as in the test.
         let _ = fs::remove_file(root.join("ahb-mode"));

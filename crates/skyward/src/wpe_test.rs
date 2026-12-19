@@ -1487,12 +1487,18 @@ const FRAME_ATTEMPTS: [FrameAttempt; 10] = [
 /// and the debug names where set, and the snapshot repeat.
 fn run_env_for(root: &Path, attempt: &FrameAttempt) -> Vec<(String, String)> {
     let at = |rest: &str| root.join(rest).display().to_string();
-    let library_path = format!(
-        "{}:{}:{}:/mnt/system/system/lib64:/mnt/system_ext/lib64:/product/lib64:/vendor/lib64/egl:/vendor/lib64:/system/lib64",
-        at("lib"),
-        at("egl-real"),
-        at("out")
-    );
+    // `egl-real` for the PD2031's Mali shim; `egl-sys` for the mounted
+    // system's own EGL (Qualcomm's Adreno loads through that on the Ace 6);
+    // no extra directory for the bundle's own stub EGL.
+    let egl = match attempt.egl_mode {
+        "vendor" => Some(at("egl-real")),
+        "vendor-system" => Some(at("egl-sys")),
+        _ => None,
+    };
+    let library_path = match egl {
+        Some(egl) => format!("{}:{}:{}:/mnt/system/system/lib64:/mnt/system_ext/lib64:/product/lib64:/vendor/lib64/egl:/vendor/lib64:/system/lib64", at("lib"), egl, at("out")),
+        None => format!("{}:{}:/mnt/system/system/lib64:/mnt/system_ext/lib64:/product/lib64:/vendor/lib64/egl:/vendor/lib64:/system/lib64", at("lib"), at("out")),
+    };
     let mut env = vec![
         ("PATH".into(), "/system/bin:/vendor/bin:/system/xbin".into()),
         ("HOME".into(), at("home")),
@@ -1544,24 +1550,64 @@ fn run_env_for(root: &Path, attempt: &FrameAttempt) -> Vec<(String, String)> {
     env
 }
 
-/// The base environment a browser session runs with: the
-/// vendor route's, as the matrix's proven attempt had it —
-/// vendor Mali EGL through the `egl-real` links, CPU rendering
-/// on — without the matrix's snapshot repeat, which the
-/// browser protocol's own SNAPSHOT command replaces. The
-/// compositor knobs in it (mapping formats) are the matrix's,
-/// not the session's: `Session::spawn_with_env` replaces them
-/// with the gralloc real-frame lever set the frame test
-/// proved, as it adds the browser-mode names (`WPE_BROWSER`,
-/// the FIFOs, the viewport). Where the vendor Mali library is
-/// not there, the error names it: there is no frameless
-/// fallback to fall back to.
+/// A system EGL pair to use where the PD2031's Mali library is not there:
+/// the mounted system's own EGL (the platform loader that brings up the
+/// vendor's Adreno driver), system_ext, then the vendor's Adreno or loader
+/// pair directly. A phone with none of these is not a phone this browser
+/// has a vendor route for.
+fn system_egl_pair() -> Option<(PathBuf, PathBuf)> {
+    const PAIRS: [(&str, &str); 8] = [
+        ("/mnt/system/system/lib64/libEGL.so", "/mnt/system/system/lib64/libGLESv2.so"),
+        ("/mnt/system/system/lib64/egl/libEGL.so", "/mnt/system/system/lib64/egl/libGLESv2.so"),
+        ("/mnt/system_ext/lib64/libEGL.so", "/mnt/system_ext/lib64/libGLESv2.so"),
+        ("/product/lib64/libEGL.so", "/product/lib64/libGLESv2.so"),
+        ("/vendor/lib64/egl/libEGL_adreno.so", "/vendor/lib64/egl/libGLESv2_adreno.so"),
+        ("/vendor/lib64/egl/libEGL.so", "/vendor/lib64/egl/libGLESv2.so"),
+        ("/vendor/lib64/libEGL.so", "/vendor/lib64/libGLESv2.so"),
+        ("/system/lib64/libEGL.so", "/system/lib64/libGLESv2.so"),
+    ];
+    for (egl, gles) in PAIRS {
+        let (egl, gles) = (Path::new(egl), Path::new(gles));
+        if egl.exists() && gles.exists() {
+            return Some((egl.to_path_buf(), gles.to_path_buf()));
+        }
+    }
+    None
+}
+
+/// The EGL the browser session should use on this phone: the bundle's
+/// Mali route where that driver is present, the platform's system EGL
+/// where it is a Qualcomm or other Adreno phone, and the bundle's own
+/// stub EGL as the last resort.
+fn browser_attempt() -> FrameAttempt {
+    if Path::new("/vendor/lib64/egl/libGLES_mali.so").exists() {
+        vendor_attempt("browser")
+    } else if system_egl_pair().is_some() {
+        FrameAttempt { egl_mode: "vendor-system", ..vendor_attempt("browser") }
+    } else {
+        FrameAttempt { egl_mode: "stub", ..vendor_attempt("browser") }
+    }
+}
+
+/// The base environment a browser session runs with, as the matrix's
+/// proven attempt had it — CPU rendering on — without the matrix's
+/// snapshot repeat, which the browser protocol's own SNAPSHOT command
+/// replaces. The compositor knobs in it (mapping formats) are the matrix's,
+/// not the session's: `Session::spawn_with_env` replaces them with the
+/// gralloc real-frame lever set the frame test proved, as it adds the
+/// browser-mode names (`WPE_BROWSER`, the FIFOs, the viewport). The EGL
+/// route is chosen from what this phone has: PD2031's Mali library, the
+/// mounted system's EGL on the Ace 6 and other Adreno phones, or the
+/// bundle's stub EGL where neither driver is present.
 pub fn browser_env(root: &Path) -> Result<Vec<(String, String)>> {
-    let attempt = vendor_attempt("browser");
+    let mut attempt = browser_attempt();
     make_runnable(root)?;
     if let Some(missing) = prepare_egl_links(root, &attempt)? {
-        bail!("the vendor graphics library {} is not there", missing.display());
+        note(&format!("the browser's {} EGL is not there ({}); falling back to the bundle EGL", attempt.egl_mode, missing.display()));
+        attempt = FrameAttempt { egl_mode: "stub", ..attempt };
+        let _ = prepare_egl_links(root, &attempt)?;
     }
+    note(&format!("the WPE browser uses the EGL mode {}", attempt.egl_mode));
     let mut env = run_env_for(root, &attempt);
     env.retain(|(key, _)| key != "WPE_SNAPSHOT_REPEAT");
     // Skyward spawns the launcher directly (not run_device.sh), so
@@ -1583,47 +1629,41 @@ pub fn browser_env(root: &Path) -> Result<Vec<(String, String)>> {
     Ok(env)
 }
 
-/// Make a vendor attempt's EGL links under the bundle, as
-/// `run_device.sh` makes them: for `vendor`, `libEGL.so` and
-/// `libGLESv2.so` in `egl-real/`, both naming the vendor Mali
-/// library; for `vendor-system`, the same names in `egl-sys/`,
-/// naming the system loader's own `libEGL.so` and
-/// `libGLESv2.so` under `/mnt/system/system/lib64/`. `Ok(None)`
-/// where the links stand (or the attempt needs none, as the
-/// stub does not); `Ok(Some(missing))` where a library the
-/// links would name is not there — the attempt is then skipped
-/// and the log names the missing path.
+/// Make a vendor attempt's EGL links under the bundle, as `run_device.sh`
+/// makes them: for `vendor`, `libEGL.so` and `libGLESv2.so` in `egl-real/`,
+/// both naming the vendor Mali library; for `vendor-system`, the same names
+/// in `egl-sys/`, naming the mounted system's EGL (the platform loader, or
+/// the vendor's Adreno pair where the platform's copies are absent).
+/// `Ok(None)` where the links stand (or the attempt needs none, as the stub
+/// does not); `Ok(Some(missing))` where a library the links would name is
+/// not there — the attempt is then skipped and the log names the missing
+/// path.
 fn prepare_egl_links(root: &Path, attempt: &FrameAttempt) -> Result<Option<PathBuf>> {
-    let (dir_name, links): (&str, [(&str, &Path); 2]) = match attempt.egl_mode {
-        // libEGL.so is our forwarding shim (out/libEGL-shim.so,
-        // SONAME libEGL.so): libepoxy dlopens "libEGL.so" by name
-        // and dlsyms from the handle, so LD_PRELOAD interposition
-        // cannot add the EGL_ANDROID_get_native_client_buffer
-        // extension Mali lacks -- the shim in libEGL.so's place
-        // forwards everything to Mali except eglQueryString /
-        // eglGetProcAddress. libGLESv2.so stays straight Mali.
+    let (dir_name, links): (&str, Vec<(&str, PathBuf)>) = match attempt.egl_mode {
+        // libEGL.so is our forwarding shim (out/libEGL-shim.so, SONAME
+        // libEGL.so): libepoxy dlopens "libEGL.so" by name and dlsyms from
+        // the handle, so LD_PRELOAD interposition cannot add the
+        // EGL_ANDROID_get_native_client_buffer extension Mali lacks -- the
+        // shim in libEGL.so's place forwards everything to Mali except
+        // eglQueryString / eglGetProcAddress. libGLESv2.so stays straight
+        // Mali.
         "vendor" => (
             "egl-real",
-            [
-                ("libGLESv2.so", Path::new("/vendor/lib64/egl/libGLES_mali.so")),
-                ("libEGL.so", Path::new("out/libEGL-shim.so")),
+            vec![
+                ("libGLESv2.so", PathBuf::from("/vendor/lib64/egl/libGLES_mali.so")),
+                ("libEGL.so", PathBuf::from("out/libEGL-shim.so")),
             ],
         ),
-        "vendor-system" => (
-            "egl-sys",
-            [
-                ("libEGL.so", Path::new("/mnt/system/system/lib64/libEGL.so")),
-                ("libGLESv2.so", Path::new("/mnt/system/system/lib64/libGLESv2.so")),
-            ],
-        ),
+        "vendor-system" => {
+            let Some((egl, gles)) = system_egl_pair() else {
+                return Ok(Some(PathBuf::from("/mnt/system/system/lib64/libEGL.so")));
+            };
+            ("egl-sys", vec![("libEGL.so", egl), ("libGLESv2.so", gles)])
+        }
         _ => return Ok(None),
     };
     for (_, target) in &links {
-        let resolved = if target.is_absolute() {
-            target.to_path_buf()
-        } else {
-            root.join(target)
-        };
+        let resolved = if target.is_absolute() { target.clone() } else { root.join(target) };
         if !resolved.exists() {
             return Ok(Some(resolved));
         }
@@ -1631,11 +1671,7 @@ fn prepare_egl_links(root: &Path, attempt: &FrameAttempt) -> Result<Option<PathB
     let dir = root.join(dir_name);
     fs::create_dir_all(&dir).with_context(|| format!("make {}", dir.display()))?;
     for (name, target) in &links {
-        let resolved = if target.is_absolute() {
-            target.to_path_buf()
-        } else {
-            root.join(target)
-        };
+        let resolved = if target.is_absolute() { target.clone() } else { root.join(target) };
         let link = dir.join(name);
         let _ = fs::remove_file(&link);
         std::os::unix::fs::symlink(&resolved, &link).with_context(|| format!("link {} to {}", link.display(), resolved.display()))?;

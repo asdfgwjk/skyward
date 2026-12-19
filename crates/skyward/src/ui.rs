@@ -4102,7 +4102,12 @@ impl Pages<'_> {
             },
             // The browser page runs the engine from a runtime package that
             // is fetched the first time it is needed.
-            Effect::WebStart { url: _ } => self.start_web(),
+            Effect::WebStart { url: _ } => {
+                // The old page browser may be chosen from a WPE failure
+                // prompt; put that card away before the page opens.
+                self.app.close_browser_prompt(now);
+                self.start_web()
+            }
             Effect::WebSend(out) => {
                 if self.browser.is_some() {
                     self.web_send(out);
