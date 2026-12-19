@@ -596,27 +596,29 @@ impl App {
                     HomeGroupId::Fixed => true,
                     HomeGroupId::Section(at) => self.state.home_sections.get(at).is_some(),
                 } {
+                    self.forget_home_return();
                     self.state.home_group = Some(group);
                     self.refresh();
                 }
             }
             Action::HomeGroupClose => {
                 if self.state.home_group.take().is_some() {
+                    self.forget_home_return();
                     self.refresh();
                 }
             }
             Action::HomeGroupPick(entry) => {
                 // The popup belongs to the home page it was opened on. A page
-                // chosen from it opens without the popup, and going back does
-                // not put the page under it.
-                self.state.home_group = None;
-                self.refresh();
+                // chosen from it opens with the popup still under it, and
+                // going back folds the page into the tile it came from.
+                self.remember_home_return(entry);
                 return self.act(entry.action(), now);
             }
             Action::HomeReset => {
                 self.state.home_sections = crate::app::default_sections();
                 self.state.home_pick = None;
                 self.state.home_group = None;
+                self.forget_home_return();
                 self.refresh();
             }
             Action::ExportLayout => return vec![Effect::SaveLayout(self.layout_text())],

@@ -144,6 +144,7 @@ impl App {
                                 fr.menu = None;
                             }
                             self.state.home_group = None;
+                            self.forget_home_return();
                             self.dirty = true;
                         }
                     }

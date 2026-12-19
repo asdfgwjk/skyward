@@ -32,6 +32,7 @@ impl App {
         // Pop-ups belong to the page under the sheet; going back from the
         // sheet is not a reason for them to appear again.
         self.state.home_group = None;
+        self.forget_home_return();
         self.close_menu();
         self.control_under = Some((self.screen(), self.top().1));
         self.control_under_canvas = None;

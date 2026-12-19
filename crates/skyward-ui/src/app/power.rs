@@ -148,6 +148,9 @@ impl App {
             self.backdrop = Some(turn.left);
             self.dirty = true;
         }
+        if self.shrink.take().is_some() {
+            self.dirty = true;
+        }
         self.end_split_transitions();
     }
 }

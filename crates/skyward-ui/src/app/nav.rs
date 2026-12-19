@@ -39,6 +39,12 @@ impl App {
         if let Some(fr) = self.frame.as_ref().filter(|_| self.cols < w) {
             left.fill_rect(self.cols as f32, 0.0, (w - self.cols) as f32, self.h as f32, fr.bg);
         }
+        // A page opened from the home pop-up leaves the pop-up behind it.
+        if !back && self.screen() == Screen::Home
+            && let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref())
+        {
+            left.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
+        }
         Some(Turn { back, left, spring: None })
     }
 
@@ -94,6 +100,7 @@ impl App {
     pub(super) fn back(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
         if self.screen() == Screen::Home && self.state.home_group.take().is_some() {
+            self.forget_home_return();
             self.refresh();
             return fx;
         }
@@ -127,7 +134,26 @@ impl App {
         if !self.try_leave(left, true, now, &mut fx) {
             return fx;
         }
-        if !morph {
+        let returning_home = self.stack.len() >= 2 && self.stack[self.stack.len() - 2].0 == Screen::Home;
+        let folding = !morph
+            && !self.split_active()
+            && left != Screen::Home
+            && returning_home
+            && self.state.home_group.is_some()
+            && self.home_return.is_some();
+        if folding {
+            self.end_turn();
+            let (target, icon) = {
+                let origin = self.home_return.as_ref().expect("a page folding home has a tile");
+                (origin.target, origin.icon.clone())
+            };
+            if let Some(turn) = self.snapshot_turn(true) {
+                self.shrink = Some(Shrink { page: turn.left, target, icon, start: now });
+                self.dirty = true;
+            } else {
+                self.leave(true);
+            }
+        } else if !morph {
             self.leave(true);
         }
         self.stack.pop();

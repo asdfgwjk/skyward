@@ -1,4 +1,5 @@
 use crate::color::{blend_over, blend_px, Rgba};
+use crate::geom::Rect;
 use crate::font::{Face, SUBPIXELS};
 use ab_glyph::{Font, GlyphId, PxScale, ScaleFont};
 use std::collections::{BTreeMap, BTreeSet};
@@ -677,6 +678,75 @@ impl Canvas {
             }
             if x < w {
                 line[x as usize..].copy_from_slice(&ahead[(x - at) as usize..(w - at) as usize]);
+            }
+        }
+    }
+
+    /// Lay the whole page `front` shrunk into the rounded rectangle
+    /// `target`, over this canvas, at `alpha` of its strength. This is the
+    /// page folding back into the tile it was opened from: every pixel of
+    /// the target is mapped back into the page, with its rounded outline
+    /// antialiased, and those outside the target are left as they were.
+    pub fn shrink_to(&mut self, front: &Canvas, target: Rect, radius: f32, alpha: f32) {
+        assert!(self.whole() && front.whole(), "a page is shrunk whole onto a whole canvas");
+        if alpha <= 0.0 || target.w < 0.5 || target.h < 0.5 || front.w == 0 || front.h == 0 {
+            return;
+        }
+        let (cx, cy) = (target.x + target.w / 2.0, target.y + target.h / 2.0);
+        let (hx, hy) = (target.w / 2.0, target.h / 2.0);
+        let r = radius.clamp(0.0, hx.min(hy));
+        let (x0, x1) = ((target.x.floor() as i32 - 1).max(0), ((target.x + target.w).ceil() as i32 + 1).min(self.w as i32));
+        let (y0, y1) = ((target.y.floor() as i32 - 1).max(0), ((target.y + target.h).ceil() as i32 + 1).min(self.h as i32));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let (fw, fh) = (front.w as f32, front.h as f32);
+        let mut source_x = Vec::with_capacity((x1 - x0) as usize);
+        for px in x0..x1 {
+            let u = ((px as f32 + 0.5 - target.x) / target.w).clamp(0.0, 1.0);
+            source_x.push(((u * fw) as u32).min(front.w - 1));
+        }
+        let mut source_y = Vec::with_capacity((y1 - y0) as usize);
+        for py in y0..y1 {
+            let v = ((py as f32 + 0.5 - target.y) / target.h).clamp(0.0, 1.0);
+            source_y.push(((v * fh) as u32).min(front.h - 1));
+        }
+        let (top, span) = (self.top as i32, self.span as i32);
+        for py in y0..y1 {
+            let fy = py as f32 + 0.5;
+            let qy = (fy - cy).abs() - (hy - r);
+            let Some(outer) = round_reach(hx, r, qy, 0.5) else { continue };
+            let lo = ((cx - outer - 0.5).floor() as i32).max(x0);
+            let hi = (((cx + outer - 0.5).ceil() as i32) + 1).min(x1);
+            if lo >= hi {
+                continue;
+            }
+            let (inside_from, inside_to) = match round_reach(hx, r, qy, -0.5) {
+                Some(inner) => centred(cx, inner, lo, hi),
+                None => (hi, hi),
+            };
+            let source_row = &front.data[(source_y[(py - y0) as usize] as usize * front.w as usize) * 4..];
+            for px in lo..hi {
+                let coverage = if px >= inside_from && px < inside_to {
+                    1.0
+                } else {
+                    (0.5 - rr_sdf(px as f32 + 0.5, fy, cx, cy, hx, hy, r)).clamp(0.0, 1.0)
+                };
+                if coverage <= 0.0 {
+                    continue;
+                }
+                let sx = source_x[(px - x0) as usize] as usize;
+                let src = &source_row[sx * 4..sx * 4 + 4];
+                if src[3] == 0 {
+                    continue;
+                }
+                let k = (coverage * alpha * (src[3] as f32 / 255.0) * 256.0).round() as u32;
+                let at = (((py - top) * span + px - self.left as i32) * 4) as usize;
+                let dst = &mut self.data[at..at + 4];
+                for c in 0..3 {
+                    dst[c] = ((src[c] as u32 * k + dst[c] as u32 * (256 - k) + 128) >> 8) as u8;
+                }
+                dst[3] = 255;
             }
         }
     }
@@ -1794,5 +1864,23 @@ mod tests {
         assert_eq!(dst.data[at(4, 2)..at(4, 2) + 4], [90, 120, 150, 255]);
         assert_eq!(dst.data[at(5, 2)], 0);
     }
+
+    #[test]
+    fn a_page_shrinks_into_its_rounded_rectangle() {
+        let mut page = Canvas::filled(8, 8, Rgba::rgb(255, 0, 0));
+        page.fill_rect(0.0, 4.0, 8.0, 4.0, Rgba::rgb(0, 255, 0));
+        let mut out = Canvas::filled(12, 12, Rgba::rgb(0, 0, 255));
+        out.shrink_to(&page, Rect::new(2.0, 2.0, 4.0, 4.0), 0.0, 1.0);
+        assert_eq!(out.data[((3 * 12 + 4) * 4)..][..4], [255, 0, 0, 255], "the page's top fills the target's top");
+        assert_eq!(out.data[((4 * 12 + 4) * 4)..][..4], [0, 255, 0, 255], "and its bottom the target's bottom");
+        assert_eq!(out.data[..4], [0, 0, 255, 255], "outside the target is untouched");
+        let mut rounded = Canvas::filled(12, 12, Rgba::rgb(0, 0, 255));
+        rounded.shrink_to(&page, Rect::new(2.0, 2.0, 4.0, 4.0), 2.0, 1.0);
+        let corner = rounded.data[((2 * 12 + 2) * 4)..][..4].to_vec();
+        assert_ne!(corner, [255, 0, 0, 255], "the corner is round");
+        assert!(corner[2] > 0, "the page does not cover the rounded corner wholly");
+        assert_eq!(rounded.data[((3 * 12 + 3) * 4)..][..4], [255, 0, 0, 255]);
+    }
+
 }
 

@@ -60,6 +60,7 @@ mod mount;
 mod nav;
 mod power;
 mod power_menu;
+mod popup;
 mod prefs;
 mod reboot;
 mod relabel;
@@ -1181,6 +1182,17 @@ const QUICK_TAP_MS: u64 = 64;
 const OPEN_PERIOD: f32 = 0.37;
 const OPEN_SPEED: f32 = 2.94;
 const BACK_PERIOD: f32 = 0.393;
+/// A page opened from the home pop-up folds back into its tile: the page
+/// becomes a card, then the tile's icon settles into the card's place.
+const SHRINK_MS: u64 = 260;
+const SHRINK_CARD_MS: u64 = 100;
+const SHRINK_CARD_SCALE: f32 = 0.52;
+const SHRINK_PAGE_FADES_FROM: u64 = 80;
+const SHRINK_PAGE_FADES_FOR: u64 = 80;
+const SHRINK_ICON_STARTS: u64 = 80;
+const SHRINK_ICON_FADES_FOR: u64 = 60;
+const SHRINK_ICON_MS: u64 = 180;
+const SHRINK_ICON_SCALE: f32 = 3.0;
 /// While a page in front covers it wholly, the page behind stands this far
 /// left, in screen widths, darkened this much.
 const BEHIND_SHIFT: f32 = 0.25;
@@ -1545,6 +1557,25 @@ struct Turn {
     spring: Option<Spring>,
 }
 
+/// Where a page opened from the home pop-up returns to: the tile's icon
+/// and, if one was read, that icon's pixels.
+struct PopupReturn {
+    /// The icon's square on the screen, in pixels.
+    target: Rect,
+    icon: Option<Canvas>,
+}
+
+/// A page folding back into the home pop-up tile it came from.
+struct Shrink {
+    /// The page as it last showed.
+    page: Canvas,
+    /// The destination icon and its pixels.
+    target: Rect,
+    icon: Option<Canvas>,
+    /// When the first frame of the fold was asked for.
+    start: u64,
+}
+
 /// Whether a control is a row: as wide as the cards it lies on.
 fn row_wide(t: &Theme, r: Rect) -> bool {
     let m = &t.m;
@@ -1752,6 +1783,11 @@ pub struct App {
     /// A page sliding in over the page left, or off over the page gone
     /// back to.
     turn: Option<Turn>,
+    /// The home pop-up tile a page opened from it returns to, kept for as
+    /// long as that pop-up stays open.
+    home_return: Option<PopupReturn>,
+    /// A page folding back into that tile while the pop-up stays open.
+    shrink: Option<Shrink>,
     /// While a page slides: the page shown drawn on its own, and how it
     /// showed, to slide it again as it was while it shows the same.
     layer: Option<(View, Canvas)>,
@@ -1863,6 +1899,8 @@ impl App {
             row_art: None,
             shown: None,
             turn: None,
+            home_return: None,
+            shrink: None,
             layer: None,
             stale: Vec::new(),
             cols: 0,
@@ -1918,6 +1956,7 @@ impl App {
         self.backdrop = None;
         self.layer = None;
         self.turn = None;
+        self.shrink = None;
         self.drawn.clear();
         self.spare.clear();
         self.chip = None;
@@ -2137,6 +2176,7 @@ impl App {
                 || self.bar.moving(now)
                 || self.morph.is_some()
                 || self.turn.is_some()
+                || self.shrink.is_some()
                 || self.lock_slide.is_some()
                 || self.power_menu_moving(now)
                 || self.control_slide.is_some()

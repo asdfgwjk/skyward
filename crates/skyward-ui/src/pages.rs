@@ -473,14 +473,21 @@ fn home_group_header(c: &mut Canvas, t: &Theme, f: &Fonts, y: f32, label: &str, 
     y + h
 }
 
+/// The icon square inside a home group's pop-up tile. A page opened from
+/// that tile folds back into this square.
+pub fn home_group_icon_rect(t: &Theme, tile: Rect) -> Rect {
+    let m = &t.m;
+    let size = m.dp(30.0);
+    Rect::new(tile.x + m.dp(10.0), tile.y + (tile.h - size) / 2.0, size, size)
+}
+
 /// A compact entry in the home group's pop-up.
 #[allow(clippy::too_many_arguments)]
 fn home_group_tile(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, entry: Entry, note: Option<&str>, x: f32, y: f32, w: f32, h: f32) {
     let m = &t.m;
     c.fill_round_rect(x, y, w, h, m.dp(14.0), t.pal.search);
-    let size = m.dp(30.0);
-    let ix = x + m.dp(10.0);
-    let iy = y + (h - size) / 2.0;
+    let icon = home_group_icon_rect(t, Rect::new(x, y, w, h));
+    let (ix, iy, size) = (icon.x, icon.y, icon.w);
     c.fill_round_rect(ix, iy, size, size, m.dp(9.0), home_quick_color(entry));
     icons::glyph(c, entry.icon(), ix + size / 2.0, iy + size / 2.0, m.dp(18.0), Rgba::rgb(255, 255, 255));
     let label_x = ix + size + m.dp(10.0);

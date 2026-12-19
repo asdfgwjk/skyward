@@ -360,10 +360,66 @@ mod tests {
         app.compose(&mut out, &f, &i, "12:00", 0);
         tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
         assert_eq!(app.screen(), Screen::Root);
-        assert!(app.state.home_group.is_none(), "picking an entry closes the group");
+        assert!(app.state.home_group.is_some(), "picking an entry keeps the group open");
         app.act(Action::Back, 0);
         assert_eq!(app.screen(), Screen::Home);
-        assert!(app.frame(&f, &i).menu.is_none(), "coming back, the page is not under the pop-up");
+        assert!(app.state.home_group.is_some(), "coming back from the page keeps the pop-up open");
+        assert!(app.frame(&f, &i).menu.is_some());
+        app.act(Action::Back, 0);
+        assert_eq!(app.screen(), Screen::Home, "Back closes the pop-up, not the home page");
+        assert!(app.state.home_group.is_none());
+        assert!(app.frame(&f, &i).menu.is_none());
+    }
+
+    #[test]
+    fn a_page_folds_back_into_its_popup_tile() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let mut out = crate::canvas::Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
+        assert_eq!((app.screen(), app.state.home_group.is_some()), (Screen::Root, true));
+        assert!(app.home_return.is_some(), "the tile the page came from is remembered");
+        // Let the opening slide finish, so the page has a last shown frame.
+        app.compose(&mut out, &f, &i, "12:00", 1000);
+        app.act(Action::Back, 1000);
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.turn.is_none(), "the page does not slide back");
+        assert!(app.shrink.is_some(), "the page folds back into its tile");
+        assert_eq!(app.deadline(1000), Some(0), "the fold asks for frame-by-frame drawing");
+        assert!(app.frame(&f, &i).menu.is_some(), "the pop-up is already under the fold");
+        app.compose(&mut out, &f, &i, "12:00", 1070);
+        assert!(app.shrink.is_some(), "the fold is still moving");
+        app.compose(&mut out, &f, &i, "12:00", 1270);
+        assert!(app.shrink.is_none(), "the fold has settled");
+        assert!(app.state.home_group.is_some(), "the pop-up remains open after the fold");
+        assert!(app.frame(&f, &i).menu.is_some());
+        app.act(Action::Back, 1300);
+        assert!(app.state.home_group.is_none());
+        assert!(app.frame(&f, &i).menu.is_none());
+    }
+
+    #[test]
+    fn an_edge_swipe_folds_a_page_back_to_its_home_popup() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let mut out = crate::canvas::Canvas::new(W, H);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
+        app.compose(&mut out, &f, &i, "12:00", 1000);
+        let y = H as f32 / 2.0;
+        app.touch(Touch::Down(10.0, y), &f, 1000);
+        app.touch(Touch::Move(80.0, y), &f, 1008);
+        app.touch(Touch::Move(320.0, y), &f, 1016);
+        app.touch(Touch::Up, &f, 1024);
+        assert_eq!(app.screen(), Screen::Home, "the edge swipe leaves the page");
+        assert!(app.shrink.is_some(), "and folds it back into the pop-up tile");
+        app.compose(&mut out, &f, &i, "12:00", 1290);
+        assert!(app.shrink.is_none());
+        assert!(app.state.home_group.is_some(), "the pop-up stays open");
+        assert!(app.frame(&f, &i).menu.is_some());
     }
 
     #[test]

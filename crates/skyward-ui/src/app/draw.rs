@@ -410,6 +410,59 @@ impl App {
         if self.screen() == Screen::Home && self.state.home_group.is_some() {
             self.draw_back_cue(out, &t, now);
         }
+        if self.shrink.is_some() {
+            self.compose_shrink(out, now);
+            if self.shrink.is_some() {
+                widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+            }
+        }
+    }
+
+    /// Fold a page opened from the home pop-up back into its tile: the page
+    /// becomes a card, then the tile's icon settles into its place, with the
+    /// pop-up still open behind it.
+    fn compose_shrink(&mut self, out: &mut Canvas, now: u64) {
+        let Some(shrink) = self.shrink.take() else { return };
+        if self.screen() != Screen::Home || self.state.home_group.is_none() {
+            return;
+        }
+        let ms = now.saturating_sub(shrink.start);
+        if ms >= SHRINK_MS {
+            return;
+        }
+        let t = self.theme();
+        let m = &t.m;
+        let (w, h) = (out.w as f32, out.h as f32);
+        // The page becomes a card in the middle of the screen.
+        let card = Ease::Out(SHRINK_CARD_MS, 2).progress(ms);
+        let scale = 1.0 + (SHRINK_CARD_SCALE - 1.0) * card;
+        let (pw, ph) = (w * scale, h * scale);
+        let page = Rect::new((w - pw) / 2.0, (h - ph) / 2.0, pw, ph);
+        let page_alpha = if ms < SHRINK_PAGE_FADES_FROM {
+            1.0
+        } else {
+            1.0 - ((ms - SHRINK_PAGE_FADES_FROM) as f32 / SHRINK_PAGE_FADES_FOR as f32).clamp(0.0, 1.0)
+        };
+        if page_alpha > 0.0 {
+            let radius = self.corners + (m.dp(28.0) - self.corners) * card;
+            out.shrink_to(&shrink.page, page, radius, page_alpha);
+        }
+        // The tile's icon grows out of the card and settles into its place.
+        if let Some(icon) = &shrink.icon
+            && ms >= SHRINK_ICON_STARTS
+        {
+            let icon_ms = ms - SHRINK_ICON_STARTS;
+            let progress = Ease::Out(SHRINK_ICON_MS, 2).progress(icon_ms);
+            let size = shrink.target.w * (SHRINK_ICON_SCALE + (1.0 - SHRINK_ICON_SCALE) * progress);
+            let (sx, sy) = (w / 2.0, h / 2.0);
+            let (tx, ty) = shrink.target.centre();
+            let cx = sx + (tx - sx) * progress;
+            let cy = sy + (ty - sy) * progress;
+            let alpha = (icon_ms as f32 / SHRINK_ICON_FADES_FOR as f32).clamp(0.0, 1.0);
+            let rect = Rect::new(cx - size / 2.0, cy - size / 2.0, size, size);
+            out.shrink_to(icon, rect, size * 0.3, alpha);
+        }
+        self.shrink = Some(shrink);
     }
 
     /// Compose the active content pane onto `out` (width `pane_w()`), including
