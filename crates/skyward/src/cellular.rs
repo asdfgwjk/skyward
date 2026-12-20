@@ -209,7 +209,7 @@ fn run() -> Outcome {
         parts.push("vndservicemanager: already running".into());
     } else if let Some(node) = VNDBINDER.iter().copied().find(|p| Path::new(p).exists()) {
         let credentials = Credentials::system(&known);
-        match spawn(SYSTEM_SERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &libraries) {
+        match spawn(SYSTEM_SERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &libraries, None) {
             Ok(pid) => {
                 note(&format!("vndservicemanager started as pid {pid} on {node} ({SYSTEM_SERVICEMANAGER})"));
                 parts.push(format!("vndservicemanager: pid {pid} on {node}"));
@@ -247,7 +247,8 @@ fn run() -> Outcome {
             continue;
         }
         let credentials = Credentials::system(&known);
-        match spawn(path, &[], label, Some(&credentials), &vendor_libs) {
+        let domain = if path == PM_SERVICE { Some("u:r:vendor_per_mgr:s0") } else { Some("u:r:vendor_pd_mapper:s0") };
+        match spawn(path, &[], label, Some(&credentials), &vendor_libs, domain) {
             Ok(pid) => {
                 note(&format!("{label} started as pid {pid}"));
                 parts.push(format!("{label}: pid {pid}"));
@@ -267,7 +268,7 @@ fn run() -> Outcome {
     if services::running(NICMD).is_some() {
         parts.push("nicmd: already running".into());
     } else {
-        match spawn(NICMD, &[], "nicmd", None, &libraries) {
+        match spawn(NICMD, &[], "nicmd", None, &libraries, None) {
             Ok(pid) => {
                 note(&format!("nicmd started as pid {pid}"));
                 parts.push(format!("nicmd: pid {pid}"));
@@ -293,7 +294,7 @@ fn run() -> Outcome {
     } else {
         let credentials = Credentials::radio(&known);
         for (args, label) in [(&[][..], "qcrild"), (&["-c", "2"][..], "qcrild2")] {
-            match spawn(QCRILD, args, label, Some(&credentials), &libraries) {
+            match spawn(QCRILD, args, label, Some(&credentials), &libraries, Some("u:r:rild:s0")) {
                 Ok(pid) => {
                     note(&format!("{label} started as pid {pid}"));
                     parts.push(format!("{label}: pid {pid}"));
@@ -337,6 +338,11 @@ fn run() -> Outcome {
                     Ok(list) => note(&format!("vndbinder services: {list:?}")),
                     Err(e) => note(&format!("vndbinder services could not be read: {e:#}")),
                 }
+                match vendor_directory_interface() {
+                    Ok(interface) => note(&format!("vndbinder directory interface: {interface}")),
+                    Err(e) => note(&format!("vndbinder directory interface could not be read: {e:#}")),
+                }
+                note(&format!("pm-service running now: {:?}", services::running(PM_SERVICE)));
             }
             next += 5;
         }
@@ -378,6 +384,12 @@ fn binder_files(pid: u32) -> Vec<String> {
     }
     files.sort();
     files
+}
+
+fn vendor_directory_interface() -> Result<String> {
+    let binder = skyward_binder::driver::Binder::vendor()?;
+    let directory = binder.directory()?;
+    skyward_binder::service::interface(&directory)
 }
 
 fn vendor_services(installed_sdk: u32) -> Result<Vec<String>> {
@@ -778,6 +790,27 @@ fn library_tail() -> Vec<String> {
     paths
 }
 
+/// Ask the kernel for this child's SELinux domain at its next exec, the
+/// way the phone's init labels the services it starts. Writing the exec
+/// attribute here is what `libselinux`'s `setexeccon` does.
+fn set_exec_domain(domain: &str) -> io::Result<()> {
+    let path = c"/proc/self/attr/exec";
+    let fd = unsafe { libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut bytes = domain.as_bytes().to_vec();
+    bytes.push(0);
+    let wrote = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+    let error = if wrote < 0 { Some(io::Error::last_os_error()) } else { None };
+    unsafe { libc::close(fd) };
+    match error {
+        Some(e) => Err(e),
+        None if wrote as usize == bytes.len() => Ok(()),
+        None => Err(io::Error::new(io::ErrorKind::WriteZero, "short write to the exec context")),
+    }
+}
+
 /// The environment the phone's init gives a vendor program. The recovery's
 /// own libraries come first only for what the program itself carries; the
 /// vendor's folders hold the libraries and HALs qcrild loads by name.
@@ -800,7 +833,7 @@ fn environment(cmd: &mut Command, libraries: &str) {
     }
 }
 
-fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libraries: &str) -> Result<u32> {
+fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libraries: &str, domain: Option<&'static str>) -> Result<u32> {
     let mut cmd = Command::new(path);
     cmd.args(args);
     environment(&mut cmd, libraries);
@@ -814,6 +847,9 @@ fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libr
         // init grants for the wake lock and the RmNet path.
         unsafe {
             cmd.pre_exec(move || {
+                if let Some(domain) = domain {
+                    set_exec_domain(domain)?;
+                }
                 if groups.is_empty() {
                     return Err(io::Error::new(io::ErrorKind::InvalidInput, "no radio groups"));
                 }
@@ -839,6 +875,13 @@ fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libr
                 }
                 Ok(())
             });
+        }
+    }
+    if who.is_none()
+        && let Some(domain) = domain
+    {
+        unsafe {
+            cmd.pre_exec(move || set_exec_domain(domain));
         }
     }
     let mut child = cmd.spawn().with_context(|| format!("start {label} ({path})"))?;
