@@ -183,6 +183,7 @@ set -- recovery \
     --also resources/fonts/NotoColorEmoji-OFL.txt:skyward/NotoColorEmoji-OFL.txt:0644 \
     --also resources/browser/libskyward_wpe_hook.so:skyward/libskyward_wpe_hook.so:0644 \
     --also resources/cellular/libpm_log.so:system/lib64/libpm_log.so:0644 \
+    --also resources/cellular/libqcril_trace.so:system/lib64/libqcril_trace.so:0644 \
     --out "$OUT"
 # A real 7-Zip some install scripts call, where the one to carry is given.
 if [ -n "${SEVEN_ZIP:-}" ]; then

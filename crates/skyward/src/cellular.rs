@@ -1030,6 +1030,8 @@ fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libr
     environment(&mut cmd, libraries);
     if label == "pm-service" {
         cmd.env("LD_PRELOAD", "/system/lib64/libpm_log.so");
+    } else if label == "qcrild" || label == "qcrild2" {
+        cmd.env("LD_PRELOAD", "/system/lib64/libqcril_trace.so");
     }
     if let Some(who) = who {
         let groups = who.groups.clone();
