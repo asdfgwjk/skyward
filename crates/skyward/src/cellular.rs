@@ -194,6 +194,7 @@ fn run() -> Outcome {
     // libraries come first, as init names them for its own services.
     let libraries = libraries();
     let installed_sdk = installed_sdk();
+    ensure_bootstrap_loader();
     note(&format!("libraries: {libraries}"));
     note(&format!("installed system SDK: {installed_sdk}"));
 
@@ -631,6 +632,32 @@ fn libraries() -> String {
     let mut paths: Vec<String> = vec![system_library_dir()];
     paths.extend(library_tail());
     paths.join(":")
+}
+
+/// The installed system's programs at the first stage ask for their own
+/// loader under /system/bin/bootstrap, which a recovery does not carry.
+/// The installed system's manager is one of them; give it the runtime
+/// bundle's loader, as the phone's own recovery does for its key programs.
+fn ensure_bootstrap_loader() {
+    let loader = Path::new("/system/bin/bootstrap/linker64");
+    if loader.exists() {
+        return;
+    }
+    let from = Path::new("/apex/com.android.runtime/bin/linker64");
+    if !from.is_file() {
+        note(&format!("the runtime bundle has no {}", from.display()));
+        return;
+    }
+    let dir = loader.parent().expect("the loader is in a directory");
+    if let Err(e) = fs::create_dir_all(dir) {
+        note(&format!("could not make {}: {e}", dir.display()));
+        return;
+    }
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o755));
+    match std::os::unix::fs::symlink(from, loader) {
+        Ok(()) => note(&format!("{} points at {}", loader.display(), from.display())),
+        Err(e) => note(&format!("could not point {} at {}: {e}", loader.display(), from.display())),
+    }
 }
 
 /// The Android version the installed system was built as, read from its
