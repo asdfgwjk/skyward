@@ -201,6 +201,18 @@ fn run() -> Outcome {
     add_vnd_service_contexts();
     note(&format!("libraries: {libraries}"));
     note(&format!("installed system SDK: {installed_sdk}"));
+    note(&format!("ro.arch={:?}", skyward_sys::prop("ro.arch")));
+    let mut nodes = Vec::new();
+    if let Ok(entries) = fs::read_dir("/dev") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.contains("remoteproc") || name.contains("subsys") || name.contains("esoc") {
+                nodes.push(name);
+            }
+        }
+    }
+    nodes.sort();
+    note(&format!("/dev remoteproc/subsys nodes: {nodes:?}"));
 
     // Vendor programs put the services they offer each other on the
     // vendor binder, where vndservicemanager keeps their names. The phone's
@@ -965,6 +977,9 @@ fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libr
     let mut cmd = Command::new(path);
     cmd.args(args);
     environment(&mut cmd, libraries);
+    if label == "pm-service" {
+        cmd.env("LD_PRELOAD", "/skyward/libpm_log.so");
+    }
     if let Some(who) = who {
         let groups = who.groups.clone();
         let gid = groups.first().copied().unwrap_or(1001);
