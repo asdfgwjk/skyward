@@ -189,7 +189,9 @@ fn run() -> Outcome {
     // not that system, so those paths have to be named here; the vendor's
     // libraries come first, as init names them for its own services.
     let libraries = libraries();
+    let vnd_libraries = vendor_libraries();
     note(&format!("libraries: {libraries}"));
+    note(&format!("vndservicemanager libraries: {vnd_libraries}"));
 
     // Vendor programs put the services they offer each other on the
     // vendor binder, where vndservicemanager keeps their names. The phone's
@@ -199,7 +201,7 @@ fn run() -> Outcome {
         parts.push("vndservicemanager: already running".into());
     } else if let Some(node) = VNDBINDER.iter().copied().find(|p| Path::new(p).exists()) {
         let credentials = Credentials::system(&known);
-        match spawn(VNDSERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &libraries) {
+        match spawn(VNDSERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &vnd_libraries) {
             Ok(pid) => {
                 note(&format!("vndservicemanager started as pid {pid} on {node}"));
                 parts.push(format!("vndservicemanager: pid {pid} on {node}"));
@@ -573,6 +575,29 @@ fn chown(path: &str, uid: u32, gid: u32) -> Result<()> {
     Ok(())
 }
 
+/// A folder with only the installed system's `libc++.so` in it. The
+/// vendor `vndservicemanager` keeps the vendor's `libbinder` and friends,
+/// but the system `liblog` beside them was built with the system `libc++`.
+fn vendor_library_dir() -> String {
+    let dir = format!("{}/vndservicemanager-libs", skyward_sys::RUN);
+    if let Err(e) = fs::create_dir_all(&dir) {
+        note(&format!("could not make {dir}: {e}"));
+        return dir;
+    }
+    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o755));
+    let from = "/mnt/system/system/lib64/libc++.so";
+    let to = format!("{dir}/libc++.so");
+    if Path::new(from).is_file() {
+        let _ = fs::remove_file(&to);
+        if let Err(e) = std::os::unix::fs::symlink(from, &to) {
+            note(&format!("could not point {to} at {from}: {e}"));
+        }
+    } else {
+        note(&format!("the installed system has no {from}"));
+    }
+    dir
+}
+
 /// A folder of symlinks to the installed system's matching binder and
 /// logging libraries, so the vendor programs do not take the older vendor
 /// `libc++.so` and `libbinder.so` beside a system `liblog.so`. The folder
@@ -599,13 +624,9 @@ fn system_library_dir() -> String {
     dir
 }
 
-/// The library folders the radio and nicmd need: the matching system group
-/// first, then the vendor's own, then the installed system and the bundles
-/// qcrild and its libraries were built against. `/system` in a recovery is
-/// the recovery's, not the installed system's, so the installed system's
-/// libraries are named directly; the packages are mounted where Android
-/// mounts them.
-fn libraries() -> String {
+/// Mount the installed system's runtime and tethering bundles where the
+/// linker expects them, if they are not open already.
+fn mount_bundles() {
     for name in ["com.android.runtime", "com.android.tethering"] {
         match crate::secure::bundle(name) {
             Ok(Some(at)) => note(&format!("{name} is mounted at {}", at.display())),
@@ -613,8 +634,31 @@ fn libraries() -> String {
             Err(e) => note(&format!("{name} could not be mounted: {e:#}")),
         }
     }
+}
+
+/// The library folders the radio and nicmd need: the matching system group
+/// first, then the vendor's own, then the installed system and the bundles
+/// qcrild and its libraries were built against. `/system` in a recovery is
+/// the recovery's, not the installed system's, so the installed system's
+/// libraries are named directly; the packages are mounted where Android
+/// mounts them.
+fn libraries() -> String {
+    mount_bundles();
+    let mut paths: Vec<String> = vec![system_library_dir()];
+    paths.extend(library_tail());
+    paths.join(":")
+}
+
+/// The vendor service manager keeps the vendor's own libraries, with the
+/// system `libc++` first to match the system `liblog`.
+fn vendor_libraries() -> String {
+    let mut paths: Vec<String> = vec![vendor_library_dir()];
+    paths.extend(library_tail());
+    paths.join(":")
+}
+
+fn library_tail() -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
-    paths.push(system_library_dir());
     for dir in [
         "/vendor/lib64",
         "/odm/lib64",
@@ -650,7 +694,7 @@ fn libraries() -> String {
     ] {
         paths.push(extra.to_string());
     }
-    paths.join(":")
+    paths
 }
 
 /// The environment the phone's init gives a vendor program. The recovery's
