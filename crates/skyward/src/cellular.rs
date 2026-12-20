@@ -21,6 +21,8 @@ const REMOTE_PROC: &str = "/sys/class/remoteproc";
 /// their init scripts make before them.
 const NICMD: &str = "/vendor/bin/nicmd";
 const QCRILD: &str = "/vendor/bin/hw/qcrilNrd";
+const VNDSERVICEMANAGER: &str = "/vendor/bin/vndservicemanager";
+const VNDBINDER: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
 const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
 const CAPABILITY_VERSION_3: u32 = 0x2008_0522;
@@ -189,6 +191,43 @@ fn run() -> Outcome {
     let libraries = libraries();
     note(&format!("libraries: {libraries}"));
 
+    // Vendor programs put the services they offer each other on the
+    // vendor binder, where vndservicemanager keeps their names. The phone's
+    // init makes that directory at boot; a recovery's does not, and qcrild
+    // has no directory to add its radio services to without it.
+    if services::running(VNDSERVICEMANAGER).is_some() {
+        parts.push("vndservicemanager: already running".into());
+    } else if let Some(node) = VNDBINDER.iter().copied().find(|p| Path::new(p).exists()) {
+        let credentials = Credentials::system(&known);
+        match spawn(VNDSERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &libraries) {
+            Ok(pid) => {
+                note(&format!("vndservicemanager started as pid {pid} on {node}"));
+                parts.push(format!("vndservicemanager: pid {pid} on {node}"));
+                started.push(("vndservicemanager", pid));
+                // Let it put its own object at handle 0 before qcrild asks
+                // for a directory; a program that needs it retries, but the
+                // wait keeps the first radio start quiet.
+                let until = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < until {
+                    let ready = skyward_binder::driver::Binder::vendor().is_ok_and(|b| skyward_binder::service::names(&b).is_ok());
+                    if ready {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            Err(e) => {
+                let why = format!("vndservicemanager: {e:#}");
+                note(&why);
+                parts.push(why);
+            }
+        }
+    } else {
+        let why = "vndservicemanager: no /dev/vndbinder node".to_string();
+        note(&why);
+        parts.push(why);
+    }
+
     // nicmd creates the RmNet interfaces but also opens the QMI port the
     // radio library uses; start it before qcrild, as the phone's init does.
     if services::running(NICMD).is_some() {
@@ -256,6 +295,13 @@ fn run() -> Outcome {
         let waited = waiting.elapsed();
         if waited >= Duration::from_secs(next) && next <= RADIO_SERVICES_WAIT.as_secs() {
             note(&format!("still waiting for radio services after {next}s"));
+            if next == 5 {
+                for (label, pid) in &started {
+                    if label.starts_with("qcrild") {
+                        note(&format!("{label} pid {pid} binder files: {}", binder_files(*pid).join(", ")));
+                    }
+                }
+            }
             next += 5;
         }
         std::thread::sleep(Duration::from_millis(250));
@@ -281,16 +327,41 @@ fn run() -> Outcome {
     Outcome { ok: true, report, pids, modem: Some(modem.path), modem_started: modem.started }
 }
 
-/// The radio services the phone's service directory now holds. This is
-/// what qcrild registers after it has talked to the modem; none means it
-/// started but did not get that far.
+/// The binder devices a program has open, so the log says which directory
+/// it talks to when its services do not appear.
+fn binder_files(pid: u32) -> Vec<String> {
+    let mut files = Vec::new();
+    let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) else { return files };
+    for entry in entries.flatten() {
+        if let Ok(target) = fs::read_link(entry.path()) {
+            let target = target.to_string_lossy().into_owned();
+            if target.contains("binder") && !files.contains(&target) {
+                files.push(target);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// The radio services the phone's service directories now hold. qcrild
+/// adds them to the vendor directory, as a vendor AIDL program; the
+/// recovery's own directory is checked too for a service that lands there.
 fn radio_services() -> Vec<String> {
-    let Ok(binder) = skyward_binder::driver::Binder::open() else { return Vec::new() };
-    let Ok(names) = skyward_binder::service::names(&binder) else { return Vec::new() };
-    names
-        .into_iter()
-        .filter(|name| name.contains("radio") || name.contains("qcril"))
-        .collect()
+    let mut names = Vec::new();
+    if let Ok(binder) = skyward_binder::driver::Binder::open()
+        && let Ok(list) = skyward_binder::service::names(&binder)
+    {
+        names.extend(list);
+    }
+    if let Ok(binder) = skyward_binder::driver::Binder::vendor()
+        && let Ok(list) = skyward_binder::service::names(&binder)
+    {
+        names.extend(list);
+    }
+    names.sort();
+    names.dedup();
+    names.into_iter().filter(|name| name.contains("radio") || name.contains("qcril")).collect()
 }
 
 /// Wait until a folder the started program makes an entry in has one, at
@@ -374,6 +445,18 @@ struct Credentials {
 }
 
 impl Credentials {
+    fn system(known: &HashMap<String, u32>) -> Credentials {
+        let mut groups = Vec::new();
+        for name in ["system", "readproc"] {
+            if let Some(id) = skyward_sys::ueventd::account(known, name)
+                && !groups.contains(&id)
+            {
+                groups.push(id);
+            }
+        }
+        Credentials { uid: id(known, "system", 1000), groups, caps: 0 }
+    }
+
     fn radio(known: &HashMap<String, u32>) -> Credentials {
         let mut groups = Vec::new();
         for name in QCRILD_GROUPS {

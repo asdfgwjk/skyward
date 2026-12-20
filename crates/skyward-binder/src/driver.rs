@@ -19,6 +19,9 @@ const DEVICE: &str = "/dev/binder";
 /// phones have the node itself; newer ones have the driver's own filesystem
 /// and the node inside it.
 const HARDWARE: [&str; 2] = ["/dev/hwbinder", "/dev/binderfs/hwbinder"];
+/// The vendor driver, where the phone's vendor programs put the services
+/// they offer each other.
+const VENDOR: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
 
 /// The layout this crate speaks. The driver refuses a program that knows a
 /// different one.
@@ -91,6 +94,17 @@ impl Binder {
             .map(Path::new)
             .find(|p| p.exists())
             .with_context(|| format!("none of {} is here, so no hardware service can be reached", HARDWARE.join(" or ")))?;
+        Binder::on(node, None)
+    }
+
+    /// The driver the phone's vendor programs talk over, where the radio
+    /// service manager keeps the names of the services qcrild adds.
+    pub fn vendor() -> Result<Binder> {
+        let node = VENDOR
+            .iter()
+            .map(Path::new)
+            .find(|p| p.exists())
+            .with_context(|| format!("none of {} is here, so no vendor service can be reached", VENDOR.join(" or ")))?;
         Binder::on(node, None)
     }
 
