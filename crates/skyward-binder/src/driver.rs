@@ -27,6 +27,11 @@ const VENDOR: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
 /// different one.
 const PROTOCOL: i32 = 8;
 
+/// The library marks a call carries. A service manager checks that the
+/// caller was built with the same copy of libbinder as it was.
+const HEADER_RECOVERY: i32 = i32::from_be_bytes(*b"RECO");
+const HEADER_SYSTEM: i32 = i32::from_be_bytes(*b"SYST");
+
 /// Room the driver fills with what arrives for us, the size libbinder asks
 /// for: a megabyte less the two pages the driver keeps for itself.
 const MAP_BYTES: usize = 1024 * 1024 - 8192;
@@ -57,6 +62,8 @@ pub struct Binder {
     map: *mut libc::c_void,
     /// The objects this end serves to other programs, where it serves any.
     served: Option<Arc<Objects<Binder>>>,
+    /// The libbinder mark the directory on this end was built with.
+    header: i32,
 }
 
 // The driver keeps what each thread is in the middle of by the thread that
@@ -83,7 +90,7 @@ impl Waiting {
 
 impl Binder {
     pub fn open() -> Result<Binder> {
-        Binder::on(Path::new(DEVICE), None)
+        Binder::on(Path::new(DEVICE), None, HEADER_RECOVERY)
     }
 
     /// The driver the phone's hardware services talk over, which is a
@@ -94,18 +101,20 @@ impl Binder {
             .map(Path::new)
             .find(|p| p.exists())
             .with_context(|| format!("none of {} is here, so no hardware service can be reached", HARDWARE.join(" or ")))?;
-        Binder::on(node, None)
+        Binder::on(node, None, HEADER_RECOVERY)
     }
 
     /// The driver the phone's vendor programs talk over, where the radio
-    /// service manager keeps the names of the services qcrild adds.
+    /// service manager keeps the names of the services qcrild adds. The
+    /// directory there is the installed system's, so it expects the system
+    /// copy of libbinder's mark.
     pub fn vendor() -> Result<Binder> {
         let node = VENDOR
             .iter()
             .map(Path::new)
             .find(|p| p.exists())
             .with_context(|| format!("none of {} is here, so no vendor service can be reached", VENDOR.join(" or ")))?;
-        Binder::on(node, None)
+        Binder::on(node, None, HEADER_SYSTEM)
     }
 
     /// An end of the driver that serves `objects` to other programs: an
@@ -113,10 +122,15 @@ impl Binder {
     /// these, by its number, and the calls made on them come to the
     /// threads that [`Binder::serve`] it.
     pub fn serving(objects: Arc<Objects<Binder>>) -> Result<Binder> {
-        Binder::on(Path::new(DEVICE), Some(objects))
+        Binder::on(Path::new(DEVICE), Some(objects), HEADER_RECOVERY)
     }
 
-    fn on(node: &Path, served: Option<Arc<Objects<Binder>>>) -> Result<Binder> {
+    /// The mark this end puts in calls to its service directory.
+    pub fn header(&self) -> i32 {
+        self.header
+    }
+
+    fn on(node: &Path, served: Option<Arc<Objects<Binder>>>, header: i32) -> Result<Binder> {
         let file = File::options().read(true).write(true).open(node).with_context(|| format!("open {}", node.display()))?;
         let mut version: i32 = 0;
         unsafe { call(&file, BINDER_VERSION, &mut version as *mut i32 as *mut libc::c_void) }.context("ask the driver its protocol")?;
@@ -133,7 +147,7 @@ impl Binder {
         if map == libc::MAP_FAILED {
             return Err(std::io::Error::last_os_error()).context("map the driver's replies");
         }
-        Ok(Binder { file, map, served })
+        Ok(Binder { file, map, served, header })
     }
 
     /// The service directory, which every program reaches at handle 0. The

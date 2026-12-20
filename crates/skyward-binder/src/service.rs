@@ -89,7 +89,7 @@ pub fn version(service: &crate::driver::Handle, interface: &str) -> Result<i32> 
 #[cfg(target_os = "android")]
 pub fn find<'a>(binder: &'a crate::driver::Binder, name: &str) -> Result<Option<crate::driver::Handle<'a>>> {
     let directory = binder.directory()?;
-    let mut call = Parcel::call(DIRECTORY);
+    let mut call = Parcel::call_with_header(DIRECTORY, binder.header());
     call.string(name);
     let reply = directory.transact(methods()?.check_service, &call).with_context(|| format!("look up {name}"))?;
     let mut read = reply.read();
@@ -107,7 +107,7 @@ pub fn find<'a>(binder: &'a crate::driver::Binder, name: &str) -> Result<Option<
 #[cfg(target_os = "android")]
 pub fn add(binder: &crate::driver::Binder, name: &str, number: u64) -> Result<()> {
     let directory = binder.directory()?;
-    let mut call = Parcel::call(DIRECTORY);
+    let mut call = Parcel::call_with_header(DIRECTORY, binder.header());
     call.string(name);
     call.object(number);
     call.bool(false);
@@ -130,7 +130,7 @@ pub fn names(binder: &crate::driver::Binder) -> Result<Vec<String>> {
 #[cfg(target_os = "android")]
 pub fn names_with_sdk(binder: &crate::driver::Binder, sdk: u32) -> Result<Vec<String>> {
     let directory = binder.directory()?;
-    let mut call = Parcel::call(DIRECTORY);
+    let mut call = Parcel::call_with_header(DIRECTORY, binder.header());
     call.i32(DUMP_PRIORITY_ALL);
     let reply = directory.transact(methods_of(sdk).list_services, &call).context("list what has registered")?;
     let mut read = reply.read();
@@ -162,7 +162,7 @@ pub fn interface(service: &crate::driver::Handle) -> Result<String> {
 #[cfg(target_os = "android")]
 pub fn declared(binder: &crate::driver::Binder, name: &str) -> Result<bool> {
     let directory = binder.directory()?;
-    let mut call = Parcel::call(DIRECTORY);
+    let mut call = Parcel::call_with_header(DIRECTORY, binder.header());
     call.string(name);
     let reply = directory.transact(methods()?.is_declared, &call).with_context(|| format!("ask whether {name} is described"))?;
     let mut read = reply.read();

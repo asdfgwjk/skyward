@@ -73,10 +73,18 @@ impl Parcel {
     /// A call to `interface`, opened with the header libbinder reads before
     /// it looks at anything the method itself takes.
     pub fn call(interface: &str) -> Parcel {
+        Parcel::call_with_header(interface, HEADER)
+    }
+
+    /// The same call, marked as coming from the copy of libbinder that the
+    /// receiving service manager was built with. The recovery's own
+    /// directory expects `RECO`; an installed system directory expects
+    /// `SYST`, and a vendor one `VNDR`.
+    pub fn call_with_header(interface: &str, header: i32) -> Parcel {
         let mut p = Parcel::default();
         p.i32(STRICT_MODE_PENALTY_GATHER);
         p.i32(UNSET_WORK_SOURCE);
-        p.i32(HEADER);
+        p.i32(header);
         p.string(interface);
         p
     }

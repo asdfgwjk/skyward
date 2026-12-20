@@ -273,27 +273,56 @@ fn run() -> Outcome {
     // manager, which a recovery's init cannot do. Start the two programs
     // that serve it before qcrild starts, as the phone's init does.
     let vendor_libs = vendor_libraries();
-    for (path, label) in [(PD_MAPPER, "pd-mapper"), (PM_SERVICE, "pm-service")] {
-        if services::running(path).is_some() {
-            parts.push(format!("{label}: already running"));
-            continue;
-        }
-        let credentials = Credentials::system(&known);
-        let domain = if path == PM_SERVICE { Some("u:r:vendor_per_mgr:s0") } else { Some("u:r:vendor_pd_mapper:s0") };
-        match spawn(path, &[], label, Some(&credentials), &vendor_libs, domain) {
+    let system = Credentials::system(&known);
+    if services::running(PD_MAPPER).is_some() {
+        parts.push("pd-mapper: already running".into());
+    } else {
+        match spawn(PD_MAPPER, &[], "pd-mapper", Some(&system), &vendor_libs, Some("u:r:vendor_pd_mapper:s0")) {
             Ok(pid) => {
-                note(&format!("{label} started as pid {pid}"));
-                parts.push(format!("{label}: pid {pid}"));
-                started.push((label, pid));
+                note(&format!("pd-mapper started as pid {pid}"));
+                parts.push(format!("pd-mapper: pid {pid}"));
+                started.push(("pd-mapper", pid));
             }
             Err(e) => {
-                let why = format!("{label}: {e:#}");
+                let why = format!("pd-mapper: {e:#}");
                 note(&why);
                 parts.push(why);
             }
         }
     }
+    // pd-mapper is a QMI service of its own; the peripheral manager that
+    // follows can exit before it is ready, and init would simply start it
+    // again. A recovery's init does not know it, so try again here.
     std::thread::sleep(Duration::from_secs(1));
+    let mut pm_running = services::running(PM_SERVICE).is_some();
+    if pm_running {
+        parts.push("pm-service: already running".into());
+    }
+    for attempt in 1..=4 {
+        if pm_running {
+            break;
+        }
+        match spawn(PM_SERVICE, &[], "pm-service", Some(&system), &libraries, Some("u:r:vendor_per_mgr:s0")) {
+            Ok(pid) => {
+                note(&format!("pm-service started as pid {pid} (attempt {attempt})"));
+                std::thread::sleep(Duration::from_millis(300));
+                if alive(pid) {
+                    parts.push(format!("pm-service: pid {pid}"));
+                    started.push(("pm-service", pid));
+                    pm_running = true;
+                } else {
+                    note(&format!("pm-service pid {pid} exited; trying again"));
+                }
+            }
+            Err(e) => note(&format!("pm-service: {e:#}")),
+        }
+        if !pm_running && attempt < 4 {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    if !pm_running {
+        parts.push("pm-service: did not stay running".into());
+    }
 
     // nicmd creates the RmNet interfaces but also opens the QMI port the
     // radio library uses; start it before qcrild, as the phone's init does.
@@ -362,6 +391,22 @@ fn run() -> Outcome {
         let waited = waiting.elapsed();
         if waited >= Duration::from_secs(next) && next <= RADIO_SERVICES_WAIT.as_secs() {
             note(&format!("still waiting for radio services after {next}s"));
+            if services::running(PM_SERVICE).is_none() {
+                note(&format!("pm-service is not running after {next}s; trying again"));
+                match spawn(PM_SERVICE, &[], "pm-service", Some(&system), &libraries, Some("u:r:vendor_per_mgr:s0")) {
+                    Ok(pid) => {
+                        note(&format!("pm-service started as pid {pid} after {next}s"));
+                        std::thread::sleep(Duration::from_millis(200));
+                        if alive(pid) {
+                            parts.push(format!("pm-service: pid {pid}"));
+                            started.push(("pm-service", pid));
+                        } else {
+                            note(&format!("pm-service pid {pid} exited after {next}s"));
+                        }
+                    }
+                    Err(e) => note(&format!("pm-service: {e:#}")),
+                }
+            }
             if next == 5 {
                 for (label, pid) in &started {
                     note(&format!(
