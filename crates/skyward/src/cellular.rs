@@ -38,9 +38,9 @@ const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"]
 const RADIO_PROBE: &str = "/system/bin/skyward-radio";
 const CELLULAR_APN: &str = "cmnet";
 const CELLULAR_ACCESS: &str = "ngran";
-/// This build only registers callbacks and reads radio state. It never calls
-/// enableModem, setRadioPower, setInitialAttachApn or setupDataCall.
-const RADIO_STAGE: &str = "status";
+/// "off" runs no radio AIDL client at all; this build only watches qcrild's
+/// threads and file descriptors while the baseband stays up.
+const RADIO_STAGE: &str = "off";
 const DATA_PATHS: [&str; 2] = ["/skyward/run/cellular-data-1.txt", "/skyward/run/cellular-data-2.txt"];
 const CAPABILITY_VERSION_3: u32 = 0x2008_0522;
 /// qcrild loads its modules and its seccomp filter before it adds its AIDL
@@ -465,7 +465,21 @@ fn run() -> Outcome {
     // probe writes the callback's result to its own file; both run in
     // parallel while the second radio slot finishes starting.
     let mut data_pids = Vec::new();
-    if registered.iter().any(|name| name.contains("IRadioData")) {
+    if RADIO_STAGE == "off" {
+        let monitor_start = Instant::now();
+        for target in [2u64, 6, 12, 18, 24] {
+            let wait = Duration::from_secs(target).saturating_sub(monitor_start.elapsed());
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+            let when = format!("{target}s after registration");
+            for label in ["qcrild", "qcrild2"] {
+                if let Some((_, pid)) = started.iter().find(|(name, _)| *name == label) {
+                    qcrild_state(*pid, label, &when);
+                }
+            }
+        }
+    } else if registered.iter().any(|name| name.contains("IRadioData")) {
         for (slot, label, path) in [(1u32, "radio-data-1", DATA_PATHS[0]), (2u32, "radio-data-2", DATA_PATHS[1])] {
             let _ = fs::remove_file(path);
             let slot = slot.to_string();
@@ -558,6 +572,68 @@ fn data_summary(slot: u32, text: &str) -> String {
         get("cause"),
         get("ifname")
     )
+}
+
+/// One qcrild's process state, file descriptors, and thread wait points, for
+/// telling a broken QMI bring-up from a callback that simply was not called.
+fn qcrild_state(pid: u32, label: &str, when: &str) {
+    let status = match fs::read_to_string(format!("/proc/{pid}/status")) {
+        Ok(text) => text,
+        Err(e) => {
+            note(&format!("{label} state at {when} could not be read: {e}"));
+            return;
+        }
+    };
+    let find = |key: &str| {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .map(|line| line.trim().to_string())
+            .unwrap_or_default()
+    };
+    note(&format!(
+        "{label} at {when}: state={} threads={} uid={} gid={}",
+        find("State:"),
+        find("Threads:"),
+        find("Uid:"),
+        find("Gid:")
+    ));
+    let mut fds = Vec::new();
+    if let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) {
+        for entry in entries.flatten() {
+            if let Ok(target) = fs::read_link(entry.path()) {
+                fds.push(target.to_string_lossy().into_owned());
+            }
+        }
+    }
+    fds.sort();
+    fds.dedup();
+    note(&format!("{label} at {when} fds: {}", fds.join(", ")));
+    let mut tasks = Vec::new();
+    if let Ok(entries) = fs::read_dir(format!("/proc/{pid}/task")) {
+        for entry in entries.flatten() {
+            if let Ok(tid) = entry.file_name().to_string_lossy().parse::<u32>() {
+                tasks.push(tid);
+            }
+        }
+    }
+    tasks.sort_unstable();
+    for tid in tasks {
+        let task = format!("/proc/{pid}/task/{tid}");
+        let comm = fs::read_to_string(format!("{task}/comm")).unwrap_or_default().trim().to_string();
+        let wchan = fs::read_to_string(format!("{task}/wchan")).unwrap_or_default().trim().to_string();
+        note(&format!("{label} at {when} thread {tid} {comm} wchan={wchan}"));
+        if tid == pid || comm.contains("qmi") || comm.contains("qcril") || comm.contains("main") {
+            match fs::read_to_string(format!("{task}/stack")) {
+                Ok(stack) => {
+                    for line in stack.lines() {
+                        note(&format!("{label} at {when} thread {tid} stack: {}", line.trim()));
+                    }
+                }
+                Err(e) => note(&format!("{label} at {when} thread {tid} stack unavailable: {e}")),
+            }
+        }
+    }
 }
 
 fn vendor_directory_interface() -> Result<String> {
