@@ -3,7 +3,7 @@
 
 use crate::services;
 use anyhow::{Context, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::io;
@@ -198,6 +198,7 @@ fn run() -> Outcome {
     let libraries = libraries();
     let installed_sdk = installed_sdk();
     ensure_bootstrap_loader();
+    add_vnd_service_contexts();
     note(&format!("libraries: {libraries}"));
     note(&format!("installed system SDK: {installed_sdk}"));
 
@@ -210,21 +211,13 @@ fn run() -> Outcome {
         parts.push("vndservicemanager: already running".into());
     } else if let Some(node) = VNDBINDER.iter().copied().find(|p| Path::new(p).exists()) {
         let credentials = Credentials::system(&known);
-        let vendor_libs = vendor_libraries();
         let mut started_manager = false;
-        // The phone's own vendor service directory: it knows the vendor
-        // service_contexts, unlike the system directory given a vendor
-        // binder.
-        match spawn(
-            VNDSERVICEMANAGER,
-            &[node],
-            "vndservicemanager",
-            Some(&credentials),
-            &vendor_libs,
-            Some("u:r:vndservicemanager:s0"),
-        ) {
+        // The installed system's manager can be given the vendor service
+        // names by adding them to the platform list; the vendor build of
+        // the manager crashes in this recovery.
+        match spawn(SYSTEM_SERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &libraries, None) {
             Ok(pid) => {
-                note(&format!("vndservicemanager started as pid {pid} on {node} ({VNDSERVICEMANAGER})"));
+                note(&format!("vndservicemanager started as pid {pid} on {node} ({SYSTEM_SERVICEMANAGER})"));
                 parts.push(format!("vndservicemanager: pid {pid} on {node}"));
                 std::thread::sleep(Duration::from_millis(250));
                 if alive(pid) {
@@ -241,10 +234,18 @@ fn run() -> Outcome {
             }
         }
         if !started_manager {
-            note("falling back to the installed system servicemanager on the vendor binder");
-            match spawn(SYSTEM_SERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &libraries, None) {
+            note("falling back to the vendor vndservicemanager in its own domain");
+            let vendor_libs = vendor_libraries();
+            match spawn(
+                VNDSERVICEMANAGER,
+                &[node],
+                "vndservicemanager",
+                Some(&credentials),
+                &vendor_libs,
+                Some("u:r:vndservicemanager:s0"),
+            ) {
                 Ok(pid) => {
-                    note(&format!("vndservicemanager started as pid {pid} on {node} ({SYSTEM_SERVICEMANAGER})"));
+                    note(&format!("vndservicemanager started as pid {pid} on {node} ({VNDSERVICEMANAGER})"));
                     parts.push(format!("vndservicemanager: pid {pid} on {node}"));
                     started.push(("vndservicemanager", pid));
                 }
@@ -363,7 +364,11 @@ fn run() -> Outcome {
             note(&format!("still waiting for radio services after {next}s"));
             if next == 5 {
                 for (label, pid) in &started {
-                    note(&format!("{label} pid {pid} binder files: {}", binder_files(*pid).join(", ")));
+                    note(&format!(
+                        "{label} pid {pid} selinux: {}; binder files: {}",
+                        selinux_context(*pid),
+                        binder_files(*pid).join(", ")
+                    ));
                 }
                 match vendor_services(installed_sdk) {
                     Ok(list) => note(&format!("vndbinder services: {list:?}")),
@@ -398,6 +403,12 @@ fn run() -> Outcome {
     note(&format!("baseband start finished: {report}"));
     let pids = started.iter().map(|(_, pid)| *pid).collect();
     Outcome { ok: true, report, pids, modem: Some(modem.path), modem_started: modem.started }
+}
+
+/// A program's current SELinux label, for checking that it took the
+/// domain the service manager's access rules expect.
+fn selinux_context(pid: u32) -> String {
+    fs::read_to_string(format!("/proc/{pid}/attr/current")).map(|s| s.trim().to_string()).unwrap_or_default()
 }
 
 /// The binder devices a program has open, so the log says which directory
@@ -737,6 +748,47 @@ fn vendor_libraries() -> String {
     let mut paths: Vec<String> = vec![vendor_library_dir()];
     paths.extend(library_tail());
     paths.join(":")
+}
+
+/// The installed system's service directory, though it runs on the vendor
+/// binder, is built as the system directory: it loads the platform service
+/// contexts, not `/vendor/etc/selinux/vndservice_contexts`. Add the vendor
+/// names to the recovery's platform list so services such as the
+/// peripheral manager can be registered and found.
+fn add_vnd_service_contexts() {
+    let from = "/vendor/etc/selinux/vndservice_contexts";
+    let into = "/system/etc/selinux/plat_service_contexts";
+    let Ok(source) = fs::read_to_string(from) else {
+        note(&format!("could not read {from}"));
+        return;
+    };
+    let Ok(existing) = fs::read_to_string(into) else {
+        note(&format!("could not read {into}"));
+        return;
+    };
+    let names: HashSet<&str> = existing.lines().filter_map(|line| line.split_whitespace().next()).collect();
+    let extra: Vec<&str> = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter(|line| line.split_whitespace().next().is_some_and(|name| !names.contains(name)))
+        .collect();
+    if extra.is_empty() {
+        note(&format!("{into} already held the vendor service names"));
+        return;
+    }
+    let mut merged = existing;
+    if !merged.ends_with('\n') {
+        merged.push('\n');
+    }
+    for line in &extra {
+        merged.push_str(line);
+        merged.push('\n');
+    }
+    match fs::write(into, merged) {
+        Ok(()) => note(&format!("added {} vendor service names to {into}", extra.len())),
+        Err(e) => note(&format!("could not write {into}: {e}")),
+    }
 }
 
 /// The installed system's programs at the first stage ask for their own
