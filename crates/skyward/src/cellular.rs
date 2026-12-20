@@ -24,6 +24,21 @@ const QCRILD: &str = "/vendor/bin/hw/qcrilNrd";
 const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
 const CAPABILITY_VERSION_3: u32 = 0x2008_0522;
+/// The libraries that must come from the installed system, in one matching
+/// set: the system's `liblog` and `libbinder_ndk` were built with the
+/// system's `libc++` and expect the rest of the system's binder group.
+const SYSTEM_LIBRARIES: [&str; 10] = [
+    "libc++.so",
+    "liblog.so",
+    "libbinder_ndk.so",
+    "libbinder.so",
+    "libutils.so",
+    "libbase.so",
+    "libcutils.so",
+    "libapexsupport.so",
+    "libvndksupport.so",
+    "libdl_android.so",
+];
 
 /// A process the page started and must stop when the switch goes off.
 #[derive(Clone, Debug)]
@@ -459,11 +474,38 @@ fn chown(path: &str, uid: u32, gid: u32) -> Result<()> {
     Ok(())
 }
 
-/// The library folders the radio and nicmd need: the vendor's own first,
-/// then the installed system and the bundles qcrild and its libraries were
-/// built against. `/system` in a recovery is the recovery's, not the
-/// installed system's, so the installed system's libraries are named
-/// directly; the packages are mounted where Android mounts them.
+/// A folder of symlinks to the installed system's matching binder and
+/// logging libraries, so the vendor programs do not take the older vendor
+/// `libc++.so` and `libbinder.so` beside a system `liblog.so`. The folder
+/// is put before every other library folder.
+fn system_library_dir() -> String {
+    let dir = format!("{}/cellular-libs", skyward_sys::RUN);
+    if let Err(e) = fs::create_dir_all(&dir) {
+        note(&format!("could not make {dir}: {e}"));
+        return dir;
+    }
+    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o755));
+    for name in SYSTEM_LIBRARIES {
+        let from = format!("/mnt/system/system/lib64/{name}");
+        let to = format!("{dir}/{name}");
+        if !Path::new(&from).is_file() {
+            note(&format!("the installed system has no {from}"));
+            continue;
+        }
+        let _ = fs::remove_file(&to);
+        if let Err(e) = std::os::unix::fs::symlink(&from, &to) {
+            note(&format!("could not point {to} at {from}: {e}"));
+        }
+    }
+    dir
+}
+
+/// The library folders the radio and nicmd need: the matching system group
+/// first, then the vendor's own, then the installed system and the bundles
+/// qcrild and its libraries were built against. `/system` in a recovery is
+/// the recovery's, not the installed system's, so the installed system's
+/// libraries are named directly; the packages are mounted where Android
+/// mounts them.
 fn libraries() -> String {
     for name in ["com.android.runtime", "com.android.tethering"] {
         match crate::secure::bundle(name) {
@@ -473,6 +515,7 @@ fn libraries() -> String {
         }
     }
     let mut paths: Vec<String> = Vec::new();
+    paths.push(system_library_dir());
     for dir in [
         "/vendor/lib64",
         "/odm/lib64",
