@@ -181,7 +181,7 @@ pub fn libraries_or_none() -> Option<PathBuf> {
 /// Open the bundle of this name where it lies, and give where it is. A
 /// bundle the phone does not carry gives nothing; one already open is left
 /// as it is.
-fn bundle(name: &str) -> Result<Option<PathBuf>> {
+pub(crate) fn bundle(name: &str) -> Result<Option<PathBuf>> {
     let at = Path::new(BUNDLE_MOUNT).join(name);
     if skyward_block::mount::is_mount_point(&at)? {
         return Ok(Some(at));

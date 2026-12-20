@@ -163,12 +163,19 @@ fn run() -> Outcome {
     ));
     parts.push(format!("modem: {}", if modem.started { "started" } else { "running" }));
 
+    // The radio and nicmd load libraries from the installed system and the
+    // bundles its processes are built against. A recovery's own /system is
+    // not that system, so those paths have to be named here; the vendor's
+    // libraries come first, as init names them for its own services.
+    let libraries = libraries();
+    note(&format!("libraries: {libraries}"));
+
     // nicmd creates the RmNet interfaces but also opens the QMI port the
     // radio library uses; start it before qcrild, as the phone's init does.
     if services::running(NICMD).is_some() {
         parts.push("nicmd: already running".into());
     } else {
-        match spawn(NICMD, &[], "nicmd", None) {
+        match spawn(NICMD, &[], "nicmd", None, &libraries) {
             Ok(pid) => {
                 note(&format!("nicmd started as pid {pid}"));
                 parts.push(format!("nicmd: pid {pid}"));
@@ -194,7 +201,7 @@ fn run() -> Outcome {
     } else {
         let credentials = Credentials::radio(&known);
         for (args, label) in [(&[][..], "qcrild"), (&["-c", "2"][..], "qcrild2")] {
-            match spawn(QCRILD, args, label, Some(&credentials)) {
+            match spawn(QCRILD, args, label, Some(&credentials), &libraries) {
                 Ok(pid) => {
                     note(&format!("{label} started as pid {pid}"));
                     parts.push(format!("{label}: pid {pid}"));
@@ -452,17 +459,69 @@ fn chown(path: &str, uid: u32, gid: u32) -> Result<()> {
     Ok(())
 }
 
+/// The library folders the radio and nicmd need: the vendor's own first,
+/// then the installed system and the bundles qcrild and its libraries were
+/// built against. `/system` in a recovery is the recovery's, not the
+/// installed system's, so the installed system's libraries are named
+/// directly; the packages are mounted where Android mounts them.
+fn libraries() -> String {
+    for name in ["com.android.runtime", "com.android.tethering"] {
+        match crate::secure::bundle(name) {
+            Ok(Some(at)) => note(&format!("{name} is mounted at {}", at.display())),
+            Ok(None) => note(&format!("the installed system carries no {name}")),
+            Err(e) => note(&format!("{name} could not be mounted: {e:#}")),
+        }
+    }
+    let mut paths: Vec<String> = Vec::new();
+    for dir in [
+        "/vendor/lib64",
+        "/odm/lib64",
+        "/mnt/system/system/lib64",
+        "/mnt/system/system_ext/lib64",
+        "/mnt/product/lib64",
+        // OPLUS keeps parts of its radio stack in these partitions; the
+        // installed system's radio finds them where its init mounts them.
+        "/my_product/lib64",
+        "/my_stock/lib64",
+        "/my_heytap/lib64",
+        "/my_bigball/lib64",
+        "/my_carrier/lib64",
+        "/my_company/lib64",
+        "/my_engineering/lib64",
+        "/my_region/lib64",
+        "/my_preload/lib64",
+    ] {
+        if Path::new(dir).is_dir() {
+            paths.push(dir.to_string());
+        }
+    }
+    match crate::secure::libraries() {
+        Ok(Some(at)) => paths.push(at.display().to_string()),
+        Ok(None) => {}
+        Err(e) => note(&format!("the vendor interface's libraries are not open: {e:#}")),
+    }
+    for extra in [
+        "/apex/com.android.runtime/lib64/bionic",
+        "/apex/com.android.runtime/lib64",
+        "/apex/com.android.tethering/lib64",
+        "/system/lib64",
+    ] {
+        paths.push(extra.to_string());
+    }
+    paths.join(":")
+}
+
 /// The environment the phone's init gives a vendor program. The recovery's
 /// own libraries come first only for what the program itself carries; the
 /// vendor's folders hold the libraries and HALs qcrild loads by name.
-fn environment(cmd: &mut Command) {
+fn environment(cmd: &mut Command, libraries: &str) {
     cmd.current_dir("/")
         .stdin(Stdio::null())
         .env("PATH", "/sbin:/system/bin:/vendor/bin:/odm/bin")
         .env("ANDROID_ROOT", "/system")
         .env("ANDROID_DATA", "/data")
         .env("TMPDIR", "/tmp")
-        .env("LD_LIBRARY_PATH", "/vendor/lib64:/odm/lib64:/system/lib64");
+        .env("LD_LIBRARY_PATH", libraries);
     // Keep what the program writes beside the recovery's own lines, so the
     // log page can show it and the next start can export it.
     if let Ok(log) = OpenOptions::new().create(true).append(true).open(skyward_sys::LOG) {
@@ -474,10 +533,10 @@ fn environment(cmd: &mut Command) {
     }
 }
 
-fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>) -> Result<u32> {
+fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libraries: &str) -> Result<u32> {
     let mut cmd = Command::new(path);
     cmd.args(args);
-    environment(&mut cmd);
+    environment(&mut cmd, libraries);
     if let Some(who) = who {
         let groups = who.groups.clone();
         let gid = groups.first().copied().unwrap_or(1001);
