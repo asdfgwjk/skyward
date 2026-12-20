@@ -26,6 +26,7 @@ const QCRILD: &str = "/vendor/bin/hw/qcrilNrd";
 /// Android 15 and numbers its methods as that version does; qcrild is
 /// built against the installed Android 17 and cannot register with it.
 const SYSTEM_SERVICEMANAGER: &str = "/mnt/system/system/bin/servicemanager";
+const VNDSERVICEMANAGER: &str = "/vendor/bin/vndservicemanager";
 const PM_SERVICE: &str = "/vendor/bin/pm-service";
 const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
 const VNDBINDER: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
@@ -209,20 +210,28 @@ fn run() -> Outcome {
         parts.push("vndservicemanager: already running".into());
     } else if let Some(node) = VNDBINDER.iter().copied().find(|p| Path::new(p).exists()) {
         let credentials = Credentials::system(&known);
-        match spawn(SYSTEM_SERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &libraries, None) {
+        let vendor_libs = vendor_libraries();
+        let mut started_manager = false;
+        // The phone's own vendor service directory: it knows the vendor
+        // service_contexts, unlike the system directory given a vendor
+        // binder.
+        match spawn(
+            VNDSERVICEMANAGER,
+            &[node],
+            "vndservicemanager",
+            Some(&credentials),
+            &vendor_libs,
+            Some("u:r:vndservicemanager:s0"),
+        ) {
             Ok(pid) => {
-                note(&format!("vndservicemanager started as pid {pid} on {node} ({SYSTEM_SERVICEMANAGER})"));
+                note(&format!("vndservicemanager started as pid {pid} on {node} ({VNDSERVICEMANAGER})"));
                 parts.push(format!("vndservicemanager: pid {pid} on {node}"));
-                started.push(("vndservicemanager", pid));
-                // Let it put its own object at handle 0 before qcrild asks
-                // for a directory; a program that needs it retries, but the
-                // wait keeps the first radio start quiet.
-                let until = Instant::now() + Duration::from_secs(2);
-                while Instant::now() < until {
-                    if vendor_ready() {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(Duration::from_millis(250));
+                if alive(pid) {
+                    started.push(("vndservicemanager", pid));
+                    started_manager = true;
+                } else {
+                    note(&format!("vndservicemanager pid {pid} did not stay running"));
                 }
             }
             Err(e) => {
@@ -230,6 +239,28 @@ fn run() -> Outcome {
                 note(&why);
                 parts.push(why);
             }
+        }
+        if !started_manager {
+            note("falling back to the installed system servicemanager on the vendor binder");
+            match spawn(SYSTEM_SERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &libraries, None) {
+                Ok(pid) => {
+                    note(&format!("vndservicemanager started as pid {pid} on {node} ({SYSTEM_SERVICEMANAGER})"));
+                    parts.push(format!("vndservicemanager: pid {pid} on {node}"));
+                    started.push(("vndservicemanager", pid));
+                }
+                Err(e) => {
+                    let why = format!("vndservicemanager: {e:#}");
+                    note(&why);
+                    parts.push(why);
+                }
+            }
+        }
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            if vendor_ready() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
     } else {
         let why = "vndservicemanager: no /dev/vndbinder node".to_string();
