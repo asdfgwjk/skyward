@@ -427,6 +427,22 @@ static void write_result(const std::string& out, int slot, const std::string& ap
     std::fclose(f);
 }
 
+template <typename T>
+static void probe_interface_after(const std::string& name, const char* label) {
+    std::thread([name, label]() {
+        auto client = try_service<T>(name.c_str(), label);
+        if (!client) {
+            emit("[radio] %s-after service not found", label);
+            return;
+        }
+        int32_t version = -1;
+        auto s = client->getInterfaceVersion(&version);
+        std::string hash;
+        auto sh = client->getInterfaceHash(&hash);
+        emit("[radio] %s-after interface version=%d ok=%d hash=%s hok=%d", label, version, s.isOk() ? 1 : 0, hash.c_str(), sh.isOk() ? 1 : 0);
+    }).detach();
+}
+
 int main(int argc, char** argv) {
     int slot = argc > 1 ? std::atoi(argv[1]) : 1;
     std::string apn = argc > 2 ? argv[2] : "cmnet";
@@ -476,7 +492,9 @@ int main(int argc, char** argv) {
         std::thread([service, label]() {
             int32_t version = -1;
             auto s = service->getInterfaceVersion(&version);
-            emit("[radio] %s interface version=%d ok=%d status=%d", label, version, s.isOk() ? 1 : 0, s.getStatus());
+            std::string hash;
+            auto sh = service->getInterfaceHash(&hash);
+            emit("[radio] %s interface version=%d ok=%d hash=%s hok=%d", label, version, s.isOk() ? 1 : 0, hash.c_str(), sh.isOk() ? 1 : 0);
         }).detach();
     };
     version_probe(modem, "modem");
@@ -507,6 +525,10 @@ int main(int argc, char** argv) {
     report("network.setResponseFunctions", network->setResponseFunctions(networkResponse, networkIndication));
     report("sim.setResponseFunctions", sim->setResponseFunctions(simResponse, simIndication));
     report("data.setResponseFunctions", data->setResponseFunctions(dataResponse, dataIndication));
+    probe_interface_after<IRadioModem>(modem_name, "modem");
+    probe_interface_after<IRadioNetwork>(network_name, "network");
+    probe_interface_after<IRadioSim>(sim_name, "sim");
+    probe_interface_after<IRadioData>(data_name, "data");
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
     int serial = 1;
