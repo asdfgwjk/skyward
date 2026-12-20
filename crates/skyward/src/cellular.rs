@@ -24,6 +24,10 @@ const QCRILD: &str = "/vendor/bin/hw/qcrilNrd";
 const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
 const CAPABILITY_VERSION_3: u32 = 0x2008_0522;
+/// qcrild loads its modules and its seccomp filter before it adds its AIDL
+/// services; the first start can take more than the few seconds a recovery
+/// normally waits.
+const RADIO_SERVICES_WAIT: Duration = Duration::from_secs(30);
 /// The libraries that must come from the installed system, in one matching
 /// set: the system's `liblog` and `libbinder_ndk` were built with the
 /// system's `libc++` and expect the rest of the system's binder group.
@@ -236,17 +240,29 @@ fn run() -> Outcome {
     // are what qcrild adds to the phone's service directory once it has
     // talked to the modem; they can take a few seconds to appear.
     std::thread::sleep(Duration::from_millis(500));
-    let until = Instant::now() + Duration::from_secs(5);
+    let waiting = Instant::now();
+    let until = waiting + RADIO_SERVICES_WAIT;
+    let mut next = 5;
     let mut registered = Vec::new();
     loop {
         registered = radio_services();
         if !registered.is_empty() || Instant::now() >= until {
             break;
         }
+        if services::running(QCRILD).is_none() {
+            note("qcrild is no longer running while waiting for its services");
+            break;
+        }
+        let waited = waiting.elapsed();
+        if waited >= Duration::from_secs(next) && next <= RADIO_SERVICES_WAIT.as_secs() {
+            note(&format!("still waiting for radio services after {next}s"));
+            next += 5;
+        }
         std::thread::sleep(Duration::from_millis(250));
     }
     if registered.is_empty() {
-        parts.push("registered: none".into());
+        let waited = waiting.elapsed().as_secs();
+        parts.push(format!("registered: none after {waited}s"));
     } else {
         parts.push(format!("registered: {}", registered.join(", ")));
     }
