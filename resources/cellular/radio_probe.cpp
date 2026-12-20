@@ -68,6 +68,12 @@ static void emit(const char* fmt, ...) {
     std::fflush(stderr);
 }
 
+static bool requires_vintf(const ::ndk::SpAIBinder& binder) {
+    using fn_t = bool (*)(AIBinder*);
+    auto fn = reinterpret_cast<fn_t>(dlsym(RTLD_DEFAULT, "AIBinder_requiresVintfDeclaration"));
+    return fn != nullptr && fn(binder.get());
+}
+
 struct SharedState {
     std::mutex lock;
     std::condition_variable changed;
@@ -517,6 +523,19 @@ int main(int argc, char** argv) {
     auto simIndicationImpl = ndk::SharedRefBase::make<SimIndication>();
     auto simResponse = ndk::SharedRefBase::make<IRadioSimResponseDelegator>(simResponseImpl);
     auto simIndication = ndk::SharedRefBase::make<IRadioSimIndicationDelegator>(simIndicationImpl);
+
+    auto show_binder = [&](auto callback, const char* label) {
+        auto binder = callback->asBinder();
+        emit("[radio] %s binder=%p vintf=%d", label, binder.get(), requires_vintf(binder) ? 1 : 0);
+    };
+    show_binder(dataResponse, "data.callback");
+    show_binder(dataIndication, "data.indication");
+    show_binder(modemResponse, "modem.callback");
+    show_binder(modemIndication, "modem.indication");
+    show_binder(networkResponse, "network.callback");
+    show_binder(networkIndication, "network.indication");
+    show_binder(simResponse, "sim.callback");
+    show_binder(simIndication, "sim.indication");
 
     auto report = [&](const char* what, const ::ndk::ScopedAStatus& status) {
         emit("[radio] %s ok=%d status=%d", what, status.isOk() ? 1 : 0, status.getStatus());
