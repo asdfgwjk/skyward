@@ -1249,14 +1249,14 @@ const OPEN_SPEED: f32 = 2.94;
 const BACK_PERIOD: f32 = 0.393;
 /// A page opened from the home pop-up folds back into its tile: the page
 /// becomes a card, then the tile's icon settles into the card's place.
-const SHRINK_MS: u64 = 560;
-const SHRINK_CARD_MS: u64 = 220;
+const SHRINK_MS: u64 = 680;
+const SHRINK_CARD_MS: u64 = 270;
 const SHRINK_CARD_SCALE: f32 = 0.52;
-const SHRINK_PAGE_FADES_FROM: u64 = 170;
-const SHRINK_PAGE_FADES_FOR: u64 = 170;
-const SHRINK_ICON_STARTS: u64 = 170;
-const SHRINK_ICON_FADES_FOR: u64 = 125;
-const SHRINK_ICON_MS: u64 = 390;
+const SHRINK_PAGE_FADES_FROM: u64 = 210;
+const SHRINK_PAGE_FADES_FOR: u64 = 210;
+const SHRINK_ICON_STARTS: u64 = 210;
+const SHRINK_ICON_FADES_FOR: u64 = 150;
+const SHRINK_ICON_MS: u64 = 470;
 const SHRINK_ICON_SCALE: f32 = 3.0;
 /// While a page in front covers it wholly, the page behind stands this far
 /// left, in screen widths, darkened this much.

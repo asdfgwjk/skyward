@@ -21,6 +21,7 @@ const REMOTE_PROC: &str = "/sys/class/remoteproc";
 /// their init scripts make before them.
 const NICMD: &str = "/vendor/bin/nicmd";
 const QCRILD: &str = "/vendor/bin/hw/qcrilNrd";
+const QCRILD_RUN: &str = "/system/bin/qcrilNrd";
 /// The installed system's service directory program, which takes the
 /// binder device to serve as its argument. The recovery's own is built for
 /// Android 15 and numbers its methods as that version does; qcrild is
@@ -363,12 +364,13 @@ fn run() -> Outcome {
     // path its own init service gives it. If no instance is up, start both
     // slots: the installed system is DSDS, and the page does not know which
     // slot the SIM is in.
-    if services::running(QCRILD).is_some() {
+    let qcrild = qcrild_binary();
+    if services::running(qcrild).is_some() {
         parts.push("qcrild: already running".into());
     } else {
         let credentials = Credentials::radio(&known);
         for (args, label) in [(&[][..], "qcrild"), (&["-c", "2"][..], "qcrild2")] {
-            match spawn(QCRILD, args, label, Some(&credentials), &libraries, Some("u:r:rild:s0")) {
+            match spawn(qcrild, args, label, Some(&credentials), &libraries, Some("u:r:rild:s0")) {
                 Ok(pid) => {
                     note(&format!("{label} started as pid {pid}"));
                     parts.push(format!("{label}: pid {pid}"));
@@ -397,7 +399,7 @@ fn run() -> Outcome {
         if !registered.is_empty() || Instant::now() >= until {
             break;
         }
-        if services::running(QCRILD).is_none() {
+        if services::running(qcrild).is_none() {
             note("qcrild is no longer running while waiting for its services");
             break;
         }
@@ -846,6 +848,29 @@ fn add_vnd_service_contexts() {
     match fs::write(into, merged) {
         Ok(()) => note(&format!("added {} vendor service names to {into}", extra.len())),
         Err(e) => note(&format!("could not write {into}: {e}")),
+    }
+}
+
+/// The same for qcrild: a copy in /system gives it the installed system's
+/// libbinder and libbinder_ndk instead of the recovery's older copies.
+fn qcrild_binary() -> &'static str {
+    match fs::copy(QCRILD, QCRILD_RUN) {
+        Ok(_) => {
+            match fs::set_permissions(QCRILD_RUN, fs::Permissions::from_mode(0o755)) {
+                Ok(()) => {
+                    note(&format!("qcrild copied to {QCRILD_RUN} for its own linker namespace"));
+                    QCRILD_RUN
+                }
+                Err(e) => {
+                    note(&format!("could not make {QCRILD_RUN} executable: {e}"));
+                    QCRILD
+                }
+            }
+        }
+        Err(e) => {
+            note(&format!("could not copy qcrild to {QCRILD_RUN}: {e}"));
+            QCRILD
+        }
     }
 }
 
