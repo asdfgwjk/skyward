@@ -33,6 +33,12 @@ const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
 const VNDBINDER: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
 const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
+/// The first data-call probe, built from the installed Android 17 AIDL V3
+/// radio interfaces. It asks each slot to bring up China Mobile's `cmnet`.
+const RADIO_PROBE: &str = "/system/bin/skyward-radio";
+const CELLULAR_APN: &str = "cmnet";
+const CELLULAR_ACCESS: &str = "ngran";
+const DATA_PATHS: [&str; 2] = ["/skyward/run/cellular-data-1.txt", "/skyward/run/cellular-data-2.txt"];
 const CAPABILITY_VERSION_3: u32 = 0x2008_0522;
 /// qcrild loads its modules and its seccomp filter before it adds its AIDL
 /// services; the first start can take more than the few seconds a recovery
@@ -451,6 +457,48 @@ fn run() -> Outcome {
         parts.push(format!("registered: {}", registered.join(", ")));
     }
     note(&format!("radio services registered: {registered:?}"));
+
+    // With the radio directory up, ask each slot for a data call. The
+    // probe writes the callback's result to its own file; both run in
+    // parallel while the second radio slot finishes starting.
+    let mut data_pids = Vec::new();
+    if registered.iter().any(|name| name.contains("IRadioData")) {
+        for (slot, label, path) in [(1u32, "radio-data-1", DATA_PATHS[0]), (2u32, "radio-data-2", DATA_PATHS[1])] {
+            let _ = fs::remove_file(path);
+            let slot = slot.to_string();
+            match spawn(RADIO_PROBE, &[&slot, CELLULAR_APN, path, CELLULAR_ACCESS], label, None, &libraries, Some("u:r:rild:s0")) {
+                Ok(pid) => {
+                    note(&format!("{label} started as pid {pid} for slot {slot} with APN {CELLULAR_APN}"));
+                    data_pids.push(pid);
+                }
+                Err(e) => {
+                    let why = format!("{label}: {e:#}");
+                    note(&why);
+                    parts.push(why);
+                }
+            }
+        }
+        let deadline = Instant::now() + Duration::from_secs(50);
+        while Instant::now() < deadline && data_pids.iter().any(|pid| alive(*pid)) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        for (slot, path) in DATA_PATHS.iter().enumerate() {
+            let slot = (slot + 1) as u32;
+            match fs::read_to_string(path) {
+                Ok(text) => {
+                    let summary = data_summary(slot, &text);
+                    note(&format!("radio data: {summary}"));
+                    parts.push(summary);
+                }
+                Err(e) => {
+                    let why = format!("radio-data-{slot}: no result ({e})");
+                    note(&why);
+                    parts.push(why);
+                }
+            }
+        }
+    }
+
     for (label, pid) in &started {
         if !alive(*pid) {
             let why = format!("{label}: exited right after starting");
@@ -461,7 +509,7 @@ fn run() -> Outcome {
 
     let report = parts.join("; ");
     note(&format!("baseband start finished: {report}"));
-    let pids = started.iter().map(|(_, pid)| *pid).collect();
+    let pids = started.iter().map(|(_, pid)| *pid).chain(data_pids.iter().copied()).collect();
     Outcome { ok: true, report, pids, modem: Some(modem.path), modem_started: modem.started }
 }
 
@@ -486,6 +534,24 @@ fn binder_files(pid: u32) -> Vec<String> {
     }
     files.sort();
     files
+}
+
+/// A short reading of one data probe's key/value file.
+fn data_summary(slot: u32, text: &str) -> String {
+    let mut fields = HashMap::new();
+    for line in text.lines() {
+        if let Some((key, value)) = line.split_once('=') {
+            fields.insert(key, value);
+        }
+    }
+    let get = |key: &str| fields.get(key).copied().unwrap_or("");
+    format!(
+        "slot {slot} data: responded={} error={} cause={} ifname={}",
+        get("responded"),
+        get("error"),
+        get("cause"),
+        get("ifname")
+    )
 }
 
 fn vendor_directory_interface() -> Result<String> {
