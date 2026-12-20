@@ -306,7 +306,8 @@ fn run() -> Outcome {
     // follows can exit before it is ready, and init would simply start it
     // again. A recovery's init does not know it, so try again here.
     std::thread::sleep(Duration::from_secs(1));
-    let mut pm_running = services::running(PM_SERVICE).is_some();
+    let pm_service = pm_service_binary();
+    let mut pm_running = services::running(pm_service).is_some();
     if pm_running {
         parts.push("pm-service: already running".into());
     }
@@ -314,7 +315,7 @@ fn run() -> Outcome {
         if pm_running {
             break;
         }
-        match spawn(PM_SERVICE, &[], "pm-service", Some(&system), &libraries, Some("u:r:vendor_per_mgr:s0")) {
+        match spawn(pm_service, &[], "pm-service", Some(&system), &libraries, Some("u:r:vendor_per_mgr:s0")) {
             Ok(pid) => {
                 note(&format!("pm-service started as pid {pid} (attempt {attempt})"));
                 std::thread::sleep(Duration::from_millis(300));
@@ -403,9 +404,9 @@ fn run() -> Outcome {
         let waited = waiting.elapsed();
         if waited >= Duration::from_secs(next) && next <= RADIO_SERVICES_WAIT.as_secs() {
             note(&format!("still waiting for radio services after {next}s"));
-            if services::running(PM_SERVICE).is_none() {
+            if services::running(pm_service).is_none() {
                 note(&format!("pm-service is not running after {next}s; trying again"));
-                match spawn(PM_SERVICE, &[], "pm-service", Some(&system), &libraries, Some("u:r:vendor_per_mgr:s0")) {
+                match spawn(pm_service, &[], "pm-service", Some(&system), &libraries, Some("u:r:vendor_per_mgr:s0")) {
                     Ok(pid) => {
                         note(&format!("pm-service started as pid {pid} after {next}s"));
                         std::thread::sleep(Duration::from_millis(200));
@@ -435,7 +436,7 @@ fn run() -> Outcome {
                     Ok(interface) => note(&format!("vndbinder directory interface: {interface}")),
                     Err(e) => note(&format!("vndbinder directory interface could not be read: {e:#}")),
                 }
-                note(&format!("pm-service running now: {:?}", services::running(PM_SERVICE)));
+                note(&format!("pm-service running now: {:?}", services::running(pm_service)));
             }
             next += 5;
         }
@@ -845,6 +846,31 @@ fn add_vnd_service_contexts() {
     match fs::write(into, merged) {
         Ok(()) => note(&format!("added {} vendor service names to {into}", extra.len())),
         Err(e) => note(&format!("could not write {into}: {e}")),
+    }
+}
+
+/// run from /system so the linker gives it the system namespace, where the
+/// installed system's libraries can be reached; a vendor binary keeps the
+/// vendor namespace and falls back to the recovery's own old libbinder.
+fn pm_service_binary() -> &'static str {
+    let copy = "/system/bin/pm-service";
+    match fs::copy(PM_SERVICE, copy) {
+        Ok(_) => {
+            match fs::set_permissions(copy, fs::Permissions::from_mode(0o755)) {
+                Ok(()) => {
+                    note(&format!("pm-service copied to {copy} for its own linker namespace"));
+                    copy
+                }
+                Err(e) => {
+                    note(&format!("could not make {copy} executable: {e}"));
+                    PM_SERVICE
+                }
+            }
+        }
+        Err(e) => {
+            note(&format!("could not copy pm-service to {copy}: {e}"));
+            PM_SERVICE
+        }
     }
 }
 
