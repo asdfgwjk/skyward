@@ -26,6 +26,8 @@ const QCRILD: &str = "/vendor/bin/hw/qcrilNrd";
 /// Android 15 and numbers its methods as that version does; qcrild is
 /// built against the installed Android 17 and cannot register with it.
 const SYSTEM_SERVICEMANAGER: &str = "/mnt/system/system/bin/servicemanager";
+const PM_SERVICE: &str = "/vendor/bin/pm-service";
+const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
 const VNDBINDER: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
 const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
@@ -202,10 +204,7 @@ fn run() -> Outcome {
     // vendor binder, where vndservicemanager keeps their names. The phone's
     // init makes that directory at boot; a recovery's does not, and qcrild
     // has no directory to add its radio services to without it.
-    let vendor_ready = || {
-        skyward_binder::driver::Binder::vendor()
-            .is_ok_and(|b| skyward_binder::service::names_with_sdk(&b, installed_sdk).is_ok())
-    };
+    let vendor_ready = || vendor_services(installed_sdk).is_ok();
     if vendor_ready() {
         parts.push("vndservicemanager: already running".into());
     } else if let Some(node) = VNDBINDER.iter().copied().find(|p| Path::new(p).exists()) {
@@ -237,6 +236,31 @@ fn run() -> Outcome {
         note(&why);
         parts.push(why);
     }
+
+    // qcrild asks the phone's init to lazy-start the vendor peripheral
+    // manager, which a recovery's init cannot do. Start the two programs
+    // that serve it before qcrild starts, as the phone's init does.
+    let vendor_libs = vendor_libraries();
+    for (path, label) in [(PD_MAPPER, "pd-mapper"), (PM_SERVICE, "pm-service")] {
+        if services::running(path).is_some() {
+            parts.push(format!("{label}: already running"));
+            continue;
+        }
+        let credentials = Credentials::system(&known);
+        match spawn(path, &[], label, Some(&credentials), &vendor_libs) {
+            Ok(pid) => {
+                note(&format!("{label} started as pid {pid}"));
+                parts.push(format!("{label}: pid {pid}"));
+                started.push((label, pid));
+            }
+            Err(e) => {
+                let why = format!("{label}: {e:#}");
+                note(&why);
+                parts.push(why);
+            }
+        }
+    }
+    std::thread::sleep(Duration::from_secs(1));
 
     // nicmd creates the RmNet interfaces but also opens the QMI port the
     // radio library uses; start it before qcrild, as the phone's init does.
@@ -307,9 +331,11 @@ fn run() -> Outcome {
             note(&format!("still waiting for radio services after {next}s"));
             if next == 5 {
                 for (label, pid) in &started {
-                    if label.starts_with("qcrild") {
-                        note(&format!("{label} pid {pid} binder files: {}", binder_files(*pid).join(", ")));
-                    }
+                    note(&format!("{label} pid {pid} binder files: {}", binder_files(*pid).join(", ")));
+                }
+                match vendor_services(installed_sdk) {
+                    Ok(list) => note(&format!("vndbinder services: {list:?}")),
+                    Err(e) => note(&format!("vndbinder services could not be read: {e:#}")),
                 }
             }
             next += 5;
@@ -352,6 +378,11 @@ fn binder_files(pid: u32) -> Vec<String> {
     }
     files.sort();
     files
+}
+
+fn vendor_services(installed_sdk: u32) -> Result<Vec<String>> {
+    let binder = skyward_binder::driver::Binder::vendor()?;
+    skyward_binder::service::names_with_sdk(&binder, installed_sdk)
 }
 
 /// The radio services the phone's service directories now hold. qcrild
@@ -583,6 +614,29 @@ fn chown(path: &str, uid: u32, gid: u32) -> Result<()> {
     Ok(())
 }
 
+/// A folder with only the installed system's `libc++.so` in it. Vendor
+/// programs keep the vendor's `libbinder` and friends, but the system
+/// `liblog` beside them was built with the system `libc++`.
+fn vendor_library_dir() -> String {
+    let dir = format!("{}/vndservicemanager-libs", skyward_sys::RUN);
+    if let Err(e) = fs::create_dir_all(&dir) {
+        note(&format!("could not make {dir}: {e}"));
+        return dir;
+    }
+    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o755));
+    let from = "/mnt/system/system/lib64/libc++.so";
+    let to = format!("{dir}/libc++.so");
+    if Path::new(from).is_file() {
+        let _ = fs::remove_file(&to);
+        if let Err(e) = std::os::unix::fs::symlink(from, &to) {
+            note(&format!("could not point {to} at {from}: {e}"));
+        }
+    } else {
+        note(&format!("the installed system has no {from}"));
+    }
+    dir
+}
+
 /// A folder of symlinks to the installed system's matching binder and
 /// logging libraries, so the vendor programs do not take the older vendor
 /// `libc++.so` and `libbinder.so` beside a system `liblog.so`. The folder
@@ -630,6 +684,14 @@ fn mount_bundles() {
 fn libraries() -> String {
     mount_bundles();
     let mut paths: Vec<String> = vec![system_library_dir()];
+    paths.extend(library_tail());
+    paths.join(":")
+}
+
+/// Vendor AIDL programs keep the vendor's own binder group, with only the
+/// system `libc++` first to match the system `liblog`.
+fn vendor_libraries() -> String {
+    let mut paths: Vec<String> = vec![vendor_library_dir()];
     paths.extend(library_tail());
     paths.join(":")
 }
