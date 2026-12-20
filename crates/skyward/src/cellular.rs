@@ -978,7 +978,7 @@ fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libr
     cmd.args(args);
     environment(&mut cmd, libraries);
     if label == "pm-service" {
-        cmd.env("LD_PRELOAD", "/skyward/libpm_log.so");
+        cmd.env("LD_PRELOAD", "/system/lib64/libpm_log.so");
     }
     if let Some(who) = who {
         let groups = who.groups.clone();

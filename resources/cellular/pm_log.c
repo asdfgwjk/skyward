@@ -4,6 +4,7 @@
 // caller has already pointed at the recovery log.
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static void emit(const char *tag, const char *message) {
@@ -14,6 +15,12 @@ static void emit(const char *tag, const char *message) {
         ssize_t ignored = write(2, line, size);
         (void)ignored;
     }
+}
+
+__attribute__((constructor)) static void pm_log_loaded(void) {
+    static const char line[] = "[pm-log] preload loaded\n";
+    ssize_t ignored = write(2, line, sizeof(line) - 1);
+    (void)ignored;
 }
 
 int __android_log_print(int prio, const char *tag, const char *fmt, ...) {
@@ -33,4 +40,15 @@ int __android_log_write(int prio, const char *tag, const char *text) {
     (void)prio;
     emit(tag, text);
     return 0;
+}
+
+__attribute__((noreturn)) void exit(int status) {
+    char line[64];
+    int total = snprintf(line, sizeof(line), "[pm-log] exit(%d)\n", status);
+    if (total > 0) {
+        size_t size = (size_t)total < sizeof(line) ? (size_t)total : sizeof(line) - 1;
+        ssize_t ignored = write(2, line, size);
+        (void)ignored;
+    }
+    _exit(status);
 }
