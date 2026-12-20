@@ -478,7 +478,7 @@ fn run() -> Outcome {
                 }
             }
         }
-        let deadline = Instant::now() + Duration::from_secs(50);
+        let deadline = Instant::now() + Duration::from_secs(75);
         while Instant::now() < deadline && data_pids.iter().any(|pid| alive(*pid)) {
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -546,7 +546,10 @@ fn data_summary(slot: u32, text: &str) -> String {
     }
     let get = |key: &str| fields.get(key).copied().unwrap_or("");
     format!(
-        "slot {slot} data: responded={} error={} cause={} ifname={}",
+        "slot {slot} data: sim={} registered={} rat={} responded={} error={} cause={} ifname={}",
+        get("sim_ready"),
+        get("data_registered"),
+        get("rat"),
         get("responded"),
         get("error"),
         get("cause"),

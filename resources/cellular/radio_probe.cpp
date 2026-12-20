@@ -5,6 +5,8 @@
 #include <aidl/android/hardware/radio/AccessNetwork.h>
 #include <aidl/android/hardware/radio/RadioError.h>
 #include <aidl/android/hardware/radio/RadioResponseInfo.h>
+#include <aidl/android/hardware/radio/RadioIndicationType.h>
+#include <aidl/android/hardware/radio/RadioTechnology.h>
 #include <aidl/android/hardware/radio/data/ApnAuthType.h>
 #include <aidl/android/hardware/radio/data/ApnTypes.h>
 #include <aidl/android/hardware/radio/data/BnRadioDataIndication.h>
@@ -14,20 +16,46 @@
 #include <aidl/android/hardware/radio/data/IRadioData.h>
 #include <aidl/android/hardware/radio/data/PdpProtocolType.h>
 #include <aidl/android/hardware/radio/data/SetupDataCallResult.h>
+#include <aidl/android/hardware/radio/modem/BnRadioModemIndication.h>
+#include <aidl/android/hardware/radio/modem/BnRadioModemResponse.h>
+#include <aidl/android/hardware/radio/modem/IRadioModem.h>
+#include <aidl/android/hardware/radio/modem/IRadioModemIndication.h>
+#include <aidl/android/hardware/radio/modem/IRadioModemResponse.h>
+#include <aidl/android/hardware/radio/modem/RadioState.h>
+#include <aidl/android/hardware/radio/network/BnRadioNetworkIndication.h>
+#include <aidl/android/hardware/radio/network/BnRadioNetworkResponse.h>
+#include <aidl/android/hardware/radio/network/IRadioNetwork.h>
+#include <aidl/android/hardware/radio/network/IRadioNetworkIndication.h>
+#include <aidl/android/hardware/radio/network/IRadioNetworkResponse.h>
+#include <aidl/android/hardware/radio/network/RegState.h>
+#include <aidl/android/hardware/radio/network/RegStateResult.h>
+#include <aidl/android/hardware/radio/sim/AppStatus.h>
+#include <aidl/android/hardware/radio/sim/BnRadioSimIndication.h>
+#include <aidl/android/hardware/radio/sim/BnRadioSimResponse.h>
+#include <aidl/android/hardware/radio/sim/CardStatus.h>
+#include <aidl/android/hardware/radio/sim/IRadioSim.h>
+#include <aidl/android/hardware/radio/sim/IRadioSimIndication.h>
+#include <aidl/android/hardware/radio/sim/IRadioSimResponse.h>
+#include <aidl/android/hardware/radio/sim/PinState.h>
 
 #include <chrono>
 #include <condition_variable>
-#include <cstdio>
 #include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
-#include <thread>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace aidl::android::hardware::radio;
 using namespace aidl::android::hardware::radio::data;
+using namespace aidl::android::hardware::radio::modem;
+using namespace aidl::android::hardware::radio::network;
+using namespace aidl::android::hardware::radio::sim;
 
 static void emit(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void emit(const char* fmt, ...) {
@@ -39,15 +67,37 @@ static void emit(const char* fmt, ...) {
     std::fflush(stderr);
 }
 
-class DataResponse final : public BnRadioDataResponse {
-public:
+struct SharedState {
     std::mutex lock;
     std::condition_variable changed;
-    bool attachDone = false;
+    bool modemStatusSeen = false;
+    bool modemEnabled = false;
+    bool cardSeen = false;
+    int32_t cardState = -1;
+    bool simReady = false;
+    std::string iccid;
+    int32_t appState = -1;
+    bool regSeen = false;
+    int32_t regState = -1;
+    int32_t rat = -1;
+    std::string plmn;
+    bool radioStateSeen = false;
+    int32_t radioState = -1;
+    bool attachSeen = false;
     RadioResponseInfo attachInfo{};
-    bool setupDone = false;
+    bool setupSeen = false;
     RadioResponseInfo setupInfo{};
     SetupDataCallResult setupResult{};
+};
+
+static bool registered(int32_t state) {
+    return state == (int32_t)RegState::REG_HOME || state == (int32_t)RegState::REG_ROAMING;
+}
+
+class DataResponse final : public BnRadioDataResponse {
+public:
+    explicit DataResponse(std::shared_ptr<SharedState> s) : state(std::move(s)) {}
+    std::shared_ptr<SharedState> state;
 
     ::ndk::ScopedAStatus acknowledgeRequest(int32_t serial) override {
         emit("[radio] acknowledgeRequest(%d)", serial);
@@ -94,11 +144,11 @@ public:
     ::ndk::ScopedAStatus setInitialAttachApnResponse(const RadioResponseInfo& info) override {
         emit("[radio] setInitialAttachApnResponse serial=%d error=%d", info.serial, (int)info.error);
         {
-            std::lock_guard<std::mutex> guard(lock);
-            attachDone = true;
-            attachInfo = info;
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->attachSeen = true;
+            state->attachInfo = info;
         }
-        changed.notify_all();
+        state->changed.notify_all();
         return ::ndk::ScopedAStatus::ok();
     }
     ::ndk::ScopedAStatus setupDataCallResponse(const RadioResponseInfo& info, const SetupDataCallResult& result) override {
@@ -108,12 +158,12 @@ public:
         for (const auto& d : result.dnses) emit("[radio] dns=%s", d.c_str());
         for (const auto& g : result.gateways) emit("[radio] gateway=%s", g.c_str());
         {
-            std::lock_guard<std::mutex> guard(lock);
-            setupDone = true;
-            setupInfo = info;
-            setupResult = result;
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->setupSeen = true;
+            state->setupInfo = info;
+            state->setupResult = result;
         }
-        changed.notify_all();
+        state->changed.notify_all();
         return ::ndk::ScopedAStatus::ok();
     }
     ::ndk::ScopedAStatus startHandoverResponse(const RadioResponseInfo& info) override {
@@ -160,6 +210,165 @@ public:
     }
 };
 
+class ModemResponse final : public IRadioModemResponseDefault {
+public:
+    explicit ModemResponse(std::shared_ptr<SharedState> s) : state(std::move(s)) {}
+    std::shared_ptr<SharedState> state;
+    ::ndk::ScopedAStatus getModemStackStatusResponse(const RadioResponseInfo& info, bool isEnabled) override {
+        emit("[radio] getModemStackStatusResponse serial=%d error=%d enabled=%d", info.serial, (int)info.error, isEnabled ? 1 : 0);
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->modemStatusSeen = true;
+            state->modemEnabled = isEnabled;
+        }
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus enableModemResponse(const RadioResponseInfo& info) override {
+        emit("[radio] enableModemResponse serial=%d error=%d", info.serial, (int)info.error);
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus setRadioPowerResponse(const RadioResponseInfo& info) override {
+        emit("[radio] setRadioPowerResponse serial=%d error=%d", info.serial, (int)info.error);
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus getInterfaceVersion(int32_t* version) override {
+        *version = 3;
+        return ::ndk::ScopedAStatus::ok();
+    }
+};
+
+class ModemIndication final : public IRadioModemIndicationDefault {
+public:
+    explicit ModemIndication(std::shared_ptr<SharedState> s) : state(std::move(s)) {}
+    std::shared_ptr<SharedState> state;
+    ::ndk::ScopedAStatus radioStateChanged(RadioIndicationType type, RadioState rs) override {
+        emit("[radio] indication radioStateChanged type=%d state=%d", (int)type, (int)rs);
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->radioStateSeen = true;
+            state->radioState = (int32_t)rs;
+        }
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus modemReset(RadioIndicationType type, const std::string& reason) override {
+        emit("[radio] indication modemReset type=%d reason=%s", (int)type, reason.c_str());
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus rilConnected(RadioIndicationType type) override {
+        emit("[radio] indication rilConnected type=%d", (int)type);
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus getInterfaceVersion(int32_t* version) override {
+        *version = 3;
+        return ::ndk::ScopedAStatus::ok();
+    }
+};
+
+class NetworkResponse final : public IRadioNetworkResponseDefault {
+public:
+    explicit NetworkResponse(std::shared_ptr<SharedState> s) : state(std::move(s)) {}
+    std::shared_ptr<SharedState> state;
+    ::ndk::ScopedAStatus getDataRegistrationStateResponse(const RadioResponseInfo& info, const RegStateResult& reg) override {
+        emit("[radio] getDataRegistrationStateResponse serial=%d error=%d regState=%d rat=%d plmn=%s denial=%d",
+             info.serial, (int)info.error, (int)reg.regState, (int)reg.rat, reg.registeredPlmn.c_str(), (int)reg.reasonForDenial);
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->regSeen = true;
+            state->regState = (int32_t)reg.regState;
+            state->rat = (int32_t)reg.rat;
+            state->plmn = reg.registeredPlmn;
+        }
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus getAllowedNetworkTypesBitmapResponse(const RadioResponseInfo& info, int32_t bitmap) override {
+        emit("[radio] getAllowedNetworkTypesBitmapResponse serial=%d error=%d bitmap=0x%x", info.serial, (int)info.error, bitmap);
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus setAllowedNetworkTypesBitmapResponse(const RadioResponseInfo& info) override {
+        emit("[radio] setAllowedNetworkTypesBitmapResponse serial=%d error=%d", info.serial, (int)info.error);
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus getOperatorResponse(const RadioResponseInfo& info, const std::string& longName, const std::string& shortName, const std::string& numeric) override {
+        emit("[radio] getOperatorResponse serial=%d error=%d long=%s short=%s numeric=%s", info.serial, (int)info.error, longName.c_str(), shortName.c_str(), numeric.c_str());
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus getInterfaceVersion(int32_t* version) override {
+        *version = 3;
+        return ::ndk::ScopedAStatus::ok();
+    }
+};
+
+class NetworkIndication final : public IRadioNetworkIndicationDefault {
+public:
+    ::ndk::ScopedAStatus networkStateChanged(RadioIndicationType type) override {
+        emit("[radio] indication networkStateChanged type=%d", (int)type);
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus voiceRadioTechChanged(RadioIndicationType type, RadioTechnology rat) override {
+        emit("[radio] indication voiceRadioTechChanged type=%d rat=%d", (int)type, (int)rat);
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus getInterfaceVersion(int32_t* version) override {
+        *version = 3;
+        return ::ndk::ScopedAStatus::ok();
+    }
+};
+
+class SimResponse final : public IRadioSimResponseDefault {
+public:
+    explicit SimResponse(std::shared_ptr<SharedState> s) : state(std::move(s)) {}
+    std::shared_ptr<SharedState> state;
+    ::ndk::ScopedAStatus getIccCardStatusResponse(const RadioResponseInfo& info, const CardStatus& card) override {
+        emit("[radio] getIccCardStatusResponse serial=%d error=%d cardState=%d pinState=%d apps=%zu iccid=%s",
+             info.serial, (int)info.error, card.cardState, (int)card.universalPinState, card.applications.size(), card.iccid.c_str());
+        bool ready = false;
+        for (const auto& app : card.applications) {
+            emit("[radio] sim app type=%d state=%d pin1=%d pin2=%d", app.appType, app.appState, (int)app.pin1, (int)app.pin2);
+            if (app.appState == AppStatus::APP_STATE_READY) ready = true;
+        }
+        if (card.cardState == CardStatus::STATE_PRESENT && ready) {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->cardSeen = true;
+            state->cardState = card.cardState;
+            state->simReady = true;
+            state->iccid = card.iccid;
+            state->appState = AppStatus::APP_STATE_READY;
+        } else {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->cardSeen = true;
+            state->cardState = card.cardState;
+            state->simReady = false;
+            state->iccid = card.iccid;
+        }
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus getImsiForAppResponse(const RadioResponseInfo& info, const std::string& imsi) override {
+        emit("[radio] getImsiForAppResponse serial=%d error=%d imsi_len=%zu", info.serial, (int)info.error, imsi.size());
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus getInterfaceVersion(int32_t* version) override {
+        *version = 3;
+        return ::ndk::ScopedAStatus::ok();
+    }
+};
+
+class SimIndication final : public IRadioSimIndicationDefault {
+public:
+    ::ndk::ScopedAStatus simStatusChanged(RadioIndicationType type) override {
+        emit("[radio] indication simStatusChanged type=%d", (int)type);
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus simRefresh(RadioIndicationType type, const SimRefreshResult& result) override {
+        (void)result;
+        emit("[radio] indication simRefresh type=%d", (int)type);
+        return ::ndk::ScopedAStatus::ok();
+    }
+    ::ndk::ScopedAStatus getInterfaceVersion(int32_t* version) override {
+        *version = 3;
+        return ::ndk::ScopedAStatus::ok();
+    }
+};
+
 static DataProfileInfo profile_for(const std::string& apn) {
     DataProfileInfo p;
     p.profileId = 1;
@@ -183,86 +392,189 @@ static DataProfileInfo profile_for(const std::string& apn) {
     return p;
 }
 
-static bool wait_for(bool (DataResponse::*field), DataResponse& r, int seconds) {
-    std::unique_lock<std::mutex> lock(r.lock);
-    return r.changed.wait_for(lock, std::chrono::seconds(seconds), [&] { return r.*field; });
+template <typename T>
+static std::shared_ptr<T> try_service(const char* name, const char* label) {
+    AIBinder* raw = AServiceManager_checkService(name);
+    if (raw == nullptr) return nullptr;
+    ndk::SpAIBinder binder(raw);
+    auto client = T::fromBinder(binder);
+    if (!client) emit("[radio] found %s for %s but it is not %s", name, label, name);
+    return client;
+}
+
+static void write_result(const std::string& out, int slot, const std::string& apn, const std::string& access,
+                         const std::shared_ptr<SharedState>& st, const std::string& early) {
+    if (out.empty()) return;
+    FILE* f = std::fopen(out.c_str(), "w");
+    if (!f) {
+        emit("[radio] could not write %s", out.c_str());
+        return;
+    }
+    std::lock_guard<std::mutex> guard(st->lock);
+    std::fprintf(f, "slot=%d\napn=%s\naccess=%s\n", slot, apn.c_str(), access.c_str());
+    if (!early.empty()) std::fprintf(f, "early=%s\n", early.c_str());
+    std::fprintf(f, "modem_enabled=%d\nradio_state=%d\ncard_state=%d\nsim_ready=%d\nreg_state=%d\ndata_registered=%d\nrat=%d\nregistered_plmn=%s\n",
+                 st->modemEnabled ? 1 : 0, st->radioState, st->cardState, st->simReady ? 1 : 0,
+                 st->regState, registered(st->regState) ? 1 : 0, st->rat, st->plmn.c_str());
+    std::fprintf(f, "responded=%d\nerror=%d\ncause=%d\ncid=%d\nactive=%d\nifname=%s\ntype=%d\nmtu4=%d\nmtu6=%d\n",
+                 st->setupSeen ? 1 : 0, (int)st->setupInfo.error, (int)st->setupResult.cause,
+                 st->setupResult.cid, st->setupResult.active, st->setupResult.ifname.c_str(),
+                 (int)st->setupResult.type, st->setupResult.mtuV4, st->setupResult.mtuV6);
+    for (const auto& a : st->setupResult.addresses) std::fprintf(f, "address=%s\n", a.address.c_str());
+    for (const auto& d : st->setupResult.dnses) std::fprintf(f, "dns=%s\n", d.c_str());
+    for (const auto& g : st->setupResult.gateways) std::fprintf(f, "gateway=%s\n", g.c_str());
+    std::fclose(f);
 }
 
 int main(int argc, char** argv) {
     int slot = argc > 1 ? std::atoi(argv[1]) : 1;
     std::string apn = argc > 2 ? argv[2] : "cmnet";
     std::string out = argc > 3 ? argv[3] : "";
-    std::string access = argc > 4 ? argv[4] : "ngran";
-    const std::string service = "android.hardware.radio.data.IRadioData/slot" + std::to_string(slot);
-    emit("[radio] probe start slot=%d apn=%s access=%s service=%s", slot, apn.c_str(), access.c_str(), service.c_str());
+    std::string fallback = argc > 4 ? argv[4] : "ngran";
+    std::string slot_s = std::to_string(slot);
+    const std::string modem_name = "android.hardware.radio.modem.IRadioModem/slot" + slot_s;
+    const std::string network_name = "android.hardware.radio.network.IRadioNetwork/slot" + slot_s;
+    const std::string sim_name = "android.hardware.radio.sim.IRadioSim/slot" + slot_s;
+    const std::string data_name = "android.hardware.radio.data.IRadioData/slot" + slot_s;
+    emit("[radio] probe start slot=%d apn=%s fallback=%s", slot, apn.c_str(), fallback.c_str());
 
-    android::ProcessState::initWithDriver("/dev/vndbinder");
+    auto process = android::ProcessState::initWithDriver("/dev/vndbinder");
+    (void)process;
     ABinderProcess_setThreadPoolMaxThreadCount(1);
     ABinderProcess_startThreadPool();
 
-    AIBinder* raw = nullptr;
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-    while (std::chrono::steady_clock::now() < deadline) {
-        raw = AServiceManager_checkService(service.c_str());
-        if (raw != nullptr) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    }
-    if (raw == nullptr) {
-        emit("[radio] service %s not found", service.c_str());
-        return 2;
-    }
-    ndk::SpAIBinder binder(raw);
-    std::shared_ptr<IRadioData> radio = IRadioData::fromBinder(binder);
-    if (!radio) {
-        emit("[radio] service %s has no IRadioData", service.c_str());
-        return 3;
-    }
-    auto response = ndk::SharedRefBase::make<DataResponse>();
-    auto indication = ndk::SharedRefBase::make<DataIndication>();
-    auto status = radio->setResponseFunctions(response, indication);
-    emit("[radio] setResponseFunctions ok=%d status=%d", status.isOk() ? 1 : 0, status.getStatus());
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    DataProfileInfo profile = profile_for(apn);
-
-    auto initial = radio->setInitialAttachApn(1, profile);
-    emit("[radio] setInitialAttachApn queued ok=%d status=%d", initial.isOk() ? 1 : 0, initial.getStatus());
-    if (wait_for(&DataResponse::attachDone, *response, 5)) {
-        emit("[radio] attach response seen error=%d", (int)response->attachInfo.error);
-    } else {
-        emit("[radio] attach response timeout");
-    }
-
-    auto allowed = radio->setDataAllowed(2, true);
-    emit("[radio] setDataAllowed queued ok=%d status=%d", allowed.isOk() ? 1 : 0, allowed.getStatus());
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-
-    AccessNetwork an = AccessNetwork::NGRAN;
-    if (access == "eutran") an = AccessNetwork::EUTRAN;
-    else if (access == "utran") an = AccessNetwork::UTRAN;
-    else if (access == "geran") an = AccessNetwork::GERAN;
-    auto call = radio->setupDataCall(3, an, profile, true, DataRequestReason::NORMAL,
-                                     std::vector<LinkAddress>{}, std::vector<std::string>{}, -1, std::nullopt, true);
-    emit("[radio] setupDataCall queued ok=%d status=%d", call.isOk() ? 1 : 0, call.getStatus());
-    bool got = wait_for(&DataResponse::setupDone, *response, 25);
-    emit("[radio] setup wait=%s error=%d cause=%d ifname=%s cid=%d active=%d",
-         got ? "done" : "timeout", (int)response->setupInfo.error, (int)response->setupResult.cause,
-         response->setupResult.ifname.c_str(), response->setupResult.cid, response->setupResult.active);
-
-    if (!out.empty()) {
-        FILE* f = std::fopen(out.c_str(), "w");
-        if (f != nullptr) {
-            std::fprintf(f, "slot=%d\napn=%s\nservice=%s\naccess=%s\n", slot, apn.c_str(), service.c_str(), access.c_str());
-            std::fprintf(f, "responded=%d\nerror=%d\ncause=%d\ncid=%d\nactive=%d\nifname=%s\ntype=%d\nmtu4=%d\nmtu6=%d\n",
-                         got ? 1 : 0, (int)response->setupInfo.error, (int)response->setupResult.cause,
-                         response->setupResult.cid, response->setupResult.active, response->setupResult.ifname.c_str(),
-                         (int)response->setupResult.type, response->setupResult.mtuV4, response->setupResult.mtuV6);
-            for (const auto& a : response->setupResult.addresses) std::fprintf(f, "address=%s\n", a.address.c_str());
-            for (const auto& d : response->setupResult.dnses) std::fprintf(f, "dns=%s\n", d.c_str());
-            for (const auto& g : response->setupResult.gateways) std::fprintf(f, "gateway=%s\n", g.c_str());
-            std::fclose(f);
-        } else {
-            emit("[radio] could not write %s", out.c_str());
+    auto state = std::make_shared<SharedState>();
+    std::shared_ptr<IRadioModem> modem;
+    std::shared_ptr<IRadioNetwork> network;
+    std::shared_ptr<IRadioSim> sim;
+    std::shared_ptr<IRadioData> data;
+    {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (!modem) modem = try_service<IRadioModem>(modem_name.c_str(), "modem");
+            if (!network) network = try_service<IRadioNetwork>(network_name.c_str(), "network");
+            if (!sim) sim = try_service<IRadioSim>(sim_name.c_str(), "sim");
+            if (!data) data = try_service<IRadioData>(data_name.c_str(), "data");
+            if (modem && network && sim && data) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
     }
-    return got ? 0 : 4;
+    if (!modem || !network || !sim || !data) {
+        emit("[radio] missing service: modem=%d network=%d sim=%d data=%d", modem ? 1 : 0, network ? 1 : 0, sim ? 1 : 0, data ? 1 : 0);
+        write_result(out, slot, apn, "missing", state, "missing-service");
+        return 2;
+    }
+
+    auto dataResponse = ndk::SharedRefBase::make<DataResponse>(state);
+    auto dataIndication = ndk::SharedRefBase::make<DataIndication>();
+    auto modemResponseImpl = ndk::SharedRefBase::make<ModemResponse>(state);
+    auto modemIndicationImpl = ndk::SharedRefBase::make<ModemIndication>(state);
+    auto modemResponse = ndk::SharedRefBase::make<IRadioModemResponseDelegator>(modemResponseImpl);
+    auto modemIndication = ndk::SharedRefBase::make<IRadioModemIndicationDelegator>(modemIndicationImpl);
+    auto networkResponseImpl = ndk::SharedRefBase::make<NetworkResponse>(state);
+    auto networkIndicationImpl = ndk::SharedRefBase::make<NetworkIndication>();
+    auto networkResponse = ndk::SharedRefBase::make<IRadioNetworkResponseDelegator>(networkResponseImpl);
+    auto networkIndication = ndk::SharedRefBase::make<IRadioNetworkIndicationDelegator>(networkIndicationImpl);
+    auto simResponseImpl = ndk::SharedRefBase::make<SimResponse>(state);
+    auto simIndicationImpl = ndk::SharedRefBase::make<SimIndication>();
+    auto simResponse = ndk::SharedRefBase::make<IRadioSimResponseDelegator>(simResponseImpl);
+    auto simIndication = ndk::SharedRefBase::make<IRadioSimIndicationDelegator>(simIndicationImpl);
+
+    auto report = [&](const char* what, const ::ndk::ScopedAStatus& status) {
+        emit("[radio] %s ok=%d status=%d", what, status.isOk() ? 1 : 0, status.getStatus());
+    };
+    report("modem.setResponseFunctions", modem->setResponseFunctions(modemResponse, modemIndication));
+    report("network.setResponseFunctions", network->setResponseFunctions(networkResponse, networkIndication));
+    report("sim.setResponseFunctions", sim->setResponseFunctions(simResponse, simIndication));
+    report("data.setResponseFunctions", data->setResponseFunctions(dataResponse, dataIndication));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+
+    int serial = 1;
+    auto status = [&] {
+        report("modem.getModemStackStatus", modem->getModemStackStatus(serial++));
+        report("sim.getIccCardStatus", sim->getIccCardStatus(serial++));
+        report("network.getDataRegistrationState", network->getDataRegistrationState(serial++));
+    };
+    status();
+    report("network.getAllowedNetworkTypesBitmap", network->getAllowedNetworkTypesBitmap(serial++));
+    report("modem.enableModem", modem->enableModem(serial++, true));
+    report("modem.setRadioPower", modem->setRadioPower(serial++, true, false, false));
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+
+    bool ready = false;
+    for (int i = 0; i < 20; ++i) {
+        if (i % 2 == 0) {
+            status();
+            if (i == 0) report("network.getOperator", network->getOperator(serial++));
+        }
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            emit("[radio] state sim_ready=%d card=%d reg=%d rat=%d plmn=%s radio=%d", state->simReady ? 1 : 0, state->cardState, state->regState, state->rat, state->plmn.c_str(), state->radioState);
+            ready = state->simReady && registered(state->regState);
+        }
+        if (ready) break;
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
+
+    AccessNetwork access = AccessNetwork::NGRAN;
+    bool have_rat = false;
+    int32_t rat = 0;
+    {
+        std::lock_guard<std::mutex> guard(state->lock);
+        have_rat = state->regSeen;
+        rat = state->rat;
+    }
+    if (have_rat) {
+        if (rat == (int32_t)RadioTechnology::NR) access = AccessNetwork::NGRAN;
+        else if (rat == (int32_t)RadioTechnology::LTE) access = AccessNetwork::EUTRAN;
+        else if (rat == (int32_t)RadioTechnology::UMTS || rat == (int32_t)RadioTechnology::HSDPA || rat == (int32_t)RadioTechnology::HSUPA || rat == (int32_t)RadioTechnology::HSPA || rat == (int32_t)RadioTechnology::HSPAP) access = AccessNetwork::UTRAN;
+        else if (rat == (int32_t)RadioTechnology::GSM || rat == (int32_t)RadioTechnology::GPRS || rat == (int32_t)RadioTechnology::EDGE) access = AccessNetwork::GERAN;
+    } else {
+        if (fallback == "eutran") access = AccessNetwork::EUTRAN;
+        else if (fallback == "utran") access = AccessNetwork::UTRAN;
+        else if (fallback == "geran") access = AccessNetwork::GERAN;
+    }
+    emit("[radio] data registration ready=%d access=%d rat=%d", ready ? 1 : 0, (int)access, rat);
+
+    DataProfileInfo profile = profile_for(apn);
+    report("data.setInitialAttachApn", data->setInitialAttachApn(200, profile));
+    {
+        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        for (;;) {
+            bool seen;
+            {
+                std::lock_guard<std::mutex> guard(state->lock);
+                seen = state->attachSeen;
+            }
+            if (seen || std::chrono::steady_clock::now() >= until) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    report("data.setDataAllowed", data->setDataAllowed(201, true));
+    report("data.setupDataCall", data->setupDataCall(202, access, profile, true, DataRequestReason::NORMAL,
+                                                      std::vector<LinkAddress>{}, std::vector<std::string>{}, -1, std::nullopt, true));
+    {
+        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        for (;;) {
+            bool seen;
+            {
+                std::lock_guard<std::mutex> guard(state->lock);
+                seen = state->setupSeen;
+            }
+            if (seen || std::chrono::steady_clock::now() >= until) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    {
+        std::lock_guard<std::mutex> guard(state->lock);
+        emit("[radio] probe done slot=%d setupSeen=%d error=%d cause=%d ifname=%s radio=%d sim=%d reg=%d",
+             slot, state->setupSeen ? 1 : 0, (int)state->setupInfo.error, (int)state->setupResult.cause,
+             state->setupResult.ifname.c_str(), state->radioState, state->simReady ? 1 : 0, state->regState);
+    }
+    const char* access_name = "ngran";
+    if (access == AccessNetwork::EUTRAN) access_name = "eutran";
+    else if (access == AccessNetwork::UTRAN) access_name = "utran";
+    else if (access == AccessNetwork::GERAN) access_name = "geran";
+    write_result(out, slot, apn, access_name, state, "");
+    return 0;
 }

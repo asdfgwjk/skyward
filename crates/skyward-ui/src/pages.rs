@@ -4985,7 +4985,7 @@ pub fn cellular(cx: &Ctx) -> Frame {
     let mut y = switch.bottom;
     let status = match &s.cellular {
         Cellular::Off => l.among("未启动。打开后才会启动 modem。", "未啟動。開啟後才會啟動 modem。", "Off. The modem is started only when this is turned on.").to_string(),
-        Cellular::Starting => l.among("正在启动 modem、qcrild、nicmd，并尝试数据呼叫…", "正在啟動 modem、qcrild、nicmd，並嘗試資料呼叫…", "Starting the modem, qcrild and nicmd and trying a data call…").to_string(),
+        Cellular::Starting => l.among("正在启动 modem、qcrild、nicmd，并尝试数据呼叫（可能约一分钟）…", "正在啟動 modem、qcrild、nicmd，並嘗試資料呼叫（可能約一分鐘）…", "Starting the modem, qcrild and nicmd and trying a data call (may take about a minute)…").to_string(),
         Cellular::On(report) => l.among(format!("已启动：{report}"), format!("已啟動：{report}"), format!("Started: {report}")),
         Cellular::Stopping => l.among("正在停止…", "正在停止…", "Stopping…").to_string(),
         Cellular::Failed(why) => l.among(format!("启动失败：{why}"), format!("啟動失敗：{why}"), format!("Could not start: {why}")),
