@@ -21,10 +21,11 @@ const REMOTE_PROC: &str = "/sys/class/remoteproc";
 /// their init scripts make before them.
 const NICMD: &str = "/vendor/bin/nicmd";
 const QCRILD: &str = "/vendor/bin/hw/qcrilNrd";
-/// The recovery's own service directory program, which takes the binder
-/// device to serve as its argument. The vendor build of it crashes inside
-/// this recovery, so its system build is given the vendor binder instead.
-const SYSTEM_SERVICEMANAGER: &str = "/system/bin/servicemanager";
+/// The installed system's service directory program, which takes the
+/// binder device to serve as its argument. The recovery's own is built for
+/// Android 15 and numbers its methods as that version does; qcrild is
+/// built against the installed Android 17 and cannot register with it.
+const SYSTEM_SERVICEMANAGER: &str = "/mnt/system/system/bin/servicemanager";
 const VNDBINDER: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
 const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
@@ -192,21 +193,23 @@ fn run() -> Outcome {
     // not that system, so those paths have to be named here; the vendor's
     // libraries come first, as init names them for its own services.
     let libraries = libraries();
+    let installed_sdk = installed_sdk();
     note(&format!("libraries: {libraries}"));
+    note(&format!("installed system SDK: {installed_sdk}"));
 
     // Vendor programs put the services they offer each other on the
     // vendor binder, where vndservicemanager keeps their names. The phone's
     // init makes that directory at boot; a recovery's does not, and qcrild
     // has no directory to add its radio services to without it.
     let vendor_ready = || {
-        skyward_binder::driver::Binder::vendor().is_ok_and(|b| skyward_binder::service::names(&b).is_ok())
+        skyward_binder::driver::Binder::vendor()
+            .is_ok_and(|b| skyward_binder::service::names_with_sdk(&b, installed_sdk).is_ok())
     };
     if vendor_ready() {
         parts.push("vndservicemanager: already running".into());
     } else if let Some(node) = VNDBINDER.iter().copied().find(|p| Path::new(p).exists()) {
         let credentials = Credentials::system(&known);
-        let manager_libraries = recovery_libraries();
-        match spawn(SYSTEM_SERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &manager_libraries) {
+        match spawn(SYSTEM_SERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &libraries) {
             Ok(pid) => {
                 note(&format!("vndservicemanager started as pid {pid} on {node} ({SYSTEM_SERVICEMANAGER})"));
                 parts.push(format!("vndservicemanager: pid {pid} on {node}"));
@@ -290,7 +293,7 @@ fn run() -> Outcome {
     let mut next = 5;
     let mut registered = Vec::new();
     loop {
-        registered = radio_services();
+        registered = radio_services(installed_sdk);
         if !registered.is_empty() || Instant::now() >= until {
             break;
         }
@@ -353,7 +356,7 @@ fn binder_files(pid: u32) -> Vec<String> {
 /// The radio services the phone's service directories now hold. qcrild
 /// adds them to the vendor directory, as a vendor AIDL program; the
 /// recovery's own directory is checked too for a service that lands there.
-fn radio_services() -> Vec<String> {
+fn radio_services(installed_sdk: u32) -> Vec<String> {
     let mut names = Vec::new();
     if let Ok(binder) = skyward_binder::driver::Binder::open()
         && let Ok(list) = skyward_binder::service::names(&binder)
@@ -361,7 +364,7 @@ fn radio_services() -> Vec<String> {
         names.extend(list);
     }
     if let Ok(binder) = skyward_binder::driver::Binder::vendor()
-        && let Ok(list) = skyward_binder::service::names(&binder)
+        && let Ok(list) = skyward_binder::service::names_with_sdk(&binder, installed_sdk)
     {
         names.extend(list);
     }
@@ -630,12 +633,20 @@ fn libraries() -> String {
     paths.join(":")
 }
 
-/// The recovery's own service directory program belongs to the recovery's
-/// system, so its own libraries come first.
-fn recovery_libraries() -> String {
-    let mut paths: Vec<String> = vec!["/system/lib64".into()];
-    paths.extend(library_tail());
-    paths.join(":")
+/// The Android version the installed system was built as, read from its
+/// own build.prop. The recovery is older; the two service managers number
+/// their methods differently.
+fn installed_sdk() -> u32 {
+    if let Ok(text) = fs::read_to_string("/mnt/system/system/build.prop") {
+        for line in text.lines() {
+            if let Some(value) = line.strip_prefix("ro.build.version.sdk=")
+                && let Ok(sdk) = value.trim().parse()
+            {
+                return sdk;
+            }
+        }
+    }
+    35
 }
 
 fn library_tail() -> Vec<String> {

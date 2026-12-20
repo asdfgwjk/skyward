@@ -45,8 +45,12 @@ fn methods_of(sdk: u32) -> Methods {
 const SDK: &str = "ro.build.version.sdk";
 
 fn methods() -> Result<Methods> {
+    Ok(methods_of(sdk_version()?))
+}
+
+fn sdk_version() -> Result<u32> {
     let sdk = skyward_sys::prop(SDK).with_context(|| format!("the recovery says no {SDK}"))?;
-    Ok(methods_of(sdk.parse().with_context(|| format!("{SDK} is {sdk:?}"))?))
+    sdk.parse().with_context(|| format!("{SDK} is {sdk:?}"))
 }
 
 /// Every dump priority a service can register at, and the one a service
@@ -116,10 +120,19 @@ pub fn add(binder: &crate::driver::Binder, name: &str, number: u64) -> Result<()
 /// them.
 #[cfg(target_os = "android")]
 pub fn names(binder: &crate::driver::Binder) -> Result<Vec<String>> {
+    names_with_sdk(binder, sdk_version()?)
+}
+
+/// The same directory, built as the Android version `sdk` builds it. A
+/// directory on a different binder domain can belong to the installed
+/// system rather than the recovery, and numbers its methods as that
+/// system does.
+#[cfg(target_os = "android")]
+pub fn names_with_sdk(binder: &crate::driver::Binder, sdk: u32) -> Result<Vec<String>> {
     let directory = binder.directory()?;
     let mut call = Parcel::call(DIRECTORY);
     call.i32(DUMP_PRIORITY_ALL);
-    let reply = directory.transact(methods()?.list_services, &call).context("list what has registered")?;
+    let reply = directory.transact(methods_of(sdk).list_services, &call).context("list what has registered")?;
     let mut read = reply.read();
     status::ok(&mut read).context("list what has registered")?;
     let count = read.i32().context("read how many have registered")?;
