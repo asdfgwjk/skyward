@@ -38,6 +38,9 @@ const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"]
 const RADIO_PROBE: &str = "/system/bin/skyward-radio";
 const CELLULAR_APN: &str = "cmnet";
 const CELLULAR_ACCESS: &str = "ngran";
+/// This build only registers callbacks and reads radio state. It never calls
+/// enableModem, setRadioPower, setInitialAttachApn or setupDataCall.
+const RADIO_STAGE: &str = "status";
 const DATA_PATHS: [&str; 2] = ["/skyward/run/cellular-data-1.txt", "/skyward/run/cellular-data-2.txt"];
 const CAPABILITY_VERSION_3: u32 = 0x2008_0522;
 /// qcrild loads its modules and its seccomp filter before it adds its AIDL
@@ -466,7 +469,7 @@ fn run() -> Outcome {
         for (slot, label, path) in [(1u32, "radio-data-1", DATA_PATHS[0]), (2u32, "radio-data-2", DATA_PATHS[1])] {
             let _ = fs::remove_file(path);
             let slot = slot.to_string();
-            match spawn(RADIO_PROBE, &[&slot, CELLULAR_APN, path, CELLULAR_ACCESS], label, None, &libraries, Some("u:r:rild:s0")) {
+            match spawn(RADIO_PROBE, &[&slot, CELLULAR_APN, path, CELLULAR_ACCESS, RADIO_STAGE], label, None, &libraries, Some("u:r:rild:s0")) {
                 Ok(pid) => {
                     note(&format!("{label} started as pid {pid} for slot {slot} with APN {CELLULAR_APN}"));
                     data_pids.push(pid);

@@ -44,6 +44,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -431,17 +432,23 @@ int main(int argc, char** argv) {
     std::string apn = argc > 2 ? argv[2] : "cmnet";
     std::string out = argc > 3 ? argv[3] : "";
     std::string fallback = argc > 4 ? argv[4] : "ngran";
+    std::string mode = argc > 5 ? argv[5] : "full";
     std::string slot_s = std::to_string(slot);
     const std::string modem_name = "android.hardware.radio.modem.IRadioModem/slot" + slot_s;
     const std::string network_name = "android.hardware.radio.network.IRadioNetwork/slot" + slot_s;
     const std::string sim_name = "android.hardware.radio.sim.IRadioSim/slot" + slot_s;
     const std::string data_name = "android.hardware.radio.data.IRadioData/slot" + slot_s;
-    emit("[radio] probe start slot=%d apn=%s fallback=%s", slot, apn.c_str(), fallback.c_str());
+    emit("[radio] probe start slot=%d apn=%s fallback=%s mode=%s", slot, apn.c_str(), fallback.c_str(), mode.c_str());
 
     auto process = android::ProcessState::initWithDriver("/dev/vndbinder");
     (void)process;
     ABinderProcess_setThreadPoolMaxThreadCount(1);
     ABinderProcess_startThreadPool();
+    {
+        using started_fn = bool (*)();
+        auto started = reinterpret_cast<started_fn>(dlsym(RTLD_DEFAULT, "ABinderProcess_isThreadPoolStarted"));
+        emit("[radio] threadpool started=%d", started != nullptr && started() ? 1 : 0);
+    }
 
     auto state = std::make_shared<SharedState>();
     std::shared_ptr<IRadioModem> modem;
@@ -464,6 +471,19 @@ int main(int argc, char** argv) {
         write_result(out, slot, apn, "missing", state, "missing-service");
         return 2;
     }
+
+    auto version_probe = [](auto service, const char* label) {
+        std::thread([service, label]() {
+            int32_t version = -1;
+            auto s = service->getInterfaceVersion(&version);
+            emit("[radio] %s interface version=%d ok=%d status=%d", label, version, s.isOk() ? 1 : 0, s.getStatus());
+        }).detach();
+    };
+    version_probe(modem, "modem");
+    version_probe(network, "network");
+    version_probe(sim, "sim");
+    version_probe(data, "data");
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
     auto dataResponse = ndk::SharedRefBase::make<DataResponse>(state);
     auto dataIndication = ndk::SharedRefBase::make<DataIndication>();
@@ -497,6 +517,19 @@ int main(int argc, char** argv) {
     };
     status();
     report("network.getAllowedNetworkTypesBitmap", network->getAllowedNetworkTypesBitmap(serial++));
+    if (mode == "status") {
+        report("network.getOperator", network->getOperator(serial++));
+        for (int i = 0; i < 10; ++i) {
+            {
+                std::lock_guard<std::mutex> guard(state->lock);
+                emit("[radio] status state sim_ready=%d card=%d reg=%d rat=%d plmn=%s radio=%d", state->simReady ? 1 : 0, state->cardState, state->regState, state->rat, state->plmn.c_str(), state->radioState);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+        write_result(out, slot, apn, "status", state, "status-only");
+        emit("[radio] status probe finished slot=%d", slot);
+        return 0;
+    }
     report("modem.enableModem", modem->enableModem(serial++, true));
     report("modem.setRadioPower", modem->setRadioPower(serial++, true, false, false));
     std::this_thread::sleep_for(std::chrono::seconds(1));

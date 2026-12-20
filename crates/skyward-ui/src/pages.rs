@@ -4985,7 +4985,7 @@ pub fn cellular(cx: &Ctx) -> Frame {
     let mut y = switch.bottom;
     let status = match &s.cellular {
         Cellular::Off => l.among("未启动。打开后才会启动 modem。", "未啟動。開啟後才會啟動 modem。", "Off. The modem is started only when this is turned on.").to_string(),
-        Cellular::Starting => l.among("正在启动 modem、qcrild、nicmd，并尝试数据呼叫（可能约一分钟）…", "正在啟動 modem、qcrild、nicmd，並嘗試資料呼叫（可能約一分鐘）…", "Starting the modem, qcrild and nicmd and trying a data call (may take about a minute)…").to_string(),
+        Cellular::Starting => l.among("正在启动 modem、qcrild、nicmd，并只读查询 radio 状态…", "正在啟動 modem、qcrild、nicmd，並唯讀查詢 radio 狀態…", "Starting the modem, qcrild and nicmd and reading radio state only…").to_string(),
         Cellular::On(report) => l.among(format!("已启动：{report}"), format!("已啟動：{report}"), format!("Started: {report}")),
         Cellular::Stopping => l.among("正在停止…", "正在停止…", "Stopping…").to_string(),
         Cellular::Failed(why) => l.among(format!("启动失败：{why}"), format!("啟動失敗：{why}"), format!("Could not start: {why}")),
@@ -4997,9 +4997,9 @@ pub fn cellular(cx: &Ctx) -> Frame {
         f,
         y,
         l.among(
-            "实验功能：这一版会启动 modem、qcrild 和 nicmd，并用中国移动 cmnet 尝试数据呼叫；数据尚未接入 Skyward 的网络，且启动 modem 可能导致内核卡死，需要强制重启。",
-            "實驗功能：這一版會啟動 modem、qcrild 和 nicmd，並用中國移動 cmnet 嘗試資料呼叫；資料尚未接入 Skyward 的網路，且啟動 modem 可能導致內核卡死，需要強制重啟。",
-            "Experimental: this build starts the modem, qcrild and nicmd and tries a China Mobile cmnet data call; the data is not wired into Skyward's networking yet. Starting the modem can hang the kernel and need a forced restart.",
+            "实验诊断版：这一版只启动 modem、qcrild 和 nicmd，登记 AIDL 回调并查询状态；不会调用 radio 电源，也不会建立数据呼叫。启动 modem 仍可能导致内核卡死，需要强制重启。",
+            "實驗診斷版：這一版只啟動 modem、qcrild 和 nicmd，登記 AIDL 回呼並查詢狀態；不會呼叫 radio 電源，也不會建立資料呼叫。啟動 modem 仍可能導致內核卡死，需要強制重啟。",
+            "Experimental diagnostic: this build starts the modem, qcrild and nicmd, registers AIDL callbacks and reads state only; it does not power the radio or set up a data call. Starting the modem can still hang the kernel and need a forced restart.",
         ),
     );
     if !matches!(s.data, Data::Open) {
