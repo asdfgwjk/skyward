@@ -34,8 +34,8 @@ typedef void (*start_pool_fn)(void);
 
 void ABinderProcess_setThreadPoolMaxThreadCount(uint32_t threads) {
     char out[160];
-    if (threads == 0) {
-        snprintf(out, sizeof(out), "[qcril-trace] skipping threadpool shrink 0 (it had already started)\n");
+    if (threads <= 1) {
+        snprintf(out, sizeof(out), "[qcril-trace] skipping threadpool shrink %u after start\n", threads);
         line(out);
         return;
     }
