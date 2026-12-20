@@ -21,7 +21,10 @@ const REMOTE_PROC: &str = "/sys/class/remoteproc";
 /// their init scripts make before them.
 const NICMD: &str = "/vendor/bin/nicmd";
 const QCRILD: &str = "/vendor/bin/hw/qcrilNrd";
-const VNDSERVICEMANAGER: &str = "/vendor/bin/vndservicemanager";
+/// The recovery's own service directory program, which takes the binder
+/// device to serve as its argument. The vendor build of it crashes inside
+/// this recovery, so its system build is given the vendor binder instead.
+const SYSTEM_SERVICEMANAGER: &str = "/system/bin/servicemanager";
 const VNDBINDER: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
 const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
@@ -189,21 +192,23 @@ fn run() -> Outcome {
     // not that system, so those paths have to be named here; the vendor's
     // libraries come first, as init names them for its own services.
     let libraries = libraries();
-    let vnd_libraries = vendor_libraries();
     note(&format!("libraries: {libraries}"));
-    note(&format!("vndservicemanager libraries: {vnd_libraries}"));
 
     // Vendor programs put the services they offer each other on the
     // vendor binder, where vndservicemanager keeps their names. The phone's
     // init makes that directory at boot; a recovery's does not, and qcrild
     // has no directory to add its radio services to without it.
-    if services::running(VNDSERVICEMANAGER).is_some() {
+    let vendor_ready = || {
+        skyward_binder::driver::Binder::vendor().is_ok_and(|b| skyward_binder::service::names(&b).is_ok())
+    };
+    if vendor_ready() {
         parts.push("vndservicemanager: already running".into());
     } else if let Some(node) = VNDBINDER.iter().copied().find(|p| Path::new(p).exists()) {
         let credentials = Credentials::system(&known);
-        match spawn(VNDSERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &vnd_libraries) {
+        let manager_libraries = recovery_libraries();
+        match spawn(SYSTEM_SERVICEMANAGER, &[node], "vndservicemanager", Some(&credentials), &manager_libraries) {
             Ok(pid) => {
-                note(&format!("vndservicemanager started as pid {pid} on {node}"));
+                note(&format!("vndservicemanager started as pid {pid} on {node} ({SYSTEM_SERVICEMANAGER})"));
                 parts.push(format!("vndservicemanager: pid {pid} on {node}"));
                 started.push(("vndservicemanager", pid));
                 // Let it put its own object at handle 0 before qcrild asks
@@ -211,8 +216,7 @@ fn run() -> Outcome {
                 // wait keeps the first radio start quiet.
                 let until = Instant::now() + Duration::from_secs(2);
                 while Instant::now() < until {
-                    let ready = skyward_binder::driver::Binder::vendor().is_ok_and(|b| skyward_binder::service::names(&b).is_ok());
-                    if ready {
+                    if vendor_ready() {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(50));
@@ -575,29 +579,6 @@ fn chown(path: &str, uid: u32, gid: u32) -> Result<()> {
     Ok(())
 }
 
-/// A folder with only the installed system's `libc++.so` in it. The
-/// vendor `vndservicemanager` keeps the vendor's `libbinder` and friends,
-/// but the system `liblog` beside them was built with the system `libc++`.
-fn vendor_library_dir() -> String {
-    let dir = format!("{}/vndservicemanager-libs", skyward_sys::RUN);
-    if let Err(e) = fs::create_dir_all(&dir) {
-        note(&format!("could not make {dir}: {e}"));
-        return dir;
-    }
-    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o755));
-    let from = "/mnt/system/system/lib64/libc++.so";
-    let to = format!("{dir}/libc++.so");
-    if Path::new(from).is_file() {
-        let _ = fs::remove_file(&to);
-        if let Err(e) = std::os::unix::fs::symlink(from, &to) {
-            note(&format!("could not point {to} at {from}: {e}"));
-        }
-    } else {
-        note(&format!("the installed system has no {from}"));
-    }
-    dir
-}
-
 /// A folder of symlinks to the installed system's matching binder and
 /// logging libraries, so the vendor programs do not take the older vendor
 /// `libc++.so` and `libbinder.so` beside a system `liblog.so`. The folder
@@ -649,10 +630,10 @@ fn libraries() -> String {
     paths.join(":")
 }
 
-/// The vendor service manager keeps the vendor's own libraries, with the
-/// system `libc++` first to match the system `liblog`.
-fn vendor_libraries() -> String {
-    let mut paths: Vec<String> = vec![vendor_library_dir()];
+/// The recovery's own service directory program belongs to the recovery's
+/// system, so its own libraries come first.
+fn recovery_libraries() -> String {
+    let mut paths: Vec<String> = vec!["/system/lib64".into()];
     paths.extend(library_tail());
     paths.join(":")
 }
