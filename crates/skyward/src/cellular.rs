@@ -1,0 +1,530 @@
+//! The experimental cellular baseband: the modem, `qcrild` and `nicmd`,
+//! started only when the page asks. Nothing here sets up a data call yet.
+
+use crate::services;
+use anyhow::{Context, Result};
+use std::collections::HashMap;
+use std::ffi::CString;
+use std::fs::{self, OpenOptions};
+use std::io;
+use std::os::fd::RawFd;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// Where the kernel keeps the processors it can start and stop.
+const REMOTE_PROC: &str = "/sys/class/remoteproc";
+
+/// The programs that bring the radio up, and the socket and data folders
+/// their init scripts make before them.
+const NICMD: &str = "/vendor/bin/nicmd";
+const QCRILD: &str = "/vendor/bin/hw/qcrilNrd";
+const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
+const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
+const CAPABILITY_VERSION_3: u32 = 0x2008_0522;
+
+/// A process the page started and must stop when the switch goes off.
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    pub ok: bool,
+    pub report: String,
+    pub pids: Vec<u32>,
+    /// The modem processor, and whether this run started it.
+    pub modem: Option<PathBuf>,
+    pub modem_started: bool,
+}
+
+pub enum Event {
+    Done(Outcome),
+}
+
+pub struct Worker {
+    worker: skyward_sys::worker::Worker<Event>,
+}
+
+impl Worker {
+    pub fn start() -> Result<Worker> {
+        let worker = skyward_sys::worker::Worker::start("cellular", |tell| {
+            let outcome = run();
+            tell.tell(Event::Done(outcome));
+        })?;
+        Ok(Worker { worker })
+    }
+
+    pub fn fd(&self) -> RawFd {
+        self.worker.fd()
+    }
+
+    pub fn events(&self) -> Vec<Event> {
+        self.worker.events()
+    }
+
+    pub fn ended(&self) -> bool {
+        self.worker.ended()
+    }
+}
+
+/// Stop what the page started, and power the modem down only if this page
+/// started it. The modem's own state is a kernel file; nothing stops the
+/// installed system from having started it already.
+pub fn stop(outcome: &Outcome) {
+    for pid in &outcome.pids {
+        terminate(*pid);
+    }
+    if outcome.modem_started
+        && let Some(path) = &outcome.modem
+    {
+        match fs::write(path.join("state"), "stop") {
+            Ok(()) => note(&format!("asked {} to stop", path.display())),
+            Err(e) => note(&format!("could not stop {}: {e}", path.display())),
+        }
+    }
+}
+
+fn terminate(pid: u32) {
+    if !alive(pid) {
+        return;
+    }
+    // Let the program close its sockets first, then make sure it is gone;
+    // the switch must be able to stop a program that ignores the signal.
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGTERM);
+    }
+    for _ in 0..20 {
+        if !alive(pid) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    if alive(pid) {
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+}
+
+fn alive(pid: u32) -> bool {
+    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+}
+
+fn note(text: &str) {
+    let _ = skyward_sys::kmsg(&format!("cellular: {text}"));
+}
+
+/// Start the modem, then the two programs that talk to it. Errors after the
+/// modem is running are reported but do not undo it; the switch stays on so
+/// the logs can be read and the page can stop it cleanly.
+fn run() -> Outcome {
+    let known = accounts();
+    let mut started: Vec<(&'static str, u32)> = Vec::new();
+    let mut parts = Vec::new();
+
+    let baseband = skyward_sys::prop("ro.baseband");
+    let multisim = skyward_sys::prop("persist.radio.multisim.config");
+    let noril = skyward_sys::prop("ro.vendor.radio.noril");
+    note(&format!("ro.baseband={baseband:?} multisim={multisim:?} noril={noril:?}"));
+    if baseband.is_none() {
+        // The scripts of the phone's own recovery start qcrild only when
+        // this says msm; its qcrild does not itself need it, but its
+        // libraries may read it for the features they enable.
+        match skyward_sys::set_prop("ro.baseband", "msm") {
+            Ok(()) => note("set ro.baseband to msm"),
+            Err(e) => note(&format!("could not set ro.baseband: {e:#}")),
+        }
+    }
+
+    if modem_disabled() {
+        return Outcome { ok: false, report: "the phone reports its modem disabled".into(), pids: Vec::new(), modem: None, modem_started: false };
+    }
+
+    if let Err(e) = prepare(&known) {
+        let why = format!("prepare radio folders: {e:#}");
+        note(&why);
+        // The modem can still be tested without the radio folders; keep the
+        // failure in the report and go on.
+        parts.push(why);
+    }
+
+    let modem = match start_modem() {
+        Ok(modem) => modem,
+        Err(e) => {
+            let why = format!("modem: {e:#}");
+            note(&why);
+            parts.push(why);
+            return Outcome { ok: false, report: parts.join("; "), pids: Vec::new(), modem: None, modem_started: false };
+        }
+    };
+    note(&format!(
+        "modem {} is {}",
+        modem.path.display(),
+        if modem.started { "started by the recovery" } else { "already running" }
+    ));
+    parts.push(format!("modem: {}", if modem.started { "started" } else { "running" }));
+
+    // nicmd creates the RmNet interfaces but also opens the QMI port the
+    // radio library uses; start it before qcrild, as the phone's init does.
+    if services::running(NICMD).is_some() {
+        parts.push("nicmd: already running".into());
+    } else {
+        match spawn(NICMD, &[], "nicmd", None) {
+            Ok(pid) => {
+                note(&format!("nicmd started as pid {pid}"));
+                parts.push(format!("nicmd: pid {pid}"));
+                started.push(("nicmd", pid));
+                // qcrild asks nicmd for the RmNet interface; give it a
+                // moment to make its socket, as the phone's init does.
+                wait_for_any("/dev/socket/nicmd", Duration::from_secs(2));
+            }
+            Err(e) => {
+                let why = format!("nicmd: {e:#}");
+                note(&why);
+                parts.push(why);
+            }
+        }
+    }
+
+    // The radio runs as the radio account, with the groups and the library
+    // path its own init service gives it. If no instance is up, start both
+    // slots: the installed system is DSDS, and the page does not know which
+    // slot the SIM is in.
+    if services::running(QCRILD).is_some() {
+        parts.push("qcrild: already running".into());
+    } else {
+        let credentials = Credentials::radio(&known);
+        for (args, label) in [(&[][..], "qcrild"), (&["-c", "2"][..], "qcrild2")] {
+            match spawn(QCRILD, args, label, Some(&credentials)) {
+                Ok(pid) => {
+                    note(&format!("{label} started as pid {pid}"));
+                    parts.push(format!("{label}: pid {pid}"));
+                    started.push((label, pid));
+                }
+                Err(e) => {
+                    let why = format!("{label}: {e:#}");
+                    note(&why);
+                    parts.push(why);
+                }
+            }
+        }
+    }
+
+    // Give the programs a moment to fail at their own work, and tell the
+    // page whether the ones started are still there. The radio services
+    // are what qcrild adds to the phone's service directory once it has
+    // talked to the modem; they can take a few seconds to appear.
+    std::thread::sleep(Duration::from_millis(500));
+    let until = Instant::now() + Duration::from_secs(5);
+    let mut registered = Vec::new();
+    loop {
+        registered = radio_services();
+        if !registered.is_empty() || Instant::now() >= until {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    if registered.is_empty() {
+        parts.push("registered: none".into());
+    } else {
+        parts.push(format!("registered: {}", registered.join(", ")));
+    }
+    note(&format!("radio services registered: {registered:?}"));
+    for (label, pid) in &started {
+        if !alive(*pid) {
+            let why = format!("{label}: exited right after starting");
+            note(&why);
+            parts.push(why);
+        }
+    }
+
+    let report = parts.join("; ");
+    note(&format!("baseband start finished: {report}"));
+    let pids = started.iter().map(|(_, pid)| *pid).collect();
+    Outcome { ok: true, report, pids, modem: Some(modem.path), modem_started: modem.started }
+}
+
+/// The radio services the phone's service directory now holds. This is
+/// what qcrild registers after it has talked to the modem; none means it
+/// started but did not get that far.
+fn radio_services() -> Vec<String> {
+    let Ok(binder) = skyward_binder::driver::Binder::open() else { return Vec::new() };
+    let Ok(names) = skyward_binder::service::names(&binder) else { return Vec::new() };
+    names
+        .into_iter()
+        .filter(|name| name.contains("radio") || name.contains("qcril"))
+        .collect()
+}
+
+/// Wait until a folder the started program makes an entry in has one, at
+/// most for `within`. A program that does not make one still leaves the
+/// rest of the start to run.
+fn wait_for_any(parent: &str, within: Duration) {
+    let until = Instant::now() + within;
+    while Instant::now() < until {
+        if fs::read_dir(parent).ok().is_some_and(|mut entries| entries.next().is_some()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+struct Modem {
+    path: PathBuf,
+    started: bool,
+}
+
+fn modem_disabled() -> bool {
+    // The phone's own init checks these before starting qcrild. They are
+    // the only sign a recovery has that the modem is not meant to be used.
+    if skyward_sys::prop("ro.boot.vendor.qspa").as_deref() == Some("true") {
+        return skyward_sys::prop("ro.boot.vendor.qspa.modem").as_deref() == Some("disabled");
+    }
+    match fs::read_to_string("/sys/devices/soc0/modem") {
+        Ok(text) => matches!(text.trim(), "0x1" | "0xff"),
+        Err(_) => false,
+    }
+}
+
+fn start_modem() -> Result<Modem> {
+    let entries = fs::read_dir(REMOTE_PROC).with_context(|| format!("read {REMOTE_PROC}"))?;
+    let mut found = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = fs::read_to_string(path.join("name")).unwrap_or_default();
+        let name = name.trim().to_string();
+        if name.contains("mss") || name == "remoteproc-modem" {
+            found = Some((path, name));
+            break;
+        }
+    }
+    let (path, name) = found.context("no modem processor (remoteproc-mss) is there")?;
+    let state = fs::read_to_string(path.join("state")).with_context(|| format!("read the state of {name}"))?;
+    if state.trim() == "running" {
+        return Ok(Modem { path, started: false });
+    }
+    note(&format!("starting {name} (was {})", state.trim()));
+    fs::write(path.join("state"), "start").with_context(|| format!("start {name}"))?;
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let now = fs::read_to_string(path.join("state")).unwrap_or_default();
+        if now.trim() == "running" {
+            return Ok(Modem { path, started: true });
+        }
+        if Instant::now() >= until {
+            anyhow::bail!("{name} did not come up within 30 seconds (state {})", now.trim());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The accounts the phone's own files give the programs. A recovery has no
+/// account list of its own, and a program started as root would leave the
+/// radio's files owned by the wrong account.
+fn accounts() -> HashMap<String, u32> {
+    let files: Vec<&str> = skyward_sys::ueventd::PASSWD_FILES.iter().chain(skyward_sys::ueventd::GROUP_FILES.iter()).copied().collect();
+    skyward_sys::ueventd::accounts(&files)
+}
+
+fn id(known: &HashMap<String, u32>, name: &str, fallback: u32) -> u32 {
+    skyward_sys::ueventd::account(known, name).unwrap_or(fallback)
+}
+
+struct Credentials {
+    uid: u32,
+    groups: Vec<u32>,
+    caps: u64,
+}
+
+impl Credentials {
+    fn radio(known: &HashMap<String, u32>) -> Credentials {
+        let mut groups = Vec::new();
+        for name in QCRILD_GROUPS {
+            if let Some(id) = skyward_sys::ueventd::account(known, name)
+                && !groups.contains(&id)
+            {
+                groups.push(id);
+            }
+        }
+        let caps = QCRILD_CAPABILITIES
+            .iter()
+            .filter_map(|name| skyward_config::capability(name))
+            .fold(0u64, |mask, bit| mask | 1u64 << bit);
+        Credentials { uid: id(known, "radio", 1001), groups, caps }
+    }
+}
+
+fn prctl(option: libc::c_int, a: libc::c_ulong, b: libc::c_ulong) -> io::Result<()> {
+    if unsafe { libc::prctl(option, a, b, 0 as libc::c_ulong, 0 as libc::c_ulong) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Make `mask` the capabilities of the child after it changes account, and
+/// hand them through the exec as the phone's init does.
+fn set_capabilities(mask: u64) -> io::Result<()> {
+    #[repr(C)]
+    struct Header {
+        version: u32,
+        pid: libc::c_int,
+    }
+    #[repr(C)]
+    struct Sets {
+        effective: u32,
+        permitted: u32,
+        inheritable: u32,
+    }
+    let half = |bits: u32| Sets { effective: bits, permitted: bits, inheritable: bits };
+    let header = Header { version: CAPABILITY_VERSION_3, pid: 0 };
+    let sets = [half(mask as u32), half((mask >> 32) as u32)];
+    if unsafe { libc::syscall(libc::SYS_capset, &header, sets.as_ptr()) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Make the folders and the prebuilt qcril databases the phone's own init
+/// makes before the radio starts. A file that is already there is left as
+/// the installed system last wrote it.
+fn prepare(known: &HashMap<String, u32>) -> Result<()> {
+    let radio = id(known, "radio", 1001);
+    let system = id(known, "system", 1000);
+    ensure_dir("/dev/socket/nicmd", 0o750, radio, radio)?;
+    ensure_dir("/dev/socket/qcrild", 0o750, radio, radio)?;
+    ensure_dir("/data/vendor", 0o771, system, system)?;
+    ensure_dir("/data/vendor/radio", 0o770, system, radio)?;
+    ensure_dir("/data/vendor/modem_config", 0o570, radio, 0)?;
+    ensure_dir("/data/vendor/connectivity", 0o771, radio, radio)?;
+    ensure_dir("/data/vendor/nicmd", 0o2750, radio, system)?;
+    ensure_dir("/data/vendor/ipa", 0o770, radio, radio)?;
+
+    let _ = fs::remove_file("/data/vendor/radio/shmbus");
+    if !Path::new("/data/vendor/radio/copy_complete").exists() {
+        ensure_file("/data/vendor/radio/copy_complete", b"0", 0o660, radio, radio)?;
+    }
+    for (from, to) in [
+        ("/vendor/radio/qcril_database/qcril.db", "/data/vendor/radio/qcril_prebuilt.db"),
+        ("/vendor/radio/qcril_database/qcrilNr.db", "/data/vendor/radio/qcrilNr_prebuilt.db"),
+        ("/vendor/etc/qcril_database/qcrilNr.db", "/data/vendor/radio/qcrilNr_prebuilt.db"),
+    ] {
+        if Path::new(to).exists() || !Path::new(from).exists() {
+            continue;
+        }
+        if let Ok(data) = fs::read(from) {
+            write_owned(to, &data, 0o660, radio, radio)?;
+        }
+    }
+    if !Path::new("/data/vendor/radio/prebuilt_db_support").exists() {
+        ensure_file("/data/vendor/radio/prebuilt_db_support", b"1", 0o400, radio, radio)?;
+    }
+    if !Path::new("/data/vendor/radio/db_check_done").exists() {
+        ensure_file("/data/vendor/radio/db_check_done", b"0", 0o660, radio, radio)?;
+    }
+    if !Path::new("/data/vendor/nicmd/nicm_recovery").exists() {
+        ensure_file("/data/vendor/nicmd/nicm_recovery", b"", 0o660, radio, radio)?;
+    }
+    Ok(())
+}
+
+fn ensure_dir(path: &str, mode: u32, uid: u32, gid: u32) -> Result<()> {
+    fs::create_dir_all(path).with_context(|| format!("make {path}"))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).with_context(|| format!("set the mode of {path}"))?;
+    chown(path, uid, gid)
+}
+
+fn ensure_file(path: &str, data: &[u8], mode: u32, uid: u32, gid: u32) -> Result<()> {
+    write_owned(path, data, mode, uid, gid)
+}
+
+fn write_owned(path: &str, data: &[u8], mode: u32, uid: u32, gid: u32) -> Result<()> {
+    fs::write(path, data).with_context(|| format!("write {path}"))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).with_context(|| format!("set the mode of {path}"))?;
+    chown(path, uid, gid)
+}
+
+fn chown(path: &str, uid: u32, gid: u32) -> Result<()> {
+    let c = CString::new(path)?;
+    if unsafe { libc::chown(c.as_ptr(), uid, gid) } != 0 {
+        return Err(io::Error::last_os_error()).with_context(|| format!("give {path} to {uid}:{gid}"));
+    }
+    Ok(())
+}
+
+/// The environment the phone's init gives a vendor program. The recovery's
+/// own libraries come first only for what the program itself carries; the
+/// vendor's folders hold the libraries and HALs qcrild loads by name.
+fn environment(cmd: &mut Command) {
+    cmd.current_dir("/")
+        .stdin(Stdio::null())
+        .env("PATH", "/sbin:/system/bin:/vendor/bin:/odm/bin")
+        .env("ANDROID_ROOT", "/system")
+        .env("ANDROID_DATA", "/data")
+        .env("TMPDIR", "/tmp")
+        .env("LD_LIBRARY_PATH", "/vendor/lib64:/odm/lib64:/system/lib64");
+    // Keep what the program writes beside the recovery's own lines, so the
+    // log page can show it and the next start can export it.
+    if let Ok(log) = OpenOptions::new().create(true).append(true).open(skyward_sys::LOG) {
+        let errors = log.try_clone().ok();
+        cmd.stdout(Stdio::from(log));
+        cmd.stderr(errors.map_or_else(Stdio::null, Stdio::from));
+    } else {
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    }
+}
+
+fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>) -> Result<u32> {
+    let mut cmd = Command::new(path);
+    cmd.args(args);
+    environment(&mut cmd);
+    if let Some(who) = who {
+        let groups = who.groups.clone();
+        let gid = groups.first().copied().unwrap_or(1001);
+        let uid = who.uid;
+        let caps = who.caps;
+        // Run as radio, as the phone's init does, so the files the radio
+        // makes in /data stay the radio's, and keep the capabilities its
+        // init grants for the wake lock and the RmNet path.
+        unsafe {
+            cmd.pre_exec(move || {
+                if groups.is_empty() {
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, "no radio groups"));
+                }
+                if caps != 0 {
+                    prctl(libc::PR_SET_KEEPCAPS, 1, 0)?;
+                }
+                if libc::setgroups(groups.len(), groups.as_ptr()) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if libc::setresgid(gid, gid, gid) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if libc::setresuid(uid, uid, uid) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if caps != 0 {
+                    set_capabilities(caps)?;
+                    for bit in 0..64u32 {
+                        if caps & 1u64 << bit != 0 {
+                            prctl(libc::PR_CAP_AMBIENT, libc::PR_CAP_AMBIENT_RAISE as libc::c_ulong, bit as libc::c_ulong)?;
+                        }
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+    let mut child = cmd.spawn().with_context(|| format!("start {label} ({path})"))?;
+    let pid = child.id();
+    let name = label.to_string();
+    std::thread::Builder::new().name(name.clone()).spawn(move || {
+        let result = child.wait();
+        let line = match result {
+            Ok(status) => format!("{name} exited: {status}"),
+            Err(e) => format!("{name} could not be waited for: {e}"),
+        };
+        note(&line);
+    })?;
+    Ok(pid)
+}

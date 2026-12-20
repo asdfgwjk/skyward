@@ -170,6 +170,8 @@ pub struct State {
     pub double_tap: bool,
     /// Keep the lock screen's password for the starts that follow.
     pub remember_password: bool,
+    /// The experimental cellular baseband, and how starting it went.
+    pub cellular: Cellular,
     /// Whether the WLAN was on at the last start, and is turned on again.
     pub wlan_on: bool,
     /// Whether the WLAN joins the saved networks it finds in reach.
@@ -511,6 +513,7 @@ impl Default for State {
             vibrate: true,
             double_tap: true,
             remember_password: false,
+            cellular: Cellular::Off,
             wlan_on: false,
             wlan_auto: true,
             wlan_remember: true,

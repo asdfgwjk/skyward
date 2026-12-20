@@ -41,6 +41,7 @@ pub use avb::AvbSlot;
 pub use partition::{PartExport, PartRow};
 mod control_panel;
 mod backup;
+mod cellular;
 mod browser_prompt;
 mod decrypt;
 mod draw;
@@ -318,6 +319,8 @@ pub enum Screen {
     /// The address given by hand: the address, mask, gateway and DNS,
     /// typed on the screen's keyboard.
     WlanStatic,
+    /// The experimental cellular page: its switch and what the baseband did.
+    Cellular,
 }
 
 /// How the file manager orders its list.
@@ -380,6 +383,18 @@ pub enum Confirm {
     AppRemove,
 }
 
+/// The experimental cellular switch: off until the user starts the baseband.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Cellular {
+    #[default]
+    Off,
+    Starting,
+    /// The baseband and the programs that use it are up, with what was started.
+    On(String),
+    Stopping,
+    Failed(String),
+}
+
 /// What a control does when touched.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -398,6 +413,8 @@ pub enum Action {
     PickTheme(crate::theme::ThemeKind),
     Toggle(Switch),
     RebootTarget(usize),
+    /// Start or stop the experimental cellular baseband.
+    CellularToggle,
     /// Choose or leave out what the wipe page erases.
     WipeItem(Wipe),
     /// Choose what a factory reset leaves of internal storage.
@@ -838,6 +855,8 @@ pub enum Effect {
     SaveLayout(String),
     /// Read the layout file back, telling how it went.
     LoadLayout,
+    /// Start or stop the experimental cellular baseband.
+    Cellular(bool),
     /// How the WLAN joins and keeps what it joins with.
     WlanSettings { auto_join: bool, remember: bool },
     /// The address given by hand, which the WLAN takes instead of DHCP's.

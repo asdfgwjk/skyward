@@ -1,7 +1,7 @@
 use crate::app::{
     ADDABLE, Action, BACKUP_PARTS, BackupAt, BackupEnd,
     BackupField, BackupJob, BootKind, Check, ClashChoice,
-    Confirm, DATA_PART, DATA_PARTITION, DOWNLOADS, Damage,
+    Confirm, Cellular, DATA_PART, DATA_PARTITION, DOWNLOADS, Damage,
     Data, Dock, DownloadEnd, Entry, EraseStop,
     FASTBOOT_CHOICES, Fetch, Field, FileKind, FileOp,
     FileTask, Folder, Frame, FsAction, FsChoice,
@@ -131,6 +131,7 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
     Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Record },
+    Tile { id: "cellular", icon: Icon::Phone, color: GREEN, action: TileAction::Screen(Screen::Cellular) },
     Tile { id: "terminal", icon: Icon::Terminal, color: SLATE, action: TileAction::Screen(Screen::Terminal) },
     Tile { id: "backup", icon: Icon::Backup, color: BLUE, action: TileAction::Screen(Screen::Backup) },
     Tile { id: "restore", icon: Icon::Restore, color: PURPLE, action: TileAction::Screen(Screen::Restore) },
@@ -147,6 +148,9 @@ fn tile_name(l: Lang, id: &str) -> &'static str {
     }
     if id == "record" {
         return l.among("录屏", "錄影", "Screen recording");
+    }
+    if id == "cellular" {
+        return l.among("蜂窝网络", "蜂窩網路", "Cellular");
     }
     l.pick(match id {
         "wlan" => texts::page::WLAN,
@@ -292,6 +296,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Clash => clash(cx),
         Screen::FileJob => file_job(cx),
         Screen::Wlan => wlan(cx),
+        Screen::Cellular => cellular(cx),
         Screen::WlanPassword => wlan_password(cx),
         Screen::WlanNetwork => wlan_network(cx),
         Screen::WlanAdd => wlan_add(cx),
@@ -2656,6 +2661,7 @@ pub fn control(cx: &Ctx) -> Frame {
             "wlan" => (s.wlan.as_ref().is_some_and(|w| w.power == Power::On), tile_name(l, tile.id).to_string()),
             "transfer" => (s.file_transfer, tile_name(l, tile.id).to_string()),
             "record" => (s.record.on, tile_name(l, tile.id).to_string()),
+            "cellular" => (matches!(s.cellular, Cellular::On(_) | Cellular::Starting), tile_name(l, tile.id).to_string()),
             _ => (false, tile_name(l, tile.id).to_string()),
         };
         if on {
@@ -4957,9 +4963,65 @@ pub fn advanced(cx: &Ctx) -> Frame {
     let tools = widgets::list(&mut c, t, f, top, &[
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
+        Row::new(l.among("蜂窝网络", "蜂窩網路", "Cellular")).icon(GREEN, Icon::Phone).subtitle(l.among("实验功能", "實驗功能", "Experimental")),
     ]);
-    let out = hits(&tools.rows, &[Action::Open(Screen::Terminal), Action::Open(Screen::Relabel)]);
+    let out = hits(&tools.rows, &[Action::Open(Screen::Terminal), Action::Open(Screen::Relabel), Action::Open(Screen::Cellular)]);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
+}
+
+/// The experimental cellular page: its switch and what the baseband did.
+pub fn cellular(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let on = matches!(s.cellular, Cellular::On(_) | Cellular::Starting | Cellular::Stopping);
+    let switch = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.among("蜂窝网络", "蜂窩網路", "Cellular"))
+            .icon(GREEN, Icon::Phone)
+            .subtitle(l.among("实验功能", "實驗功能", "Experimental"))
+            .trail(Trail::Switch(on)),
+    ]);
+    let mut out = hits(&switch.rows, &[Action::CellularToggle]);
+    let mut y = switch.bottom;
+    let status = match &s.cellular {
+        Cellular::Off => l.among("未启动。打开后才会启动 modem。", "未啟動。開啟後才會啟動 modem。", "Off. The modem is started only when this is turned on.").to_string(),
+        Cellular::Starting => l.among("正在启动 modem、qcrild 和 nicmd…", "正在啟動 modem、qcrild 和 nicmd…", "Starting the modem, qcrild and nicmd…").to_string(),
+        Cellular::On(report) => l.among(format!("已启动：{report}"), format!("已啟動：{report}"), format!("Started: {report}")),
+        Cellular::Stopping => l.among("正在停止…", "正在停止…", "Stopping…").to_string(),
+        Cellular::Failed(why) => l.among(format!("启动失败：{why}"), format!("啟動失敗：{why}"), format!("Could not start: {why}")),
+    };
+    y = widgets::footnote(&mut c, t, f, y, &status);
+    y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.among(
+            "实验功能：这一版只启动 modem、qcrild 和 nicmd，还没有接通蜂窝数据；启动 modem 可能导致内核卡死，需要强制重启。",
+            "實驗功能：這一版只啟動 modem、qcrild 和 nicmd，還沒有接通蜂窩資料；啟動 modem 可能導致內核卡死，需要強制重啟。",
+            "Experimental: this build only starts the modem, qcrild and nicmd, not cellular data. Starting the modem can hang the kernel and need a forced restart.",
+        ),
+    );
+    if !matches!(s.data, Data::Open) {
+        y = widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            l.among(
+                "数据分区尚未打开：modem 仍可测试，但 qcrild 需要 /data 里的文件和目录。",
+                "資料分割區尚未開啟：modem 仍可測試，但 qcrild 需要 /data 裡的檔案和目錄。",
+                "The data partition is not open: the modem can still be tested, but qcrild needs its files and folders under /data.",
+            ),
+        );
+    }
+    let logs = widgets::list(&mut c, t, f, y + t.m.card_gap, &[
+        Row::new(l.among("日志", "日誌", "Logs")).icon(SLATE, Icon::Log).subtitle(l.among("导出本次与上一次启动", "匯出本次與上一次啟動", "Export this start and the last start")).trail(Trail::Arrow),
+    ]);
+    out.extend(hits(&logs.rows, &[Action::Open(Screen::Logs)]));
+    let bottom = logs.bottom;
+    let title = l.among("蜂窝网络", "蜂窩網路", "Cellular");
+    Frame::new(t, fit(c, t, bottom), out, title, top)
 }
 
 /// The tasks under way, each opening its own page: work begun on a page

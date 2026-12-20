@@ -1,4 +1,5 @@
 use crate::backup;
+use crate::cellular;
 use crate::credential;
 use crate::decrypt::{self, Decryptor};
 use crate::filework;
@@ -1663,6 +1664,9 @@ struct Pages<'a> {
     /// lists waiting to be read.
     app_reader: Option<apps::Worker>,
     app_reads: VecDeque<bool>,
+    /// Starting the experimental cellular baseband, and what it started.
+    cellular_worker: Option<cellular::Worker>,
+    cellular_outcome: Option<cellular::Outcome>,
     /// The browser engine, once its runtime is in place and it is started.
     browser: Option<wpe::Host>,
     /// Fetching and unpacking the browser's runtime, and starting the engine.
@@ -1974,6 +1978,8 @@ impl<'a> Pages<'a> {
             modules_worker: None,
             app_reader: None,
             app_reads: VecDeque::new(),
+            cellular_worker: None,
+            cellular_outcome: None,
             browser: None,
             web_worker: None,
             web_pending: false,
@@ -2236,6 +2242,7 @@ impl<'a> Pages<'a> {
         self.magisk_told(now)?;
         self.modules_told(now);
         self.app_told()?;
+        self.cellular_told(now)?;
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
@@ -2674,6 +2681,9 @@ impl<'a> Pages<'a> {
         if let Some(w) = &self.app_reader {
             fds.push(w.fd());
         }
+        if let Some(w) = &self.cellular_worker {
+            fds.push(w.fd());
+        }
         if let Some(b) = &self.browser {
             fds.push(b.fd());
         }
@@ -2714,6 +2724,7 @@ impl<'a> Pages<'a> {
             || self.modules_worker.is_some()
             || self.app_reader.is_some()
             || !self.app_reads.is_empty()
+            || self.cellular_worker.is_some()
             || self.browser.is_some()
             || self.web_pending
             || self.wpe_worker.is_some()
@@ -3073,6 +3084,49 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         }
         let Some(system) = self.app_reads.pop_front() else { return Ok(()) };
         self.app_reader = Some(apps::Worker::start(system)?);
+        Ok(())
+    }
+
+    /// Start or stop the experimental baseband switch. Starting runs on a
+    /// thread; stopping only signals the programs it started.
+    fn cellular_switch(&mut self, on: bool, now: u64) -> Result<()> {
+        if on {
+            if self.cellular_worker.is_none() && self.cellular_outcome.is_none() {
+                self.cellular_worker = Some(cellular::Worker::start()?);
+            }
+        } else if self.cellular_worker.is_none() {
+            if let Some(outcome) = self.cellular_outcome.take() {
+                cellular::stop(&outcome);
+            }
+            self.app.cellular_stopped(now);
+        }
+        Ok(())
+    }
+
+    /// Take what the cellular worker found, and keep what it started so
+    /// the switch can stop it again.
+    fn cellular_told(&mut self, now: u64) -> Result<()> {
+        let told = self.cellular_worker.as_ref().map(cellular::Worker::events).unwrap_or_default();
+        let mut done = None;
+        for event in told {
+            let cellular::Event::Done(outcome) = event;
+            done = Some(outcome);
+        }
+        if let Some(outcome) = done {
+            self.cellular_worker = None;
+            if outcome.ok {
+                self.cellular_outcome = Some(outcome.clone());
+                self.app.cellular_done(Ok(outcome.report), now);
+            } else {
+                // Nothing useful is running; kill what was partly started
+                // and let the page report the reason.
+                cellular::stop(&outcome);
+                self.app.cellular_done(Err(outcome.report), now);
+            }
+        } else if self.cellular_worker.as_ref().is_some_and(cellular::Worker::ended) {
+            self.cellular_worker = None;
+            self.app.cellular_done(Err("the cellular worker ended without a report".into()), now);
+        }
         Ok(())
     }
 
@@ -4075,6 +4129,7 @@ impl Pages<'_> {
                 Ok(text) if self.app.apply_layout(&text) => self.app.layout_imported(now),
                 _ => self.app.layout_failed(now),
             },
+            Effect::Cellular(on) => self.cellular_switch(on, now)?,
             Effect::WlanSettings { auto_join, remember } => {
                 wlan_worker(&self.wlan)?.send(wlan::Command::Settings { auto_join, remember });
             }

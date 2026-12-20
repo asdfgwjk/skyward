@@ -15,6 +15,8 @@ mod browser;
 mod decrypt;
 #[cfg(target_os = "android")]
 mod apps;
+#[cfg(target_os = "android")]
+mod cellular;
 mod appstate;
 mod fast_charge;
 mod fetch;

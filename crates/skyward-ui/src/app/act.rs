@@ -11,6 +11,21 @@ impl App {
             Action::BrowserCancel => return vec![Effect::BrowserCancel],
             Action::BrowserRetry => return vec![Effect::BrowserRetry],
             Action::BrowserTempConfirm => return vec![Effect::BrowserTempConfirm],
+            // The baseband experiment is started only when asked, and its
+            // switch does nothing while the runtime is working on it.
+            Action::CellularToggle => match &self.state.cellular {
+                Cellular::Off | Cellular::Failed(_) => {
+                    self.state.cellular = Cellular::Starting;
+                    self.refresh();
+                    return vec![Effect::Cellular(true)];
+                }
+                Cellular::On(_) => {
+                    self.state.cellular = Cellular::Stopping;
+                    self.refresh();
+                    return vec![Effect::Cellular(false)];
+                }
+                Cellular::Starting | Cellular::Stopping => {}
+            },
             Action::PowerMenu => {
                 if self.screen() == Screen::Control {
                     self.stack.pop();
