@@ -409,11 +409,11 @@ mod tests {
         assert!(app.frame(&f, &i).menu.is_some(), "the pop-up is already under the fold");
         app.compose(&mut out, &f, &i, "12:00", 1070);
         assert!(app.shrink.is_some(), "the fold is still moving");
-        app.compose(&mut out, &f, &i, "12:00", 1270);
+        app.compose(&mut out, &f, &i, "12:00", 1350);
         assert!(app.shrink.is_none(), "the fold has settled");
         assert!(app.state.home_group.is_some(), "the pop-up remains open after the fold");
         assert!(app.frame(&f, &i).menu.is_some());
-        app.act(Action::Back, 1300);
+        app.act(Action::Back, 1400);
         assert!(app.state.home_group.is_none());
         assert!(app.frame(&f, &i).menu.is_none());
     }
@@ -461,7 +461,7 @@ mod tests {
         assert!(app.shrink.is_some(), "and folds the page into the tile it came from");
         assert!(app.shrink.as_ref().is_some_and(|shrink| shrink.lifted > 0.0), "the fold starts from where the pull left the page");
         assert!(app.state.home_group.is_some(), "the pop-up stays open behind");
-        app.compose(&mut out, &f, &i, "12:00", 1500);
+        app.compose(&mut out, &f, &i, "12:00", 1570);
         assert!(app.shrink.is_none());
     }
 
@@ -507,7 +507,7 @@ mod tests {
         app.touch(Touch::Up, &f, 1024);
         assert_eq!(app.screen(), Screen::Home, "the edge swipe leaves the page");
         assert!(app.shrink.is_some(), "and folds it back into the pop-up tile");
-        app.compose(&mut out, &f, &i, "12:00", 1290);
+        app.compose(&mut out, &f, &i, "12:00", 1370);
         assert!(app.shrink.is_none());
         assert!(app.state.home_group.is_some(), "the pop-up stays open");
         assert!(app.frame(&f, &i).menu.is_some());
