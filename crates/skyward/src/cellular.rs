@@ -569,7 +569,33 @@ fn run() -> Outcome {
         // Restart each instance now, keeping the other instance's vote so
         // pm-service leaves the modem running.
         let credentials = Credentials::radio(&known);
-        for (label, args, slot) in [("qcrild", &[][..], 1u32), ("qcrild2", &["-c", "2"][..], 2u32)] {
+        for attempt in 0..2 {
+            if attempt > 0 {
+                // qcrild's QMI clients time out after about five seconds.
+                // The modem registers DMS/NAS/UIM a little after its
+                // subsystem services, so wait for those before giving
+                // qcrild its second chance; otherwise both attempts abort.
+                let wait_started = Instant::now();
+                let until = wait_started + Duration::from_secs(20);
+                let mut ready = false;
+                while Instant::now() < until {
+                    if let Some(text) = qrtr_lookup_output(&libraries)
+                        && text.contains("Device Management Service")
+                        && text.contains("Network Access Service")
+                        && text.contains("User Identity Module service")
+                    {
+                        ready = true;
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                note(&format!(
+                    "modem network QMI services ready={ready} after {:?}",
+                    wait_started.elapsed()
+                ));
+                log_qrtr_services(&libraries, "network qmi ready");
+            }
+            for (label, args, slot) in [("qcrild", &[][..], 1u32), ("qcrild2", &["-c", "2"][..], 2u32)] {
             let Some(pos) = started.iter().position(|(name, _)| *name == label) else {
                 continue;
             };
@@ -606,6 +632,7 @@ fn run() -> Outcome {
                     note(&why);
                     parts.push(why);
                 }
+            }
             }
         }
         std::thread::sleep(Duration::from_secs(5));
@@ -801,6 +828,19 @@ fn vendor_directory_interface() -> Result<String> {
 /// Ask the kernel's QRTR name service what QMI services the modem (and the
 /// other remote processors) actually announced. qcrild can only initialise
 /// its QMI clients against services that are present here.
+fn qrtr_lookup_output(libraries: &str) -> Option<String> {
+    let path = "/vendor/bin/qrtr-lookup";
+    if !Path::new(path).exists() {
+        return None;
+    }
+    let mut cmd = Command::new(path);
+    environment(&mut cmd, libraries);
+    match cmd.output() {
+        Ok(out) if out.status.success() => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
+        _ => None,
+    }
+}
+
 fn log_qrtr_services(libraries: &str, when: &str) {
     let path = "/vendor/bin/qrtr-lookup";
     if !Path::new(path).exists() {
