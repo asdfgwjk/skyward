@@ -1050,19 +1050,24 @@ fn set_capabilities(mask: u64) -> io::Result<()> {
 fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     let radio = id(known, "radio", 1001);
     let system = id(known, "system", 1000);
-    // The installed system has /system/vendor -> /vendor. libdsi (loaded
-    // into qcrild) reads /system/vendor/etc/data/dsi_config.xml by that
-    // fixed path and aborts in its __dsi_init_ex thread when it cannot load
-    // it. A recovery's /system is its own ramdisk and has no such link.
-    let vendor = Path::new("/vendor");
-    let system_vendor = Path::new("/system/vendor");
-    if fs::symlink_metadata(system_vendor).is_err() && vendor.is_dir() {
-        match std::os::unix::fs::symlink(vendor, system_vendor) {
-            Ok(()) => note("linked /system/vendor -> /vendor for dsi_config.xml"),
-            Err(e) => note(&format!("could not link /system/vendor -> /vendor: {e}")),
+    // libdsi (loaded into qcrild) reads /system/vendor/etc/data/dsi_config.xml
+    // by that fixed path and aborts in its __dsi_init_ex thread when it
+    // cannot load it. A recovery's /system is its own ramdisk and has no
+    // such file. Provide only that file: linking the whole /system/vendor to
+    // /vendor exposed vendor libraries to the browser's self-contained WPE
+    // stack and broke its GLib/WebProcess startup.
+    let vendor_dsi = Path::new("/vendor/etc/data/dsi_config.xml");
+    let system_dsi = Path::new("/system/vendor/etc/data/dsi_config.xml");
+    if vendor_dsi.is_file() && !system_dsi.is_file() {
+        for dir in ["/system/vendor", "/system/vendor/etc", "/system/vendor/etc/data"] {
+            if let Err(e) = fs::create_dir_all(dir) {
+                note(&format!("could not make {dir} for dsi_config.xml: {e}"));
+            }
         }
-    } else if !system_vendor.join("etc/data/dsi_config.xml").is_file() {
-        note("/system/vendor exists but /system/vendor/etc/data/dsi_config.xml is not there");
+        match std::os::unix::fs::symlink(vendor_dsi, system_dsi) {
+            Ok(()) => note("linked /system/vendor/etc/data/dsi_config.xml -> /vendor/etc/data/dsi_config.xml"),
+            Err(e) => note(&format!("could not link dsi_config.xml: {e}")),
+        }
     }
     // qcrild sets these two to false when it reaches its QMI-capable init.
     // They are read-only, so its property_set fails; set them once before
