@@ -420,7 +420,6 @@ impl App {
         if let Some((text, _)) = &self.toast {
             widgets::toast(out, &t, f, text, self.state.record.on);
         }
-        self.compose_browser_prompt(out, f, now);
         if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
             out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
         }
@@ -435,6 +434,9 @@ impl App {
                 widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
             }
         }
+        // The prompt is above the page pop-up, the back cue and a shrink,
+        // as its touch handling already is.
+        self.compose_browser_prompt(out, f, now);
     }
 
     /// Fold a page opened from the home pop-up back into its tile: the page

@@ -219,6 +219,30 @@ mod tests {
     use crate::lang::same;
 
     #[test]
+    fn the_browser_prompt_covers_a_home_pop_up() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        assert!(app.frame(&f, &i).menu.is_some(), "the home pop-up is open first");
+        let rows: PromptRows = vec![vec![(same("Cancel"), Action::BrowserCancel)]];
+        app.show_browser_prompt(same("Browser exited"), "The browser process ended.".into(), rows, 0);
+        let mut out = Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        let body = app.browser_prompt.as_ref().map(|p| p.body.clone()).unwrap_or_default();
+        let rows = app.browser_prompt.as_ref().map(|p| p.rows.clone()).unwrap_or_default();
+        let t = app.theme();
+        let geom = geometry(&t, &f, &body, &rows);
+        let x = (geom.card.x + geom.card.w / 2.0) as u32;
+        let y = (geom.card.y + t.m.dp(8.0)) as u32;
+        let k = ((y * W + x) * 4) as usize;
+        assert_eq!(
+            [out.data[k], out.data[k + 1], out.data[k + 2], out.data[k + 3]],
+            [t.pal.card.r, t.pal.card.g, t.pal.card.b, t.pal.card.a],
+            "the prompt's card is above the home pop-up and its dimming"
+        );
+    }
+
+    #[test]
     fn the_browser_prompt_answers_the_key_under_the_finger() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
