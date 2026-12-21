@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/prctl.h>
 
 static void line(const char *text) {
     ssize_t ignored = write(2, text, strlen(text));
@@ -37,9 +38,14 @@ __attribute__((noreturn)) static void trace_abort(void) {
         _exit(134);
     }
     aborting = 1;
-    static const char head[] = "[qcril-trace] abort called; stack:\n";
-    ssize_t ignored = write(2, head, sizeof(head) - 1);
-    (void)ignored;
+    char name[32] = "?";
+    (void)prctl(PR_GET_NAME, name, 0, 0, 0);
+    char head[128];
+    int head_len = snprintf(head, sizeof(head), "[qcril-trace] abort called; pid=%d comm=%s; stack:\n", (int)getpid(), name);
+    if (head_len > 0) {
+        ssize_t ignored = write(2, head, (size_t)head_len < sizeof(head) ? (size_t)head_len : sizeof(head) - 1);
+        (void)ignored;
+    }
     void *frames[40];
     int count = backtrace(frames, 40);
     char out[640];

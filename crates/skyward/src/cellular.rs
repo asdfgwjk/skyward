@@ -1063,6 +1063,14 @@ fn prepare(known: &HashMap<String, u32>) -> Result<()> {
             Err(e) => note(&format!("could not link /system/vendor -> /vendor: {e}")),
         }
     }
+    // The stock fstab mounts oplusreserve2 at /mnt/vendor/oplusreserve.
+    // /mnt/vendor/oplusreserve/radio holds Oplus radio's operator/eSIM
+    // configuration. Recovery's mount table here does not include it, so
+    // qcrild sees an empty directory instead of the phone's settings.
+    match skyward_block::fstab::mount("oplusreserve2") {
+        Ok(at) => note(&format!("oplusreserve2 is mounted on {}", at.display())),
+        Err(e) => note(&format!("oplusreserve2 could not be mounted: {e:#}")),
+    }
     // RF calibration and other modem files are reached as /persist by
     // vendor programs. The recovery mounts the block at /mnt/vendor/persist
     // but does not give it the stock /persist name.

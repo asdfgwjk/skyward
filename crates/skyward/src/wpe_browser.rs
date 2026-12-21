@@ -1224,6 +1224,11 @@ impl Session {
                 preload.push_str(":/system/lib64/libqcril_trace.so");
             }
         }
+        // The abort stack is inside g_object_new of a GUnixFDMessage. The
+        // bundle sets its own GObject up; keep its memory out of the slice
+        // allocator's reuse path as the next control.
+        env.retain(|(key, _)| key != "G_SLICE");
+        env.push(("G_SLICE".into(), "always-malloc".into()));
         Session::spawn_with_env(root, w, h, env, prefs, start_url)
     }
 

@@ -572,8 +572,6 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (mode == "power") {
-        report("modem.enableModem", modem->enableModem(serial++, true));
-        std::this_thread::sleep_for(std::chrono::seconds(2));
         report("modem.setRadioPower", modem->setRadioPower(serial++, true, false, false));
         std::this_thread::sleep_for(std::chrono::seconds(1));
         bool ready = false;
