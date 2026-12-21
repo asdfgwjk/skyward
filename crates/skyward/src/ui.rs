@@ -58,6 +58,7 @@ use skyward_ui::app::{
     DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE, NotUnlocked,
 };
 use skyward_ui::fmt::TimeZone;
+use skyward_ui::slots::Touch as FingerTouch;
 use skyward_ui::settings::{Kept, Keeper};
 use skyward_ui::surface::kms::KmsSurface;
 use skyward_ui::{Canvas, Fonts, Lang, Surface};
@@ -1577,6 +1578,10 @@ struct Pages<'a> {
     /// The control center pulled down from the status bar, while the finger
     /// holds it.
     sheet: Option<Sheet>,
+    /// The sheet's gesture came from the browser's multi-finger stream. The
+    /// paired single-finger Touch events (finger 0) must be swallowed until
+    /// its Touch::Up, or the control-center page would see them duplicated.
+    sheet_from_finger: bool,
     /// The frames the screen is being written out as, while it records.
     /// The password typed on the unlock page, to be kept once it opens what
     /// it was typed for, where the user asked it to be.
@@ -1938,6 +1943,7 @@ impl<'a> Pages<'a> {
             blanked: false,
             last_tap: None,
             sheet: None,
+            sheet_from_finger: false,
             pending_code: None,
             remember_tried: false,
             fastboot,
@@ -3729,68 +3735,104 @@ impl Pages<'_> {
         })
     }
 
+    /// Start the sheet from the status bar pull. Gives whether this touch
+    /// was the pull's.
+    fn sheet_down(&mut self, y: f32, now: u64) -> bool {
+        let m = self.app.theme().m;
+        if self.sheet.is_some() || y >= m.dp(48.0) {
+            return false;
+        }
+        self.app.browser_activity(now);
+        let closing = self.app.screen() == Screen::Control;
+        self.sheet = Some(Sheet { start_y: y, offset: 0.0, closing });
+        if !closing {
+            // The panel comes down with the finger, the app's own
+            // compose drawing it; the app is on the control center
+            // from the first frame, over the page it hides.
+            self.app.open_over(Screen::Control);
+            self.app.reveal_control(0.0);
+        }
+        self.app.refresh();
+        true
+    }
+
+    fn sheet_move(&mut self, y: f32, now: u64) -> bool {
+        let m = self.app.theme().m;
+        let Some(sheet) = self.sheet.as_mut() else { return false };
+        let closing = sheet.closing;
+        let travel = if closing { sheet.start_y - y } else { y - sheet.start_y };
+        sheet.offset = travel.clamp(0.0, m.h as f32);
+        // The panel's foot is at the finger, not a touch's travel
+        // into the status bar: the page shows below the finger
+        // and not a row higher.
+        self.app.reveal_control(y);
+        self.app.browser_activity(now);
+        true
+    }
+
+    fn sheet_up(&mut self, now: u64) -> bool {
+        let m = self.app.theme().m;
+        let Some(sheet) = self.sheet.take() else { return false };
+        let offset = sheet.offset;
+        if sheet.closing {
+            if offset > m.h as f32 * 0.2 {
+                self.app.close_over();
+            } else {
+                self.app.reveal_control(m.h as f32);
+            }
+        } else if offset > m.h as f32 * 0.15 {
+            self.app.reveal_control(m.h as f32);
+        } else {
+            self.app.close_over();
+        }
+        self.app.refresh();
+        self.app.browser_activity(now);
+        true
+    }
+
     /// A touch on the status bar pulls the control center down with the
     /// finger, and lets it go up again where it was let go: the page drawn
     /// under it is the one the pull reveals. Gives whether the touch was the
-    /// pull's.
+    /// pull's. The browser takes the multi-finger stream, so when it owns
+    /// the panel the pull is read from Finger; its paired Touch stream is
+    /// swallowed until that finger's Touch::Up.
     fn sheet_holds(&mut self, ev: &Event) -> bool {
-        // The WPE browser owns the panel; its own chrome answers the top.
-        if self.wpe_browser.is_some() || self.app.browser_prompt_open() {
+        // The browser's prompt sits over everything; the lock screen is
+        // dragged by the sheet's own finger.
+        if self.app.browser_prompt_open() || self.app.screen() == Screen::Lock {
             return false;
         }
-        // The lock screen is dragged by the sheet's own finger; a touch at
-        // its top is not the control center's pull.
-        if self.app.screen() == Screen::Lock {
-            return false;
-        }
-        let m = self.app.theme().m;
-        match ev {
-            Event::Touch(Touch::Down(_, y), _) if self.sheet.is_none() && *y < m.dp(48.0) => {
-                let closing = self.app.screen() == Screen::Control;
-                self.sheet = Some(Sheet { start_y: *y, offset: 0.0, closing });
-                if !closing {
-                    // The panel comes down with the finger, the app's own
-                    // compose drawing it; the app is on the control center
-                    // from the first frame, over the page it hides.
-                    self.app.open_over(Screen::Control);
-                    self.app.reveal_control(0.0);
+        let browser = self.wpe_browser.is_some();
+        if browser {
+            // The sheet's paired Touch events are not the browser's, and
+            // must not reach the control-center page under the finger.
+            if let Event::Touch(touch, _) = ev
+                && (self.sheet.is_some() || self.sheet_from_finger)
+            {
+                if matches!(touch, Touch::Up) {
+                    self.sheet_from_finger = false;
                 }
-                self.app.refresh();
-                true
+                return true;
             }
-            Event::Touch(Touch::Move(_, y), _) => match &mut self.sheet {
-                Some(sheet) => {
-                    let closing = sheet.closing;
-                    let travel = if closing { sheet.start_y - y } else { y - sheet.start_y };
-                    sheet.offset = travel.clamp(0.0, m.h as f32);
-                    // The panel's foot is at the finger, not a touch's travel
-                    // into the status bar: the page shows below the finger
-                    // and not a row higher.
-                    self.app.reveal_control(*y);
-                    true
-                }
-                None => false,
-            },
-            Event::Touch(Touch::Up, _) => match self.sheet.take() {
-                Some(sheet) => {
-                    let offset = sheet.offset;
-                    if sheet.closing {
-                        if offset > m.h as f32 * 0.2 {
-                            self.app.close_over();
-                        } else {
-                            self.app.reveal_control(m.h as f32);
-                        }
-                    } else if offset > m.h as f32 * 0.15 {
-                        self.app.reveal_control(m.h as f32);
-                    } else {
-                        self.app.close_over();
+            match ev {
+                Event::Finger(FingerTouch::Down(0, _, y), at) => {
+                    let started = self.sheet_down(*y, *at);
+                    if started {
+                        self.sheet_from_finger = true;
                     }
-                    self.app.refresh();
-                    true
+                    started
                 }
-                None => false,
-            },
-            _ => false,
+                Event::Finger(FingerTouch::Move(0, _, y), at) => self.sheet_move(*y, *at),
+                Event::Finger(FingerTouch::Up(0), at) => self.sheet_up(*at),
+                _ => false,
+            }
+        } else {
+            match ev {
+                Event::Touch(Touch::Down(_, y), at) => self.sheet_down(*y, *at),
+                Event::Touch(Touch::Move(_, y), at) => self.sheet_move(*y, *at),
+                Event::Touch(Touch::Up, at) => self.sheet_up(*at),
+                _ => false,
+            }
         }
     }
 
