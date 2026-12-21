@@ -487,11 +487,12 @@ fn run() -> Outcome {
         }
     }
     if modem_running {
+        std::thread::sleep(Duration::from_secs(5));
+        log_qrtr_services(&libraries, "modem up");
         // qcrild started so early that its QMI clients were created before
         // the modem firmware. Stock starts qcrild after the modem is up.
         // Restart each instance now, keeping the other instance's vote so
         // pm-service leaves the modem running.
-        std::thread::sleep(Duration::from_secs(5));
         let credentials = Credentials::radio(&known);
         for (label, args, slot) in [("qcrild", &[][..], 1u32), ("qcrild2", &["-c", "2"][..], 2u32)] {
             let Some(pos) = started.iter().position(|(name, _)| *name == label) else {
@@ -535,6 +536,7 @@ fn run() -> Outcome {
         std::thread::sleep(Duration::from_secs(5));
         registered = radio_services(installed_sdk);
         note(&format!("radio services after qcrild restart: {registered:?}"));
+        log_qrtr_services(&libraries, "qcrild restored");
         std::thread::sleep(Duration::from_secs(2));
     } else {
         parts.push("modem: did not come online through pm-service".into());
@@ -719,6 +721,33 @@ fn vendor_directory_interface() -> Result<String> {
     let binder = skyward_binder::driver::Binder::vendor()?;
     let directory = binder.directory()?;
     skyward_binder::service::interface(&directory)
+}
+
+/// Ask the kernel's QRTR name service what QMI services the modem (and the
+/// other remote processors) actually announced. qcrild can only initialise
+/// its QMI clients against services that are present here.
+fn log_qrtr_services(libraries: &str, when: &str) {
+    let path = "/vendor/bin/qrtr-lookup";
+    if !Path::new(path).exists() {
+        note(&format!("qrtr-lookup missing at {when}"));
+        return;
+    }
+    let mut cmd = Command::new(path);
+    environment(&mut cmd, libraries);
+    match cmd.output() {
+        Ok(out) => {
+            note(&format!("qrtr-lookup at {when}: status {:?}", out.status));
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines().take(200) {
+                note(&format!("qrtr-lookup at {when}: {line}"));
+            }
+            let errors = String::from_utf8_lossy(&out.stderr);
+            for line in errors.lines().take(20) {
+                note(&format!("qrtr-lookup at {when} stderr: {line}"));
+            }
+        }
+        Err(e) => note(&format!("qrtr-lookup at {when} could not run: {e}")),
+    }
 }
 
 fn vendor_services(installed_sdk: u32) -> Result<Vec<String>> {
