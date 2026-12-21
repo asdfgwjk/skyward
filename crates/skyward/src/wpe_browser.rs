@@ -61,7 +61,7 @@ use crate::wpe_test::{FrameKind, FrameRead, SnapshotFrame, parse_snapshot_into};
 use anyhow::{Context, Result};
 use std::collections::VecDeque;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -1059,6 +1059,9 @@ pub struct Session {
     /// Where the launcher's words are kept.
     pub log_path: PathBuf,
     last_snapshot_asked: Option<Instant>,
+    /// The first page has announced a finished load. Host snapshots wait for
+    /// it, so they do not race the launcher's WebProcess startup.
+    initial_load_done: bool,
     last_frame_at: Option<Instant>,
     /// Last HEARTBEAT event, and session start for its grace.
     last_heartbeat_at: Option<Instant>,
@@ -1151,6 +1154,55 @@ impl BrowserPrefs {
     pub fn user_agent(&self) -> &'static str {
         if self.desktop { DESKTOP_UA } else { MOBILE_UA }
     }
+}
+
+
+/// The launcher's `browser_load`, `on_load_changed` and `on_load_failed`
+/// immediately request a WebKit snapshot. That request runs before the new
+/// WPEWebProcess is ready and the bundled WebKit's GLib/GObject path can
+/// abort. Their three `bl browser_expedite_snapshot` instructions in the
+/// fixed bundle are replaced with NOPs; the host still asks for a snapshot
+/// after the page has finished loading. If a different launcher is present
+/// nothing is changed.
+fn skip_launcher_load_snapshots(root: &Path, log: &mut fs::File) {
+    const PATCHES: [(u64, [u8; 4], &str); 3] = [
+        // browser_load -> "load"
+        (0x13644, [0x07, 0x08, 0x00, 0x94], "load"),
+        // on_load_changed -> "load-changed"
+        (0x126f4, [0xdb, 0x0b, 0x00, 0x94], "load-changed"),
+        // on_load_failed -> "load-failed"
+        (0x12a0c, [0x15, 0x0b, 0x00, 0x94], "load-failed"),
+    ];
+    const NOP: [u8; 4] = [0x1f, 0x20, 0x03, 0xd5];
+    let path = root.join("out/wpe-launcher");
+    let Ok(meta) = fs::metadata(&path) else { return };
+    if meta.len() < 0x13648 {
+        return;
+    }
+    let Ok(mut file) = fs::OpenOptions::new().read(true).write(true).open(&path) else {
+        let _ = writeln!(log, "[skyward] browser launcher snapshot patch: cannot open {}", path.display());
+        return;
+    };
+    for (offset, expected, label) in PATCHES {
+        let mut bytes = [0u8; 4];
+        if file.seek(SeekFrom::Start(offset)).is_err() || file.read_exact(&mut bytes).is_err() {
+            let _ = writeln!(log, "[skyward] browser launcher snapshot patch: short read at {offset:#x} ({label})");
+            continue;
+        }
+        if bytes == NOP {
+            continue;
+        }
+        if bytes != expected {
+            let _ = writeln!(log, "[skyward] browser launcher snapshot patch: unknown bytes at {offset:#x} ({label}); left alone");
+            continue;
+        }
+        if file.seek(SeekFrom::Start(offset)).is_ok() && file.write_all(&NOP).is_ok() {
+            let _ = writeln!(log, "[skyward] browser launcher: skipped the {label} load-time SNAPSHOT call");
+        } else {
+            let _ = writeln!(log, "[skyward] browser launcher snapshot patch: write failed at {offset:#x}");
+        }
+    }
+    let _ = file.sync_all();
 }
 
 impl Session {
@@ -1310,6 +1362,7 @@ impl Session {
         let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let _ = writeln!(log, "=== wpe browser session start (unix {started}) viewport {w}x{h} stream {} url {start_url} zoom_percent={} pinch={} desktop={} launcher_zoom={:.3} ua={} ===", stream.display(), prefs.zoom_percent, prefs.pinch, prefs.desktop, prefs.launcher_zoom_for(w), prefs.user_agent());
         let _ = log.sync_all();
+        skip_launcher_load_snapshots(root, &mut log);
 
         use std::os::unix::process::CommandExt;
         let launcher = root.join("out/wpe-launcher");
@@ -1340,6 +1393,7 @@ impl Session {
             state: PageState { uri: start_url, ..PageState::default() },
             log_path,
             last_snapshot_asked: None,
+            initial_load_done: false,
             last_frame_at: None,
             last_heartbeat_at: None,
             spawned_at: Instant::now(),
@@ -1452,6 +1506,9 @@ impl Session {
                             if matches!(event, BrowserEvent::Heartbeat { .. }) {
                                 self.last_heartbeat_at = Some(Instant::now());
                             }
+                            if matches!(event, BrowserEvent::State { loading: false, .. } | BrowserEvent::Error(_)) {
+                                self.initial_load_done = true;
+                            }
                             self.state.apply(&event);
                             if matches!(event, BrowserEvent::Snapshot { .. }) {
                                 polled.snapshot_events += 1;
@@ -1556,7 +1613,11 @@ impl Session {
         // and the ask/expedite churn only stole CPU and let
         // PPM snapshots overwrite SKFR frames (flicker).
         let frames_fresh = self.real_frame_seen && self.last_frame_at.is_some_and(|at| at.elapsed() < Duration::from_millis(1000));
-        if self.exited.is_none() && !frames_fresh && self.source.wants_snapshot_requests() {
+        if self.exited.is_none()
+            && self.initial_load_done
+            && !frames_fresh
+            && self.source.wants_snapshot_requests()
+        {
             let stale = self.state.loading && self.last_frame_at.is_none_or(|at| at.elapsed() >= LOADING_FRAME_STALE);
             let throttled = self.last_snapshot_asked.is_some_and(|at| at.elapsed() < SNAPSHOT_EVERY);
             if (self.snapshot_wanted || stale) && !throttled {

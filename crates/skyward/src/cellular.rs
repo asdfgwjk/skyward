@@ -1050,23 +1050,27 @@ fn set_capabilities(mask: u64) -> io::Result<()> {
 fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     let radio = id(known, "radio", 1001);
     let system = id(known, "system", 1000);
-    // libdsi (loaded into qcrild) reads /system/vendor/etc/data/dsi_config.xml
-    // by that fixed path and aborts in its __dsi_init_ex thread when it
-    // cannot load it. A recovery's /system is its own ramdisk and has no
-    // such file. Provide only that file: linking the whole /system/vendor to
-    // /vendor exposed vendor libraries to the browser's self-contained WPE
-    // stack and broke its GLib/WebProcess startup.
-    let vendor_dsi = Path::new("/vendor/etc/data/dsi_config.xml");
-    let system_dsi = Path::new("/system/vendor/etc/data/dsi_config.xml");
-    if vendor_dsi.is_file() && !system_dsi.is_file() {
-        for dir in ["/system/vendor", "/system/vendor/etc", "/system/vendor/etc/data"] {
-            if let Err(e) = fs::create_dir_all(dir) {
-                note(&format!("could not make {dir} for dsi_config.xml: {e}"));
-            }
+    // libdsi (loaded into qcrild) needs the installed system's
+    // /system/vendor view (dsi_config.xml and the vendor libraries its
+    // QMI data path reaches). The installed system has /system/vendor ->
+    // /vendor; a recovery's /system is its own ramdisk and has no such link.
+    let vendor = Path::new("/vendor");
+    let system_vendor = Path::new("/system/vendor");
+    if fs::symlink_metadata(system_vendor).is_err() && vendor.is_dir() {
+        match std::os::unix::fs::symlink(vendor, system_vendor) {
+            Ok(()) => note("linked /system/vendor -> /vendor for libdsi"),
+            Err(e) => note(&format!("could not link /system/vendor -> /vendor: {e}")),
         }
-        match std::os::unix::fs::symlink(vendor_dsi, system_dsi) {
-            Ok(()) => note("linked /system/vendor/etc/data/dsi_config.xml -> /vendor/etc/data/dsi_config.xml"),
-            Err(e) => note(&format!("could not link dsi_config.xml: {e}")),
+    }
+    // RF calibration and other modem files are reached as /persist by
+    // vendor programs. The recovery mounts the block at /mnt/vendor/persist
+    // but does not give it the stock /persist name.
+    let persist = Path::new("/persist");
+    let persist_mount = Path::new("/mnt/vendor/persist");
+    if fs::symlink_metadata(persist).is_err() && persist_mount.is_dir() {
+        match std::os::unix::fs::symlink(persist_mount, persist) {
+            Ok(()) => note("linked /persist -> /mnt/vendor/persist"),
+            Err(e) => note(&format!("could not link /persist -> /mnt/vendor/persist: {e}")),
         }
     }
     // qcrild sets these two to false when it reaches its QMI-capable init.
