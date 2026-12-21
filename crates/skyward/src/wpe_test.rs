@@ -1599,9 +1599,34 @@ fn browser_attempt() -> FrameAttempt {
 /// route is chosen from what this phone has: PD2031's Mali library, the
 /// mounted system's EGL on the Ace 6 and other Adreno phones, or the
 /// bundle's stub EGL where neither driver is present.
+/// The platform `libEGL.so` on the installed system does not carry the GLES
+/// entry points itself: it dlopens the system's `libGLESv2.so` and
+/// `libGLESv1_CM.so` by the fixed paths `/system/lib64/...`. In recovery
+/// `/system` is the recovery's own ramdisk, which has neither, so the
+/// platform EGL wrapper aborts before Adreno's vendor driver is reached.
+/// Give it the installed system's wrappers through links in the recovery's
+/// `/system/lib64`; the wrappers in turn load the Adreno driver from
+/// `/vendor/lib64/egl`.
+fn provide_system_gles_wrappers() {
+    for name in ["libGLESv2.so", "libGLESv1_CM.so", "libGLESv3.so"] {
+        let source = format!("/mnt/system/system/lib64/{name}");
+        let target = format!("/system/lib64/{name}");
+        if !Path::new(&source).exists() || Path::new(&target).exists() {
+            continue;
+        }
+        match std::os::unix::fs::symlink(&source, &target) {
+            Ok(()) => note(&format!("browser: linked {target} -> {source} for the platform EGL wrapper")),
+            Err(e) => note(&format!("browser: could not link {target} -> {source}: {e}")),
+        }
+    }
+}
+
 pub fn browser_env(root: &Path) -> Result<Vec<(String, String)>> {
     let mut attempt = browser_attempt();
     make_runnable(root)?;
+    if attempt.egl_mode == "vendor-system" {
+        provide_system_gles_wrappers();
+    }
     if let Some(missing) = prepare_egl_links(root, &attempt)? {
         note(&format!("the browser's {} EGL is not there ({}); falling back to the bundle EGL", attempt.egl_mode, missing.display()));
         attempt = FrameAttempt { egl_mode: "stub", ..attempt };
