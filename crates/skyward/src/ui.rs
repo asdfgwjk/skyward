@@ -3750,6 +3750,13 @@ impl Pages<'_> {
             // compose drawing it; the app is on the control center
             // from the first frame, over the page it hides.
             self.app.open_over(Screen::Control);
+            if self.wpe_browser.is_some() {
+                // The WPE browser is outside the pages' stack. Without
+                // this the control center would draw the App's home page
+                // under its glass and hide the browser. The browser's
+                // last composed panel is what the shade comes down over.
+                self.app.set_control_under_canvas(self.screen.clone());
+            }
             self.app.reveal_control(0.0);
         }
         self.app.refresh();

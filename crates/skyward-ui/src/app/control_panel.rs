@@ -111,6 +111,17 @@ impl App {
         true
     }
 
+    /// Use an already drawn screen as the page under the panel. The WPE
+    /// browser lives outside the pages' stack, so its frame is not a
+    /// `Screen` render; keeping the captured browser canvas here lets the
+    /// shade pull down over the browser rather than over the home page
+    /// underneath it.
+    pub fn set_control_under_canvas(&mut self, canvas: Canvas) {
+        let radius = self.theme().m.dp(18.0) as u32;
+        self.control_under_blurred = Some(blur_canvas(&canvas, radius));
+        self.control_under_canvas = Some(canvas);
+    }
+
     /// Draw the page under the panel, then the panel itself, cut under the
     /// phone's state with both bottom corners rounded. A finger can have
     /// carried the panel up, and the page under shows below it.
