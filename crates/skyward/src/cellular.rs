@@ -1054,39 +1054,83 @@ fn set_capabilities(mask: u64) -> io::Result<()> {
 /// Make the folders and the prebuilt qcril databases the phone's own init
 /// makes before the radio starts. A file that is already there is left as
 /// the installed system last wrote it.
-/// The project number and market name select the Oplus radio path. Recovery's
-/// property service has neither: the vendor build.prop is mounted after it
-/// starts. Set only these two before qcrild; the broad property adoption
-/// experiment in r86 showed that the rest can be persisted by the normal
-/// system already or are not needed for this first binder test.
-fn adopt_oplus_radio_properties() {
-    let Ok(Some(slot)) = skyward_vab::current_slot() else {
-        note("no current slot to read the Oplus radio properties from");
-        return;
-    };
-    let props = match skyward_info::installed_props(slot) {
-        Ok(props) => props,
-        Err(e) => {
-            note(&format!("could not read the installed Oplus radio properties: {e:#}"));
-            return;
+fn is_radio_property(name: &str) -> bool {
+    name == "ro.vendor.oplus.market.name"
+        || name == "ro.vendor.oplus.radio.project"
+        || name == "ro.boot.wificountrycode"
+        || name == "ril.subscription.types"
+        || name.starts_with("ro.vendor.oplus.radio.")
+        || name.starts_with("persist.radio.")
+        || name.starts_with("persist.vendor.radio.")
+        || name.starts_with("persist.vendor.oplus.radio.")
+        || name.starts_with("persist.sys.oplus.radio.")
+}
+
+/// The installed ColorOS has radio/region properties in its ODM/VENDOR
+/// build.prop files and persistent values in /data/property. Recovery's
+/// property service starts before /data is decrypted and before ODM is
+/// mounted, so qcrild here sees neither. With r93's /dev/vndbinder fix the
+/// qtiPeripheralMgr path no longer aborts on these properties, so adopt the
+/// full radio set now; persistent values win over build.prop defaults.
+fn adopt_radio_properties() {
+    let mut changed = 0usize;
+    let mut considered = 0usize;
+    let slot = skyward_vab::current_slot().ok().flatten();
+    if let Some(slot) = slot {
+        match skyward_info::installed_props(slot) {
+            Ok(props) => {
+                for (name, value) in &props {
+                    if !is_radio_property(name) {
+                        continue;
+                    }
+                    considered += 1;
+                    if skyward_sys::prop(name).as_deref() == Some(value.as_str()) {
+                        continue;
+                    }
+                    match skyward_sys::set_prop(name, value) {
+                        Ok(()) => changed += 1,
+                        Err(e) => note(&format!("could not adopt radio property {name}: {e:#}")),
+                    }
+                }
+            }
+            Err(e) => note(&format!("could not read the installed radio properties: {e:#}")),
         }
-    };
-    for name in ["ro.vendor.oplus.radio.project", "ro.vendor.oplus.market.name"] {
-        let Some(value) = props.get(name) else { continue };
-        if skyward_sys::prop(name).as_deref() == Some(value.as_str()) {
-            continue;
-        }
-        match skyward_sys::set_prop(name, value) {
-            Ok(()) => note(&format!("set {name}={value} before qcrild")),
-            Err(e) => note(&format!("could not set {name}: {e:#}")),
+    } else {
+        note("no current slot to read the installed radio properties from");
+    }
+    if let Ok(entries) = fs::read_dir("/data/property") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !is_radio_property(&name) {
+                continue;
+            }
+            let Ok(value) = fs::read_to_string(entry.path()) else { continue };
+            let value = value.trim_end_matches(['\n', '\0']);
+            considered += 1;
+            if skyward_sys::prop(&name).as_deref() == Some(value) {
+                continue;
+            }
+            match skyward_sys::set_prop(&name, value) {
+                Ok(()) => changed += 1,
+                Err(e) => note(&format!("could not adopt persistent radio property {name}: {e:#}")),
+            }
         }
     }
+    note(&format!(
+        "radio properties: considered={considered} changed={changed} market={:?} project={:?} mbn_path={:?} stack_id={:?} global_regionlock={:?} wificountry={:?}",
+        skyward_sys::prop("ro.vendor.oplus.market.name"),
+        skyward_sys::prop("ro.vendor.oplus.radio.project"),
+        skyward_sys::prop("persist.vendor.radio.mbn_path"),
+        skyward_sys::prop("persist.vendor.radio.stack_id"),
+        skyward_sys::prop("persist.sys.oplus.radio.globalregionlock"),
+        skyward_sys::prop("ro.boot.wificountrycode"),
+    ));
 }
 
 fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     let radio = id(known, "radio", 1001);
     let system = id(known, "system", 1000);
-    adopt_oplus_radio_properties();
+    adopt_radio_properties();
     // libdsi (loaded into qcrild) needs the installed system's
     // /system/vendor view (dsi_config.xml and the vendor libraries its
     // QMI data path reaches). The installed system has /system/vendor ->
