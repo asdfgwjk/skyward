@@ -555,16 +555,17 @@ fn run() -> Outcome {
         log_qrtr_services(&libraries, "modem up");
 
         // The kernel announces local QRTR services before the modem's HELLO
-        // has been answered, and never announces them again. Restart the two
-        // local QMI servers now that the modem is up, so their NEW_SERVER
-        // broadcasts are delivered. On this kernel the modem otherwise never
-        // learns about remote storage and its watchdog resets the phone
-        // about forty seconds later.
+        // has been answered. Restart pd-mapper after the modem is up so its
+        // NEW_SERVER broadcast is delivered. Do not restart rmt_storage: it
+        // was already visible and the modem had opened /boot/modem_fs1 and
+        // modem_fs2 through it; killing it there removes the modem's file
+        // system and RF calibration access (RadioError 71). The old
+        // workaround restarted both and made the baseband run, but the modem
+        // then reported NO_RF_CALIBRATION_INFO.
         let system = Credentials::system(&known);
         let system_libs = libraries.clone();
         let mut local_services: Vec<(&'static str, &str, Option<Credentials>, Option<&'static str>)> = vec![
             ("pd-mapper", PD_MAPPER, Some(system), Some("u:r:vendor_pd_mapper:s0")),
-            ("rmt_storage", RMT_STORAGE, None, None),
         ];
         for (label, path, who, domain) in local_services.drain(..) {
             let found = started.iter().position(|(name, _)| *name == label)
@@ -593,7 +594,7 @@ fn run() -> Outcome {
                 }
             }
         }
-        log_qrtr_services(&libraries, "rmt_storage/pd-mapper restored");
+        log_qrtr_services(&libraries, "pd-mapper restored");
 
         // qcrild started so early that its QMI clients were created before
         // the modem firmware. Stock starts qcrild after the modem is up.

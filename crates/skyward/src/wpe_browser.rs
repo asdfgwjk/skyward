@@ -1157,21 +1157,22 @@ impl BrowserPrefs {
 }
 
 
-/// The launcher's `browser_load`, `on_load_changed` and `on_load_failed`
-/// immediately request a WebKit snapshot. That request runs before the new
-/// WPEWebProcess is ready and the bundled WebKit's GLib/GObject path can
-/// abort. Their three `bl browser_expedite_snapshot` instructions in the
-/// fixed bundle are replaced with NOPs; the host still asks for a snapshot
-/// after the page has finished loading. If a different launcher is present
-/// nothing is changed.
+/// The launcher's load callbacks and periodic snapshot timer request a
+/// WebKit snapshot before the new WPEWebProcess is ready; the bundled
+/// WebKit's GLib/GObject path can abort at that point. Their `bl` calls in
+/// the fixed bundle are replaced with NOPs; the host still asks for a
+/// snapshot after the page has finished loading. If a different launcher
+/// is present nothing is changed.
 fn skip_launcher_load_snapshots(root: &Path, log: &mut fs::File) {
-    const PATCHES: [(u64, [u8; 4], &str); 3] = [
+    const PATCHES: [(u64, [u8; 4], &str); 4] = [
         // browser_load -> "load"
         (0x13644, [0x07, 0x08, 0x00, 0x94], "load"),
         // on_load_changed -> "load-changed"
         (0x126f4, [0xdb, 0x0b, 0x00, 0x94], "load-changed"),
         // on_load_failed -> "load-failed"
         (0x12a0c, [0x15, 0x0b, 0x00, 0x94], "load-failed"),
+        // browser_snap_tick -> request_snapshot (the periodic timer)
+        (0x21174, [0x32, 0xfd, 0xff, 0x97], "periodic snapshot timer"),
     ];
     const NOP: [u8; 4] = [0x1f, 0x20, 0x03, 0xd5];
     let path = root.join("out/wpe-launcher");
