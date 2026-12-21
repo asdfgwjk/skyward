@@ -1059,6 +1059,9 @@ pub struct Session {
     /// Where the launcher's words are kept.
     pub log_path: PathBuf,
     last_snapshot_asked: Option<Instant>,
+    /// The first page has announced a finished load. A host SNAPSHOT before
+    /// this raced the launcher's WebProcess startup.
+    initial_load_done: bool,
     last_frame_at: Option<Instant>,
     /// Last HEARTBEAT event, and session start for its grace.
     last_heartbeat_at: Option<Instant>,
@@ -1340,6 +1343,7 @@ impl Session {
             state: PageState { uri: start_url, ..PageState::default() },
             log_path,
             last_snapshot_asked: None,
+            initial_load_done: false,
             last_frame_at: None,
             last_heartbeat_at: None,
             spawned_at: Instant::now(),
@@ -1452,6 +1456,9 @@ impl Session {
                             if matches!(event, BrowserEvent::Heartbeat { .. }) {
                                 self.last_heartbeat_at = Some(Instant::now());
                             }
+                            if matches!(event, BrowserEvent::State { loading: false, .. } | BrowserEvent::Error(_)) {
+                                self.initial_load_done = true;
+                            }
                             self.state.apply(&event);
                             if matches!(event, BrowserEvent::Snapshot { .. }) {
                                 polled.snapshot_events += 1;
@@ -1556,7 +1563,11 @@ impl Session {
         // and the ask/expedite churn only stole CPU and let
         // PPM snapshots overwrite SKFR frames (flicker).
         let frames_fresh = self.real_frame_seen && self.last_frame_at.is_some_and(|at| at.elapsed() < Duration::from_millis(1000));
-        if self.exited.is_none() && !frames_fresh && self.source.wants_snapshot_requests() {
+        if self.exited.is_none()
+            && self.initial_load_done
+            && !frames_fresh
+            && self.source.wants_snapshot_requests()
+        {
             let stale = self.state.loading && self.last_frame_at.is_none_or(|at| at.elapsed() >= LOADING_FRAME_STALE);
             let throttled = self.last_snapshot_asked.is_some_and(|at| at.elapsed() < SNAPSHOT_EVERY);
             if (self.snapshot_wanted || stale) && !throttled {

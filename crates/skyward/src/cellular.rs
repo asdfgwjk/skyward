@@ -1079,6 +1079,10 @@ fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     }
     ensure_dir("/dev/socket/nicmd", 0o750, radio, radio)?;
     ensure_dir("/dev/socket/qcrild", 0o750, radio, radio)?;
+    // init.qcom.rc makes this before qcrild. QtiBusSocketTransport's
+    // clientLoop connects to /dev/socket/qmux_radio/ril_ipc; without the
+    // directory qcrild's QtiBus peer cannot bind and the client aborts.
+    ensure_dir("/dev/socket/qmux_radio", 0o2770, radio, radio)?;
     ensure_dir("/data/vendor", 0o771, system, system)?;
     ensure_dir("/data/vendor/radio", 0o770, system, radio)?;
     ensure_dir("/data/vendor/modem_config", 0o570, radio, 0)?;
