@@ -1050,6 +1050,19 @@ fn set_capabilities(mask: u64) -> io::Result<()> {
 fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     let radio = id(known, "radio", 1001);
     let system = id(known, "system", 1000);
+    // qcrild sets these two to false when it reaches its QMI-capable init.
+    // They are read-only, so its property_set fails; set them once before
+    // any qcrild starts, so later readers see the values it wanted.
+    for (name, value) in [("ro.vendor.ril.svlte1x", "false"), ("ro.vendor.ril.svdo", "false")] {
+        match skyward_sys::prop(name) {
+            Some(now) if now == value => note(&format!("{name} is already {now:?}")),
+            Some(now) => note(&format!("{name} is already {now:?}; cannot change it to {value:?}")),
+            None => match skyward_sys::set_prop(name, value) {
+                Ok(()) => note(&format!("set {name}={value} before qcrild")),
+                Err(e) => note(&format!("could not set {name}: {e:#}")),
+            },
+        }
+    }
     ensure_dir("/dev/socket/nicmd", 0o750, radio, radio)?;
     ensure_dir("/dev/socket/qcrild", 0o750, radio, radio)?;
     ensure_dir("/data/vendor", 0o771, system, system)?;

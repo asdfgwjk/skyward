@@ -13,6 +13,113 @@ static void line(const char *text) {
     (void)ignored;
 }
 
+/*
+ * A failing qcrild in this recovery disappears as SIGABRT with no visible
+ * abort message: libc sends it to logd, which is not running here. Print
+ * the assertion text and the stack offsets to stderr (the recovery log)
+ * before the real abort, so the crash can be located in the installed
+ * libqcrilNr without a logd or tombstoned.
+ */
+#include <stdarg.h>
+#include <stdlib.h>
+#include <dlfcn.h>
+#ifndef RTLD_NEXT
+#define RTLD_NEXT ((void *)-1L)
+#endif
+
+/* Bionic exposes these at API 33; qcrild runs against an Android 17 libc. */
+extern int backtrace(void **buffer, int size);
+
+static int aborting;
+
+__attribute__((noreturn)) static void trace_abort(void) {
+    if (aborting) {
+        _exit(134);
+    }
+    aborting = 1;
+    static const char head[] = "[qcril-trace] abort called; stack:\n";
+    ssize_t ignored = write(2, head, sizeof(head) - 1);
+    (void)ignored;
+    void *frames[40];
+    int count = backtrace(frames, 40);
+    char out[640];
+    for (int i = 0; i < count; i++) {
+        Dl_info info;
+        if (dladdr(frames[i], &info) != 0 && info.dli_fname != NULL) {
+            unsigned long off = (unsigned long)((char *)frames[i] - (char *)info.dli_fbase);
+            int n = snprintf(out, sizeof(out), "[qcril-trace]   #%02d %s+0x%lx %s\n", i, info.dli_fname, off,
+                             info.dli_sname != NULL ? info.dli_sname : "");
+            if (n > 0) {
+                ssize_t wrote = write(2, out, (size_t)n < sizeof(out) ? (size_t)n : sizeof(out) - 1);
+                (void)wrote;
+            }
+        } else {
+            int n = snprintf(out, sizeof(out), "[qcril-trace]   #%02d %p\n", i, frames[i]);
+            if (n > 0) {
+                ssize_t wrote = write(2, out, (size_t)n < sizeof(out) ? (size_t)n : sizeof(out) - 1);
+                (void)wrote;
+            }
+        }
+    }
+    static void (*real_abort)(void) = NULL;
+    if (real_abort == NULL) {
+        real_abort = (void (*)(void))dlsym(RTLD_NEXT, "abort");
+    }
+    if (real_abort != NULL) {
+        real_abort();
+    }
+    _exit(134);
+}
+
+__attribute__((noreturn)) void abort(void) {
+    trace_abort();
+}
+
+__attribute__((noreturn)) void __android_log_assert(const char *cond, const char *tag, const char *fmt, ...) {
+    char message[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(message, sizeof(message), fmt, ap);
+    va_end(ap);
+    char out[1600];
+    int n = snprintf(out, sizeof(out), "[qcril-trace] log_assert cond=%s tag=%s msg=%s\n", cond != NULL ? cond : "",
+                     tag != NULL ? tag : "", message);
+    if (n > 0) {
+        ssize_t wrote = write(2, out, (size_t)n < sizeof(out) ? (size_t)n : sizeof(out) - 1);
+        (void)wrote;
+    }
+    static void (*real)(const char *, const char *, const char *, ...) = NULL;
+    if (real == NULL) {
+        real = (void (*)(const char *, const char *, const char *, ...))dlsym(RTLD_NEXT, "__android_log_assert");
+    }
+    if (real != NULL) {
+        real(cond, tag, "%s", message);
+    }
+    trace_abort();
+}
+
+__attribute__((noreturn)) void __assert2(const char *file, int line, const char *func, const char *expr) {
+    char out[1024];
+    int n = snprintf(out, sizeof(out), "[qcril-trace] assert2 %s:%d %s: %s\n", file != NULL ? file : "", line,
+                     func != NULL ? func : "", expr != NULL ? expr : "");
+    if (n > 0) {
+        ssize_t wrote = write(2, out, (size_t)n < sizeof(out) ? (size_t)n : sizeof(out) - 1);
+        (void)wrote;
+    }
+    trace_abort();
+}
+
+__attribute__((noreturn)) void __assert(const char *file, int line, const char *expr) {
+    char out[1024];
+    int n = snprintf(out, sizeof(out), "[qcril-trace] assert %s:%d: %s\n", file != NULL ? file : "", line,
+                     expr != NULL ? expr : "");
+    if (n > 0) {
+        ssize_t wrote = write(2, out, (size_t)n < sizeof(out) ? (size_t)n : sizeof(out) - 1);
+        (void)wrote;
+    }
+    trace_abort();
+}
+
 static int show_binders(struct dl_phdr_info *info, size_t size, void *data) {
     (void)size;
     (void)data;
