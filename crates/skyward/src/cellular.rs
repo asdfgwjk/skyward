@@ -30,6 +30,10 @@ const SYSTEM_SERVICEMANAGER: &str = "/mnt/system/system/bin/servicemanager";
 const VNDSERVICEMANAGER: &str = "/vendor/bin/vndservicemanager";
 const PM_SERVICE: &str = "/vendor/bin/pm-service";
 const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
+/// The modem's remote-storage server. The modem reads its persistent files
+/// through this QMI service; without it the modem stack does not finish
+/// coming up. The phone's init starts it in class core, before qcrild.
+const RMT_STORAGE: &str = "/vendor/bin/rmt_storage";
 const VNDBINDER: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
 const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
@@ -319,6 +323,35 @@ fn run() -> Outcome {
     // follows can exit before it is ready, and init would simply start it
     // again. A recovery's init does not know it, so try again here.
     std::thread::sleep(Duration::from_secs(1));
+
+    // The modem's remote-storage service. Stock init starts it in class core
+    // before the modem; it registers the QMI service the modem uses for its
+    // persistent files. Without it the modem stack did not finish starting
+    // QMI services, and qcrild had nothing to connect to.
+    if services::running(RMT_STORAGE).is_some() {
+        parts.push("rmt_storage: already running".into());
+    } else {
+        match spawn(RMT_STORAGE, &[], "rmt_storage", None, &libraries, None) {
+            Ok(pid) => {
+                note(&format!("rmt_storage started as pid {pid}"));
+                std::thread::sleep(Duration::from_millis(300));
+                if alive(pid) {
+                    parts.push(format!("rmt_storage: pid {pid}"));
+                    started.push(("rmt_storage", pid));
+                } else {
+                    let why = "rmt_storage exited after starting".to_string();
+                    note(&why);
+                    parts.push(why);
+                }
+            }
+            Err(e) => {
+                let why = format!("rmt_storage: {e:#}");
+                note(&why);
+                parts.push(why);
+            }
+        }
+    }
+
     let pm_service = pm_service_binary();
     let mut pm_running = services::running(pm_service).is_some();
     if pm_running {
