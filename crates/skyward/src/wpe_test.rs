@@ -1608,7 +1608,7 @@ fn browser_attempt() -> FrameAttempt {
 /// `/system/lib64`; the wrappers in turn load the Adreno driver from
 /// `/vendor/lib64/egl`.
 fn provide_system_gles_wrappers() {
-    for name in ["libGLESv2.so", "libGLESv1_CM.so", "libGLESv3.so"] {
+    for name in ["libEGL.so", "libGLESv2.so", "libGLESv1_CM.so", "libGLESv3.so"] {
         let source = format!("/mnt/system/system/lib64/{name}");
         let target = format!("/system/lib64/{name}");
         if !Path::new(&source).exists() || Path::new(&target).exists() {

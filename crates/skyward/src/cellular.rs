@@ -155,6 +155,32 @@ fn note(text: &str) {
     let _ = skyward_sys::kmsg(&format!("cellular: {text}"));
 }
 
+/// qcrild exits with SIGABRT about five seconds after starting when the
+/// modem's QMI services are not ready. pm-service starts powering the modem
+/// down about half a second after the last QCRIL voter dies, so a restart
+/// that waits for those services is already too late. Replace a dead
+/// instance at once: its replacement registers a voter before that
+/// half-second window closes, and once DMS/NAS/UIM appear a later attempt
+/// can stay up.
+fn revive_dead_qcrild(qcrild: &str, started: &mut Vec<(&'static str, u32)>, who: &Credentials, libraries: &str, when: &str) {
+    for (label, args) in [("qcrild", &[][..]), ("qcrild2", &["-c", "2"][..])] {
+        let Some(pos) = started.iter().position(|(name, _)| *name == label) else {
+            continue;
+        };
+        if alive(started[pos].1) {
+            continue;
+        }
+        note(&format!("{label} exited {when}; restarting it at once to keep the modem vote"));
+        match spawn(qcrild, args, label, Some(who), libraries, Some("u:r:rild:s0")) {
+            Ok(pid) => {
+                started[pos].1 = pid;
+                note(&format!("{label} restarted as pid {pid} {when}"));
+            }
+            Err(e) => note(&format!("{label} restart {when}: {e:#}")),
+        }
+    }
+}
+
 /// Start the modem, then the two programs that talk to it. Errors after the
 /// modem is running are reported but do not undo it; the switch stays on so
 /// the logs can be read and the page can stop it cleanly.
@@ -520,7 +546,12 @@ fn run() -> Outcome {
         }
     }
     if modem_running {
-        std::thread::sleep(Duration::from_secs(5));
+        let credentials = Credentials::radio(&known);
+        let settle = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < settle {
+            revive_dead_qcrild(&qcrild, &mut started, &credentials, &libraries, "while the modem settles");
+            std::thread::sleep(Duration::from_millis(100));
+        }
         log_qrtr_services(&libraries, "modem up");
 
         // The kernel announces local QRTR services before the modem's HELLO
@@ -568,7 +599,6 @@ fn run() -> Outcome {
         // the modem firmware. Stock starts qcrild after the modem is up.
         // Restart each instance now, keeping the other instance's vote so
         // pm-service leaves the modem running.
-        let credentials = Credentials::radio(&known);
         for attempt in 0..2 {
             if attempt > 0 {
                 // qcrild's QMI clients time out after about five seconds.
@@ -579,6 +609,7 @@ fn run() -> Outcome {
                 let until = wait_started + Duration::from_secs(20);
                 let mut ready = false;
                 while Instant::now() < until {
+                    revive_dead_qcrild(&qcrild, &mut started, &credentials, &libraries, "while the modem's QMI services are awaited");
                     if let Some(text) = qrtr_lookup_output(&libraries)
                         && text.contains("Device Management Service")
                         && text.contains("Network Access Service")
@@ -587,7 +618,7 @@ fn run() -> Outcome {
                         ready = true;
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(500));
+                    std::thread::sleep(Duration::from_millis(100));
                 }
                 note(&format!(
                     "modem network QMI services ready={ready} after {:?}",
