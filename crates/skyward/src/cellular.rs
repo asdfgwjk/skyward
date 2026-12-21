@@ -470,12 +470,13 @@ fn run() -> Outcome {
     // the modem is still on its way up.
     let mut modem_running = !modem_was_offline;
     if modem_was_offline {
+        let wait_started = Instant::now();
         let until_modem = Instant::now() + Duration::from_secs(30);
         loop {
             let state = fs::read_to_string(modem_path.join("state")).unwrap_or_default();
             if state.trim() == "running" {
                 modem_running = true;
-                note(&format!("pm-service brought {modem_name} online after {:?}", until_modem.saturating_duration_since(Instant::now())));
+                note(&format!("pm-service brought {modem_name} online after {:?}", wait_started.elapsed()));
                 break;
             }
             if Instant::now() >= until_modem {
@@ -486,7 +487,55 @@ fn run() -> Outcome {
         }
     }
     if modem_running {
+        // qcrild started so early that its QMI clients were created before
+        // the modem firmware. Stock starts qcrild after the modem is up.
+        // Restart each instance now, keeping the other instance's vote so
+        // pm-service leaves the modem running.
         std::thread::sleep(Duration::from_secs(5));
+        let credentials = Credentials::radio(&known);
+        for (label, args, slot) in [("qcrild", &[][..], 1u32), ("qcrild2", &["-c", "2"][..], 2u32)] {
+            let Some(pos) = started.iter().position(|(name, _)| *name == label) else {
+                continue;
+            };
+            let old = started[pos].1;
+            note(&format!("restarting {label} (pid {old}) with the modem up"));
+            terminate(old);
+            let absent_until = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < absent_until {
+                if !radio_services(installed_sdk).iter().any(|n| n.contains(&format!("IRadioData/slot{slot}"))) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            match spawn(qcrild, args, label, Some(&credentials), &libraries, Some("u:r:rild:s0")) {
+                Ok(pid) => {
+                    started[pos].1 = pid;
+                    note(&format!("{label} restarted as pid {pid} after the modem came up"));
+                    let until_services = Instant::now() + Duration::from_secs(20);
+                    loop {
+                        let present = radio_services(installed_sdk).iter().any(|n| n.contains(&format!("IRadioData/slot{slot}")));
+                        if present {
+                            note(&format!("{label} re-registered its radio services"));
+                            break;
+                        }
+                        if !alive(pid) || Instant::now() >= until_services {
+                            note(&format!("{label} did not re-register its radio services (alive={})", alive(pid)));
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+                Err(e) => {
+                    let why = format!("{label} restart: {e:#}");
+                    note(&why);
+                    parts.push(why);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(5));
+        registered = radio_services(installed_sdk);
+        note(&format!("radio services after qcrild restart: {registered:?}"));
+        std::thread::sleep(Duration::from_secs(2));
     } else {
         parts.push("modem: did not come online through pm-service".into());
     }
