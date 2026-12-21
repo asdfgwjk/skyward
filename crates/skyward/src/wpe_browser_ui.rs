@@ -611,7 +611,7 @@ impl Browser {
             && now.saturating_sub(since) >= 300
         {
             self.pending_touch = None;
-            self.viewport_touch(TouchPhase::Down, x, y, now);
+            self.viewport_touch(TouchPhase::Down, x, y, since);
         }
         if polled.eof && self.eof_since.is_none() {
             self.eof_since = Some(now);
@@ -963,10 +963,11 @@ impl Browser {
         let finger = std::mem::replace(&mut self.finger, Finger::Idle);
         match finger {
             Finger::Viewport => {
-                if let Some((dx, dy, _)) = self.pending_touch.take() {
-                    // A tap whole: down and up at the point
-                    // touched, no jitter between them.
-                    self.viewport_touch(TouchPhase::Down, dx, dy, at);
+                if let Some((dx, dy, since)) = self.pending_touch.take() {
+                    // A tap whole: down and up at the point touched, with
+                    // the finger's real duration so WebKit sees a tap rather
+                    // than a zero-length touch when the deferred down goes.
+                    self.viewport_touch(TouchPhase::Down, dx, dy, since);
                     self.viewport_touch(TouchPhase::Up, dx, dy, at);
                 } else {
                     self.viewport_touch(TouchPhase::Up, x, y, at);

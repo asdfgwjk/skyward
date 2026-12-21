@@ -3830,6 +3830,7 @@ impl Pages<'_> {
                     // overlay covers it; the keys stay the phone's, except
                     // back, which is the browser's own.
                     if self.wpe_browser.is_some() && self.app.display_on() && !self.app.overlay_open(now) {
+                        self.app.browser_activity(now);
                         match self.wpe_browser.as_mut().map(|b| b.touch(t, at)) {
                             Some(true) => vec![Effect::Haptic],
                             _ => Vec::new(),
@@ -3840,6 +3841,7 @@ impl Pages<'_> {
                 }
                 Incoming::Input(Event::Touch(t, at)) => {
                     if self.wpe_browser.is_some() && self.app.display_on() && !self.app.overlay_open(now) {
+                        self.app.browser_activity(now);
                         Vec::new()
                     } else {
                         match self.double_tap(t, now) {
@@ -3851,6 +3853,7 @@ impl Pages<'_> {
                 Incoming::Input(Event::Key(skyward_ui::app::Key::Back, true))
                     if self.wpe_browser.is_some() && !self.app.overlay_open(now) =>
                 {
+                    self.app.browser_activity(now);
                     if let Some(browser) = &mut self.wpe_browser {
                         browser.hardware_back(now);
                     }

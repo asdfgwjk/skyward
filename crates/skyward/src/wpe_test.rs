@@ -1528,6 +1528,11 @@ fn run_env_for(root: &Path, attempt: &FrameAttempt) -> Vec<(String, String)> {
         // font files ($ANDROID_ROOT/fonts/<file>), and
         // WPE_USE_EXPLICIT_SYNC is the engine's own fence gate.
         ("GST_REGISTRY".into(), at("cache/gst-registry-v4.bin")),
+        // The browser runs with the CPU Skia compositor. The default GL
+        // video sink's frames never reach that compositor on this Adreno
+        // stack (video is a black rectangle); let WebKit use its software
+        // sample path instead.
+        ("WEBKIT_GST_DISABLE_GL_SINK".into(), "1".into()),
         ("ANDROID_ROOT".into(), "/system".into()),
         ("WPE_USE_EXPLICIT_SYNC".into(), "1".into()),
     ];

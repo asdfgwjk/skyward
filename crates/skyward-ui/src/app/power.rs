@@ -37,6 +37,12 @@ impl App {
         self.bright.set(true, now);
     }
 
+    /// A touch the WPE browser consumed: the browser sits outside the pages'
+    /// touch path, so it must still postpone the idle screen-off itself.
+    pub fn browser_activity(&mut self, now: u64) {
+        self.stir(now);
+    }
+
     /// Light the panel, as if just touched: the content comes up from as
     /// dark as it is.
     pub(super) fn wake(&mut self, now: u64) {
