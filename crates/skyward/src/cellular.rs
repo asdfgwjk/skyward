@@ -835,6 +835,11 @@ fn qrtr_lookup_output(libraries: &str) -> Option<String> {
     }
     let mut cmd = Command::new(path);
     environment(&mut cmd, libraries);
+    // environment() points stdout at the recovery log. output() only
+    // captures pipes that were not already redirected, so put the pipes
+    // back explicitly; without this the wait loop always reads an empty
+    // service list.
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     match cmd.output() {
         Ok(out) if out.status.success() => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
         _ => None,
@@ -1024,9 +1029,6 @@ fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     ensure_dir("/data/vendor/ipa", 0o770, radio, radio)?;
 
     let _ = fs::remove_file("/data/vendor/radio/shmbus");
-    if !Path::new("/data/vendor/radio/copy_complete").exists() {
-        ensure_file("/data/vendor/radio/copy_complete", b"0", 0o660, radio, radio)?;
-    }
     for (from, to) in [
         ("/vendor/radio/qcril_database/qcril.db", "/data/vendor/radio/qcril_prebuilt.db"),
         ("/vendor/radio/qcril_database/qcrilNr.db", "/data/vendor/radio/qcrilNr_prebuilt.db"),
@@ -1048,7 +1050,89 @@ fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     if !Path::new("/data/vendor/nicmd/nicm_recovery").exists() {
         ensure_file("/data/vendor/nicmd/nicm_recovery", b"", 0o660, radio, radio)?;
     }
+    prepare_modem_config(radio)?;
     Ok(())
+}
+
+/// Copy the modem's MCFG tree and version file from the modem partition to
+/// `/data/vendor/modem_config`, as the phone's init.qcom.sh does, and mark
+/// the copy complete. qcrild checks `/data/vendor/radio/copy_complete`
+/// before it initialises its QMI clients; leaving the flag at zero stalls
+/// that initialisation.
+fn prepare_modem_config(radio: u32) -> Result<()> {
+    let configs = Path::new("/vendor/firmware_mnt/image/modem_pr/mcfg/configs");
+    let ver_src = Path::new("/vendor/firmware_mnt/verinfo/ver_info.txt");
+    let ota_src = Path::new("/vendor/firmware_mnt/image/modem_pr/mbn_ota.txt");
+    let dest = Path::new("/data/vendor/modem_config");
+    if !configs.is_dir() {
+        anyhow::bail!("the firmware's MCFG configs are not at {}", configs.display());
+    }
+    let want = fs::read(ver_src).ok();
+    let have = fs::read(dest.join("ver_info.txt")).ok();
+    let recopy = match (&want, &have) {
+        (Some(want), Some(have)) => want != have,
+        (Some(_), None) => true,
+        (None, None) => true,
+        (None, Some(_)) => false,
+    };
+    if recopy {
+        if let Ok(entries) = fs::read_dir(dest) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    let _ = fs::remove_dir_all(&path);
+                } else {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+        }
+        copy_children(configs, dest, radio)?;
+        if let Some(data) = &want {
+            write_owned(&dest.join("ver_info.txt").display().to_string(), data, 0o644, radio, 0)?;
+        }
+        if ota_src.is_file() {
+            let data = fs::read(ota_src)?;
+            write_owned(&dest.join("mbn_ota.txt").display().to_string(), &data, 0o644, radio, 0)?;
+        }
+    }
+    if !dest.join("ver_info.txt").is_file() {
+        anyhow::bail!("the modem config has no ver_info.txt after the copy");
+    }
+    // init.qcom.sh sets this property after the copy and init's property
+    // action writes copy_complete=1. A recovery init does not run that
+    // action, so write the flag and the property here.
+    match skyward_sys::set_prop("ro.vendor.ril.mbn_copy_completed", "1") {
+        Ok(()) => note("set ro.vendor.ril.mbn_copy_completed=1"),
+        Err(e) => note(&format!("could not set ro.vendor.ril.mbn_copy_completed: {e:#}")),
+    }
+    ensure_file("/data/vendor/radio/copy_complete", b"1", 0o660, radio, radio)?;
+    note(&format!(
+        "modem config ready: version={} recopy={recopy}",
+        String::from_utf8_lossy(&want.unwrap_or_default()).trim()
+    ));
+    Ok(())
+}
+
+fn copy_children(source: &Path, target: &Path, radio: u32) -> Result<()> {
+    for entry in fs::read_dir(source).with_context(|| format!("read {}", source.display()))? {
+        let entry = entry?;
+        copy_entry(&entry.path(), &target.join(entry.file_name()), radio)?;
+    }
+    Ok(())
+}
+
+fn copy_entry(source: &Path, target: &Path, radio: u32) -> Result<()> {
+    let meta = fs::metadata(source).with_context(|| format!("stat {}", source.display()))?;
+    let mode = meta.permissions().mode() & 0o7777;
+    if meta.is_dir() {
+        ensure_dir(&target.display().to_string(), mode, radio, 0)?;
+        copy_children(source, target, radio)
+    } else if meta.is_file() {
+        let data = fs::read(source).with_context(|| format!("read {}", source.display()))?;
+        write_owned(&target.display().to_string(), &data, mode, radio, 0)
+    } else {
+        Ok(())
+    }
 }
 
 fn ensure_dir(path: &str, mode: u32, uid: u32, gid: u32) -> Result<()> {
