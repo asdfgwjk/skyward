@@ -245,6 +245,12 @@ impl App {
         } else {
             self.record_hits = None;
         }
+        // The power menu is a system layer: above the page, its pop-ups,
+        // the control and lock sheets, the charging face and the recording
+        // pill. Drawing it inside compose_page let a page's own overlay
+        // cover it.
+        let power_t = self.full_theme();
+        self.compose_power_menu(out, &power_t, f, now);
         out.dim(self.curtain.level(now));
     }
 
@@ -368,7 +374,6 @@ impl App {
                 widgets::toast(out, &full_t, f, text, self.state.record.on);
             }
             self.compose_browser_prompt(out, f, now);
-            self.compose_power_menu(out, &full_t, f, now);
             return;
         }
         if self.morph.is_some() {
@@ -416,7 +421,6 @@ impl App {
             widgets::toast(out, &t, f, text, self.state.record.on);
         }
         self.compose_browser_prompt(out, f, now);
-        self.compose_power_menu(out, &t, f, now);
         if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
             out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
         }

@@ -353,6 +353,54 @@ mod tests {
         assert!(!app.power_menu_open());
     }
 
+    /// A blank pixel inside the power menu's card, after the card has risen.
+    fn blank_card_pixel(app: &App) -> (u32, u32) {
+        let t = app.full_theme();
+        let m = &t.m;
+        let rows = 4.0;
+        let card_h = m.dp(14.0) + m.dp(40.0) + m.dp(14.0) + rows * m.dp(53.0) + (rows - 1.0) * m.dp(12.5) + m.dp(18.0);
+        let top = app.h as f32 - m.dp(29.7) - card_h;
+        ((m.dp(12.6) + m.dp(50.0)) as u32, (top + m.dp(5.0)) as u32)
+    }
+
+    #[test]
+    fn the_power_menu_covers_a_home_pop_up() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        assert!(app.frame(&f, &i).menu.is_some(), "the home pop-up is open first");
+        app.show_power_menu(0);
+        let mut out = Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", RISE_MS);
+        let t = app.full_theme();
+        let (x, y) = blank_card_pixel(&app);
+        let k = ((y * W + x) * 4) as usize;
+        assert_eq!(
+            [out.data[k], out.data[k + 1], out.data[k + 2], out.data[k + 3]],
+            [t.pal.card.r, t.pal.card.g, t.pal.card.b, t.pal.card.a],
+            "the power menu's card is above the home pop-up and its dimming"
+        );
+    }
+
+    #[test]
+    fn the_power_menu_is_drawn_over_the_control_center() {
+        let (f, i) = (fonts(), info());
+        let mut with = App::new(Screen::Home, W, H, PPD);
+        with.act(Action::Open(Screen::Control), 0);
+        with.show_power_menu(0);
+        let mut without = App::new(Screen::Home, W, H, PPD);
+        without.act(Action::Open(Screen::Control), 0);
+        let mut a = Canvas::new(W, H);
+        let mut b = Canvas::new(W, H);
+        with.compose(&mut a, &f, &i, "12:00", RISE_MS);
+        without.compose(&mut b, &f, &i, "12:00", RISE_MS);
+        let row = W as usize * 4;
+        assert!(
+            (0..H as usize / 2).any(|y| a.data[y * row..(y + 1) * row] != b.data[y * row..(y + 1) * row]),
+            "the power menu's blurred ground replaces the top of the control center"
+        );
+    }
+
     #[test]
     fn a_tap_beside_the_card_puts_the_menu_away() {
         let (f, i) = (fonts(), info());
