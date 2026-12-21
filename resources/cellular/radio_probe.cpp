@@ -572,7 +572,6 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (mode == "power") {
-        report("modem.enableModem", modem->enableModem(serial++, true));
         report("modem.setRadioPower", modem->setRadioPower(serial++, true, false, false));
         std::this_thread::sleep_for(std::chrono::seconds(1));
         bool ready = false;
@@ -593,7 +592,6 @@ int main(int argc, char** argv) {
         emit("[radio] power probe finished slot=%d radio=%d sim_ready=%d reg=%d", slot, state->radioState, state->simReady ? 1 : 0, state->regState);
         return 0;
     }
-    report("modem.enableModem", modem->enableModem(serial++, true));
     report("modem.setRadioPower", modem->setRadioPower(serial++, true, false, false));
     std::this_thread::sleep_for(std::chrono::seconds(1));
 

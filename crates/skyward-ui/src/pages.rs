@@ -4997,9 +4997,9 @@ pub fn cellular(cx: &Ctx) -> Frame {
         f,
         y,
         l.among(
-            "实验诊断版：这一版会登记 AIDL 回调并调用 enableModem / setRadioPower，让 radio 上电后查询 SIM 和网络注册；不会建立数据呼叫。启动 modem 仍可能导致内核卡死，需要强制重启。",
-            "實驗診斷版：這一版會登記 AIDL 回呼並呼叫 enableModem / setRadioPower，讓 radio 上電後查詢 SIM 和網路註冊；不會建立資料呼叫。啟動 modem 仍可能導致內核卡死，需要強制重啟。",
-            "Experimental diagnostic: this build registers AIDL callbacks, calls enableModem / setRadioPower and reads SIM/network state. It does not set up a data call. Starting the modem can still hang the kernel and need a forced restart.",
+            "实验诊断版：这一版只调用 setRadioPower，让 radio 上电后查询 SIM 和网络注册；不会调用 enableModem，也不会建立数据呼叫。启动 modem 仍可能导致内核卡死，需要强制重启。",
+            "實驗診斷版：這一版只呼叫 setRadioPower，讓 radio 上電後查詢 SIM 和網路註冊；不會呼叫 enableModem，也不會建立資料呼叫。啟動 modem 仍可能導致內核卡死，需要強制重啟。",
+            "Experimental diagnostic: this build only calls setRadioPower and reads SIM/network state; it does not call enableModem or set up a data call. Starting the modem can still hang the kernel and need a forced restart.",
         ),
     );
     if !matches!(s.data, Data::Open) {
