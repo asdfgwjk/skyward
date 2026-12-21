@@ -710,6 +710,12 @@ fn run() -> Outcome {
         std::thread::sleep(Duration::from_secs(5));
         registered = radio_services(installed_sdk);
         note(&format!("radio services after qcrild restart: {registered:?}"));
+        note(&format!(
+            "radio properties after qcrild: mbn_path={:?} stack_id={:?} global_regionlock={:?}",
+            skyward_sys::prop("persist.vendor.radio.mbn_path"),
+            skyward_sys::prop("persist.vendor.radio.stack_id"),
+            skyward_sys::prop("persist.sys.oplus.radio.globalregionlock"),
+        ));
         log_qrtr_services(&libraries, "qcrild restored");
         std::thread::sleep(Duration::from_secs(2));
     } else {
@@ -1253,6 +1259,34 @@ fn prepare(known: &HashMap<String, u32>) -> Result<()> {
 /// the copy complete. qcrild checks `/data/vendor/radio/copy_complete`
 /// before it initialises its QMI clients; leaving the flag at zero stalls
 /// that initialisation.
+fn count_children(path: &Path) -> usize {
+    fs::read_dir(path).map(|entries| entries.flatten().count()).unwrap_or(0)
+}
+
+/// A short, bounded description of a directory's first entries and how many
+/// entries it holds; enough to tell files, directories and symlinks apart in
+/// the recovery log without dumping a firmware tree.
+fn describe_tree(path: &Path) -> String {
+    let Ok(entries) = fs::read_dir(path) else {
+        return format!("{}: missing", path.display());
+    };
+    let mut all: Vec<_> = entries.flatten().collect();
+    all.sort_by_key(|e| e.file_name());
+    let total = all.len();
+    let mut items = Vec::new();
+    for entry in all.iter().take(12) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let kind = match entry.file_type() {
+            Ok(t) if t.is_dir() => "dir",
+            Ok(t) if t.is_file() => "file",
+            Ok(t) if t.is_symlink() => "link",
+            _ => "other",
+        };
+        items.push(format!("{name}({kind})"));
+    }
+    format!("{}: {} entries [{}]", path.display(), total, items.join(", "))
+}
+
 fn prepare_modem_config(radio: u32) -> Result<()> {
     let configs = Path::new("/vendor/firmware_mnt/image/modem_pr/mcfg/configs");
     let ver_src = Path::new("/vendor/firmware_mnt/verinfo/ver_info.txt");
@@ -1268,7 +1302,8 @@ fn prepare_modem_config(radio: u32) -> Result<()> {
         (Some(_), None) => true,
         (None, None) => true,
         (None, Some(_)) => false,
-    };
+    } || !dest.join("mcfg_hw").is_dir()
+        || !dest.join("mcfg_sw").is_dir();
     if recopy {
         if let Ok(entries) = fs::read_dir(dest) {
             for entry in entries.flatten() {
@@ -1289,6 +1324,13 @@ fn prepare_modem_config(radio: u32) -> Result<()> {
             write_owned(&dest.join("mbn_ota.txt").display().to_string(), &data, 0o644, radio, 0)?;
         }
     }
+    note(&format!(
+        "modem config layout: source={} dest={} mcfg_hw={} mcfg_sw={}",
+        describe_tree(&configs),
+        describe_tree(&dest),
+        count_children(&dest.join("mcfg_hw")),
+        count_children(&dest.join("mcfg_sw")),
+    ));
     if !dest.join("ver_info.txt").is_file() {
         anyhow::bail!("the modem config has no ver_info.txt after the copy");
     }
