@@ -4985,7 +4985,7 @@ pub fn cellular(cx: &Ctx) -> Frame {
     let mut y = switch.bottom;
     let status = match &s.cellular {
         Cellular::Off => l.among("未启动。打开后才会启动 modem。", "未啟動。開啟後才會啟動 modem。", "Off. The modem is started only when this is turned on.").to_string(),
-        Cellular::Starting => l.among("正在启动 modem、qcrild、nicmd，并只读查询 radio 状态…", "正在啟動 modem、qcrild、nicmd，並唯讀查詢 radio 狀態…", "Starting the modem, qcrild and nicmd and reading radio state only…").to_string(),
+        Cellular::Starting => l.among("正在启动 modem、qcrild、nicmd，并给 radio 上电…", "正在啟動 modem、qcrild、nicmd，並給 radio 上電…", "Starting the modem, qcrild and nicmd and powering the radio…").to_string(),
         Cellular::On(report) => l.among(format!("已启动：{report}"), format!("已啟動：{report}"), format!("Started: {report}")),
         Cellular::Stopping => l.among("正在停止…", "正在停止…", "Stopping…").to_string(),
         Cellular::Failed(why) => l.among(format!("启动失败：{why}"), format!("啟動失敗：{why}"), format!("Could not start: {why}")),
@@ -4997,9 +4997,9 @@ pub fn cellular(cx: &Ctx) -> Frame {
         f,
         y,
         l.among(
-            "实验诊断版：这一版只登记带 VINTF 标记的 AIDL 回调并查询无线电状态；不会给 radio 上电，也不会建立数据呼叫。启动 modem 仍可能导致内核卡死，需要强制重启。",
-            "實驗診斷版：這一版只登記帶 VINTF 標記的 AIDL 回呼並查詢無線電狀態；不會給 radio 上電，也不會建立資料呼叫。啟動 modem 仍可能導致內核卡死，需要強制重啟。",
-            "Experimental diagnostic: this build registers VINTF-marked AIDL callbacks and reads radio state only; it does not power the radio or set up a data call. Starting the modem can still hang the kernel and need a forced restart.",
+            "实验诊断版：这一版会登记 AIDL 回调并调用 enableModem / setRadioPower，让 radio 上电后查询 SIM 和网络注册；不会建立数据呼叫。启动 modem 仍可能导致内核卡死，需要强制重启。",
+            "實驗診斷版：這一版會登記 AIDL 回呼並呼叫 enableModem / setRadioPower，讓 radio 上電後查詢 SIM 和網路註冊；不會建立資料呼叫。啟動 modem 仍可能導致內核卡死，需要強制重啟。",
+            "Experimental diagnostic: this build registers AIDL callbacks, calls enableModem / setRadioPower and reads SIM/network state. It does not set up a data call. Starting the modem can still hang the kernel and need a forced restart.",
         ),
     );
     if !matches!(s.data, Data::Open) {

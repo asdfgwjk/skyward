@@ -571,6 +571,28 @@ int main(int argc, char** argv) {
         emit("[radio] status probe finished slot=%d", slot);
         return 0;
     }
+    if (mode == "power") {
+        report("modem.enableModem", modem->enableModem(serial++, true));
+        report("modem.setRadioPower", modem->setRadioPower(serial++, true, false, false));
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        bool ready = false;
+        for (int i = 0; i < 20; ++i) {
+            if (i % 2 == 0) {
+                status();
+                report("network.getOperator", network->getOperator(serial++));
+            }
+            {
+                std::lock_guard<std::mutex> guard(state->lock);
+                emit("[radio] power state sim_ready=%d card=%d reg=%d rat=%d plmn=%s radio=%d", state->simReady ? 1 : 0, state->cardState, state->regState, state->rat, state->plmn.c_str(), state->radioState);
+                ready = state->simReady && registered(state->regState);
+            }
+            if (ready) break;
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+        write_result(out, slot, apn, "power", state, "power-only");
+        emit("[radio] power probe finished slot=%d radio=%d sim_ready=%d reg=%d", slot, state->radioState, state->simReady ? 1 : 0, state->regState);
+        return 0;
+    }
     report("modem.enableModem", modem->enableModem(serial++, true));
     report("modem.setRadioPower", modem->setRadioPower(serial++, true, false, false));
     std::this_thread::sleep_for(std::chrono::seconds(1));

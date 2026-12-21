@@ -38,9 +38,9 @@ const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"]
 const RADIO_PROBE: &str = "/system/bin/skyward-radio";
 const CELLULAR_APN: &str = "cmnet";
 const CELLULAR_ACCESS: &str = "ngran";
-/// Registers AIDL callbacks with their VINTF stability and interface hash,
-/// then only reads radio state. No radio power and no data call.
-const RADIO_STAGE: &str = "status";
+/// VINTF-stable callbacks, enable the modem and turn its radio on; still no
+/// data call.
+const RADIO_STAGE: &str = "power";
 const DATA_PATHS: [&str; 2] = ["/skyward/run/cellular-data-1.txt", "/skyward/run/cellular-data-2.txt"];
 const CAPABILITY_VERSION_3: u32 = 0x2008_0522;
 /// qcrild loads its modules and its seccomp filter before it adds its AIDL
