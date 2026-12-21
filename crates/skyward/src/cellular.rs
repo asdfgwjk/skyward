@@ -606,8 +606,10 @@ fn run() -> Outcome {
         // the modem firmware. Stock starts qcrild after the modem is up.
         // Restart each instance now, keeping the other instance's vote so
         // pm-service leaves the modem running.
+        let mut restarted_after_network = false;
         for attempt in 0..2 {
             if attempt > 0 {
+                restarted_after_network = true;
                 // qcrild's QMI clients time out after about five seconds.
                 // The modem registers DMS/NAS/UIM a little after its
                 // subsystem services, so wait for those before giving
@@ -672,6 +674,38 @@ fn run() -> Outcome {
                 }
             }
             }
+            if attempt == 0 {
+                let both_alive = ["qcrild", "qcrild2"].iter().all(|name| {
+                    started.iter().find(|(label, _)| label == name).is_some_and(|(_, pid)| alive(*pid))
+                });
+                let data1 = radio_services(installed_sdk).iter().any(|name| name.contains("IRadioData/slot1"));
+                if both_alive && data1 {
+                    note("qcrild and qcrild2 stayed up after the first post-modem start; keeping them instead of restarting again");
+                    break;
+                }
+            }
+        }
+        if !restarted_after_network {
+            // The first post-modem qcrild is alive. Wait for the modem's
+            // QMI services without killing it; a second start after those
+            // services would discard the qcrild that saw the modem boot.
+            let wait_started = Instant::now();
+            let until = wait_started + Duration::from_secs(20);
+            let mut ready = false;
+            while Instant::now() < until {
+                revive_dead_qcrild(&qcrild, &mut started, &credentials, &libraries, "while the modem's QMI services are awaited");
+                if let Some(text) = qrtr_lookup_output(&libraries)
+                    && text.contains("Device Management Service")
+                    && text.contains("Network Access Service")
+                    && text.contains("User Identity Module service")
+                {
+                    ready = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            note(&format!("modem network QMI services ready={ready} after {:?}", wait_started.elapsed()));
+            log_qrtr_services(&libraries, "network qmi ready");
         }
         std::thread::sleep(Duration::from_secs(5));
         registered = radio_services(installed_sdk);
