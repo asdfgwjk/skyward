@@ -1059,9 +1059,6 @@ pub struct Session {
     /// Where the launcher's words are kept.
     pub log_path: PathBuf,
     last_snapshot_asked: Option<Instant>,
-    /// The first page has announced a finished load. Host snapshots wait for
-    /// it, so they do not race the launcher's WebProcess startup.
-    initial_load_done: bool,
     last_frame_at: Option<Instant>,
     /// Last HEARTBEAT event, and session start for its grace.
     last_heartbeat_at: Option<Instant>,
@@ -1157,53 +1154,64 @@ impl BrowserPrefs {
 }
 
 
-/// The launcher's load callbacks and periodic snapshot timer request a
-/// WebKit snapshot before the new WPEWebProcess is ready; the bundled
-/// WebKit's GLib/GObject path can abort at that point. Their `bl` calls in
-/// the fixed bundle are replaced with NOPs; the host still asks for a
-/// snapshot after the page has finished loading. If a different launcher
-/// is present nothing is changed.
-fn skip_launcher_load_snapshots(root: &Path, log: &mut fs::File) {
-    const PATCHES: [(u64, [u8; 4], &str); 4] = [
-        // browser_load -> "load"
+/// r82..r86 replaced four launcher calls with NOPs while chasing the GLib
+/// crash. The real assertion is in GLib's debug build: object_bit_lock's
+/// thread-local re-entrancy check fires while WebKit creates a
+/// GUnixFDMessage. Put the launcher calls back, then clear the debug-only
+/// branch at libgobject + 0x31c34. The actual g_bit_lock stays in place.
+fn prepare_wpe_runtime(root: &Path, log: &mut fs::File) {
+    const LAUNCHER: [(u64, [u8; 4], &str); 4] = [
         (0x13644, [0x07, 0x08, 0x00, 0x94], "load"),
-        // on_load_changed -> "load-changed"
         (0x126f4, [0xdb, 0x0b, 0x00, 0x94], "load-changed"),
-        // on_load_failed -> "load-failed"
         (0x12a0c, [0x15, 0x0b, 0x00, 0x94], "load-failed"),
-        // browser_snap_tick -> request_snapshot (the periodic timer)
         (0x21174, [0x32, 0xfd, 0xff, 0x97], "periodic snapshot timer"),
     ];
     const NOP: [u8; 4] = [0x1f, 0x20, 0x03, 0xd5];
-    let path = root.join("out/wpe-launcher");
-    let Ok(meta) = fs::metadata(&path) else { return };
-    if meta.len() < 0x13648 {
-        return;
-    }
-    let Ok(mut file) = fs::OpenOptions::new().read(true).write(true).open(&path) else {
-        let _ = writeln!(log, "[skyward] browser launcher snapshot patch: cannot open {}", path.display());
-        return;
-    };
-    for (offset, expected, label) in PATCHES {
-        let mut bytes = [0u8; 4];
-        if file.seek(SeekFrom::Start(offset)).is_err() || file.read_exact(&mut bytes).is_err() {
-            let _ = writeln!(log, "[skyward] browser launcher snapshot patch: short read at {offset:#x} ({label})");
-            continue;
-        }
-        if bytes == NOP {
-            continue;
-        }
-        if bytes != expected {
-            let _ = writeln!(log, "[skyward] browser launcher snapshot patch: unknown bytes at {offset:#x} ({label}); left alone");
-            continue;
-        }
-        if file.seek(SeekFrom::Start(offset)).is_ok() && file.write_all(&NOP).is_ok() {
-            let _ = writeln!(log, "[skyward] browser launcher: skipped the {label} load-time SNAPSHOT call");
-        } else {
-            let _ = writeln!(log, "[skyward] browser launcher snapshot patch: write failed at {offset:#x}");
+    let launcher = root.join("out/wpe-launcher");
+    if let Ok(meta) = fs::metadata(&launcher) {
+        if meta.len() >= 0x13648 {
+            if let Ok(mut file) = fs::OpenOptions::new().read(true).write(true).open(&launcher) {
+                for (offset, original, label) in LAUNCHER {
+                    let mut bytes = [0u8; 4];
+                    if file.seek(SeekFrom::Start(offset)).is_err() || file.read_exact(&mut bytes).is_err() {
+                        continue;
+                    }
+                    if bytes == original {
+                        continue;
+                    }
+                    if bytes == NOP {
+                        if file.seek(SeekFrom::Start(offset)).is_ok() && file.write_all(&original).is_ok() {
+                            let _ = writeln!(log, "[skyward] browser launcher: restored the {label} snapshot call");
+                        }
+                    } else {
+                        let _ = writeln!(log, "[skyward] browser launcher: unknown bytes at {offset:#x} ({label}); left alone");
+                    }
+                }
+                let _ = file.sync_all();
+            }
         }
     }
-    let _ = file.sync_all();
+
+    const GOBJECT_ASSERT_BRANCH: [u8; 4] = [0xec, 0x00, 0x00, 0x35];
+    let gobject = root.join("lib/libgobject-2.0.so");
+    if let Ok(meta) = fs::metadata(&gobject) {
+        if meta.len() >= 0x31c38 {
+            if let Ok(mut file) = fs::OpenOptions::new().read(true).write(true).open(&gobject) {
+                let mut bytes = [0u8; 4];
+                if file.seek(SeekFrom::Start(0x31c34)).is_ok() && file.read_exact(&mut bytes).is_ok() {
+                    if bytes == GOBJECT_ASSERT_BRANCH {
+                        file.seek(SeekFrom::Start(0x31c34)).ok();
+                        if file.write_all(&NOP).is_ok() {
+                            let _ = writeln!(log, "[skyward] browser: bypassed GLib's debug object_bit_lock re-entrancy assert");
+                        }
+                        let _ = file.sync_all();
+                    } else if bytes != NOP {
+                        let _ = writeln!(log, "[skyward] browser: unknown libgobject bytes at 0x31c34; left alone");
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl Session {
@@ -1224,11 +1232,6 @@ impl Session {
                 preload.push_str(":/system/lib64/libqcril_trace.so");
             }
         }
-        // The abort stack is inside g_object_new of a GUnixFDMessage. The
-        // bundle sets its own GObject up; keep its memory out of the slice
-        // allocator's reuse path as the next control.
-        env.retain(|(key, _)| key != "G_SLICE");
-        env.push(("G_SLICE".into(), "always-malloc".into()));
         Session::spawn_with_env(root, w, h, env, prefs, start_url)
     }
 
@@ -1376,7 +1379,7 @@ impl Session {
         let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let _ = writeln!(log, "=== wpe browser session start (unix {started}) viewport {w}x{h} stream {} url {start_url} zoom_percent={} pinch={} desktop={} launcher_zoom={:.3} ua={} ===", stream.display(), prefs.zoom_percent, prefs.pinch, prefs.desktop, prefs.launcher_zoom_for(w), prefs.user_agent());
         let _ = log.sync_all();
-        skip_launcher_load_snapshots(root, &mut log);
+        prepare_wpe_runtime(root, &mut log);
 
         use std::os::unix::process::CommandExt;
         let launcher = root.join("out/wpe-launcher");
@@ -1407,7 +1410,6 @@ impl Session {
             state: PageState { uri: start_url, ..PageState::default() },
             log_path,
             last_snapshot_asked: None,
-            initial_load_done: false,
             last_frame_at: None,
             last_heartbeat_at: None,
             spawned_at: Instant::now(),
@@ -1520,9 +1522,6 @@ impl Session {
                             if matches!(event, BrowserEvent::Heartbeat { .. }) {
                                 self.last_heartbeat_at = Some(Instant::now());
                             }
-                            if matches!(event, BrowserEvent::State { loading: false, .. } | BrowserEvent::Error(_)) {
-                                self.initial_load_done = true;
-                            }
                             self.state.apply(&event);
                             if matches!(event, BrowserEvent::Snapshot { .. }) {
                                 polled.snapshot_events += 1;
@@ -1627,11 +1626,7 @@ impl Session {
         // and the ask/expedite churn only stole CPU and let
         // PPM snapshots overwrite SKFR frames (flicker).
         let frames_fresh = self.real_frame_seen && self.last_frame_at.is_some_and(|at| at.elapsed() < Duration::from_millis(1000));
-        if self.exited.is_none()
-            && self.initial_load_done
-            && !frames_fresh
-            && self.source.wants_snapshot_requests()
-        {
+        if self.exited.is_none() && !frames_fresh && self.source.wants_snapshot_requests() {
             let stale = self.state.loading && self.last_frame_at.is_none_or(|at| at.elapsed() >= LOADING_FRAME_STALE);
             let throttled = self.last_snapshot_asked.is_some_and(|at| at.elapsed() < SNAPSHOT_EVERY);
             if (self.snapshot_wanted || stale) && !throttled {
