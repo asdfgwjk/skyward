@@ -1215,7 +1215,15 @@ impl Session {
     /// launcher's stdout and stderr append to `run.log` beside
     /// the bundle, as the frame test's did.
     pub fn spawn(root: &Path, w: u32, h: u32, prefs: BrowserPrefs, start_url: Option<&str>) -> Result<Session> {
-        let env = crate::wpe_test::browser_env(root)?;
+        let mut env = crate::wpe_test::browser_env(root)?;
+        // The launcher's GLib/GObject abort prints no stack. Preload the
+        // existing abort/backtrace hook next to the bundle shim so the next
+        // session says where the GObject assertion came from.
+        if let Some((_, preload)) = env.iter_mut().find(|(key, _)| key == "LD_PRELOAD") {
+            if !preload.split(':').any(|entry| entry.ends_with("libqcril_trace.so")) {
+                preload.push_str(":/system/lib64/libqcril_trace.so");
+            }
+        }
         Session::spawn_with_env(root, w, h, env, prefs, start_url)
     }
 
