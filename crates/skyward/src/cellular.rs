@@ -239,6 +239,14 @@ fn run() -> Outcome {
     // not that system, so those paths have to be named here; the vendor's
     // libraries come first, as init names them for its own services.
     let libraries = libraries();
+    // qcrild is a vendor process. Giving it the system's libbinder makes
+    // ProcessState default to /dev/binder, while its peripheral client
+    // initializes /dev/vndbinder and aborts on the way to the modem. Use
+    // the vendor binder group (with the system libc++/liblog glue that
+    // vendor_libraries already provides) for qcrild, as the phone's init
+    // does; vndservicemanager, pd-mapper and the other helpers keep theirs.
+    let qcrild_libs = vendor_libraries();
+    note(&format!("qcrild libraries: {qcrild_libs}"));
     let installed_sdk = installed_sdk();
     ensure_bootstrap_loader();
     add_vnd_service_contexts();
@@ -441,7 +449,7 @@ fn run() -> Outcome {
     } else {
         let credentials = Credentials::radio(&known);
         for (args, label) in [(&[][..], "qcrild"), (&["-c", "2"][..], "qcrild2")] {
-            match spawn(qcrild, args, label, Some(&credentials), &libraries, Some("u:r:rild:s0")) {
+            match spawn(qcrild, args, label, Some(&credentials), &qcrild_libs, Some("u:r:rild:s0")) {
                 Ok(pid) => {
                     note(&format!("{label} started as pid {pid}"));
                     parts.push(format!("{label}: pid {pid}"));
@@ -549,7 +557,7 @@ fn run() -> Outcome {
         let credentials = Credentials::radio(&known);
         let settle = Instant::now() + Duration::from_secs(5);
         while Instant::now() < settle {
-            revive_dead_qcrild(&qcrild, &mut started, &credentials, &libraries, "while the modem settles");
+            revive_dead_qcrild(&qcrild, &mut started, &credentials, &qcrild_libs, "while the modem settles");
             std::thread::sleep(Duration::from_millis(100));
         }
         log_qrtr_services(&libraries, "modem up");
@@ -610,7 +618,7 @@ fn run() -> Outcome {
                 let until = wait_started + Duration::from_secs(20);
                 let mut ready = false;
                 while Instant::now() < until {
-                    revive_dead_qcrild(&qcrild, &mut started, &credentials, &libraries, "while the modem's QMI services are awaited");
+                    revive_dead_qcrild(&qcrild, &mut started, &credentials, &qcrild_libs, "while the modem's QMI services are awaited");
                     if let Some(text) = qrtr_lookup_output(&libraries)
                         && text.contains("Device Management Service")
                         && text.contains("Network Access Service")
@@ -641,7 +649,7 @@ fn run() -> Outcome {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-            match spawn(qcrild, args, label, Some(&credentials), &libraries, Some("u:r:rild:s0")) {
+            match spawn(qcrild, args, label, Some(&credentials), &qcrild_libs, Some("u:r:rild:s0")) {
                 Ok(pid) => {
                     started[pos].1 = pid;
                     note(&format!("{label} restarted as pid {pid} after the modem came up"));
@@ -1048,9 +1056,39 @@ fn set_capabilities(mask: u64) -> io::Result<()> {
 /// Make the folders and the prebuilt qcril databases the phone's own init
 /// makes before the radio starts. A file that is already there is left as
 /// the installed system last wrote it.
+/// The project number and market name select the Oplus radio path. Recovery's
+/// property service has neither: the vendor build.prop is mounted after it
+/// starts. Set only these two before qcrild; the broad property adoption
+/// experiment in r86 showed that the rest can be persisted by the normal
+/// system already or are not needed for this first binder test.
+fn adopt_oplus_radio_properties() {
+    let Ok(Some(slot)) = skyward_vab::current_slot() else {
+        note("no current slot to read the Oplus radio properties from");
+        return;
+    };
+    let props = match skyward_info::installed_props(slot) {
+        Ok(props) => props,
+        Err(e) => {
+            note(&format!("could not read the installed Oplus radio properties: {e:#}"));
+            return;
+        }
+    };
+    for name in ["ro.vendor.oplus.radio.project", "ro.vendor.oplus.market.name"] {
+        let Some(value) = props.get(name) else { continue };
+        if skyward_sys::prop(name).as_deref() == Some(value.as_str()) {
+            continue;
+        }
+        match skyward_sys::set_prop(name, value) {
+            Ok(()) => note(&format!("set {name}={value} before qcrild")),
+            Err(e) => note(&format!("could not set {name}: {e:#}")),
+        }
+    }
+}
+
 fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     let radio = id(known, "radio", 1001);
     let system = id(known, "system", 1000);
+    adopt_oplus_radio_properties();
     // libdsi (loaded into qcrild) needs the installed system's
     // /system/vendor view (dsi_config.xml and the vendor libraries its
     // QMI data path reaches). The installed system has /system/vendor ->
