@@ -245,8 +245,6 @@ fn run() -> Outcome {
     // the vendor binder group (with the system libc++/liblog glue that
     // vendor_libraries already provides) for qcrild, as the phone's init
     // does; vndservicemanager, pd-mapper and the other helpers keep theirs.
-    let qcrild_libs = vendor_libraries();
-    note(&format!("qcrild libraries: {qcrild_libs}"));
     let installed_sdk = installed_sdk();
     ensure_bootstrap_loader();
     add_vnd_service_contexts();
@@ -449,7 +447,7 @@ fn run() -> Outcome {
     } else {
         let credentials = Credentials::radio(&known);
         for (args, label) in [(&[][..], "qcrild"), (&["-c", "2"][..], "qcrild2")] {
-            match spawn(qcrild, args, label, Some(&credentials), &qcrild_libs, Some("u:r:rild:s0")) {
+            match spawn(qcrild, args, label, Some(&credentials), &libraries, Some("u:r:rild:s0")) {
                 Ok(pid) => {
                     note(&format!("{label} started as pid {pid}"));
                     parts.push(format!("{label}: pid {pid}"));
@@ -557,7 +555,7 @@ fn run() -> Outcome {
         let credentials = Credentials::radio(&known);
         let settle = Instant::now() + Duration::from_secs(5);
         while Instant::now() < settle {
-            revive_dead_qcrild(&qcrild, &mut started, &credentials, &qcrild_libs, "while the modem settles");
+            revive_dead_qcrild(&qcrild, &mut started, &credentials, &libraries, "while the modem settles");
             std::thread::sleep(Duration::from_millis(100));
         }
         log_qrtr_services(&libraries, "modem up");
@@ -618,7 +616,7 @@ fn run() -> Outcome {
                 let until = wait_started + Duration::from_secs(20);
                 let mut ready = false;
                 while Instant::now() < until {
-                    revive_dead_qcrild(&qcrild, &mut started, &credentials, &qcrild_libs, "while the modem's QMI services are awaited");
+                    revive_dead_qcrild(&qcrild, &mut started, &credentials, &libraries, "while the modem's QMI services are awaited");
                     if let Some(text) = qrtr_lookup_output(&libraries)
                         && text.contains("Device Management Service")
                         && text.contains("Network Access Service")
@@ -649,7 +647,7 @@ fn run() -> Outcome {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
-            match spawn(qcrild, args, label, Some(&credentials), &qcrild_libs, Some("u:r:rild:s0")) {
+            match spawn(qcrild, args, label, Some(&credentials), &libraries, Some("u:r:rild:s0")) {
                 Ok(pid) => {
                     started[pos].1 = pid;
                     note(&format!("{label} restarted as pid {pid} after the modem came up"));
@@ -1580,7 +1578,10 @@ fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libr
     if label == "pm-service" {
         cmd.env("LD_PRELOAD", "/system/lib64/libpm_log.so");
     } else if label == "qcrild" || label == "qcrild2" {
-        cmd.env("LD_PRELOAD", "/system/lib64/libqcril_trace.so");
+        cmd.env(
+            "LD_PRELOAD",
+            "/system/lib64/libqcrild_binder_init.so:/system/lib64/libqcril_trace.so",
+        );
     }
     if let Some(who) = who {
         let groups = who.groups.clone();
