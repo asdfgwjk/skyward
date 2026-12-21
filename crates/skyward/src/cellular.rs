@@ -185,8 +185,13 @@ fn run() -> Outcome {
         parts.push(why);
     }
 
-    let modem = match start_modem() {
-        Ok(modem) => modem,
+    // Let the phone's peripheral manager start the modem, as the installed
+    // system does: qcrild first votes for it, then pm-service powers it on.
+    // Starting the remoteproc by hand first leaves pm-service believing the
+    // modem is still off-line and, in the earlier experiments, the radio
+    // stopped answering once it was asked to power up.
+    let (modem_path, modem_name) = match find_modem() {
+        Ok(node) => node,
         Err(e) => {
             let why = format!("modem: {e:#}");
             note(&why);
@@ -194,12 +199,10 @@ fn run() -> Outcome {
             return Outcome { ok: false, report: parts.join("; "), pids: Vec::new(), modem: None, modem_started: false };
         }
     };
-    note(&format!(
-        "modem {} is {}",
-        modem.path.display(),
-        if modem.started { "started by the recovery" } else { "already running" }
-    ));
-    parts.push(format!("modem: {}", if modem.started { "started" } else { "running" }));
+    let modem_before = fs::read_to_string(modem_path.join("state")).unwrap_or_default();
+    let modem_was_offline = modem_before.trim() != "running";
+    note(&format!("modem {modem_name} state {modem_before:?}; leaving it to pm-service"));
+    parts.push(format!("modem: {}", if modem_was_offline { "left to pm-service" } else { "already running" }));
 
     // The radio and nicmd load libraries from the installed system and the
     // bundles its processes are built against. A recovery's own /system is
@@ -461,6 +464,33 @@ fn run() -> Outcome {
     }
     note(&format!("radio services registered: {registered:?}"));
 
+    // qcrild registers its AIDL services before the modem has finished
+    // booting. Wait for the modem processor and then a little longer for its
+    // firmware and QMI services, so no radio request reaches qcrild while
+    // the modem is still on its way up.
+    let mut modem_running = !modem_was_offline;
+    if modem_was_offline {
+        let until_modem = Instant::now() + Duration::from_secs(30);
+        loop {
+            let state = fs::read_to_string(modem_path.join("state")).unwrap_or_default();
+            if state.trim() == "running" {
+                modem_running = true;
+                note(&format!("pm-service brought {modem_name} online after {:?}", until_modem.saturating_duration_since(Instant::now())));
+                break;
+            }
+            if Instant::now() >= until_modem {
+                note(&format!("{modem_name} did not come online; state {state:?}"));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    if modem_running {
+        std::thread::sleep(Duration::from_secs(5));
+    } else {
+        parts.push("modem: did not come online through pm-service".into());
+    }
+
     // With the radio directory up, ask each slot for a data call. The
     // probe writes the callback's result to its own file; both run in
     // parallel while the second radio slot finishes starting.
@@ -479,7 +509,7 @@ fn run() -> Outcome {
                 }
             }
         }
-    } else if registered.iter().any(|name| name.contains("IRadioData")) {
+    } else if modem_running && registered.iter().any(|name| name.contains("IRadioData")) {
         for (slot, label, path) in [(1u32, "radio-data-1", DATA_PATHS[0]), (2u32, "radio-data-2", DATA_PATHS[1])] {
             let _ = fs::remove_file(path);
             let slot = slot.to_string();
@@ -527,7 +557,7 @@ fn run() -> Outcome {
     let report = parts.join("; ");
     note(&format!("baseband start finished: {report}"));
     let pids = started.iter().map(|(_, pid)| *pid).chain(data_pids.iter().copied()).collect();
-    Outcome { ok: true, report, pids, modem: Some(modem.path), modem_started: modem.started }
+    Outcome { ok: true, report, pids, modem: Some(modem_path), modem_started: modem_was_offline && modem_running }
 }
 
 /// A program's current SELinux label, for checking that it took the
@@ -680,11 +710,6 @@ fn wait_for_any(parent: &str, within: Duration) {
     }
 }
 
-struct Modem {
-    path: PathBuf,
-    started: bool,
-}
-
 fn modem_disabled() -> bool {
     // The phone's own init checks these before starting qcrild. They are
     // the only sign a recovery has that the modem is not meant to be used.
@@ -697,36 +722,17 @@ fn modem_disabled() -> bool {
     }
 }
 
-fn start_modem() -> Result<Modem> {
+fn find_modem() -> Result<(PathBuf, String)> {
     let entries = fs::read_dir(REMOTE_PROC).with_context(|| format!("read {REMOTE_PROC}"))?;
-    let mut found = None;
     for entry in entries.flatten() {
         let path = entry.path();
         let name = fs::read_to_string(path.join("name")).unwrap_or_default();
         let name = name.trim().to_string();
         if name.contains("mss") || name == "remoteproc-modem" {
-            found = Some((path, name));
-            break;
+            return Ok((path, name));
         }
     }
-    let (path, name) = found.context("no modem processor (remoteproc-mss) is there")?;
-    let state = fs::read_to_string(path.join("state")).with_context(|| format!("read the state of {name}"))?;
-    if state.trim() == "running" {
-        return Ok(Modem { path, started: false });
-    }
-    note(&format!("starting {name} (was {})", state.trim()));
-    fs::write(path.join("state"), "start").with_context(|| format!("start {name}"))?;
-    let until = Instant::now() + Duration::from_secs(30);
-    loop {
-        let now = fs::read_to_string(path.join("state")).unwrap_or_default();
-        if now.trim() == "running" {
-            return Ok(Modem { path, started: true });
-        }
-        if Instant::now() >= until {
-            anyhow::bail!("{name} did not come up within 30 seconds (state {})", now.trim());
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    anyhow::bail!("no modem processor (remoteproc-mss) is there")
 }
 
 /// The accounts the phone's own files give the programs. A recovery has no
