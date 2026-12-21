@@ -522,6 +522,48 @@ fn run() -> Outcome {
     if modem_running {
         std::thread::sleep(Duration::from_secs(5));
         log_qrtr_services(&libraries, "modem up");
+
+        // The kernel announces local QRTR services before the modem's HELLO
+        // has been answered, and never announces them again. Restart the two
+        // local QMI servers now that the modem is up, so their NEW_SERVER
+        // broadcasts are delivered. On this kernel the modem otherwise never
+        // learns about remote storage and its watchdog resets the phone
+        // about forty seconds later.
+        let system = Credentials::system(&known);
+        let system_libs = libraries.clone();
+        let mut local_services: Vec<(&'static str, &str, Option<Credentials>, Option<&'static str>)> = vec![
+            ("pd-mapper", PD_MAPPER, Some(system), Some("u:r:vendor_pd_mapper:s0")),
+            ("rmt_storage", RMT_STORAGE, None, None),
+        ];
+        for (label, path, who, domain) in local_services.drain(..) {
+            let found = started.iter().position(|(name, _)| *name == label)
+                .map(|pos| (pos, started[pos].1))
+                .or_else(|| {
+                    // A service that was already up from the recovery's own
+                    // init is restarted too; it was announced before the
+                    // modem and may be invisible to it as well.
+                    services::running(path).map(|pid| (usize::MAX, pid))
+                });
+            let Some((pos, old)) = found else { continue; };
+            note(&format!("restarting {label} (pid {old}) after the modem is up"));
+            terminate(old);
+            match spawn(path, &[], label, who.as_ref(), &system_libs, domain) {
+                Ok(pid) => {
+                    note(&format!("{label} restarted as pid {pid} after the modem is up"));
+                    if pos == usize::MAX {
+                        started.push((label, pid));
+                    } else {
+                        started[pos].1 = pid;
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                Err(e) => {
+                    note(&format!("{label} restart: {e:#}"));
+                }
+            }
+        }
+        log_qrtr_services(&libraries, "rmt_storage/pd-mapper restored");
+
         // qcrild started so early that its QMI clients were created before
         // the modem firmware. Stock starts qcrild after the modem is up.
         // Restart each instance now, keeping the other instance's vote so
