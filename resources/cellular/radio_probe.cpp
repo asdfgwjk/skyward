@@ -710,50 +710,108 @@ int main(int argc, char** argv) {
     }
     emit("[radio] data registration ready=%d access=%d rat=%d", ready ? 1 : 0, (int)access, rat);
 
-    DataProfileInfo profile = profile_for(apn);
-    emit("[radio] data profile id=%d type=%d protocol=%d apn=%s", profile.profileId, profile.type, (int)profile.protocol, profile.apn.c_str());
-    report("data.setInitialAttachApn", data->setInitialAttachApn(200, profile));
-    {
-        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    auto wait_seen = [&](bool SharedState::*flag, int seconds) {
+        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
         for (;;) {
             bool seen;
             {
                 std::lock_guard<std::mutex> guard(state->lock);
-                seen = state->attachSeen;
+                seen = (*state).*flag;
             }
             if (seen || std::chrono::steady_clock::now() >= until) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
-    }
-    if (profile.persistent) {
-        report("data.setDataProfile", data->setDataProfile(251, std::vector<DataProfileInfo>{profile}));
-        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        for (;;) {
-            bool seen;
-            {
-                std::lock_guard<std::mutex> guard(state->lock);
-                seen = state->profileSeen;
-            }
-            if (seen || std::chrono::steady_clock::now() >= until) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        }
-    } else {
-        emit("[radio] data profile is non-persistent; using the inline profile");
-    }
+    };
+    auto usable = [](const RadioResponseInfo& info, const SetupDataCallResult& c) {
+        if (info.error != RadioError::NONE || c.cause != DataCallFailCause::NONE || c.active == 0 || c.ifname.empty())
+            return false;
+        bool ipv4 = false, gateway = false;
+        for (const auto& a : c.addresses)
+            if (a.address.find('.') != std::string::npos && a.address.find(':') == std::string::npos) ipv4 = true;
+        for (const auto& g : c.gateways)
+            if (g.find('.') != std::string::npos && g.find(':') == std::string::npos) gateway = true;
+        return ipv4 && gateway;
+    };
+
+    struct Candidate {
+        DataProfileInfo profile;
+        AccessNetwork access;
+        const char* name;
+    };
+    DataProfileInfo base = profile_for(apn);
+    std::vector<Candidate> candidates;
+    auto add = [&](const char* name, AccessNetwork candidate_access, bool persistent, int32_t id,
+                   PdpProtocolType protocol, int32_t type, int32_t bearer) {
+        DataProfileInfo p = base;
+        p.profileId = id;
+        p.persistent = persistent;
+        p.protocol = protocol;
+        p.roamingProtocol = protocol;
+        p.type = type;
+        p.bearerBitmap = bearer;
+        candidates.push_back({p, candidate_access, name});
+    };
+    // The first attempt is the original inline IPv4v6 profile. The rest
+    // probe the narrow variants that qcrild/DSI can reject with the generic
+    // OEM cause 4100: IPv4-only PDP, LTE access for a 5G-NSA data call,
+    // persistent default/tethering profile IDs, TYPE_COMMON, and bearer=all.
+    add("inline-ipv4v6-3gpp", access, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IPV4V6, DataProfileInfo::TYPE_3GPP, 0);
+    add("inline-ip-3gpp", access, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IP, DataProfileInfo::TYPE_3GPP, 0);
+    add("inline-ipv4v6-eutran", AccessNetwork::EUTRAN, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IPV4V6, DataProfileInfo::TYPE_3GPP, 0);
+    add("inline-ip-eutran", AccessNetwork::EUTRAN, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IP, DataProfileInfo::TYPE_3GPP, 0);
+    add("inline-ipv4v6-common", access, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IPV4V6, DataProfileInfo::TYPE_COMMON, 0);
+    add("default-ipv4v6", access, true, DataProfileInfo::ID_DEFAULT, PdpProtocolType::IPV4V6, DataProfileInfo::TYPE_3GPP, 0);
+    add("default-ip", access, true, DataProfileInfo::ID_DEFAULT, PdpProtocolType::IP, DataProfileInfo::TYPE_3GPP, 0);
+    add("tethered-ipv4v6", access, true, DataProfileInfo::ID_TETHERED, PdpProtocolType::IPV4V6, DataProfileInfo::TYPE_3GPP, 0);
+    add("inline-ipv4v6-bearer-all", access, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IPV4V6, DataProfileInfo::TYPE_3GPP, -1);
+
     report("data.setDataAllowed", data->setDataAllowed(201, true));
-    report("data.setupDataCall", data->setupDataCall(202, access, profile, true, DataRequestReason::NORMAL,
-                                                      std::vector<LinkAddress>{}, std::vector<std::string>{}, -1, std::nullopt, true));
-    {
-        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-        for (;;) {
-            bool seen;
+    for (const auto& candidate : candidates) {
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->attachSeen = false;
+            state->profileSeen = false;
+            state->setupSeen = false;
+            state->setupInfo = RadioResponseInfo{};
+            state->setupResult = SetupDataCallResult{};
+        }
+        const auto& p = candidate.profile;
+        emit("[radio] profile candidate %s id=%d persistent=%d protocol=%d type=%d bearer=%d access=%d",
+             candidate.name, p.profileId, p.persistent ? 1 : 0, (int)p.protocol, p.type, p.bearerBitmap, (int)candidate.access);
+        report("data.setInitialAttachApn", data->setInitialAttachApn(200, p));
+        wait_seen(&SharedState::attachSeen, 4);
+        if (p.persistent) {
+            report("data.setDataProfile", data->setDataProfile(251, std::vector<DataProfileInfo>{p}));
+            wait_seen(&SharedState::profileSeen, 4);
+        }
+        report("data.setupDataCall", data->setupDataCall(202, candidate.access, p, true, DataRequestReason::NORMAL,
+                                                          std::vector<LinkAddress>{}, std::vector<std::string>{}, -1, std::nullopt, true));
+        wait_seen(&SharedState::setupSeen, 8);
+        bool ok = false, active = false;
+        int cid = 0;
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            ok = usable(state->setupInfo, state->setupResult);
+            active = state->setupResult.active != 0;
+            cid = state->setupResult.cid;
+            emit("[radio] candidate %s result seen=%d error=%d cause=%d cid=%d active=%d ifname=%s usable=%d",
+                 candidate.name, state->setupSeen ? 1 : 0, (int)state->setupInfo.error,
+                 (int)state->setupResult.cause, cid, state->setupResult.active,
+                 state->setupResult.ifname.c_str(), ok ? 1 : 0);
+        }
+        if (ok) {
+            access = candidate.access;
+            break;
+        }
+        if (active && cid > 0) {
             {
                 std::lock_guard<std::mutex> guard(state->lock);
-                seen = state->setupSeen;
+                state->deactivateSeen = false;
             }
-            if (seen || std::chrono::steady_clock::now() >= until) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            report("data.deactivateDataCall", data->deactivateDataCall(serial++, cid, DataRequestReason::NORMAL));
+            wait_seen(&SharedState::deactivateSeen, 4);
         }
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
     }
     bool setup_ok = false;
     {
