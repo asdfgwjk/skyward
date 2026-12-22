@@ -3122,6 +3122,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         let (sim, on) = self.cellular_settings();
         self.app.cellular_starting();
         self.cellular_restart = false;
+        self.cellular_status_at = None;
         self.cellular_worker = Some(cellular::Worker::start(sim, on)?);
         Ok(())
     }
@@ -3133,6 +3134,18 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
     /// arrives.
     fn cellular_data(&mut self, _now: u64) -> Result<()> {
         let (sim, on) = self.cellular_settings();
+        if fs::metadata(cellular::RIL_DATA_STATUS).is_ok() {
+            // A RIL/DSI call carries its own interface; replace the whole
+            // baseband so qcrild and the direct helper both take the new
+            // slot/data choice.
+            if let Some(outcome) = self.cellular_outcome.take() {
+                cellular::stop(&outcome);
+                self.start_cellular_worker()?;
+            } else if self.cellular_worker.is_some() {
+                self.cellular_restart = true;
+            }
+            return Ok(());
+        }
         if let Some(outcome) = self.cellular_outcome.as_mut() {
             let _ = fs::remove_file(cellular::QMI_STATUS);
             match cellular::switch_data(outcome, sim, on) {
@@ -3207,7 +3220,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             (Some(a), _) => (*a).to_string(),
             _ => String::new(),
         };
-        Some(CellularLink {
+        let mut link = CellularLink {
             connected: flag("connected"),
             data_sim,
             data_on: flag("data_on"),
@@ -3225,7 +3238,35 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             address: fields.get("address").copied().unwrap_or("").to_string(),
             gateway: fields.get("gateway").copied().unwrap_or("").to_string(),
             dns,
-        })
+        };
+        // RIL/DSI data calls do not use the direct QMI helper's connected
+        // fields. The helper still supplies the two SIMs' signal, while this
+        // overlay carries the RIL interface's address, gateway and DNS.
+        if let Ok(text) = fs::read_to_string(cellular::RIL_DATA_STATUS) {
+            let mut overlay = std::collections::HashMap::new();
+            for line in text.lines() {
+                if let Some((name, value)) = line.split_once('=') {
+                    overlay.insert(name.trim(), value.trim());
+                }
+            }
+            if overlay.get("active") == Some(&"1") {
+                if let Some(sim) = overlay.get("data_sim").and_then(|v| v.parse::<u8>().ok()).filter(|s| (1..=2).contains(s)) {
+                    link.data_sim = sim;
+                }
+                link.connected = true;
+                link.data_on = true;
+                if let Some(value) = overlay.get("address") { link.address = (*value).to_string(); }
+                if let Some(value) = overlay.get("gateway") { link.gateway = (*value).to_string(); }
+                let dns1 = overlay.get("dns1").copied().unwrap_or("");
+                let dns2 = overlay.get("dns2").copied().unwrap_or("");
+                link.dns = match (dns1, dns2) {
+                    (a, b) if !a.is_empty() && !b.is_empty() && a != b => format!("{a}, {b}"),
+                    (a, _) if !a.is_empty() => a.to_string(),
+                    _ => String::new(),
+                };
+            }
+        }
+        Some(link)
     }
 
     /// Start or stop the experimental baseband switch. Starting runs on a
@@ -3290,7 +3331,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             self.cellular_worker = None;
             self.app.cellular_done(Err("the cellular worker ended without a report".into()), now);
         }
-        if self.cellular_outcome.is_some() {
+        if self.cellular_outcome.is_some() || self.cellular_worker.is_some() {
             let due = self.cellular_status_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(500));
             if due {
                 let first = self.cellular_status_at.is_none();

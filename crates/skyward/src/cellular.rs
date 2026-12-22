@@ -32,9 +32,10 @@ const PM_SERVICE: &str = "/vendor/bin/pm-service";
 const VNDBINDER: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
 const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
-const RADIO_SERVICES_WAIT: Duration = Duration::from_secs(30);
+const RADIO_SERVICES_WAIT: Duration = Duration::from_secs(20);
 const RADIO_PROBE: &str = "/system/bin/skyward-radio";
 pub const RIL_STATUS: &str = "/skyward/run/ril-status.txt";
+pub const RIL_DATA_STATUS: &str = "/skyward/run/ril-data.status";
 const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
 /// The modem's remote-storage server. The modem reads its persistent files
 /// through this QMI service; without it the modem stack does not finish
@@ -137,6 +138,8 @@ pub fn stop(outcome: &Outcome) {
         terminate(*pid);
     }
     let _ = fs::remove_file(QMI_STATUS);
+    let _ = fs::remove_file(RIL_DATA_STATUS);
+    let _ = fs::remove_file(RIL_STATUS);
     if outcome.modem_started
         && let Some(path) = &outcome.modem
     {
@@ -303,6 +306,7 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
 /// the logs can be read and the page can stop it cleanly.
 fn run(data_sim: u8, data_on: bool) -> Outcome {
     let known = accounts();
+    let _ = fs::remove_file(RIL_DATA_STATUS);
 
     let baseband = skyward_sys::prop("ro.baseband");
     let multisim = skyward_sys::prop("persist.radio.multisim.config");
@@ -340,7 +344,11 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
         }
     };
     note(&format!("modem {modem_name} state {:?}; using the direct QMI path", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));
-    run_direct_qmi(&known, modem_path, modem_name, data_sim, data_on)
+    let mut outcome = run_direct_qmi(&known, modem_path, modem_name, data_sim, data_on);
+    if data_on {
+        try_ril_data(&mut outcome, data_sim);
+    }
+    outcome
 }
 
 fn vendor_services(installed_sdk: u32) -> Result<Vec<String>> {
@@ -627,41 +635,7 @@ fn start_ril_stack(
         }
     }
 
-    // Do not hold the baseband switch open while qcrild registers. The
-    // status-only AIDL probe does not power the radio or start data.
-    std::thread::spawn(move || {
-        let until = Instant::now() + RADIO_SERVICES_WAIT;
-        let mut services: Vec<String> = Vec::new();
-        while Instant::now() < until {
-            services = radio_services(installed);
-            if services.iter().any(|name| name.contains("IRadioData/slot1")) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        note(&format!("ril: radio services: {services:?}"));
-        let out = "/skyward/run/ril-status.txt";
-        let _ = fs::remove_file(out);
-        if !services.iter().any(|name| name.contains("IRadioData/slot1")) {
-            note("ril: radio data service did not register");
-            return;
-        }
-        let mut cmd = Command::new(RADIO_PROBE);
-        cmd.args(["1", CELLULAR_APN, out, "ngran", "status"]);
-        environment(&mut cmd, &libraries);
-        match cmd.status() {
-            Ok(status) => note(&format!("ril: status probe finished {status}")),
-            Err(e) => note(&format!("ril: status probe could not start: {e}")),
-        }
-        if let Ok(text) = fs::read_to_string(out) {
-            let result = parse_ril_result(&text);
-            note(&format!(
-                "ril: status slot={} ifname={:?} responded={} error={} cause={} active={} addresses={:?}",
-                result.slot, result.ifname, result.responded, result.error, result.cause,
-                result.active, result.addresses
-            ));
-        }
-    });
+
 }
 
 /// Parse the key=value file the AIDL probe writes after setupDataCall.
@@ -702,7 +676,7 @@ fn ipv4_with_prefix(value: &str) -> Option<(String, u8)> {
 /// Apply a successful RIL SetupDataCallResult to the kernel: link up, IPv4
 /// address, default route and DNS. The interface itself and the data call
 /// were made by qcrild/DSI.
-fn configure_ril_interface(result: &RilResult) -> Result<()> {
+fn configure_ril_interface(result: &RilResult, data_sim: u8) -> Result<()> {
     if result.ifname.is_empty() {
         anyhow::bail!("RIL setupDataCall returned no interface");
     }
@@ -727,7 +701,100 @@ fn configure_ril_interface(result: &RilResult) -> Result<()> {
         "RIL interface configured: {} {address}/{prefix} via {gateway} dns {dns1},{dns2} mtu {}",
         result.ifname, result.mtu
     ));
+    let overlay = format!(
+        "active=1\ndata_sim={data_sim}\napn={}\nifname={}\naddress={address}/{prefix}\ngateway={gateway}\ndns1={dns1}\ndns2={dns2}\nmtu={}\n",
+        result.apn, result.ifname, result.mtu
+    );
+    fs::write(RIL_DATA_STATUS, overlay).with_context(|| format!("write {RIL_DATA_STATUS}"))?;
     Ok(())
+}
+
+/// Try the RIL/DSI data call before direct QMI data. qcrild must have
+/// registered IRadioData for the selected slot; the direct helper is paused
+/// while setupDataCall runs and restored if RIL fails or sends no IPv4
+/// address/gateway.
+fn try_ril_data(outcome: &mut Outcome, data_sim: u8) -> bool {
+    let installed = installed_sdk();
+    let until = Instant::now() + RADIO_SERVICES_WAIT;
+    let mut services = Vec::new();
+    while Instant::now() < until {
+        services = radio_services(installed);
+        if services.iter().any(|name| name.contains(&format!("IRadioData/slot{data_sim}"))) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    if !services.iter().any(|name| name.contains(&format!("IRadioData/slot{data_sim}"))) {
+        note(&format!("ril: no IRadioData/slot{data_sim}; keeping direct QMI"));
+        let _ = fs::remove_file(RIL_DATA_STATUS);
+        return false;
+    }
+    note(&format!("ril: trying setupDataCall slot {data_sim}, services={services:?}"));
+
+    let direct_off = if outcome.qmi.is_some() {
+        match switch_data(outcome, data_sim, false) {
+            Ok(()) => true,
+            Err(e) => {
+                note(&format!("ril: could not pause direct QMI: {e:#}"));
+                false
+            }
+        }
+    } else {
+        false
+    };
+
+    let out = RIL_STATUS;
+    let _ = fs::remove_file(out);
+    let libraries = libraries();
+    let mut cmd = Command::new(RADIO_PROBE);
+    let slot = data_sim.to_string();
+    cmd.args([&slot, CELLULAR_APN, out, "ngran", "full"]);
+    environment(&mut cmd, &libraries);
+    let probe_ok = match cmd.status() {
+        Ok(status) => {
+            note(&format!("ril: full probe finished {status}"));
+            status.success()
+        }
+        Err(e) => {
+            note(&format!("ril: full probe could not start: {e}"));
+            false
+        }
+    };
+    let result = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
+    let call_ok = probe_ok
+        && result.responded
+        && result.active
+        && result.error == 0
+        && !result.ifname.is_empty()
+        && result.addresses.iter().any(|value| ipv4_with_prefix(value).is_some())
+        && result.gateways.iter().any(|value| value.parse::<std::net::Ipv4Addr>().is_ok());
+    if call_ok {
+        match configure_ril_interface(&result, data_sim) {
+            Ok(()) => {
+                note(&format!(
+                    "ril: data connected slot {data_sim} ifname={} active={} addresses={:?} dns={:?}",
+                    result.ifname, result.active, result.addresses, result.dns
+                ));
+                outcome.report.push_str(&format!("; RIL slot {data_sim}: {}", result.ifname));
+                return true;
+            }
+            Err(e) => note(&format!("ril: setupDataCall succeeded but netcfg failed: {e:#}")),
+        }
+    } else {
+        note(&format!(
+            "ril: setupDataCall failed slot {data_sim} responded={} active={} error={} cause={} ifname={:?} addresses={:?} gateways={:?}",
+            result.responded, result.active, result.error, result.cause, result.ifname, result.addresses, result.gateways
+        ));
+    }
+
+    let _ = fs::remove_file(RIL_DATA_STATUS);
+    if direct_off {
+        match switch_data(outcome, data_sim, true) {
+            Ok(()) => note("ril: fell back to direct QMI data"),
+            Err(e) => note(&format!("ril: direct QMI fallback failed: {e:#}")),
+        }
+    }
+    false
 }
 
 fn modem_disabled() -> bool {
