@@ -456,6 +456,12 @@ fn add_vnd_service_contexts() {
 /// The same for qcrild: a copy in /system gives it the installed system's
 /// libbinder and libbinder_ndk instead of the recovery's older copies.
 fn qcrild_binary() -> &'static str {
+    // qcrild is already running from this path. Copying over a running
+    // executable fails with ETXTBSY and would return the vendor path, which
+    // does not use the installed system's binder namespace on a revive.
+    if Path::new(QCRILD_RUN).exists() && services::running(QCRILD_RUN).is_some() {
+        return QCRILD_RUN;
+    }
     match fs::copy(QCRILD, QCRILD_RUN) {
         Ok(_) => {
             match fs::set_permissions(QCRILD_RUN, fs::Permissions::from_mode(0o755)) {
@@ -660,6 +666,10 @@ fn start_ril_stack(
                 Err(e) => note(&format!("ril: {label}: {e:#}")),
             }
         }
+        match skyward_sys::set_prop("persist.radio.oplus.qcrild_start", "1") {
+            Ok(()) => note("ril: set persist.radio.oplus.qcrild_start=1"),
+            Err(e) => note(&format!("ril: could not set qcrild_start: {e:#}")),
+        }
     }
 
 
@@ -847,6 +857,10 @@ fn restart_qcrild(
             }
             Err(e) => note(&format!("ril: {label} restart failed: {e:#}")),
         }
+    }
+    match skyward_sys::set_prop("persist.radio.oplus.qcrild_start", "1") {
+        Ok(()) => note("ril: set persist.radio.oplus.qcrild_start=1 after restart"),
+        Err(e) => note(&format!("ril: could not set qcrild_start after restart: {e:#}")),
     }
     let until = Instant::now() + RADIO_SERVICES_WAIT;
     while Instant::now() < until {
