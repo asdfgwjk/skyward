@@ -186,6 +186,7 @@ set -- recovery \
     --also resources/cellular/libqcrild_binder_init.so:system/lib64/libqcrild_binder_init.so:0644 \
     --also resources/cellular/libqcril_trace.so:system/lib64/libqcril_trace.so:0644 \
     --also resources/cellular/skyward-radio:system/bin/skyward-radio:0755 \
+    --also resources/cellular/skyward-qmi:system/bin/skyward-qmi:0755 \
     --out "$OUT"
 # A real 7-Zip some install scripts call, where the one to carry is given.
 if [ -n "${SEVEN_ZIP:-}" ]; then

@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: Apache-2.0
+// Direct QRTR/QMI data bring-up for Skyward, adapted from AERA Recovery's
+// mobile_data daemon. Unlike the qcrild/AIDL helper this never calls
+// setRadioPower: it puts the modem's DMS into online mode and starts a WDS
+// data call, as AERA's provider does.
+#include "qmi.hpp"
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <linux/if_link.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
+#include <net/if.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/system_properties.h>
+#include <unistd.h>
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace aera::mobile;
+using Clock = std::chrono::steady_clock;
+
+namespace {
+constexpr const char *kInterface = "rmnet_aera";
+constexpr const char *kParent = "rmnet_ipa0";
+constexpr uint32_t kIpaIoctl = 0x89fd;
+
+void Log(const std::string &line) {
+  std::fprintf(stderr, "qmi-data: %s\n", line.c_str());
+  std::fflush(stderr);
+}
+[[noreturn]] void Fail(const std::string &why) { throw std::runtime_error(why); }
+
+void LoadModule(const std::string &name) {
+  if (access(("/sys/module/" + name).c_str(), F_OK) == 0) return;
+  for (const char *root : {"/vendor_dlkm/lib/modules", "/vendor/lib/modules",
+                           "/mnt/system/system/lib/modules", "/lib/modules"}) {
+    const std::string path = std::string(root) + "/" + name + ".ko";
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) continue;
+    const int rc = static_cast<int>(syscall(SYS_finit_module, fd, "", 0));
+    const int err = errno;
+    close(fd);
+    if (rc == 0 || err == EEXIST) return;
+    Log("cannot load " + name + " from " + path + ": " + strerror(err));
+  }
+  Log("kernel module " + name + " not found or not loadable");
+}
+
+Bytes NlAttribute(uint16_t type, const Bytes &value) {
+  Bytes b;
+  Put16(b, static_cast<uint16_t>(value.size() + 4));
+  Put16(b, type);
+  b.insert(b.end(), value.begin(), value.end());
+  b.resize((b.size() + 3) & ~size_t(3));
+  return b;
+}
+void NlAppend(Bytes &a, const Bytes &b) { a.insert(a.end(), b.begin(), b.end()); }
+Bytes NlString(const std::string &s) { Bytes b(s.begin(), s.end()); b.push_back(0); return b; }
+
+class Netlink {
+ public:
+  Netlink() {
+    fd_ = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+    if (fd_ < 0) Fail(std::string("route socket: ") + strerror(errno));
+    sockaddr_nl local{};
+    local.nl_family = AF_NETLINK;
+    if (bind(fd_, reinterpret_cast<sockaddr *>(&local), sizeof(local))) Fail("route socket bind failed");
+  }
+  ~Netlink() { if (fd_ >= 0) close(fd_); }
+  void Request(Bytes &packet) {
+    auto *header = reinterpret_cast<nlmsghdr *>(packet.data());
+    header->nlmsg_seq = ++sequence_;
+    sockaddr_nl kernel{};
+    kernel.nl_family = AF_NETLINK;
+    if (sendto(fd_, packet.data(), packet.size(), 0,
+               reinterpret_cast<sockaddr *>(&kernel), sizeof(kernel)) < 0)
+      Fail(std::string("route request failed: ") + strerror(errno));
+    pollfd p{fd_, POLLIN, 0};
+    if (poll(&p, 1, 3000) <= 0) Fail("route request timed out");
+    std::array<uint8_t, 8192> buffer{};
+    const ssize_t count = recv(fd_, buffer.data(), buffer.size(), 0);
+    if (count < static_cast<ssize_t>(NLMSG_LENGTH(sizeof(nlmsgerr)))) Fail("invalid route response");
+    auto *reply = reinterpret_cast<nlmsghdr *>(buffer.data());
+    auto *error = reinterpret_cast<nlmsgerr *>(NLMSG_DATA(reply));
+    if (reply->nlmsg_type != NLMSG_ERROR || reply->nlmsg_seq != sequence_ || error->error != 0)
+      Fail(std::string("kernel rejected the network request: ") + strerror(std::abs(error->error)));
+  }
+  void CreateLink() {
+    const unsigned parent = if_nametoindex(kParent);
+    if (!parent || if_nametoindex(kInterface)) Fail("rmnet parent or target link is unavailable");
+    Bytes data = NlAttribute(1, Bytes{1, 0});
+    NlAppend(data, NlAttribute(2, Words({0xbc000071, 0xffffffff})));
+    Bytes info = NlAttribute(1, NlString("rmnet"));
+    NlAppend(info, NlAttribute(2 | NLA_F_NESTED, data));
+    Bytes attributes = NlAttribute(IFLA_LINK, Words({parent}));
+    NlAppend(attributes, NlAttribute(IFLA_IFNAME, NlString(kInterface)));
+    NlAppend(attributes, NlAttribute(IFLA_LINKINFO | NLA_F_NESTED, info));
+    Bytes packet(NLMSG_LENGTH(sizeof(ifinfomsg)) + attributes.size());
+    auto *header = reinterpret_cast<nlmsghdr *>(packet.data());
+    header->nlmsg_len = packet.size();
+    header->nlmsg_type = RTM_NEWLINK;
+    header->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL;
+    auto *body = reinterpret_cast<ifinfomsg *>(NLMSG_DATA(header));
+    body->ifi_family = AF_UNSPEC;
+    memcpy(packet.data() + NLMSG_LENGTH(sizeof(ifinfomsg)), attributes.data(), attributes.size());
+    Request(packet);
+  }
+  void SetLinkUp(int mtu) {
+    const unsigned index = if_nametoindex(kInterface);
+    if (!index) Fail("rmnet link is missing");
+    Bytes attributes = NlAttribute(IFLA_MTU, Words({static_cast<uint32_t>(mtu)}));
+    Bytes packet(NLMSG_LENGTH(sizeof(ifinfomsg)) + attributes.size());
+    auto *header = reinterpret_cast<nlmsghdr *>(packet.data());
+    header->nlmsg_len = packet.size();
+    header->nlmsg_type = RTM_NEWLINK;
+    header->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+    auto *body = reinterpret_cast<ifinfomsg *>(NLMSG_DATA(header));
+    body->ifi_family = AF_UNSPEC;
+    body->ifi_index = static_cast<int>(index);
+    body->ifi_flags = IFF_UP;
+    body->ifi_change = IFF_UP;
+    memcpy(packet.data() + NLMSG_LENGTH(sizeof(ifinfomsg)), attributes.data(), attributes.size());
+    Request(packet);
+  }
+  void AddAddress(uint32_t address, int prefix) {
+    const unsigned index = if_nametoindex(kInterface);
+    if (!index) Fail("rmnet link is missing");
+    Bytes value(4);
+    memcpy(value.data(), &address, 4);
+    Bytes attributes = NlAttribute(IFA_LOCAL, value);
+    NlAppend(attributes, NlAttribute(IFA_ADDRESS, value));
+    Bytes packet(NLMSG_LENGTH(sizeof(ifaddrmsg)) + attributes.size());
+    auto *header = reinterpret_cast<nlmsghdr *>(packet.data());
+    header->nlmsg_len = packet.size();
+    header->nlmsg_type = RTM_NEWADDR;
+    header->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL;
+    auto *body = reinterpret_cast<ifaddrmsg *>(NLMSG_DATA(header));
+    body->ifa_family = AF_INET;
+    body->ifa_prefixlen = static_cast<uint8_t>(prefix);
+    body->ifa_index = index;
+    memcpy(packet.data() + NLMSG_LENGTH(sizeof(ifaddrmsg)), attributes.data(), attributes.size());
+    Request(packet);
+  }
+  void AddDefaultRoute(uint32_t gateway, int metric) {
+    const unsigned index = if_nametoindex(kInterface);
+    if (!index) Fail("rmnet link is missing");
+    Bytes gateway_bytes(4);
+    memcpy(gateway_bytes.data(), &gateway, 4);
+    Bytes attributes = NlAttribute(RTA_OIF, Words({index}));
+    NlAppend(attributes, NlAttribute(RTA_GATEWAY, gateway_bytes));
+    NlAppend(attributes, NlAttribute(RTA_PRIORITY, Words({static_cast<uint32_t>(metric)})));
+    Bytes packet(NLMSG_LENGTH(sizeof(rtmsg)) + attributes.size());
+    auto *header = reinterpret_cast<nlmsghdr *>(packet.data());
+    header->nlmsg_len = packet.size();
+    header->nlmsg_type = RTM_NEWROUTE;
+    header->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL;
+    auto *body = reinterpret_cast<rtmsg *>(NLMSG_DATA(header));
+    body->rtm_family = AF_INET;
+    body->rtm_table = RT_TABLE_MAIN;
+    body->rtm_protocol = RTPROT_BOOT;
+    body->rtm_scope = RT_SCOPE_UNIVERSE;
+    body->rtm_type = RTN_UNICAST;
+    memcpy(packet.data() + NLMSG_LENGTH(sizeof(rtmsg)), attributes.data(), attributes.size());
+    Request(packet);
+  }
+ private:
+  int fd_ = -1;
+  uint32_t sequence_ = 0;
+};
+
+using IpaData = std::array<uint32_t, 6>;
+IpaData Ipa(IpaData data) {
+  const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) Fail("IPA socket unavailable");
+  ifreq request{};
+  strncpy(request.ifr_name, kParent, IFNAMSIZ - 1);
+  request.ifr_data = reinterpret_cast<char *>(data.data());
+  const int rc = ioctl(fd, kIpaIoctl, &request);
+  const int err = errno;
+  close(fd);
+  if (rc) Fail(std::string("IPA ioctl failed: ") + strerror(err));
+  return data;
+}
+
+std::string Address(const Values &values, uint8_t tag) {
+  const auto &b = Field(values, tag);
+  if (b.size() != 4) return {};
+  in_addr address{htonl(U32(b.data()))};
+  char text[INET_ADDRSTRLEN];
+  return inet_ntop(AF_INET, &address, text, sizeof(text)) ? text : "";
+}
+int Prefix(const std::string &netmask) {
+  in_addr a{};
+  if (inet_pton(AF_INET, netmask.c_str(), &a) != 1) Fail("missing IPv4 netmask");
+  uint32_t mask = ntohl(a.s_addr);
+  int prefix = 0;
+  while (mask & 0x80000000u) { ++prefix; mask <<= 1; }
+  if (mask) Fail("invalid IPv4 netmask");
+  return prefix;
+}
+
+Endpoint Find(const std::vector<Endpoint> &endpoints, uint32_t service, uint32_t node) {
+  for (const auto &e : endpoints)
+    if (e.service == service && (e.instance >> 8) == 0 && e.node == node) return e;
+  Fail("required QMI service " + std::to_string(service) + " is missing");
+}
+
+void WriteResolver(const std::string &dns1, const std::string &dns2) {
+  std::ofstream resolver("/etc/resolv.conf", std::ios::trunc);
+  if (!resolver) {
+    Log("could not write /etc/resolv.conf");
+  } else {
+    resolver << "nameserver " << dns1 << "\nnameserver " << dns2 << "\n";
+  }
+  if (__system_property_set("net.dns1", dns1.c_str()) != 0) Log("could not set net.dns1");
+  if (__system_property_set("net.dns2", dns2.c_str()) != 0) Log("could not set net.dns2");
+}
+
+void Connect(const std::string &apn, int subscription) {
+  LoadModule("rmnet_ctl");
+  LoadModule("ipanetm");
+  LoadModule("rmnet_core");
+  std::vector<Endpoint> endpoints;
+  Endpoint nas_endpoint{};
+  bool found = false;
+  for (int attempt = 0; attempt < 40 && !found; ++attempt) {
+    try {
+      endpoints = Discover();
+      nas_endpoint = Find(endpoints, 3, UINT32_MAX);
+      Find(endpoints, 2, nas_endpoint.node);
+      Find(endpoints, 1, nas_endpoint.node);
+      found = true;
+    } catch (const std::exception &) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+  }
+  if (!found) Fail("the modem's DMS/NAS/WDS services are not available");
+  Log("modem QMI services found on node " + std::to_string(nas_endpoint.node));
+  QmiClient dms(Find(endpoints, 2, nas_endpoint.node));
+  Bytes online;
+  Tlv(online, 1, {0});
+  dms.Call(0x2e, online, 12);
+  Log("DMS operating mode set online (without setRadioPower)");
+  QmiClient nas(nas_endpoint);
+  QmiClient wds(Find(endpoints, 1, nas_endpoint.node));
+  if (subscription) {
+    Bytes binding;
+    Tlv(binding, 1, Words({static_cast<uint32_t>(subscription)}));
+    wds.Call(0xaf, binding, 6);
+    const auto bound = wds.Call(0xb0, {}, 6);
+    const auto &selected = Field(bound, 0x10);
+    if (selected.size() != 4 || U32(selected.data()) != static_cast<uint32_t>(subscription))
+      Fail("modem did not select the requested data SIM");
+    Bytes nas_binding;
+    Tlv(nas_binding, 1, {static_cast<uint8_t>(subscription - 1)});
+    nas.Call(0x45, nas_binding, 6);
+  }
+  bool attached = false;
+  for (int attempt = 0; attempt < 80 && !attached; ++attempt) {
+    try {
+      const auto reply = nas.Call(0x24, {}, 4);
+      const auto &serving = Field(reply, 1);
+      attached = serving.size() >= 3 && serving[0] == 1 && serving[2] == 1;
+    } catch (const QmiError &error) {
+      if (error.code != 74) throw;
+    }
+    if (!attached) std::this_thread::sleep_for(std::chrono::milliseconds(750));
+  }
+  if (!attached) Fail("SIM did not register for data");
+  Log("packet-switched registration is up");
+  const auto endpoint = Ipa({3, 0, 0, 0, 0, 0});
+  const auto pipes = Ipa({0x10, 0, 0, 0, 0, 0});
+  QmiClient dpm(Find(endpoints, 47, nas_endpoint.node));
+  Bytes hardware{1};
+  NlAppend(hardware, Words({4, endpoint[1], pipes[1], pipes[2]}));
+  Bytes request;
+  Tlv(request, 0x11, hardware);
+  dpm.Call(0x20, request, 12);
+  QmiClient wda(Find(endpoints, 26, nas_endpoint.node));
+  Bytes format;
+  Tlv(format, 0x10, {0});
+  for (const auto &v : std::vector<std::pair<uint8_t, uint32_t>>{{0x11, 2}, {0x12, 9}, {0x13, 9}, {0x15, 32}, {0x16, 16384}, {0x1b, 32}, {0x1c, 16384}})
+    Tlv(format, v.first, Words({v.second}));
+  Tlv(format, 0x17, Words({4, endpoint[1]}));
+  const auto negotiated = wda.Call(0x20, format, 12);
+  for (uint8_t tag : {0x11, 0x12, 0x13}) {
+    const auto &value = Field(negotiated, tag);
+    if (value.size() != 4 || U32(value.data()) != (tag == 0x11 ? 2u : 9u))
+      Fail("unsupported modem data format");
+  }
+  Bytes wds_binding;
+  Tlv(wds_binding, 0x10, Words({4, endpoint[1]}));
+  Tlv(wds_binding, 0x11, {1});
+  wds.Call(0xa2, wds_binding, 12);
+  Bytes family;
+  Tlv(family, 1, {4});
+  wds.Call(0x4d, family, 12);
+  Bytes start;
+  Tlv(start, 0x14, Bytes(apn.begin(), apn.end()));
+  Tlv(start, 0x19, {4});
+  const auto started = wds.Call(0x20, start, 45);
+  const auto &handle_value = Field(started, 1);
+  if (handle_value.size() != 4) Fail("modem returned no data session handle");
+  const uint32_t handle = U32(handle_value.data());
+  Log("WDS data call started, handle " + std::to_string(handle));
+  Bytes settings_request;
+  Tlv(settings_request, 0x10, Words({0x2310}));
+  const auto settings = wds.Call(0x2d, settings_request, 12);
+  const std::string address = Address(settings, 0x1e);
+  const std::string gateway = Address(settings, 0x20);
+  const std::string netmask = Address(settings, 0x21);
+  std::string dns1 = Address(settings, 0x15);
+  std::string dns2 = Address(settings, 0x16);
+  if (address.empty() || gateway.empty() || dns1.empty() || dns1 == "0.0.0.0")
+    Fail("modem returned incomplete IPv4 settings");
+  if (dns2.empty() || dns2 == "0.0.0.0") dns2 = dns1;
+  int mtu = 1500;
+  const auto &mtu_field = Field(settings, 0x29);
+  if (mtu_field.size() == 4) mtu = static_cast<int>(U32(mtu_field.data()));
+  if (mtu < 576 || mtu > 9000) Fail("invalid modem MTU");
+  Netlink netlink;
+  netlink.CreateLink();
+  netlink.SetLinkUp(mtu);
+  in_addr ipv4{}, gw{};
+  if (inet_pton(AF_INET, address.c_str(), &ipv4) != 1 || inet_pton(AF_INET, gateway.c_str(), &gw) != 1)
+    Fail("invalid modem IPv4 address");
+  netlink.AddAddress(ipv4.s_addr, Prefix(netmask));
+  Ipa({6, 0x1e, 0, 0, 0, 0});
+  Ipa({7, 0x3e, 16384, 32, 0, 0});
+  IpaData channel{};
+  channel[0] = 5;
+  channel[1] = 1;
+  strncpy(reinterpret_cast<char *>(&channel[2]), kInterface, sizeof(channel) - 8);
+  Ipa(channel);
+  netlink.AddDefaultRoute(gw.s_addr, 900);
+  WriteResolver(dns1, dns2);
+  Log("connected iface=" + std::string(kInterface) + " ip=" + address + " gw=" + gateway +
+      " dns=" + dns1 + "," + dns2 + " mtu=" + std::to_string(mtu));
+  for (;;) {
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    try {
+      const auto current = wds.Call(0x22, {}, 4);
+      const auto &state = Field(current, 1);
+      if (state.empty() || state[0] != 2) {
+        Log("data call disconnected");
+        return;
+      }
+    } catch (const std::exception &error) {
+      Log(std::string("data call check failed: ") + error.what());
+      return;
+    }
+  }
+}
+}
+
+int main(int argc, char **argv) {
+  const std::string apn = argc > 1 ? argv[1] : "cmnet";
+  const int subscription = argc > 2 ? std::atoi(argv[2]) : 1;
+  try {
+    Connect(apn, subscription);
+    return 0;
+  } catch (const std::exception &error) {
+    Log(std::string("failed: ") + error.what());
+    return 1;
+  }
+}

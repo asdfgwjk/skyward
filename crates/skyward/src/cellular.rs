@@ -40,6 +40,7 @@ const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"]
 /// The first data-call probe, built from the installed Android 17 AIDL V3
 /// radio interfaces. It asks each slot to bring up China Mobile's `cmnet`.
 const RADIO_PROBE: &str = "/system/bin/skyward-radio";
+const QMI_DATA: &str = "/system/bin/skyward-qmi";
 const CELLULAR_APN: &str = "cmnet";
 const CELLULAR_ACCESS: &str = "ngran";
 /// VINTF-stable callbacks, enable the modem and turn its radio on; still no
@@ -741,6 +742,34 @@ fn run() -> Outcome {
             }
         }
     } else if modem_running && registered.iter().any(|name| name.contains("IRadioData")) {
+        // AERA's direct QRTR/QMI data path. It does not call the Oplus
+        // setRadioPower request that returns NO_RF_CALIBRATION_INFO (71);
+        // it puts the modem's DMS online and starts WDS itself.
+        let direct = spawn(
+            QMI_DATA,
+            &[CELLULAR_APN, "1"],
+            "qmi-data",
+            None,
+            &libraries,
+            Some("u:r:rild:s0"),
+        );
+        let mut direct_started = false;
+        match direct {
+            Ok(pid) => {
+                note(&format!("qmi-data started as pid {pid} with APN {CELLULAR_APN} for slot 1"));
+                direct_started = true;
+                started.push(("qmi-data", pid));
+            }
+            Err(e) => {
+                let why = format!("qmi-data: {e:#}");
+                note(&why);
+                parts.push(why);
+            }
+        }
+        if direct_started {
+            // Keep the direct-QMI process as the only data path; running the
+            // old AIDL setRadioPower probe here would undo the point of it.
+        } else {
         for (slot, label, path) in [(1u32, "radio-data-1", DATA_PATHS[0]), (2u32, "radio-data-2", DATA_PATHS[1])] {
             let _ = fs::remove_file(path);
             let slot = slot.to_string();
@@ -774,6 +803,7 @@ fn run() -> Outcome {
                     parts.push(why);
                 }
             }
+        }
         }
     }
 
