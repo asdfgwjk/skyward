@@ -813,27 +813,38 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
     let out = RIL_STATUS;
     let slot = data_sim.to_string();
     let apn = cellular_apn();
-    let _ = fs::remove_file(out);
-    let mut status_cmd = Command::new(RADIO_PROBE);
-    status_cmd.args([&slot, &apn, out, "ngran", "status"]);
-    environment(&mut status_cmd, &libraries);
-    let status_ok = match status_cmd.status() {
-        Ok(status) => {
-            note(&format!("ril: status preflight finished {status}"));
-            status.success()
+    let mut preflight = RilResult::default();
+    let mut preflight_ready = false;
+    for attempt in 1..=2 {
+        let _ = fs::remove_file(out);
+        let mut status_cmd = Command::new(RADIO_PROBE);
+        status_cmd.args([&slot, &apn, out, "ngran", "status"]);
+        environment(&mut status_cmd, &libraries);
+        let status_ok = match status_cmd.status() {
+            Ok(status) => {
+                note(&format!("ril: status preflight {attempt} finished {status}"));
+                status.success()
+            }
+            Err(e) => {
+                note(&format!("ril: status preflight {attempt} could not start: {e}"));
+                false
+            }
+        };
+        preflight = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
+        note(&format!(
+            "ril: preflight {attempt} responded={} error={} modem={} radio={} sim={} reg={} data_registered={} rat={}",
+            preflight.responded, preflight.error, preflight.modem_enabled, preflight.radio_state,
+            preflight.sim_ready, preflight.reg_state, preflight.data_registered, preflight.rat
+        ));
+        preflight_ready = status_ok && preflight.sim_ready && preflight.data_registered;
+        if preflight_ready {
+            break;
         }
-        Err(e) => {
-            note(&format!("ril: status preflight could not start: {e}"));
-            false
+        if attempt < 2 {
+            std::thread::sleep(Duration::from_secs(1));
         }
-    };
-    let preflight = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
-    note(&format!(
-        "ril: preflight responded={} error={} modem={} radio={} sim={} reg={} data_registered={} rat={}",
-        preflight.responded, preflight.error, preflight.modem_enabled, preflight.radio_state,
-        preflight.sim_ready, preflight.reg_state, preflight.data_registered, preflight.rat
-    ));
-    if !status_ok || !preflight.sim_ready || !preflight.data_registered {
+    }
+    if !preflight_ready {
         note("ril: preflight not ready; keeping direct QMI data");
         let _ = fs::remove_file(RIL_DATA_STATUS);
         return false;
