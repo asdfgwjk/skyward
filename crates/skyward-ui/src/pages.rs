@@ -4985,7 +4985,16 @@ pub fn cellular(cx: &Ctx) -> Frame {
     let mut y = switch.bottom;
     let status = match &s.cellular {
         Cellular::Off => l.among("未启动。打开后才会启动 modem。", "未啟動。開啟後才會啟動 modem。", "Off. The modem is started only when this is turned on.").to_string(),
-        Cellular::Starting => l.among("正在启动 modem、qcrild、nicmd，并给 radio 上电…", "正在啟動 modem、qcrild、nicmd，並給 radio 上電…", "Starting the modem, qcrild and nicmd and powering the radio…").to_string(),
+        Cellular::Starting => l.among("正在启动 modem 和数据连接…", "正在啟動 modem 和資料連線…", "Starting the modem and the data connection…").to_string(),
+        Cellular::On(_report) if s.cellular_link.connected => {
+            let link = &s.cellular_link;
+            let route = if link.address.is_empty() { String::new() } else { format!(" · {}", link.address) };
+            l.among(
+                format!("已连接：{} {} {}{}", link.technology, link.operator, route, ""),
+                format!("已連線：{} {} {}{}", link.technology, link.operator, route, ""),
+                format!("Connected: {} {}{}", link.technology, link.operator, route),
+            )
+        }
         Cellular::On(report) => l.among(format!("已启动：{report}"), format!("已啟動：{report}"), format!("Started: {report}")),
         Cellular::Stopping => l.among("正在停止…", "正在停止…", "Stopping…").to_string(),
         Cellular::Failed(why) => l.among(format!("启动失败：{why}"), format!("啟動失敗：{why}"), format!("Could not start: {why}")),
@@ -4997,9 +5006,9 @@ pub fn cellular(cx: &Ctx) -> Frame {
         f,
         y,
         l.among(
-            "实验诊断版：这一版只调用 setRadioPower，让 radio 上电后查询 SIM 和网络注册；不会调用 enableModem，也不会建立数据呼叫。启动 modem 仍可能导致内核卡死，需要强制重启。",
-            "實驗診斷版：這一版只呼叫 setRadioPower，讓 radio 上電後查詢 SIM 和網路註冊；不會呼叫 enableModem，也不會建立資料呼叫。啟動 modem 仍可能導致內核卡死，需要強制重啟。",
-            "Experimental diagnostic: this build only calls setRadioPower and reads SIM/network state; it does not call enableModem or set up a data call. Starting the modem can still hang the kernel and need a forced restart.",
+            "直接 QMI 实验版：由 remoteproc 直接启动 modem，经 QRTR 的 DMS/NAS/WDS/WDA/DPM/IPA 建立数据连接，不调用 Oplus 的 setRadioPower。启动 modem 仍可能导致内核卡死，需要强制重启。",
+            "直接 QMI 實驗版：由 remoteproc 直接啟動 modem，經 QRTR 的 DMS/NAS/WDS/WDA/DPM/IPA 建立資料連線，不呼叫 Oplus 的 setRadioPower。啟動 modem 仍可能導致內核卡死，需要強制重啟。",
+            "Direct QMI experimental build: remoteproc starts the modem and data comes up through QRTR DMS/NAS/WDS/WDA/DPM/IPA, without Oplus setRadioPower. Starting the modem can still hang the kernel and need a forced restart.",
         ),
     );
     if !matches!(s.data, Data::Open) {
@@ -5009,9 +5018,9 @@ pub fn cellular(cx: &Ctx) -> Frame {
             f,
             y,
             l.among(
-                "数据分区尚未打开：modem 仍可测试，但 qcrild 需要 /data 里的文件和目录。",
-                "資料分割區尚未開啟：modem 仍可測試，但 qcrild 需要 /data 裡的檔案和目錄。",
-                "The data partition is not open: the modem can still be tested, but qcrild needs its files and folders under /data.",
+                "数据分区尚未打开：modem 仍可测试，但 feature map、MCFG 和基带文件需要 /data。",
+                "資料分割區尚未開啟：modem 仍可測試，但 feature map、MCFG 和基帶檔案需要 /data。",
+                "The data partition is not open: the modem can still be tested, but the feature map, MCFG and baseband files need /data.",
             ),
         );
     }

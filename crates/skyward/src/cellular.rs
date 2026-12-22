@@ -29,6 +29,8 @@ const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
 /// coming up. The phone's init starts it in class core, before qcrild.
 const RMT_STORAGE: &str = "/vendor/bin/rmt_storage";
 const TFTP_SERVER: &str = "/vendor/bin/tftp_server";
+/// The direct QMI helper's latest link and signal reading.
+pub const QMI_STATUS: &str = "/skyward/run/qmi-data.status";
 /// The first data-call probe, built from the installed Android 17 AIDL V3
 /// radio interfaces. It asks each slot to bring up China Mobile's `cmnet`.
 const QMI_DATA: &str = "/system/bin/skyward-qmi";
@@ -103,6 +105,7 @@ pub fn stop(outcome: &Outcome) {
     for pid in &outcome.pids {
         terminate(*pid);
     }
+    let _ = fs::remove_file(QMI_STATUS);
     if outcome.modem_started
         && let Some(path) = &outcome.modem
     {

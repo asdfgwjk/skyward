@@ -17,6 +17,9 @@
 #include <sys/system_properties.h>
 #include <unistd.h>
 #include <array>
+#include <cstdint>
+#include <map>
+#include <sstream>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -97,7 +100,20 @@ class Netlink {
   }
   void CreateLink() {
     const unsigned parent = if_nametoindex(kParent);
-    if (!parent || if_nametoindex(kInterface)) Fail("rmnet parent or target link is unavailable");
+    if (!parent) Fail("rmnet parent link is unavailable");
+    // A previous stop may have left the named link behind. Replace it so a
+    // second start of the switch does not fail with "already in use".
+    if (if_nametoindex(kInterface)) {
+      Bytes packet(NLMSG_LENGTH(sizeof(ifinfomsg)));
+      auto *header = reinterpret_cast<nlmsghdr *>(packet.data());
+      header->nlmsg_len = packet.size();
+      header->nlmsg_type = RTM_DELLINK;
+      header->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+      auto *body = reinterpret_cast<ifinfomsg *>(NLMSG_DATA(header));
+      body->ifi_family = AF_UNSPEC;
+      body->ifi_index = static_cast<int>(if_nametoindex(kInterface));
+      Request(packet);
+    }
     Bytes data = NlAttribute(1, Bytes{1, 0});
     NlAppend(data, NlAttribute(2, Words({0xbc000071, 0xffffffff})));
     Bytes info = NlAttribute(1, NlString("rmnet"));
@@ -235,6 +251,102 @@ void WriteResolver(const std::string &dns1, const std::string &dns2) {
   if (__system_property_set("net.dns1", dns1.c_str()) != 0) Log("could not set net.dns1");
   if (__system_property_set("net.dns2", dns2.c_str()) != 0) Log("could not set net.dns2");
 }
+
+struct SignalInfo {
+  bool registered = false;
+  bool valid = false;
+  int bars = -1;
+  int dbm = 0;
+  std::string technology;
+  std::string operator_name;
+};
+
+SignalInfo QuerySignal(QmiClient &nas) {
+  SignalInfo out;
+  Values serving;
+  try {
+    serving = nas.Call(0x24, {}, 3);
+  } catch (const QmiError &error) {
+    if (error.code == 74) return out;
+    throw;
+  }
+  const auto &system = Field(serving, 1);
+  std::string rat;
+  if (system.size() >= 5 && system[4] <= system.size() - 5) {
+    out.registered = system[0] == 1 && system[2] == 1;
+    for (size_t i = 5; i < 5u + system[4]; ++i) {
+      switch (system[i]) {
+        case 4: rat = "2G"; break;
+        case 5: case 9: if (rat != "4G" && rat != "5G") rat = "3G"; break;
+        case 8: if (rat != "5G") rat = "4G"; break;
+        case 12: rat = "5G"; break;
+        default: break;
+      }
+    }
+  }
+  // NR service must actually be available; a stored NR measurement alone
+  // is not evidence that the current connection is using 5G.
+  try {
+    const auto info = nas.Call(0x4d, {}, 3);
+    const auto &nr = Field(info, 0x4a);
+    if (nr.size() >= 3 && nr[0] == 2 && nr[2]) rat = "5G";
+  } catch (const std::exception &) {}
+  int dbm = 0;
+  try {
+    const auto info = nas.Call(0x4f, {}, 3);
+    if (rat == "5G" && Field(info, 0x17).size() >= 2)
+      dbm = static_cast<int16_t>(U16(Field(info, 0x17).data()));
+    else if (rat == "4G" && Field(info, 0x14).size() >= 4)
+      dbm = static_cast<int16_t>(U16(&Field(info, 0x14)[2]));
+    else if (rat == "3G" && Field(info, 0x13).size() >= 1)
+      dbm = static_cast<int8_t>(Field(info, 0x13)[0]);
+    else if (rat == "2G" && Field(info, 0x12).size() >= 1)
+      dbm = static_cast<int8_t>(Field(info, 0x12)[0]);
+  } catch (const std::exception &) {}
+  out.technology = out.registered ? rat : "";
+  out.valid = out.registered && dbm >= -160 && dbm <= -20;
+  if (out.valid) {
+    const bool rsrp = rat == "4G" || rat == "5G";
+    out.bars = rsrp ? (dbm >= -95 ? 4 : dbm >= -105 ? 3 : dbm >= -115 ? 2 : dbm >= -125 ? 1 : 0)
+                    : (dbm >= -75 ? 4 : dbm >= -85 ? 3 : dbm >= -95 ? 2 : dbm >= -105 ? 1 : 0);
+    out.dbm = dbm;
+  }
+  const auto &operator_info = Field(serving, 0x12);
+  if (operator_info.size() >= 5 && operator_info[4] <= operator_info.size() - 5)
+    out.operator_name.assign(operator_info.begin() + 5, operator_info.begin() + 5 + operator_info[4]);
+  return out;
+}
+
+void WriteMobileStatus(const std::string &text) {
+  const std::string path = "/skyward/run/qmi-data.status";
+  const std::string temp = path + ".new";
+  const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  if (fd < 0) return;
+  const ssize_t written = write(fd, text.data(), text.size());
+  close(fd);
+  if (written == static_cast<ssize_t>(text.size())) rename(temp.c_str(), path.c_str());
+}
+
+std::string ConnectedStatus(const SignalInfo &signal, const std::string &address,
+                            const std::string &gateway, const std::string &dns1,
+                            const std::string &dns2, int mtu) {
+  std::ostringstream status;
+  status << "state=connected\nconnected=1\n";
+  status << "registered=" << (signal.registered ? 1 : 0) << "\n";
+  status << "signal_valid=" << (signal.valid ? 1 : 0) << "\n";
+  status << "bars=" << signal.bars << "\n";
+  status << "signal_dbm=" << signal.dbm << "\n";
+  status << "technology=" << signal.technology << "\n";
+  status << "operator=" << signal.operator_name << "\n";
+  status << "address=" << address << "\n";
+  status << "gateway=" << gateway << "\n";
+  status << "dns1=" << dns1 << "\n";
+  status << "dns2=" << dns2 << "\n";
+  status << "mtu=" << mtu << "\n";
+  return status.str();
+}
+
+void WriteOffStatus() { WriteMobileStatus("state=off\nconnected=0\nregistered=0\nsignal_valid=0\nbars=-1\n"); }
 
 void Connect(const std::string &apn, int subscription) {
   Log("starting direct QMI, APN " + apn + " subscription " + std::to_string(subscription));
@@ -380,8 +492,14 @@ void Connect(const std::string &apn, int subscription) {
   Ipa(channel);
   netlink.AddDefaultRoute(gw.s_addr, 900);
   WriteResolver(dns1, dns2);
+  auto signal = SignalInfo{};
+  try { signal = QuerySignal(nas); } catch (const std::exception &error) {
+    Log(std::string("signal query failed: ") + error.what());
+  }
+  WriteMobileStatus(ConnectedStatus(signal, address, gateway, dns1, dns2, mtu));
   Log("connected iface=" + std::string(kInterface) + " ip=" + address + " gw=" + gateway +
-      " dns=" + dns1 + "," + dns2 + " mtu=" + std::to_string(mtu));
+      " dns=" + dns1 + "," + dns2 + " mtu=" + std::to_string(mtu) +
+      " bars=" + std::to_string(signal.bars));
   for (;;) {
     std::this_thread::sleep_for(std::chrono::seconds(3));
     try {
@@ -389,11 +507,19 @@ void Connect(const std::string &apn, int subscription) {
       const auto &state = Field(current, 1);
       if (state.empty() || state[0] != 2) {
         Log("data call disconnected");
+        WriteOffStatus();
         return;
       }
     } catch (const std::exception &error) {
       Log(std::string("data call check failed: ") + error.what());
+      WriteOffStatus();
       return;
+    }
+    try {
+      signal = QuerySignal(nas);
+      WriteMobileStatus(ConnectedStatus(signal, address, gateway, dns1, dns2, mtu));
+    } catch (const std::exception &error) {
+      Log(std::string("signal refresh failed: ") + error.what());
     }
   }
 }
@@ -407,6 +533,7 @@ int main(int argc, char **argv) {
     return 0;
   } catch (const std::exception &error) {
     Log(std::string("failed: ") + error.what());
+    WriteOffStatus();
     return 1;
   }
 }

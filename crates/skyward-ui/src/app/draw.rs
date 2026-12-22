@@ -14,6 +14,7 @@ impl App {
             clock,
             battery: battery.map(|b| (b.level, b.charging().then_some(if b.quick { Bolt::Quick } else { Bolt::Charging }))),
             wlan: self.wlan_mark(),
+            cell: self.cellular_mark(),
             data: match self.state.data {
                 Data::Erased => None,
                 Data::Open => Some(true),
@@ -22,6 +23,17 @@ impl App {
             slot: info.slot.map(Slot::letter),
             temp: battery.and_then(|b| b.temp),
         }
+    }
+
+    /// The SIM signal bars the status bar shows while the direct QMI data
+    /// link is up. The cellular page's own switch is the source of truth;
+    /// the link arrives from the helper's status file.
+    fn cellular_mark(&self) -> Option<u8> {
+        if !matches!(self.state.cellular, Cellular::On(_) | Cellular::Stopping) {
+            return None;
+        }
+        let link = &self.state.cellular_link;
+        link.connected.then_some(link.bars.unwrap_or(0))
     }
 
     /// Render the current page if what it shows has changed: the rows of

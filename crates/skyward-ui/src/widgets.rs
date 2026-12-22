@@ -257,6 +257,9 @@ pub struct Bar<'a> {
     pub battery: Option<(u8, Option<Bolt>)>,
     /// The network joined, while it has an address.
     pub wlan: Option<WlanMark>,
+    /// A live mobile data link: how many of the four SIM signal bars it
+    /// lights. `0` keeps the icon while the modem has no measurement yet.
+    pub cell: Option<u8>,
     /// The data partition, open or not; nothing once it is wiped, when
     /// there is nothing in it to open.
     pub data: Option<bool>,
@@ -319,6 +322,9 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
     let mut left = right;
     if let Some(w) = &bar.wlan {
         left = wlan_mark(c, t, w, right, cy, ink);
+    }
+    if let Some(bars) = bar.cell {
+        left = cell_mark(c, t, bars, if bar.wlan.is_some() { left - gap } else { right }, cy, ink);
     }
     if let Some(open) = bar.data {
         let (art, ox, oy, w) = lock_mark(t, open, left - gap, cy, ink);
@@ -487,6 +493,24 @@ const ARROW_DOWN_DP: (f32, f32) = (-2.09, 0.58);
 const ARROW_HALF_DP: f32 = 1.83;
 const ARROW_ROUND_DP: (f32, f32) = (0.63, 0.33);
 
+/// The SIM's four signal bars, left of `right` and on the bar's middle
+/// `cy`: short to tall, the first `level` of them lit. Returns where they
+/// start.
+fn cell_mark(c: &mut Canvas, t: &Theme, level: u8, right: f32, cy: f32, ink: Rgba) -> f32 {
+    let m = &t.m;
+    let dim = t.pal.battery.empty;
+    let (bar_w, gap, base) = (m.dp(2.15), m.dp(1.45), cy + m.dp(5.1));
+    let heights = [3.2f32, 6.1, 9.0, 11.9];
+    let total = 4.0 * bar_w + 3.0 * gap;
+    let x0 = right - total;
+    for (i, height) in heights.into_iter().enumerate() {
+        c.fill_rect(x0 + i as f32 * (bar_w + gap), base - m.dp(height), bar_w, m.dp(height),
+                    if i < level as usize { ink } else { dim });
+    }
+    x0
+}
+
+/// The network joined, left of `right` and on the bar's middle `cy`: the
 /// The network joined, left of `right` and on the bar's middle `cy`: the
 /// fan, its arcs lit as far as the signal reaches, and the arrows out and
 /// in, each lit while data goes that way. Returns where it starts.
@@ -3846,7 +3870,7 @@ mod tests {
         let f = crate::font::bundled();
         let draw = |mark: WlanMark| {
             let mut c = Canvas::filled(1200, 160, t.pal.bg);
-            let bar = Bar { clock: "01:27", battery: Some((40, Some(Bolt::Charging))), wlan: Some(mark), data: None, slot: None, temp: None };
+            let bar = Bar { clock: "01:27", battery: Some((40, Some(Bolt::Charging))), wlan: Some(mark), cell: None, data: None, slot: None, temp: None };
             status_bar(&mut c, &t, &f, &bar, t.pal.status);
             c
         };
@@ -3884,7 +3908,7 @@ mod tests {
         let f = crate::font::bundled();
         let mut c = Canvas::filled(1200, 160, t.pal.bg);
         let wlan = Some(WlanMark { level: 3, receiving: true, sending: true, speed: "0.00".into(), unit: "KB/s" });
-        let bar = Bar { clock: "01:27", battery: Some((40, None)), wlan, data: Some(false), slot: Some("B"), temp: Some(362) };
+        let bar = Bar { clock: "01:27", battery: Some((40, None)), wlan, cell: None, data: Some(false), slot: Some("B"), temp: Some(362) };
         status_bar(&mut c, &t, &f, &bar, t.pal.status);
         // Runs of inked columns on the bar's right half, those a few pixels
         // apart taken as one mark.
@@ -3956,7 +3980,7 @@ mod tests {
         let f = crate::font::bundled();
         let draw = |kind| {
             let mut c = Canvas::filled(1200, 160, Rgba::rgb(0, 0, 0));
-            let bar = Bar { clock: "01:27", battery: Some((64, Some(kind))), wlan: None, data: None, slot: None, temp: None };
+            let bar = Bar { clock: "01:27", battery: Some((64, Some(kind))), wlan: None, cell: None, data: None, slot: None, temp: None };
             status_bar(&mut c, &t, &f, &bar, t.pal.status);
             c
         };

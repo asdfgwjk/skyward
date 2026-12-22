@@ -47,7 +47,7 @@ use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
-    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
+    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
     FileRow, FileTask, FolderRefused, FsAction, FsRow, Have,
     Held, Keep, LeftOut, LeftOutWhy, LogSources,
     ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys,
@@ -1672,6 +1672,8 @@ struct Pages<'a> {
     /// Starting the experimental cellular baseband, and what it started.
     cellular_worker: Option<cellular::Worker>,
     cellular_outcome: Option<cellular::Outcome>,
+    /// When the helper's link status file was last read.
+    cellular_status_at: Option<Instant>,
     /// The browser engine, once its runtime is in place and it is started.
     browser: Option<wpe::Host>,
     /// Fetching and unpacking the browser's runtime, and starting the engine.
@@ -1986,6 +1988,7 @@ impl<'a> Pages<'a> {
             app_reads: VecDeque::new(),
             cellular_worker: None,
             cellular_outcome: None,
+            cellular_status_at: None,
             browser: None,
             web_worker: None,
             web_pending: false,
@@ -3093,11 +3096,53 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         Ok(())
     }
 
+    /// Read the direct QMI helper's status file. The helper writes it after
+    /// the data call and refreshes it every three seconds.
+    fn read_cellular_link() -> Option<CellularLink> {
+        let text = fs::read_to_string(cellular::QMI_STATUS).ok()?;
+        let mut fields = std::collections::HashMap::new();
+        for line in text.lines() {
+            if let Some((name, value)) = line.split_once('=') {
+                fields.insert(name.trim(), value.trim());
+            }
+        }
+        if fields.get("state") != Some(&"connected") || fields.get("connected") != Some(&"1") {
+            return None;
+        }
+        let bars = fields
+            .get("bars")
+            .and_then(|value| value.parse::<i32>().ok())
+            .filter(|level| (0..=4).contains(level))
+            .map(|level| level as u8);
+        let signal_dbm = fields
+            .get("signal_dbm")
+            .and_then(|value| value.parse::<i32>().ok())
+            .filter(|_| fields.get("signal_valid") == Some(&"1"));
+        let dns = match (fields.get("dns1"), fields.get("dns2")) {
+            (Some(a), Some(b)) if a != b => format!("{a}, {b}"),
+            (Some(a), _) => (*a).to_string(),
+            _ => String::new(),
+        };
+        Some(CellularLink {
+            connected: true,
+            bars,
+            signal_dbm,
+            technology: fields.get("technology").copied().unwrap_or("").to_string(),
+            operator: fields.get("operator").copied().unwrap_or("").to_string(),
+            address: fields.get("address").copied().unwrap_or("").to_string(),
+            gateway: fields.get("gateway").copied().unwrap_or("").to_string(),
+            dns,
+        })
+    }
+
     /// Start or stop the experimental baseband switch. Starting runs on a
     /// thread; stopping only signals the programs it started.
     fn cellular_switch(&mut self, on: bool, now: u64) -> Result<()> {
         if on {
             if self.cellular_worker.is_none() && self.cellular_outcome.is_none() {
+                let _ = fs::remove_file(cellular::QMI_STATUS);
+                self.cellular_status_at = None;
+                self.app.cellular_link(None);
                 self.cellular_worker = Some(cellular::Worker::start()?);
             }
         } else if self.cellular_worker.is_none() {
@@ -3132,6 +3177,17 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         } else if self.cellular_worker.as_ref().is_some_and(cellular::Worker::ended) {
             self.cellular_worker = None;
             self.app.cellular_done(Err("the cellular worker ended without a report".into()), now);
+        }
+        if self.cellular_outcome.is_some() {
+            let due = self.cellular_status_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(500));
+            if due {
+                self.cellular_status_at = Some(Instant::now());
+                let link = Self::read_cellular_link();
+                self.app.cellular_link(link);
+            }
+        } else {
+            self.cellular_status_at = None;
+            self.app.cellular_link(None);
         }
         Ok(())
     }

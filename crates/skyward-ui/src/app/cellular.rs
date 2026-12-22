@@ -6,6 +6,7 @@ impl App {
     /// The baseband experiment finished starting, or why it could not.
     pub fn cellular_done(&mut self, result: Result<String, String>, now: u64) {
         let l = self.state.lang;
+        self.state.cellular_link = CellularLink::default();
         match result {
             Ok(report) => {
                 self.state.cellular = Cellular::On(report);
@@ -19,9 +20,19 @@ impl App {
         self.refresh();
     }
 
+    /// Take the direct QMI helper's latest link and signal reading.
+    pub fn cellular_link(&mut self, link: Option<CellularLink>) {
+        let link = link.unwrap_or_default();
+        if self.state.cellular_link != link {
+            self.state.cellular_link = link;
+            self.refresh();
+        }
+    }
+
     /// The baseband experiment was stopped.
     pub fn cellular_stopped(&mut self, now: u64) {
         self.state.cellular = Cellular::Off;
+        self.state.cellular_link = CellularLink::default();
         let l = self.state.lang;
         self.say(l.among("基带已停止", "基帶已停止", "Baseband stopped"), now);
         self.refresh();
@@ -53,6 +64,24 @@ mod tests {
         assert_eq!(app.state.cellular, Cellular::Stopping);
         app.cellular_stopped(0);
         assert_eq!(app.state.cellular, Cellular::Off);
+    }
+
+    #[test]
+    fn the_cells_bars_reach_the_status_bar_while_the_link_is_up() {
+        let (_, info) = (fonts(), info());
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_done(Ok("modem running".into()), 0);
+        assert_eq!(app.bar("12:00", &info).cell, None, "no link yet");
+        app.cellular_link(Some(CellularLink {
+            connected: true,
+            bars: Some(3),
+            technology: "5G".into(),
+            operator: "CMCC".into(),
+            ..Default::default()
+        }));
+        assert_eq!(app.bar("12:00", &info).cell, Some(3));
+        app.cellular_stopped(0);
+        assert_eq!(app.bar("12:00", &info).cell, None);
     }
 
     #[test]

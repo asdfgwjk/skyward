@@ -383,6 +383,22 @@ pub enum Confirm {
     AppRemove,
 }
 
+/// What the direct QMI helper last reported about the mobile data link.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CellularLink {
+    pub connected: bool,
+    /// Four bars, as the status bar draws a SIM's signal. `0` is a live
+    /// connection with no valid signal measurement; `None` is connected but
+    /// waiting for the modem's first signal report.
+    pub bars: Option<u8>,
+    pub signal_dbm: Option<i32>,
+    pub technology: String,
+    pub operator: String,
+    pub address: String,
+    pub gateway: String,
+    pub dns: String,
+}
+
 /// The experimental cellular switch: off until the user starts the baseband.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Cellular {

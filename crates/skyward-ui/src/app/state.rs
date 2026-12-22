@@ -172,6 +172,8 @@ pub struct State {
     pub remember_password: bool,
     /// The experimental cellular baseband, and how starting it went.
     pub cellular: Cellular,
+    /// The direct QMI helper's latest mobile-data status.
+    pub cellular_link: CellularLink,
     /// Whether the WLAN was on at the last start, and is turned on again.
     pub wlan_on: bool,
     /// Whether the WLAN joins the saved networks it finds in reach.
@@ -514,6 +516,7 @@ impl Default for State {
             double_tap: true,
             remember_password: false,
             cellular: Cellular::Off,
+            cellular_link: CellularLink::default(),
             wlan_on: false,
             wlan_auto: true,
             wlan_remember: true,
