@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -728,6 +729,34 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
 }
 }
 
+// Remove the rmnet_data* links left by an earlier qcrild/DSI data call.
+// The IPA parent rmnet_ipa0 must stay, and the direct helper's own
+// rmnet_aera is not matched. Deleting a link removes its routes as well.
+int CleanupRmnet() {
+  int removed = 0;
+  DIR *dir = opendir("/sys/class/net");
+  if (!dir) {
+    Log(std::string("cleanup: cannot read /sys/class/net: ") + strerror(errno));
+    return 1;
+  }
+  while (dirent *entry = readdir(dir)) {
+    const std::string name = entry->d_name;
+    if (name.rfind("rmnet_data", 0) != 0) continue;
+    g_interface = name;
+    try {
+      Netlink netlink;
+      netlink.RemoveLink();
+      ++removed;
+      Log("cleanup: removed stale " + name);
+    } catch (const std::exception &error) {
+      Log("cleanup: could not remove " + name + ": " + error.what());
+    }
+  }
+  closedir(dir);
+  Log("cleanup: removed " + std::to_string(removed) + " stale rmnet_data link(s)");
+  return 0;
+}
+
 int Netcfg(int argc, char **argv) {
   if (argc < 9) {
     Log("usage: skyward-qmi --netcfg <ifname> <address> <prefix> <gateway> <dns1> <dns2> <mtu>");
@@ -768,6 +797,7 @@ int Netcfg(int argc, char **argv) {
 int main(int argc, char **argv) {
   std::signal(SIGTERM, HandleTerminate);
   if (argc > 1 && std::string(argv[1]) == "--netcfg") return Netcfg(argc, argv);
+  if (argc > 1 && std::string(argv[1]) == "--cleanup-rmnet") return CleanupRmnet();
   const std::string apn = argc > 1 ? argv[1] : "cmnet";
   const int subscription = argc > 2 ? std::atoi(argv[2]) : 1;
   const bool data_on = argc > 3 ? std::atoi(argv[3]) != 0 : true;

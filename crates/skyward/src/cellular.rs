@@ -861,6 +861,17 @@ fn restart_qcrild(
     false
 }
 
+fn cleanup_stale_rmnet() {
+    let mut cmd = Command::new(QMI_DATA);
+    cmd.arg("--cleanup-rmnet");
+    let libraries = libraries();
+    environment(&mut cmd, &libraries);
+    match cmd.status() {
+        Ok(status) => note(&format!("ril: stale rmnet cleanup finished {status}")),
+        Err(e) => note(&format!("ril: stale rmnet cleanup could not start: {e}")),
+    }
+}
+
 /// Kill qcrild, then let the direct helper take data. qcrild may have an
 /// initial-attach DSI call that owns rmnet data; that call must be gone before
 /// the direct helper creates its own rmnet link, or the kernel rejects it.
@@ -868,6 +879,7 @@ fn fallback_direct(outcome: &mut Outcome, data_sim: u8, reason: &str) {
     note(&format!("ril: {reason}; stopping qcrild and starting direct QMI data"));
     stop_qcrild(outcome);
     std::thread::sleep(Duration::from_secs(1));
+    cleanup_stale_rmnet();
     let _ = fs::remove_file(RIL_DATA_STATUS);
     match switch_data(outcome, data_sim, true) {
         Ok(()) => note("ril: direct QMI data helper started after qcrild stop"),
