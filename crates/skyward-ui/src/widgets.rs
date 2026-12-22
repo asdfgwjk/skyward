@@ -316,7 +316,7 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
     // The battery sits a little closer to the edge than the network marks;
     // the marks stay where they were, which opens the gap the SIM icon was
     // crowding.
-    let battery_shift = m.dp(2.5);
+    let battery_shift = m.dp(BATTERY_SHIFT_DP);
     let mut marks_right = margin_right;
     if let Some((level, charging)) = bar.battery {
         let mut battery_right = margin_right;
@@ -372,6 +372,10 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
 /// Room between the marks on the bar's right, as the stock bar leaves it
 /// after its network speed and before its battery, in dp.
 const MARK_GAP_DP: f32 = 4.33;
+
+/// How far the battery moves toward the screen edge, leaving the network
+/// marks where they were so the SIM signal has more room.
+const BATTERY_SHIFT_DP: f32 = 2.5;
 
 /// The stock status bar icons' corners, which ease into their sides: from
 /// where a side starts to bend to where the next one is straight again,
@@ -4030,19 +4034,23 @@ mod tests {
         // How much of a pixel the bolt covers, and the rows where its left
         // edge steps right, each the top of a step.
         let cover = |p: &[u8]| p[0] as f32 / t.pal.battery.bolt.a as f32;
+        // The battery and its bolt moved BATTERY_SHIFT_DP toward the edge;
+        // start the search past the battery cap so this still measures the
+        // bolt itself.
+        let start = 1064 + (BATTERY_SHIFT_DP * 3.0) as u32;
         let steps = |c: &Canvas| -> Vec<u32> {
             let lefts: Vec<(u32, u32)> = (40..120)
-                .filter_map(|y| (1064..1100).find(|&x| cover(&c.data[((y * 1200 + x) * 4) as usize..]) > 0.6).map(|x| (y, x)))
+                .filter_map(|y| (start..1100).find(|&x| cover(&c.data[((y * 1200 + x) * 4) as usize..]) > 0.6).map(|x| (y, x)))
                 .collect();
             lefts.windows(2).filter(|w| w[1].1 >= w[0].1 + 3).map(|w| w[1].0).collect()
         };
         let quick = draw(Bolt::Quick);
-        let ink = ink_box(&quick, Rect::new(1064.0, 40.0, 36.0, 80.0), |p| cover(p) > 0.25);
-        assert_eq!(ink, (1069.0, 60.0, 1086.0, 94.0), "where the stock bolt is");
+        let ink = ink_box(&quick, Rect::new(start as f32, 40.0, 1100.0 - start as f32, 80.0), |p| cover(p) > 0.25);
+        assert_eq!(ink, (1077.0, 60.0, 1094.0, 94.0), "where the shifted stock bolt is");
         assert_eq!(steps(&quick), [76, 85], "two steps where the stock bolt's are");
         let plain = draw(Bolt::Charging);
-        let ink = ink_box(&plain, Rect::new(1064.0, 40.0, 36.0, 80.0), |p| cover(p) > 0.25);
-        assert!(ink.0 >= 1068.0 && ink.2 <= 1092.0 && ((ink.1 + ink.3) / 2.0 - t.m.status_cy).abs() <= 1.0, "in the same box: {ink:?}");
+        let ink = ink_box(&plain, Rect::new(start as f32, 40.0, 1100.0 - start as f32, 80.0), |p| cover(p) > 0.25);
+        assert!(ink.0 >= 1074.0 && ink.2 <= 1098.0 && ((ink.1 + ink.3) / 2.0 - t.m.status_cy).abs() <= 1.0, "in the same box: {ink:?}");
         assert_eq!(steps(&plain).len(), 1, "one step while the charger charges as it may");
     }
 
