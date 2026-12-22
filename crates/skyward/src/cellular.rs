@@ -154,7 +154,7 @@ fn terminate(pid: u32) {
     unsafe {
         libc::kill(pid as libc::pid_t, libc::SIGTERM);
     }
-    for _ in 0..20 {
+    for _ in 0..40 {
         if !alive(pid) {
             return;
         }

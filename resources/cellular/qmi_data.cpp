@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <array>
 #include <cstdint>
+#include <csignal>
 #include <map>
 #include <sstream>
 #include <chrono>
@@ -42,6 +43,15 @@ void Log(const std::string &line) {
   std::fflush(stderr);
 }
 [[noreturn]] void Fail(const std::string &why) { throw std::runtime_error(why); }
+volatile std::sig_atomic_t g_terminate = 0;
+void HandleTerminate(int) { g_terminate = 1; }
+bool WaitForStop(int seconds) {
+  for (int i = 0; i < seconds * 10; ++i) {
+    if (g_terminate) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  return true;
+}
 
 void LoadModule(const std::string &name) {
   if (access(("/sys/module/" + name).c_str(), F_OK) == 0) return;
@@ -474,6 +484,17 @@ std::string MobileStatus(bool connected, bool data_on, int data_sim,
 
 void WriteOffStatus() { WriteMobileStatus("state=off\n"); }
 
+void StopWdsCall(QmiClient &wds, uint32_t handle) {
+  try {
+    Bytes stop;
+    Tlv(stop, 1, Words({handle}));
+    wds.Call(0x21, stop, 6);
+    Log("data call stopped for restart");
+  } catch (const std::exception &error) {
+    Log(std::string("could not stop the data call: ") + error.what());
+  }
+}
+
 void Connect(const std::string &apn, int subscription, bool data_on) {
   Log("starting direct QMI, APN " + apn + " subscription " + std::to_string(subscription) +
       (data_on ? " data" : " signal-only"));
@@ -565,7 +586,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
     Log("signal-only mode; bars1=" + std::to_string(sim1.bars) +
         " bars2=" + std::to_string(sim2.bars));
     for (;;) {
-      std::this_thread::sleep_for(std::chrono::seconds(3));
+      if (!WaitForStop(3)) return;
       ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
       WriteMobileStatus(MobileStatus(false, false, subscription, sim1, sim2, other_bound,
                                      "", "", "", "", 1500));
@@ -658,7 +679,10 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
       " dns=" + dns1 + "," + dns2 + " mtu=" + std::to_string(mtu) +
       " bars1=" + std::to_string(sim1.bars) + " bars2=" + std::to_string(sim2.bars));
   for (;;) {
-    std::this_thread::sleep_for(std::chrono::seconds(3));
+    if (!WaitForStop(3)) {
+      StopWdsCall(wds, handle);
+      return;
+    }
     try {
       const auto current = wds.Call(0x22, {}, 4);
       const auto &state = Field(current, 1);
@@ -670,6 +694,10 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
     } catch (const std::exception &error) {
       Log(std::string("data call check failed: ") + error.what());
       WriteOffStatus();
+      return;
+    }
+    if (g_terminate) {
+      StopWdsCall(wds, handle);
       return;
     }
     try {
@@ -684,6 +712,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
 }
 
 int main(int argc, char **argv) {
+  std::signal(SIGTERM, HandleTerminate);
   const std::string apn = argc > 1 ? argv[1] : "cmnet";
   const int subscription = argc > 2 ? std::atoi(argv[2]) : 1;
   const bool data_on = argc > 3 ? std::atoi(argv[3]) != 0 : true;
