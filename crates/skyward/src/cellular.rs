@@ -48,6 +48,10 @@ pub const QMI_STATUS: &str = "/skyward/run/qmi-data.status";
 /// radio interfaces. It asks each slot to bring up China Mobile's `cmnet`.
 const QMI_DATA: &str = "/system/bin/skyward-qmi";
 const CELLULAR_APN: &str = "cmnet";
+/// An optional APN override for the recovery: a property first, then a
+/// file in the recovery root or the radio's persistent folder. The stock
+/// China Mobile APN remains the fallback.
+const APN_FILES: [&str; 3] = ["/skyward/apn", "/data/vendor/radio/skyward-apn", "/persist/skyward-apn"];
 /// VINTF-stable callbacks, enable the modem and turn its radio on; still no
 /// data call.
 const CAPABILITY_VERSION_3: u32 = 0x2008_0522;
@@ -163,11 +167,12 @@ pub fn switch_data(outcome: &mut Outcome, data_sim: u8, data_on: bool) -> Result
     }
     let _ = fs::remove_file(QMI_STATUS);
     let libraries = libraries();
+    let apn = cellular_apn();
     let sim = data_sim.clamp(1, 2).to_string();
     let on = if data_on { "1" } else { "0" };
     let pid = spawn(
         QMI_DATA,
-        &[CELLULAR_APN, &sim, on],
+        &[&apn, &sim, on],
         "qmi-data",
         None,
         &libraries,
@@ -267,19 +272,20 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
             parts.push(why);
         }
     }
+    let apn = cellular_apn();
     let sim = data_sim.clamp(1, 2).to_string();
     let on = if data_on { "1" } else { "0" };
     let mut qmi = None;
     match spawn(
         QMI_DATA,
-        &[CELLULAR_APN, &sim, on],
+        &[&apn, &sim, on],
         "qmi-data",
         None,
         &libraries,
         Some("u:r:rild:s0"),
     ) {
         Ok(pid) => {
-            note(&format!("qmi-data started as pid {pid} with APN {CELLULAR_APN} for slot {sim} data={on} (direct modem)"));
+            note(&format!("qmi-data started as pid {pid} with APN {apn} for slot {sim} data={on} (direct modem)"));
             started.push(("qmi-data", pid));
             qmi = Some(pid);
         }
@@ -774,7 +780,8 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
     let _ = fs::remove_file(out);
     let mut cmd = Command::new(RADIO_PROBE);
     let slot = data_sim.to_string();
-    cmd.args([&slot, CELLULAR_APN, out, "ngran", "full"]);
+    let apn = cellular_apn();
+    cmd.args([&slot, &apn, out, "ngran", "full"]);
     environment(&mut cmd, &libraries);
     let probe_ok = match cmd.status() {
         Ok(status) => {
@@ -821,6 +828,26 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
         }
     }
     false
+}
+
+fn cellular_apn() -> String {
+    for name in ["persist.sys.skyward.apn", "persist.vendor.skyward.apn"] {
+        if let Some(value) = skyward_sys::prop(name) {
+            let value = value.trim();
+            if !value.is_empty() && value.len() <= 100 && value.bytes().all(|b| !b.is_ascii_control()) {
+                return value.to_string();
+            }
+        }
+    }
+    for path in APN_FILES {
+        if let Ok(value) = fs::read_to_string(path) {
+            let value = value.trim();
+            if !value.is_empty() && value.len() <= 100 && value.bytes().all(|b| !b.is_ascii_control()) {
+                return value.to_string();
+            }
+        }
+    }
+    CELLULAR_APN.to_string()
 }
 
 fn modem_disabled() -> bool {
