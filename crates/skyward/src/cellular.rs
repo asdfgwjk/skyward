@@ -938,10 +938,32 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
             note("ril: restarted qcrild did not provide radio services");
         }
     }
-    let status_answered = preflight.modem_enabled
+    let mut status_answered = preflight.modem_enabled
         || preflight.radio_state >= 0
         || preflight.card_state >= 0
         || preflight.reg_state >= 0;
+    if !status_answered {
+        note("ril: preflight still received no callbacks; trying power probe to enable modem/radio");
+        let _ = fs::remove_file(out);
+        let mut power = Command::new(RADIO_PROBE);
+        power.args([&slot, &apn, out, "ngran", "power"]);
+        environment(&mut power, &libraries);
+        match power.status() {
+            Ok(status) => note(&format!("ril: power probe finished {status}")),
+            Err(e) => note(&format!("ril: power probe could not start: {e}")),
+        }
+        let powered = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
+        note(&format!(
+            "ril: power result modem={} radio={} card={} sim={} reg={} data_registered={} rat={}",
+            powered.modem_enabled, powered.radio_state, powered.card_state, powered.sim_ready,
+            powered.reg_state, powered.data_registered, powered.rat
+        ));
+        (preflight_ready, preflight) = preflight_ril(&slot, &apn);
+        status_answered = preflight.modem_enabled
+            || preflight.radio_state >= 0
+            || preflight.card_state >= 0
+            || preflight.reg_state >= 0;
+    }
     if !status_answered {
         fallback_direct(outcome, data_sim, "preflight received no status callbacks");
         return false;
