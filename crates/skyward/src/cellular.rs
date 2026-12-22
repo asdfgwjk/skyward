@@ -926,15 +926,23 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
             note("ril: restarted qcrild did not provide radio services");
         }
     }
-    if !preflight.sim_ready {
-        fallback_direct(outcome, data_sim, "preflight has no ready SIM");
+    let status_answered = preflight.modem_enabled
+        || preflight.radio_state >= 0
+        || preflight.card_state >= 0
+        || preflight.reg_state >= 0;
+    if !status_answered {
+        fallback_direct(outcome, data_sim, "preflight received no status callbacks");
         return false;
     }
     if !preflight_ready {
-        note("ril: SIM ready but data not registered; trying full RIL power path");
+        note("ril: qcrild answered but SIM/data registration is not ready; trying full RIL power path");
     }
 
-    let modes: &[&str] = if preflight.data_registered { &["direct", "full"] } else { &["full"] };
+    let modes: &[&str] = if preflight.sim_ready && preflight.data_registered {
+        &["direct", "full"]
+    } else {
+        &["full"]
+    };
     for mode in modes {
         let _ = fs::remove_file(out);
         let mut cmd = Command::new(RADIO_PROBE);
