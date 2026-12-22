@@ -307,8 +307,28 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
             parts.push(why);
         }
     }
-    // With data requested, bring qcrild/RIL up beside the signal-only helper.
+    // With data requested, let the helper load the rmnet modules and put
+    // DMS online, then stop it completely before qcrild starts. qcrild's
+    // DSI init callback never fired while the helper's QMI clients were
+    // alive; with no direct helper the data module was the only QMI data
+    // client during initialization. The helper comes back after RIL setup
+    // (signal-only) or as the data fallback.
     if start_ril {
+        if let Some(pid) = qmi {
+            let until = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < until {
+                let up = fs::read_to_string(QMI_STATUS).is_ok_and(|text| text.contains("state=up"));
+                if up || !alive(pid) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            terminate(pid);
+            started.retain(|(label, _)| *label != "qmi-data");
+            qmi = None;
+            let _ = fs::remove_file(QMI_STATUS);
+            note("ril: stopped signal-only direct helper before starting qcrild");
+        }
         start_ril_stack(known, &mut started, &mut parts);
     }
     let report = parts.join("; ");
