@@ -44,6 +44,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include <dlfcn.h>
 #include <memory>
 #include <mutex>
@@ -99,6 +100,9 @@ struct SharedState {
     RadioResponseInfo deactivateInfo{};
     bool profileSeen = false;
     RadioResponseInfo profileInfo{};
+    bool callsSeen = false;
+    RadioResponseInfo callsInfo{};
+    std::vector<SetupDataCallResult> calls;
 };
 
 static bool registered(int32_t state) {
@@ -133,7 +137,21 @@ public:
     }
     ::ndk::ScopedAStatus getDataCallListResponse(const RadioResponseInfo& info, const std::vector<SetupDataCallResult>& list) override {
         emit("[radio] getDataCallListResponse serial=%d error=%d calls=%zu", info.serial, (int)info.error, list.size());
-        for (const auto& c : list) emit("[radio] existing cid=%d active=%d ifname=%s cause=%d", c.cid, c.active, c.ifname.c_str(), (int)c.cause);
+        for (const auto& c : list) {
+            emit("[radio] existing cid=%d active=%d ifname=%s cause=%d type=%d mtu4=%d", c.cid, c.active, c.ifname.c_str(), (int)c.cause, (int)c.type, c.mtuV4);
+            for (const auto& a : c.addresses) emit("[radio] existing address=%s", a.address.c_str());
+            for (const auto& g : c.gateways) emit("[radio] existing gateway=%s", g.c_str());
+            for (const auto& d : c.dnses) emit("[radio] existing dns=%s", d.c_str());
+            for (const auto& t : c.trafficDescriptors)
+                if (t.dnn) emit("[radio] existing dnn=%s", t.dnn->c_str());
+        }
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->callsSeen = true;
+            state->callsInfo = info;
+            state->calls = list;
+        }
+        state->changed.notify_all();
         return ::ndk::ScopedAStatus::ok();
     }
     ::ndk::ScopedAStatus getSlicingConfigResponse(const RadioResponseInfo& info, const SlicingConfig& cfg) override {
@@ -735,6 +753,52 @@ int main(int argc, char** argv) {
             }
             if (seen || std::chrono::steady_clock::now() >= until) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    bool setup_ok = false;
+    {
+        std::lock_guard<std::mutex> guard(state->lock);
+        setup_ok = state->setupSeen && state->setupInfo.error == RadioError::NONE
+            && state->setupResult.cause == DataCallFailCause::NONE
+            && state->setupResult.active != 0 && !state->setupResult.ifname.empty();
+    }
+    if (!setup_ok) {
+        // setupDataCall may fail because qcrild/DSI already has a PDN for
+        // this APN, especially the initial-attach call. Query the active
+        // call list before giving up: a usable cmnet call avoids killing
+        // qcrild (which drops this phone from 5G to LTE).
+        report("data.getDataCallList", data->getDataCallList(252));
+        {
+            auto until = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+            for (;;) {
+                bool seen;
+                {
+                    std::lock_guard<std::mutex> guard(state->lock);
+                    seen = state->callsSeen;
+                }
+                if (seen || std::chrono::steady_clock::now() >= until) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+        std::lock_guard<std::mutex> guard(state->lock);
+        for (const auto& c : state->calls) {
+            if (!c.active || c.ifname.empty() || c.addresses.empty() || c.gateways.empty()) continue;
+            bool dnn_match = false;
+            for (const auto& t : c.trafficDescriptors)
+                if (t.dnn && strcasecmp(t.dnn->c_str(), apn.c_str()) == 0) dnn_match = true;
+            if (!dnn_match) continue;
+            bool ipv4 = false, gateway = false;
+            for (const auto& a : c.addresses)
+                if (a.address.find('.') != std::string::npos && a.address.find(':') == std::string::npos) ipv4 = true;
+            for (const auto& g : c.gateways)
+                if (g.find('.') != std::string::npos && g.find(':') == std::string::npos) gateway = true;
+            if (!ipv4 || !gateway) continue;
+            state->setupResult = c;
+            state->setupInfo = RadioResponseInfo{};
+            state->setupSeen = true;
+            emit("[radio] using existing cmnet DSI call cid=%d ifname=%s while setupDataCall failed",
+                 c.cid, c.ifname.c_str());
+            break;
         }
     }
     {
