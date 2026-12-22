@@ -1013,6 +1013,16 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
         note("ril: qcrild answered but SIM/data registration is not ready; trying full RIL power path");
     }
 
+    // Keep QMI clients off the modem while qcrild/DSI sets up its data call.
+    // The signal-only helper no longer binds WDS, but removing its DMS/NAS
+    // clients as well leaves qcrild the cleanest possible data path.
+    if let Some(pid) = outcome.qmi.take() {
+        terminate(pid);
+        outcome.pids.retain(|p| *p != pid);
+        let _ = fs::remove_file(QMI_STATUS);
+        note("ril: paused signal-only direct helper while qcrild sets up the data call");
+    }
+
     let modes: &[&str] = if preflight.sim_ready && preflight.data_registered {
         &["direct", "full"]
     } else {
@@ -1054,6 +1064,12 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
                         "ril: data connected slot {data_sim} via {mode} ifname={} addresses={:?} dns={:?}",
                         result.ifname, result.addresses, result.dns
                     ));
+                    // Signal-only mode does not bind WDS, so it can come back
+                    // for the status bar without disturbing the live DSI call.
+                    match switch_data(outcome, data_sim, false) {
+                        Ok(()) => note("ril: restarting signal-only direct helper for the status bar"),
+                        Err(e) => note(&format!("ril: could not restart signal-only helper after RIL data: {e:#}")),
+                    }
                     outcome.report.push_str(&format!("; RIL slot {data_sim}: {}", result.ifname));
                     return true;
                 }

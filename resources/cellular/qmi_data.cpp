@@ -570,15 +570,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
     Log("DMS already online or in transition (QMI 60 InvalidTransition); continuing");
   }
   QmiClient nas(nas_endpoint);
-  QmiClient wds(Find(endpoints, 1, nas_endpoint.node));
   if (subscription) {
-    Bytes binding;
-    Tlv(binding, 1, Words({static_cast<uint32_t>(subscription)}));
-    wds.Call(0xaf, binding, 6);
-    const auto bound = wds.Call(0xb0, {}, 6);
-    const auto &selected = Field(bound, 0x10);
-    if (selected.size() != 4 || U32(selected.data()) != static_cast<uint32_t>(subscription))
-      Fail("modem did not select the requested data SIM");
     Bytes nas_binding;
     Tlv(nas_binding, 1, {static_cast<uint8_t>(subscription - 1)});
     nas.Call(0x45, nas_binding, 6);
@@ -602,13 +594,27 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
     WriteMobileStatus(MobileStatus(false, false, subscription, sim1, sim2, other_bound,
                                    "", "", "", "", 1500));
     Log("signal-only mode; bars1=" + std::to_string(sim1.bars) +
-        " bars2=" + std::to_string(sim2.bars));
+        " bars2=" + std::to_string(sim2.bars) +
+        " tech1=" + sim1.technology + " tech2=" + sim2.technology);
     for (;;) {
       if (!WaitForStop(3)) return;
       ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
       WriteMobileStatus(MobileStatus(false, false, subscription, sim1, sim2, other_bound,
                                      "", "", "", "", 1500));
     }
+  }
+  // Only the data path creates and binds a WDS client. Holding a WDS
+  // subscription while qcrild/DSI makes its own call made qcrild's
+  // setupDataCall fail with OEM cause 4100 on this phone.
+  QmiClient wds(Find(endpoints, 1, nas_endpoint.node));
+  if (subscription) {
+    Bytes binding;
+    Tlv(binding, 1, Words({static_cast<uint32_t>(subscription)}));
+    wds.Call(0xaf, binding, 6);
+    const auto bound = wds.Call(0xb0, {}, 6);
+    const auto &selected = Field(bound, 0x10);
+    if (selected.size() != 4 || U32(selected.data()) != static_cast<uint32_t>(subscription))
+      Fail("modem did not select the requested data SIM");
   }
   bool attached = false;
   for (int attempt = 0; attempt < 80 && !attached; ++attempt) {
@@ -713,7 +719,8 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
                                  address, gateway, dns1, dns2, mtu));
   Log("connected iface=" + g_interface + " ip=" + address + " gw=" + gateway +
       " dns=" + dns1 + "," + dns2 + " mtu=" + std::to_string(mtu) +
-      " bars1=" + std::to_string(sim1.bars) + " bars2=" + std::to_string(sim2.bars));
+      " bars1=" + std::to_string(sim1.bars) + " bars2=" + std::to_string(sim2.bars) +
+      " tech1=" + sim1.technology + " tech2=" + sim2.technology);
   for (;;) {
     if (!WaitForStop(3)) {
       call_guard.active = false;
