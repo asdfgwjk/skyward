@@ -3126,13 +3126,23 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         Ok(())
     }
 
-    /// A SIM data switch changed. If the baseband is up, restart it so the
-    /// helper binds the chosen subscription; if it is still starting, the
-    /// outcome handler applies the choice once it arrives.
+    /// A SIM data switch changed. Leave the modem and its services up and
+    /// replace only the direct QMI helper, so the data switch is much
+    /// quicker than stopping and starting the whole baseband. If the baseband
+    /// is still starting, the outcome handler applies the choice when it
+    /// arrives.
     fn cellular_data(&mut self, _now: u64) -> Result<()> {
-        if let Some(outcome) = self.cellular_outcome.take() {
-            cellular::stop(&outcome);
-            self.start_cellular_worker()?;
+        let (sim, on) = self.cellular_settings();
+        if let Some(outcome) = self.cellular_outcome.as_mut() {
+            let _ = fs::remove_file(cellular::QMI_STATUS);
+            match cellular::switch_data(outcome, sim, on) {
+                Ok(()) => {
+                    self.cellular_status_at = None;
+                    self.app.cellular_link(None);
+                    skyward_sys::kmsg(&format!("cellular: data switch -> slot {sim} data={on}"))?;
+                }
+                Err(e) => skyward_sys::kmsg(&format!("cellular: data switch failed: {e:#}"))?,
+            }
         } else if self.cellular_worker.is_some() {
             self.cellular_restart = true;
         }
@@ -3253,13 +3263,20 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         if let Some(outcome) = done {
             self.cellular_worker = None;
             skyward_sys::kmsg(&format!("cellular outcome: ok={}", outcome.ok))?;
-            if self.cellular_restart {
+            if self.cellular_restart && outcome.ok {
                 // A data switch changed while the baseband was starting.
-                // Stop what this run started and start again with the
-                // subscription the switches now ask for.
+                // Keep the baseband, and replace only the helper so it binds
+                // the subscription the switches now ask for.
                 self.cellular_restart = false;
-                cellular::stop(&outcome);
-                self.start_cellular_worker()?;
+                let (sim, on) = self.cellular_settings();
+                let mut outcome = outcome;
+                if let Err(e) = cellular::switch_data(&mut outcome, sim, on) {
+                    skyward_sys::kmsg(&format!("cellular: pending data switch failed: {e:#}"))?;
+                }
+                self.cellular_outcome = Some(outcome.clone());
+                self.app.cellular_done(Ok(outcome.report), now);
+                self.cellular_status_at = None;
+                self.app.cellular_link(None);
             } else if outcome.ok {
                 self.cellular_outcome = Some(outcome.clone());
                 self.app.cellular_done(Ok(outcome.report), now);

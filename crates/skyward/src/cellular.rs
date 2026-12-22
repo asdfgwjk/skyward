@@ -63,6 +63,9 @@ pub struct Outcome {
     pub ok: bool,
     pub report: String,
     pub pids: Vec<u32>,
+    /// The direct QMI helper's pid, which can be replaced on its own when
+    /// the SIM data switch changes; the modem stays running.
+    pub qmi: Option<u32>,
     /// The modem processor, and whether this run started it.
     pub modem: Option<PathBuf>,
     pub modem_started: bool,
@@ -114,6 +117,32 @@ pub fn stop(outcome: &Outcome) {
             Err(e) => note(&format!("could not stop {}: {e}", path.display())),
         }
     }
+}
+
+/// Replace only the direct QMI helper, leaving pd-mapper, rmt_storage,
+/// tftp-server and the modem running. A SIM data switch then takes the
+/// helper's bring-up time instead of a full modem restart.
+pub fn switch_data(outcome: &mut Outcome, data_sim: u8, data_on: bool) -> Result<()> {
+    if let Some(pid) = outcome.qmi.take() {
+        terminate(pid);
+        outcome.pids.retain(|p| *p != pid);
+    }
+    let _ = fs::remove_file(QMI_STATUS);
+    let libraries = libraries();
+    let sim = data_sim.clamp(1, 2).to_string();
+    let on = if data_on { "1" } else { "0" };
+    let pid = spawn(
+        QMI_DATA,
+        &[CELLULAR_APN, &sim, on],
+        "qmi-data",
+        None,
+        &libraries,
+        Some("u:r:rild:s0"),
+    )?;
+    note(&format!("qmi-data restarted as pid {pid} for slot {sim} data={on} (modem stayed up)"));
+    outcome.qmi = Some(pid);
+    outcome.pids.push(pid);
+    Ok(())
 }
 
 fn terminate(pid: u32) {
@@ -206,6 +235,7 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
     }
     let sim = data_sim.clamp(1, 2).to_string();
     let on = if data_on { "1" } else { "0" };
+    let mut qmi = None;
     match spawn(
         QMI_DATA,
         &[CELLULAR_APN, &sim, on],
@@ -217,6 +247,7 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
         Ok(pid) => {
             note(&format!("qmi-data started as pid {pid} with APN {CELLULAR_APN} for slot {sim} data={on} (direct modem)"));
             started.push(("qmi-data", pid));
+            qmi = Some(pid);
         }
         Err(e) => {
             let why = format!("qmi-data: {e:#}");
@@ -230,6 +261,7 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
         ok: true,
         report,
         pids: started.iter().map(|(_, pid)| *pid).collect(),
+        qmi,
         modem: Some(modem_path),
         modem_started: modem_was_offline,
     }
@@ -256,7 +288,7 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
     }
 
     if modem_disabled() {
-        return Outcome { ok: false, report: "the phone reports its modem disabled".into(), pids: Vec::new(), modem: None, modem_started: false };
+        return Outcome { ok: false, report: "the phone reports its modem disabled".into(), pids: Vec::new(), qmi: None, modem: None, modem_started: false };
     }
 
     if let Err(e) = prepare(&known) {
@@ -273,7 +305,7 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
         Err(e) => {
             let why = format!("modem: {e:#}");
             note(&why);
-            return Outcome { ok: false, report: why, pids: Vec::new(), modem: None, modem_started: false };
+            return Outcome { ok: false, report: why, pids: Vec::new(), qmi: None, modem: None, modem_started: false };
         }
     };
     note(&format!("modem {modem_name} state {:?}; using the direct QMI path", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));

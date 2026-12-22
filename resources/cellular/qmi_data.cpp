@@ -265,6 +265,75 @@ struct SignalInfo {
   std::string operator_name;
 };
 
+bool ValidUtf8(const std::vector<uint8_t> &bytes) {
+  size_t i = 0;
+  while (i < bytes.size()) {
+    const uint8_t c = bytes[i];
+    size_t n = 0;
+    if (c < 0x80) n = 1;
+    else if ((c & 0xe0) == 0xc0) n = 2;
+    else if ((c & 0xf0) == 0xe0) n = 3;
+    else if ((c & 0xf8) == 0xf0) n = 4;
+    else return false;
+    if (i + n > bytes.size()) return false;
+    for (size_t k = 1; k < n; ++k) {
+      if ((bytes[i + k] & 0xc0) != 0x80) return false;
+    }
+    i += n;
+  }
+  return true;
+}
+
+std::string Utf16LeToUtf8(const std::vector<uint8_t> &bytes) {
+  std::string out;
+  auto emit = [&](uint32_t cp) {
+    if (cp <= 0x7f) out.push_back(static_cast<char>(cp));
+    else if (cp <= 0x7ff) {
+      out.push_back(static_cast<char>(0xc0 | (cp >> 6)));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    } else if (cp <= 0xffff) {
+      out.push_back(static_cast<char>(0xe0 | (cp >> 12)));
+      out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    } else {
+      out.push_back(static_cast<char>(0xf0 | (cp >> 18)));
+      out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3f)));
+      out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3f)));
+    }
+  };
+  for (size_t i = 0; i + 1 < bytes.size(); i += 2) {
+    uint16_t u = static_cast<uint16_t>(bytes[i] | (bytes[i + 1] << 8));
+    uint32_t cp = u;
+    if (u >= 0xd800 && u <= 0xdbff && i + 3 < bytes.size()) {
+      const uint16_t low = static_cast<uint16_t>(bytes[i + 2] | (bytes[i + 3] << 8));
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        cp = 0x10000 + ((u - 0xd800) << 10) + (low - 0xdc00);
+        i += 2;
+      } else {
+        cp = 0xfffd;
+      }
+    } else if (u >= 0xd800 && u <= 0xdfff) {
+      cp = 0xfffd;
+    }
+    emit(cp);
+  }
+  return out;
+}
+
+std::string DecodeOperatorName(const std::vector<uint8_t> &bytes) {
+  bool has_nul = false;
+  for (uint8_t b : bytes) has_nul = has_nul || b == 0;
+  // QMI NAS operator names on this modem are UCS-2/UTF-16LE ("中国移动" comes
+  // back as 2D 4E FD 56 FB 79 A8 52). ASCII/UTF-8 carriers can still arrive
+  // as plain bytes, so only decode as UTF-16 when the bytes are not valid
+  // UTF-8 or contain UTF-16 zero high bytes.
+  if (bytes.size() % 2 == 0 && (has_nul || !ValidUtf8(bytes))) {
+    return Utf16LeToUtf8(bytes);
+  }
+  return std::string(bytes.begin(), bytes.end());
+}
+
 SignalInfo QuerySignal(QmiClient &nas) {
   SignalInfo out;
   Values serving;
@@ -316,8 +385,10 @@ SignalInfo QuerySignal(QmiClient &nas) {
     out.dbm = dbm;
   }
   const auto &operator_info = Field(serving, 0x12);
-  if (operator_info.size() >= 5 && operator_info[4] <= operator_info.size() - 5)
-    out.operator_name.assign(operator_info.begin() + 5, operator_info.begin() + 5 + operator_info[4]);
+  if (operator_info.size() >= 5 && operator_info[4] <= operator_info.size() - 5) {
+    const std::vector<uint8_t> name(operator_info.begin() + 5, operator_info.begin() + 5 + operator_info[4]);
+    out.operator_name = DecodeOperatorName(name);
+  }
   return out;
 }
 
