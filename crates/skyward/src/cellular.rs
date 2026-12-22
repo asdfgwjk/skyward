@@ -34,6 +34,7 @@ const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "l
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
 const RADIO_SERVICES_WAIT: Duration = Duration::from_secs(30);
 const RADIO_PROBE: &str = "/system/bin/skyward-radio";
+pub const RIL_STATUS: &str = "/skyward/run/ril-status.txt";
 const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
 /// The modem's remote-storage server. The modem reads its persistent files
 /// through this QMI service; without it the modem stack does not finish
@@ -80,6 +81,22 @@ pub struct Outcome {
     /// The modem processor, and whether this run started it.
     pub modem: Option<PathBuf>,
     pub modem_started: bool,
+}
+
+/// What `skyward-radio` wrote about one RIL setupDataCall attempt.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RilResult {
+    pub slot: u8,
+    pub apn: String,
+    pub ifname: String,
+    pub active: bool,
+    pub addresses: Vec<String>,
+    pub gateways: Vec<String>,
+    pub dns: Vec<String>,
+    pub mtu: u32,
+    pub responded: bool,
+    pub error: i32,
+    pub cause: i32,
 }
 
 pub enum Event {
@@ -637,9 +654,80 @@ fn start_ril_stack(
             Err(e) => note(&format!("ril: status probe could not start: {e}")),
         }
         if let Ok(text) = fs::read_to_string(out) {
-            note(&format!("ril: status result: {text:?}"));
+            let result = parse_ril_result(&text);
+            note(&format!(
+                "ril: status slot={} ifname={:?} responded={} error={} cause={} active={} addresses={:?}",
+                result.slot, result.ifname, result.responded, result.error, result.cause,
+                result.active, result.addresses
+            ));
         }
     });
+}
+
+/// Parse the key=value file the AIDL probe writes after setupDataCall.
+fn parse_ril_result(text: &str) -> RilResult {
+    let mut out = RilResult { mtu: 1500, ..Default::default() };
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let value = value.trim();
+        match key.trim() {
+            "slot" => out.slot = value.parse().unwrap_or(0),
+            "apn" => out.apn = value.to_string(),
+            "ifname" => out.ifname = value.to_string(),
+            "active" => out.active = value == "1" || value.eq_ignore_ascii_case("true"),
+            "responded" => out.responded = value == "1" || value.eq_ignore_ascii_case("true"),
+            "error" => out.error = value.parse().unwrap_or(0),
+            "cause" => out.cause = value.parse().unwrap_or(0),
+            "mtu4" => out.mtu = value.parse().unwrap_or(1500),
+            "address" => out.addresses.push(value.to_string()),
+            "gateway" => out.gateways.push(value.to_string()),
+            "dns" => out.dns.push(value.to_string()),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Split a RIL address (`10.0.0.2/30` or `10.0.0.2`) into the IPv4 address
+/// and prefix length. IPv6 and malformed entries are left out.
+fn ipv4_with_prefix(value: &str) -> Option<(String, u8)> {
+    let (address, prefix) = value.split_once('/').map_or((value, "32"), |(a, p)| (a, p));
+    if address.parse::<std::net::Ipv4Addr>().is_err() {
+        return None;
+    }
+    let prefix: u8 = prefix.parse().ok()?;
+    (prefix <= 32).then(|| (address.to_string(), prefix))
+}
+
+/// Apply a successful RIL SetupDataCallResult to the kernel: link up, IPv4
+/// address, default route and DNS. The interface itself and the data call
+/// were made by qcrild/DSI.
+fn configure_ril_interface(result: &RilResult) -> Result<()> {
+    if result.ifname.is_empty() {
+        anyhow::bail!("RIL setupDataCall returned no interface");
+    }
+    let Some((address, prefix)) = result.addresses.iter().find_map(|value| ipv4_with_prefix(value)) else {
+        anyhow::bail!("RIL setupDataCall returned no IPv4 address");
+    };
+    let Some(gateway) = result.gateways.iter().find(|value| value.parse::<std::net::Ipv4Addr>().is_ok()) else {
+        anyhow::bail!("RIL setupDataCall returned no IPv4 gateway");
+    };
+    let dns: Vec<&str> = result.dns.iter().map(String::as_str).filter(|value| value.parse::<std::net::Ipv4Addr>().is_ok()).collect();
+    let dns1 = dns.first().copied().unwrap_or("8.8.8.8");
+    let dns2 = dns.get(1).copied().unwrap_or(dns1);
+    let libraries = libraries();
+    let mut cmd = Command::new(QMI_DATA);
+    cmd.args(["--netcfg", &result.ifname, &address, &prefix.to_string(), gateway, dns1, dns2, &result.mtu.to_string()]);
+    environment(&mut cmd, &libraries);
+    let status = cmd.status().with_context(|| format!("configure RIL interface {}", result.ifname))?;
+    if !status.success() {
+        anyhow::bail!("netcfg for {} exited {status}", result.ifname);
+    }
+    note(&format!(
+        "RIL interface configured: {} {address}/{prefix} via {gateway} dns {dns1},{dns2} mtu {}",
+        result.ifname, result.mtu
+    ));
+    Ok(())
 }
 
 fn modem_disabled() -> bool {
@@ -1365,4 +1453,23 @@ fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libr
         note(&line);
     })?;
     Ok(pid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ril_result_keeps_slot_addresses_and_dns() {
+        let text = "slot=2\napn=cmnet\nresponded=1\nerror=0\ncause=0\nactive=1\nifname=rmnet_data1\nmtu4=1500\naddress=10.1.2.3/30\naddress=fe80::1/64\ndns=211.143.147.120\ndns=112.5.230.54\ngateway=10.1.2.4\n";
+        let r = parse_ril_result(text);
+        assert_eq!(r.slot, 2);
+        assert_eq!(r.ifname, "rmnet_data1");
+        assert!(r.active && r.responded);
+        assert_eq!(r.addresses, ["10.1.2.3/30", "fe80::1/64"]);
+        assert_eq!(r.dns, ["211.143.147.120", "112.5.230.54"]);
+        assert_eq!(ipv4_with_prefix("10.1.2.3/30"), Some(("10.1.2.3".into(), 30)));
+        assert_eq!(ipv4_with_prefix("10.1.2.3"), Some(("10.1.2.3".into(), 32)));
+        assert_eq!(ipv4_with_prefix("fe80::1/64"), None);
+    }
 }

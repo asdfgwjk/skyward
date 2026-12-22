@@ -34,7 +34,7 @@ using namespace aera::mobile;
 using Clock = std::chrono::steady_clock;
 
 namespace {
-constexpr const char *kInterface = "rmnet_aera";
+std::string g_interface = "rmnet_aera";
 constexpr const char *kParent = "rmnet_ipa0";
 constexpr uint32_t kIpaIoctl = 0x89fd;
 
@@ -109,7 +109,7 @@ class Netlink {
       Fail(std::string("kernel rejected the network request: ") + strerror(std::abs(error->error)));
   }
   void RemoveLink() {
-    const unsigned existing = if_nametoindex(kInterface);
+    const unsigned existing = if_nametoindex(g_interface.c_str());
     if (!existing) return;
     Bytes packet(NLMSG_LENGTH(sizeof(ifinfomsg)));
     auto *header = reinterpret_cast<nlmsghdr *>(packet.data());
@@ -133,7 +133,7 @@ class Netlink {
     Bytes info = NlAttribute(1, NlString("rmnet"));
     NlAppend(info, NlAttribute(2 | NLA_F_NESTED, data));
     Bytes attributes = NlAttribute(IFLA_LINK, Words({parent}));
-    NlAppend(attributes, NlAttribute(IFLA_IFNAME, NlString(kInterface)));
+    NlAppend(attributes, NlAttribute(IFLA_IFNAME, NlString(g_interface)));
     NlAppend(attributes, NlAttribute(IFLA_LINKINFO | NLA_F_NESTED, info));
     Bytes packet(NLMSG_LENGTH(sizeof(ifinfomsg)) + attributes.size());
     auto *header = reinterpret_cast<nlmsghdr *>(packet.data());
@@ -146,7 +146,7 @@ class Netlink {
     Request(packet);
   }
   void SetLinkUp(int mtu) {
-    const unsigned index = if_nametoindex(kInterface);
+    const unsigned index = if_nametoindex(g_interface.c_str());
     if (!index) Fail("rmnet link is missing");
     Bytes attributes = NlAttribute(IFLA_MTU, Words({static_cast<uint32_t>(mtu)}));
     Bytes packet(NLMSG_LENGTH(sizeof(ifinfomsg)) + attributes.size());
@@ -163,7 +163,7 @@ class Netlink {
     Request(packet);
   }
   void AddAddress(uint32_t address, int prefix) {
-    const unsigned index = if_nametoindex(kInterface);
+    const unsigned index = if_nametoindex(g_interface.c_str());
     if (!index) Fail("rmnet link is missing");
     Bytes value(4);
     memcpy(value.data(), &address, 4);
@@ -182,7 +182,7 @@ class Netlink {
     Request(packet);
   }
   void AddDefaultRoute(uint32_t gateway, int metric) {
-    const unsigned index = if_nametoindex(kInterface);
+    const unsigned index = if_nametoindex(g_interface.c_str());
     if (!index) Fail("rmnet link is missing");
     Bytes gateway_bytes(4);
     memcpy(gateway_bytes.data(), &gateway, 4);
@@ -676,7 +676,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
     IpaData channel{};
     channel[0] = 5;
     channel[1] = 1;
-    strncpy(reinterpret_cast<char *>(&channel[2]), kInterface, sizeof(channel) - 8);
+    strncpy(reinterpret_cast<char *>(&channel[2]), g_interface.c_str(), sizeof(channel) - 8);
     Ipa(channel);
   } catch (const std::exception &error) {
     Log(std::string("IPA mux channel on the existing parent: ") + error.what());
@@ -687,7 +687,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
   WriteMobileStatus(MobileStatus(true, true, subscription, sim1, sim2, other_bound,
                                  address, gateway, dns1, dns2, mtu));
-  Log("connected iface=" + std::string(kInterface) + " ip=" + address + " gw=" + gateway +
+  Log("connected iface=" + g_interface + " ip=" + address + " gw=" + gateway +
       " dns=" + dns1 + "," + dns2 + " mtu=" + std::to_string(mtu) +
       " bars1=" + std::to_string(sim1.bars) + " bars2=" + std::to_string(sim2.bars));
   for (;;) {
@@ -723,8 +723,46 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
 }
 }
 
+int Netcfg(int argc, char **argv) {
+  if (argc < 9) {
+    Log("usage: skyward-qmi --netcfg <ifname> <address> <prefix> <gateway> <dns1> <dns2> <mtu>");
+    return 2;
+  }
+  g_interface = argv[2];
+  if (if_nametoindex(g_interface.c_str()) == 0) {
+    Log("netcfg: interface " + g_interface + " does not exist");
+    return 1;
+  }
+  in_addr address{}, gateway{};
+  if (inet_pton(AF_INET, argv[3], &address) != 1 || inet_pton(AF_INET, argv[5], &gateway) != 1) {
+    Log("netcfg: invalid IPv4 address or gateway");
+    return 1;
+  }
+  const int prefix = std::atoi(argv[4]);
+  const int mtu = argc > 8 ? std::atoi(argv[8]) : 1500;
+  if (prefix < 8 || prefix > 32 || mtu < 576 || mtu > 9000) {
+    Log("netcfg: invalid prefix or MTU");
+    return 1;
+  }
+  Netlink netlink;
+  try { netlink.SetLinkUp(mtu); } catch (const std::exception &e) {
+    Log(std::string("netcfg: link up: ") + e.what());
+  }
+  try { netlink.AddAddress(address.s_addr, prefix); } catch (const std::exception &e) {
+    Log(std::string("netcfg: address: ") + e.what());
+  }
+  try { netlink.AddDefaultRoute(gateway.s_addr, 900); } catch (const std::exception &e) {
+    Log(std::string("netcfg: route: ") + e.what());
+  }
+  WriteResolver(argv[6], argv[7]);
+  Log("netcfg: " + g_interface + " " + argv[3] + "/" + argv[4] + " via " + argv[5] +
+      " dns " + argv[6] + "," + argv[7] + " mtu " + std::to_string(mtu));
+  return 0;
+}
+
 int main(int argc, char **argv) {
   std::signal(SIGTERM, HandleTerminate);
+  if (argc > 1 && std::string(argv[1]) == "--netcfg") return Netcfg(argc, argv);
   const std::string apn = argc > 1 ? argv[1] : "cmnet";
   const int subscription = argc > 2 ? std::atoi(argv[2]) : 1;
   const bool data_on = argc > 3 ? std::atoi(argv[3]) != 0 : true;
