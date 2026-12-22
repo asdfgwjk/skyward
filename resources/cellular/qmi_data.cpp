@@ -662,13 +662,25 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   if (inet_pton(AF_INET, address.c_str(), &ipv4) != 1 || inet_pton(AF_INET, gateway.c_str(), &gw) != 1)
     Fail("invalid modem IPv4 address");
   netlink.AddAddress(ipv4.s_addr, Prefix(netmask));
-  Ipa({6, 0x1e, 0, 0, 0, 0});
-  Ipa({7, 0x3e, 16384, 32, 0, 0});
-  IpaData channel{};
-  channel[0] = 5;
-  channel[1] = 1;
-  strncpy(reinterpret_cast<char *>(&channel[2]), kInterface, sizeof(channel) - 8);
-  Ipa(channel);
+  // The IPA parent's data format and mux channel were already set by the
+  // first helper. They survive deleting and recreating rmnet_aera, so a
+  // replacement helper setting them again may get EINVAL. Keep going with
+  // the existing settings instead of failing the whole data call.
+  try { Ipa({6, 0x1e, 0, 0, 0, 0}); } catch (const std::exception &error) {
+    Log(std::string("IPA egress format on the existing parent: ") + error.what());
+  }
+  try { Ipa({7, 0x3e, 16384, 32, 0, 0}); } catch (const std::exception &error) {
+    Log(std::string("IPA ingress format on the existing parent: ") + error.what());
+  }
+  try {
+    IpaData channel{};
+    channel[0] = 5;
+    channel[1] = 1;
+    strncpy(reinterpret_cast<char *>(&channel[2]), kInterface, sizeof(channel) - 8);
+    Ipa(channel);
+  } catch (const std::exception &error) {
+    Log(std::string("IPA mux channel on the existing parent: ") + error.what());
+  }
   netlink.AddDefaultRoute(gw.s_addr, 900);
   WriteResolver(dns1, dns2);
   SignalInfo sim1{}, sim2{};
