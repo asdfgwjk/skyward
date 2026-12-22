@@ -285,51 +285,60 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
     }
     let apn = cellular_apn();
     let sim = data_sim.clamp(1, 2).to_string();
-    // The helper starts signal-only. RIL/DSI is tried first; if it fails,
-    // qcrild is stopped and the same helper is restarted with data=1.
-    let on = "0";
     let mut qmi = None;
-    match spawn(
-        QMI_DATA,
-        &[&apn, &sim, on],
-        "qmi-data",
-        None,
-        &libraries,
-        Some("u:r:rild:s0"),
-    ) {
-        Ok(pid) => {
-            note(&format!("qmi-data started as pid {pid} with APN {apn} for slot {sim} signal-only (direct modem)"));
-            started.push(("qmi-data", pid));
-            qmi = Some(pid);
+    if start_ril {
+        // For RIL we only need the helper to load rmnet/tipc and put DMS
+        // online. It exits before qcrild starts, so no QMI clients of the
+        // direct helper can delay qcrild's DSI/NICM initialization.
+        match spawn(
+            QMI_DATA,
+            &["--init-only", &sim],
+            "qmi-init",
+            None,
+            &libraries,
+            Some("u:r:rild:s0"),
+        ) {
+            Ok(pid) => {
+                let until = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < until && alive(pid) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                if alive(pid) {
+                    terminate(pid);
+                    note("qmi init-only helper timed out; continuing to qcrild");
+                } else {
+                    note("qmi init-only helper finished before qcrild");
+                }
+            }
+            Err(e) => {
+                let why = format!("qmi-init: {e:#}");
+                note(&why);
+                parts.push(why);
+            }
         }
-        Err(e) => {
-            let why = format!("qmi-data: {e:#}");
-            note(&why);
-            parts.push(why);
+    } else {
+        // Data off: the helper is only needed for signal/status.
+        match spawn(
+            QMI_DATA,
+            &[&apn, &sim, "0"],
+            "qmi-data",
+            None,
+            &libraries,
+            Some("u:r:rild:s0"),
+        ) {
+            Ok(pid) => {
+                note(&format!("qmi-data started as pid {pid} with APN {apn} for slot {sim} signal-only (direct modem)"));
+                started.push(("qmi-data", pid));
+                qmi = Some(pid);
+            }
+            Err(e) => {
+                let why = format!("qmi-data: {e:#}");
+                note(&why);
+                parts.push(why);
+            }
         }
     }
-    // With data requested, let the helper load the rmnet modules and put
-    // DMS online, then stop it completely before qcrild starts. qcrild's
-    // DSI init callback never fired while the helper's QMI clients were
-    // alive; with no direct helper the data module was the only QMI data
-    // client during initialization. The helper comes back after RIL setup
-    // (signal-only) or as the data fallback.
     if start_ril {
-        if let Some(pid) = qmi {
-            let until = Instant::now() + Duration::from_secs(20);
-            while Instant::now() < until {
-                let up = fs::read_to_string(QMI_STATUS).is_ok_and(|text| text.contains("state=up"));
-                if up || !alive(pid) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            terminate(pid);
-            started.retain(|(label, _)| *label != "qmi-data");
-            qmi = None;
-            let _ = fs::remove_file(QMI_STATUS);
-            note("ril: stopped signal-only direct helper before starting qcrild");
-        }
         start_ril_stack(known, &mut started, &mut parts);
     }
     let report = parts.join("; ");
@@ -689,10 +698,8 @@ fn start_ril_stack(
                 }
                 note(&format!("ril: nicmd socket entries={names:?}"));
                 // nicmd creates its server sockets asynchronously. Give it
-                // time to finish initialization before qcrild's DSI thread
-                // starts querying NICM; otherwise dsi_init_query_nicm spins
-                // forever and the DSI init callback never fires.
-                std::thread::sleep(Duration::from_secs(2));
+                // a short grace period before qcrild starts querying NICM.
+                std::thread::sleep(Duration::from_millis(500));
                 match fs::read_to_string("/data/vendor/nicmd/nicmd.log") {
                     Ok(log) => {
                         let start = log.len().saturating_sub(3000);
@@ -843,16 +850,20 @@ fn configure_ril_interface(result: &RilResult, data_sim: u8) -> Result<()> {
     );
     fs::write(RIL_DATA_STATUS, &overlay).with_context(|| format!("write {RIL_DATA_STATUS}"))?;
     // The status bar shows each SIM's registration RAT. Query the other
-    // slot too; without this the data SIM says 5G while the idle SIM falls
-    // back to the direct helper's 4G reading.
+    // slot in the background so it cannot delay the data connection or the
+    // main worker's completion.
     let other = if data_sim == 1 { 2 } else { 1 };
-    if let Some(other_tech) = ril_technology(other, &result.apn) {
-        let mut updated = overlay;
-        updated.push_str(&format!("technology{other}={other_tech}\n"));
-        if let Err(e) = fs::write(RIL_DATA_STATUS, updated) {
-            note(&format!("ril: could not update other SIM technology: {e}"));
+    let apn = result.apn.clone();
+    std::thread::spawn(move || {
+        if let Some(other_tech) = ril_technology(other, &apn) {
+            if let Ok(mut updated) = fs::read_to_string(RIL_DATA_STATUS) {
+                updated.push_str(&format!("technology{other}={other_tech}\n"));
+                if let Err(e) = fs::write(RIL_DATA_STATUS, updated) {
+                    note(&format!("ril: could not update other SIM technology: {e}"));
+                }
+            }
         }
-    }
+    });
     Ok(())
 }
 

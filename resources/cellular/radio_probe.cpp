@@ -629,11 +629,16 @@ int main(int argc, char** argv) {
     }
     if (mode == "status") {
         report("network.getOperator", network->getOperator(serial++));
-        for (int i = 0; i < 10; ++i) {
+        // Return as soon as this SIM is registered for data. A full fixed
+        // delay made preflight wait twice and slowed every mobile-data start.
+        for (int i = 0; i < 20; ++i) {
+            bool ready;
             {
                 std::lock_guard<std::mutex> guard(state->lock);
+                ready = state->simReady && registered(state->regState);
                 emit("[radio] status state sim_ready=%d card=%d reg=%d rat=%d plmn=%s radio=%d", state->simReady ? 1 : 0, state->cardState, state->regState, state->rat, state->plmn.c_str(), state->radioState);
             }
+            if (ready) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
         write_result(out, slot, apn, "status", state, "status-only");

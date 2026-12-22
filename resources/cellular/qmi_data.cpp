@@ -46,6 +46,7 @@ void Log(const std::string &line) {
 }
 [[noreturn]] void Fail(const std::string &why) { throw std::runtime_error(why); }
 volatile std::sig_atomic_t g_terminate = 0;
+bool g_init_only = false;
 void HandleTerminate(int) { g_terminate = 1; }
 bool WaitForStop(int seconds) {
   for (int i = 0; i < seconds * 10; ++i) {
@@ -574,6 +575,10 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
     if (error.code != 60) throw;
     Log("DMS already online or in transition (QMI 60 InvalidTransition); continuing");
   }
+  if (g_init_only) {
+    Log("init-only complete; modules and DMS online");
+    return;
+  }
   QmiClient nas(nas_endpoint);
   if (subscription) {
     Bytes nas_binding;
@@ -868,6 +873,20 @@ int main(int argc, char **argv) {
   std::signal(SIGTERM, HandleTerminate);
   if (argc > 1 && std::string(argv[1]) == "--netcfg") return Netcfg(argc, argv);
   if (argc > 1 && std::string(argv[1]) == "--cleanup-rmnet") return CleanupRmnet();
+  if (argc > 1 && std::string(argv[1]) == "--init-only") {
+    g_init_only = true;
+    const int subscription = argc > 2 ? std::atoi(argv[2]) : 1;
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+      try {
+        Connect("cmnet", subscription, false);
+        return 0;
+      } catch (const std::exception &error) {
+        Log("init-only failed (attempt " + std::to_string(attempt) + "/3): " + error.what());
+        if (g_terminate || attempt == 3) return 1;
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+      }
+    }
+  }
   const std::string apn = argc > 1 ? argv[1] : "cmnet";
   const int subscription = argc > 2 ? std::atoi(argv[2]) : 1;
   const bool data_on = argc > 3 ? std::atoi(argv[3]) != 0 : true;
