@@ -627,16 +627,8 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
-    if (mode == "status" || mode == "preflight") {
+    if (mode == "status") {
         report("network.getOperator", network->getOperator(serial++));
-        if (mode == "preflight") {
-            // Put the APN in place immediately, while the modem is still
-            // attaching. It used to be sent only after registration had
-            // already completed, adding a full attach wait to every start.
-            DataProfileInfo early = profile_for(apn);
-            report("data.setInitialAttachApn", data->setInitialAttachApn(200, early));
-            report("data.setDataAllowed", data->setDataAllowed(201, true));
-        }
         // Return as soon as this SIM is registered for data. A full fixed
         // delay made preflight wait twice and slowed every mobile-data start.
         for (int i = 0; i < 30; ++i) {
