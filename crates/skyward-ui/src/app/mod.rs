@@ -2112,9 +2112,10 @@ impl App {
     }
 
     /// The panel was lit again with the power key: the lock screen comes
-    /// back, and a swipe up goes home, as the phone's own lock does. The
-    /// page that opens the data partition is the one exception: a swipe up
-    /// there still shows it, so the password can be entered.
+    /// back over the page that was showing, and a swipe up shows that page
+    /// again, as the phone's own lock does. The control center still closes
+    /// to home; the page that opens the data partition keeps its password
+    /// page under the lock.
     pub(super) fn lock_on_wake(&mut self) {
         if self.screen() == Screen::Lock {
             self.lock_away = 0.0;
@@ -2122,7 +2123,7 @@ impl App {
             self.lock_slide = None;
             return;
         }
-        if self.screen() != Screen::Decrypt {
+        if self.screen() == Screen::Control {
             self.go_home();
         }
         self.arm_lock();

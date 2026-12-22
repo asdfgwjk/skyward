@@ -221,6 +221,25 @@ mod tests {
     }
 
     #[test]
+    fn a_page_opened_from_the_home_popup_survives_the_lock() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
+        assert_eq!(app.screen(), Screen::Root);
+        assert!(app.state.home_group.is_some(), "the page stands over the popup");
+        app.tick(0);
+        press(&mut app, Key::Power, 1000);
+        assert!(!app.display_on());
+        assert!(app.key(Key::Power, 3000).is_empty());
+        assert_eq!(app.screen(), Screen::Lock);
+        app.act(Action::Back, 4000);
+        assert_eq!(app.screen(), Screen::Root, "unlocking returns to the option page, not the popup");
+        assert!(app.state.home_group.is_some(), "the popup is still behind the page");
+    }
+
+    #[test]
     fn the_sleep_tile_darkens_the_panel_and_the_wake_brings_the_lock() {
         let (_f, _i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
@@ -582,7 +601,7 @@ mod tests {
         assert!(app.display_on());
         assert_eq!(app.screen(), Screen::Lock, "the lock comes back, and no key pressed under it");
         app.act(Action::Back, 50);
-        assert_eq!(app.screen(), Screen::Home, "swiping it up goes home");
+        assert_eq!(app.screen(), Screen::Settings, "swiping it up shows the page again");
     }
 
     #[test]
@@ -600,7 +619,7 @@ mod tests {
         assert!(app.key(Key::Back, 350).is_empty());
         assert_eq!(app.screen(), Screen::Lock, "the guard kept the key from going back under the lock");
         assert!(app.key(Key::Back, 700).is_empty());
-        assert_eq!(app.screen(), Screen::Home, "past the guard, back unlocks to home");
+        assert_eq!(app.screen(), Screen::Reboot, "past the guard, back unlocks to the page");
         // Past the guard, power turns it off as usual.
         press(&mut app, Key::Power, 800);
         assert!(!app.display_on());
