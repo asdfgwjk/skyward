@@ -385,12 +385,14 @@ public:
 
 static DataProfileInfo profile_for(const std::string& apn) {
     DataProfileInfo p;
-    p.profileId = 1;
+    // ID_DEFAULT, not ID_TETHERED: qcrild resolves profileId 1 to the
+    // tethering profile and rejects a normal mobile-data setup.
+    p.profileId = DataProfileInfo::ID_DEFAULT;
     p.apn = apn;
     p.protocol = PdpProtocolType::IPV4V6;
     p.roamingProtocol = PdpProtocolType::IPV4V6;
     p.authType = ApnAuthType::NO_PAP_NO_CHAP;
-    p.type = static_cast<int32_t>(ApnTypes::DEFAULT);
+    p.type = DataProfileInfo::TYPE_3GPP;
     p.maxConnsTime = 0;
     p.maxConns = 0;
     p.waitTime = 0;
@@ -682,6 +684,7 @@ int main(int argc, char** argv) {
     emit("[radio] data registration ready=%d access=%d rat=%d", ready ? 1 : 0, (int)access, rat);
 
     DataProfileInfo profile = profile_for(apn);
+    emit("[radio] data profile id=%d type=%d protocol=%d apn=%s", profile.profileId, profile.type, (int)profile.protocol, profile.apn.c_str());
     report("data.setInitialAttachApn", data->setInitialAttachApn(200, profile));
     {
         auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
