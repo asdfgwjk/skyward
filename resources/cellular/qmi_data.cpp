@@ -27,6 +27,7 @@
 #include <dirent.h>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -653,33 +654,71 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   Tlv(wds_binding, 0x10, Words({4, endpoint[1]}));
   Tlv(wds_binding, 0x11, {1});
   wds.Call(0xa2, wds_binding, 12);
-  Bytes family;
-  Tlv(family, 1, {4});
-  wds.Call(0x4d, family, 12);
-  Bytes start;
-  Tlv(start, 0x14, Bytes(apn.begin(), apn.end()));
-  Tlv(start, 0x19, {4});
-  const auto started = wds.Call(0x20, start, 45);
-  const auto &handle_value = Field(started, 1);
-  if (handle_value.size() != 4) Fail("modem returned no data session handle");
-  const uint32_t handle = U32(handle_value.data());
-  DataCallGuard call_guard{wds, handle};
-  Log("WDS data call started, handle " + std::to_string(handle));
-  Bytes settings_request;
-  Tlv(settings_request, 0x10, Words({0x2310}));
-  const auto settings = wds.Call(0x2d, settings_request, 12);
-  const std::string address = Address(settings, 0x1e);
-  const std::string gateway = Address(settings, 0x20);
-  const std::string netmask = Address(settings, 0x21);
-  std::string dns1 = Address(settings, 0x15);
-  std::string dns2 = Address(settings, 0x16);
-  if (address.empty() || gateway.empty() || dns1.empty() || dns1 == "0.0.0.0")
-    Fail("modem returned incomplete IPv4 settings");
-  if (dns2.empty() || dns2 == "0.0.0.0") dns2 = dns1;
+  try {
+    SignalInfo before{};
+    before = QuerySignal(nas);
+    Log("data path before WDS: tech=" + before.technology + " bars=" + std::to_string(before.bars));
+  } catch (const std::exception &error) {
+    Log(std::string("data path pre-WDS signal query failed: ") + error.what());
+  }
+  uint32_t handle = 0;
+  std::string address;
+  std::string gateway;
+  std::string netmask;
+  std::string dns1;
+  std::string dns2;
   int mtu = 1500;
-  const auto &mtu_field = Field(settings, 0x29);
-  if (mtu_field.size() == 4) mtu = static_cast<int>(U32(mtu_field.data()));
-  if (mtu < 576 || mtu > 9000) Fail("invalid modem MTU");
+  std::string last_error;
+  // Ask for IPv4v6 first. Many 5G SA networks keep the NR data leg only
+  // while the APN's preferred PDP type is IPv4v6; an IPv4-only call falls
+  // back to LTE on this phone. If IPv4v6 cannot start or gives no IPv4
+  // settings, fall back to the IPv4 call that was previously used.
+  for (uint8_t family_value : {uint8_t(10), uint8_t(4)}) {
+    uint32_t candidate = 0;
+    try {
+      Bytes family;
+      Tlv(family, 1, {family_value});
+      wds.Call(0x4d, family, 12);
+      Bytes start;
+      Tlv(start, 0x14, Bytes(apn.begin(), apn.end()));
+      Tlv(start, 0x19, {family_value});
+      const auto started = wds.Call(0x20, start, 45);
+      const auto &handle_value = Field(started, 1);
+      if (handle_value.size() != 4) throw std::runtime_error("modem returned no data session handle");
+      candidate = U32(handle_value.data());
+      Log("WDS data call started with IP family " + std::to_string(family_value) +
+          ", handle " + std::to_string(candidate));
+      Bytes settings_request;
+      Tlv(settings_request, 0x10, Words({0x2310}));
+      const auto settings = wds.Call(0x2d, settings_request, 12);
+      address = Address(settings, 0x1e);
+      gateway = Address(settings, 0x20);
+      netmask = Address(settings, 0x21);
+      dns1 = Address(settings, 0x15);
+      dns2 = Address(settings, 0x16);
+      if (address.empty() || gateway.empty() || dns1.empty() || dns1 == "0.0.0.0")
+        throw std::runtime_error("modem returned incomplete IPv4 settings");
+      if (dns2.empty() || dns2 == "0.0.0.0") dns2 = dns1;
+      const auto &mtu_field = Field(settings, 0x29);
+      mtu = 1500;
+      if (mtu_field.size() == 4) mtu = static_cast<int>(U32(mtu_field.data()));
+      if (mtu < 576 || mtu > 9000) throw std::runtime_error("invalid modem MTU");
+      handle = candidate;
+      break;
+    } catch (const std::exception &error) {
+      last_error = error.what();
+      Log("WDS data call with IP family " + std::to_string(family_value) +
+          " failed: " + last_error);
+      if (candidate) StopWdsCall(wds, candidate);
+      address.clear();
+      gateway.clear();
+      netmask.clear();
+      dns1.clear();
+      dns2.clear();
+    }
+  }
+  if (!handle) Fail("modem refused both IPv4v6 and IPv4 data calls: " + last_error);
+  DataCallGuard call_guard{wds, handle};
   Netlink netlink;
   Log("netlink setup: creating " + g_interface);
   netlink.CreateLink();
