@@ -263,41 +263,12 @@ int __android_log_buf_write(int bufid, int prio, const char *tag, const char *te
 }
 
 
+
 /*
- * qcrild's DSI library accepts dsi_init_ex() with a completion callback but
- * never invokes it in this recovery: CallManager stays in "DSI init not yet
- * completed" (state 2) and every setupDataCall gets OEM cause 4100. Hook the
- * entry point so the callback still runs. A real callback is used whenever
- * it arrives; otherwise a detached helper calls it after a short grace
- * period. This only makes qcrild's existing DSI callback fire; it does not
- * invent a data call or bypass profile/access validation.
+ * qcrild's DSI library did not invoke its own init callback while NICM was
+ * still initialising. Keep the entry point pass-through, but turn on libdsi's
+ * log mask so the data-call failure is visible in the recovery log.
  */
-struct DsiInitHook {
-    void (*callback)(void *);
-    atomic_int called;
-};
-
-static void dsi_hook_callback(void *user) {
-    struct DsiInitHook *hook = (struct DsiInitHook *)user;
-    if (hook == NULL) return;
-    if (atomic_exchange(&hook->called, 1) == 0 && hook->callback != NULL) {
-        hook->callback(NULL);
-    }
-}
-
-static void *dsi_hook_fallback(void *user) {
-    struct DsiInitHook *hook = (struct DsiInitHook *)user;
-    sleep(3);
-    if (hook == NULL) return NULL;
-    if (atomic_load(&hook->called) == 0) {
-        line("[qcril-dsi] forcing the DSI init callback after real init did not call it\n");
-        if (atomic_exchange(&hook->called, 1) == 0 && hook->callback != NULL) {
-            hook->callback(NULL);
-        }
-    }
-    return NULL;
-}
-
 typedef int (*dsi_init_ex_fn)(int, void (*)(void *), void *);
 
 int dsi_init_ex(int instance, void (*callback)(void *), void *user_data) {
@@ -309,30 +280,10 @@ int dsi_init_ex(int instance, void (*callback)(void *), void *user_data) {
         line("[qcril-dsi] could not find the real dsi_init_ex\n");
         return -1;
     }
-    /* Turn on libdsi's own log mask so the data-call failure can be read. */
     void *mask = dlsym(RTLD_DEFAULT, "ds_log_mask");
     if (mask != NULL) {
         *(int *)mask = 0x7fffffff;
     }
-    if (callback == NULL) {
-        return real(instance, callback, user_data);
-    }
-    struct DsiInitHook *hook = (struct DsiInitHook *)calloc(1, sizeof(*hook));
-    if (hook == NULL) {
-        return real(instance, callback, user_data);
-    }
-    hook->callback = callback;
-    atomic_init(&hook->called, 0);
-    int rc = real(instance, dsi_hook_callback, hook);
-    if (rc != 0) {
-        free(hook);
-        return rc;
-    }
-    pthread_t thread;
-    if (pthread_create(&thread, NULL, dsi_hook_fallback, hook) == 0) {
-        pthread_detach(thread);
-    } else {
-        line("[qcril-dsi] could not start the DSI callback fallback\n");
-    }
-    return rc;
+    line("[qcril-dsi] dsi_init_ex pass-through; libdsi logs enabled\n");
+    return real(instance, callback, user_data);
 }

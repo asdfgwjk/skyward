@@ -669,7 +669,33 @@ fn start_ril_stack(
                 note(&format!("ril: nicmd pid {pid}"));
                 parts.push(format!("nicmd: pid {pid}"));
                 started.push(("nicmd", pid));
-                wait_for_any("/dev/socket/nicmd", Duration::from_secs(2));
+                let until = Instant::now() + Duration::from_secs(5);
+                let mut names: Vec<String> = Vec::new();
+                loop {
+                    names = fs::read_dir("/dev/socket/nicmd")
+                        .map(|entries| {
+                            entries
+                                .flatten()
+                                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let ready = names.iter().any(|name| name == "nicm_connect" || name == "nicm_interface_socket");
+                    if ready || Instant::now() >= until {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                note(&format!("ril: nicmd socket entries={names:?}"));
+                // nicmd creates its server sockets asynchronously. Give it
+                // time to finish initialization before qcrild's DSI thread
+                // starts querying NICM; otherwise dsi_init_query_nicm spins
+                // forever and the DSI init callback never fires.
+                std::thread::sleep(Duration::from_secs(2));
+                if let Ok(log) = fs::read_to_string("/data/vendor/nicmd/nicmd.log") {
+                    let start = log.len().saturating_sub(3000);
+                    note(&format!("ril: nicmd log tail: {}", String::from_utf8_lossy(&log.as_bytes()[start..])));
+                }
             }
             Err(e) => note(&format!("ril: nicmd: {e:#}")),
         }
@@ -1453,6 +1479,28 @@ fn prepare(known: &HashMap<String, u32>) -> Result<()> {
                 Ok(()) => note(&format!("set {name}={value} before qcrild")),
                 Err(e) => note(&format!("could not set {name}: {e:#}")),
             },
+        }
+    }
+    // nicmd uses the installed system's netutils wrappers. In recovery
+    // /system is the recovery ramdisk, so provide those names as links to
+    // the mounted stock system and keep the tools they exec available.
+    for (name, target) in [
+        ("netutils-wrapper-1.0", "/mnt/system/system/bin/netutils-wrapper-1.0"),
+        ("ip-wrapper-1.0", "/mnt/system/system/bin/netutils-wrapper-1.0"),
+        ("ip6tables-wrapper-1.0", "/mnt/system/system/bin/netutils-wrapper-1.0"),
+        ("iptables-wrapper-1.0", "/mnt/system/system/bin/netutils-wrapper-1.0"),
+        ("ip", "/mnt/system/system/bin/ip"),
+        ("tc", "/mnt/system/system/bin/tc"),
+        ("iptables", "/mnt/system/system/bin/iptables"),
+        ("ip6tables", "/mnt/system/system/bin/ip6tables"),
+        ("ndc", "/mnt/system/system/bin/ndc"),
+    ] {
+        let link = format!("/system/bin/{name}");
+        if fs::symlink_metadata(&link).is_err() && Path::new(target).exists() {
+            match std::os::unix::fs::symlink(target, &link) {
+                Ok(()) => note(&format!("linked {link} -> {target} for nicmd")),
+                Err(e) => note(&format!("could not link {link} -> {target}: {e}")),
+            }
         }
     }
     ensure_dir("/dev/socket/nicmd", 0o750, radio, radio)?;
