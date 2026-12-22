@@ -257,8 +257,6 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
         }
     }
     std::thread::sleep(Duration::from_secs(2));
-    let apn = cellular_apn();
-    let sim = data_sim.clamp(1, 2).to_string();
     let state_before = fs::read_to_string(modem_path.join("state")).unwrap_or_default();
     let modem_was_offline = state_before.trim() != "running";
     let start_result = if modem_was_offline {
@@ -266,29 +264,8 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
     } else {
         Ok(())
     };
-    let mut init_pid: Option<u32> = None;
     match start_result {
         Ok(()) => {
-            if start_ril {
-                // Start the init-only helper right after the modem start
-                // request so module/TIPC loading and QMI discovery overlap
-                // the modem's 3-second boot instead of running after it.
-                match spawn(
-                    QMI_DATA,
-                    &["--init-only", &sim],
-                    "qmi-init",
-                    None,
-                    &libraries,
-                    Some("u:r:rild:s0"),
-                ) {
-                    Ok(pid) => init_pid = Some(pid),
-                    Err(e) => {
-                        let why = format!("qmi-init: {e:#}");
-                        note(&why);
-                        parts.push(why);
-                    }
-                }
-            }
             let until = Instant::now() + Duration::from_secs(20);
             while Instant::now() < until {
                 if fs::read_to_string(modem_path.join("state")).unwrap_or_default().trim() == "running" {
@@ -306,19 +283,37 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
             parts.push(why);
         }
     }
+    let apn = cellular_apn();
+    let sim = data_sim.clamp(1, 2).to_string();
     let mut qmi = None;
     if start_ril {
-        // Wait for the init-only helper that was started with the modem.
-        if let Some(pid) = init_pid {
-            let until = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < until && alive(pid) {
-                std::thread::sleep(Duration::from_millis(50));
+        // For RIL we only need the helper to load rmnet/tipc and put DMS
+        // online. It exits before qcrild starts, so no QMI clients of the
+        // direct helper can delay qcrild's DSI/NICM initialization.
+        match spawn(
+            QMI_DATA,
+            &["--init-only", &sim],
+            "qmi-init",
+            None,
+            &libraries,
+            Some("u:r:rild:s0"),
+        ) {
+            Ok(pid) => {
+                let until = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < until && alive(pid) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                if alive(pid) {
+                    terminate(pid);
+                    note("qmi init-only helper timed out; continuing to qcrild");
+                } else {
+                    note("qmi init-only helper finished before qcrild");
+                }
             }
-            if alive(pid) {
-                terminate(pid);
-                note("qmi init-only helper timed out; continuing to qcrild");
-            } else {
-                note("qmi init-only helper finished before qcrild");
+            Err(e) => {
+                let why = format!("qmi-init: {e:#}");
+                note(&why);
+                parts.push(why);
             }
         }
     } else {
@@ -702,8 +697,9 @@ fn start_ril_stack(
                     std::thread::sleep(Duration::from_millis(100));
                 }
                 note(&format!("ril: nicmd socket entries={names:?}"));
-                // The socket already exists; qcrild's own startup gives
-                // nicmd time to finish before its DSI thread queries NICM.
+                // nicmd creates its server sockets asynchronously. Give it
+                // a short grace period before qcrild starts querying NICM.
+                std::thread::sleep(Duration::from_millis(500));
                 match fs::read_to_string("/data/vendor/nicmd/nicmd.log") {
                     Ok(log) => {
                         let start = log.len().saturating_sub(3000);

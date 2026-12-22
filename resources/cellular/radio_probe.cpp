@@ -631,7 +631,7 @@ int main(int argc, char** argv) {
         report("network.getOperator", network->getOperator(serial++));
         // Return as soon as this SIM is registered for data. A full fixed
         // delay made preflight wait twice and slowed every mobile-data start.
-        for (int i = 0; i < 30; ++i) {
+        for (int i = 0; i < 20; ++i) {
             bool ready;
             {
                 std::lock_guard<std::mutex> guard(state->lock);
