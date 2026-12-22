@@ -35,6 +35,7 @@ const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"]
 const RADIO_SERVICES_WAIT: Duration = Duration::from_secs(20);
 const RADIO_PROBE: &str = "/system/bin/skyward-radio";
 pub const RIL_STATUS: &str = "/skyward/run/ril-status.txt";
+pub const RIL_OTHER_STATUS: &str = "/skyward/run/ril-other-status.txt";
 pub const RIL_DATA_STATUS: &str = "/skyward/run/ril-data.status";
 const RIL_STOP_STATUS: &str = "/skyward/run/ril-stop.txt";
 const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
@@ -783,6 +784,29 @@ fn rat_technology(rat: i32) -> Option<&'static str> {
     }
 }
 
+/// Read the registered radio technology of one qcrild slot with a short
+/// status-only probe. This is used for the other SIM after the RIL/DSI call
+/// is up, so both SIM rows show the same kind of registration RAT.
+fn ril_technology(slot: u8, apn: &str) -> Option<&'static str> {
+    let out = RIL_OTHER_STATUS;
+    let _ = fs::remove_file(out);
+    let libraries = libraries();
+    let slot_text = slot.to_string();
+    let mut cmd = Command::new(RADIO_PROBE);
+    cmd.args([&slot_text, apn, out, "ngran", "status"]);
+    environment(&mut cmd, &libraries);
+    match cmd.status() {
+        Ok(status) => note(&format!("ril: technology probe slot {slot} finished {status}")),
+        Err(e) => {
+            note(&format!("ril: technology probe slot {slot} could not start: {e:#}"));
+            return None;
+        }
+    }
+    let result = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
+    note(&format!("ril: technology probe slot {slot} rat={} sim_ready={} reg={}", result.rat, result.sim_ready, result.reg_state));
+    rat_technology(result.rat)
+}
+
 /// Apply a successful RIL SetupDataCallResult to the kernel: link up, IPv4
 /// address, default route and DNS. The interface itself and the data call
 /// were made by qcrild/DSI.
@@ -811,12 +835,24 @@ fn configure_ril_interface(result: &RilResult, data_sim: u8) -> Result<()> {
         "RIL interface configured: {} {address}/{prefix} via {gateway} dns {dns1},{dns2} mtu {}",
         result.ifname, result.mtu
     ));
-    let technology = rat_technology(result.rat).unwrap_or("");
+    let technology = rat_technology(result.rat);
+    let data_tech = technology.unwrap_or("");
     let overlay = format!(
-        "active=1\ndata_sim={data_sim}\napn={}\nifname={}\naddress={address}/{prefix}\ngateway={gateway}\ndns1={dns1}\ndns2={dns2}\nmtu={}\ntechnology={technology}\n",
+        "active=1\ndata_sim={data_sim}\napn={}\nifname={}\naddress={address}/{prefix}\ngateway={gateway}\ndns1={dns1}\ndns2={dns2}\nmtu={}\ntechnology{data_sim}={data_tech}\n",
         result.apn, result.ifname, result.mtu
     );
-    fs::write(RIL_DATA_STATUS, overlay).with_context(|| format!("write {RIL_DATA_STATUS}"))?;
+    fs::write(RIL_DATA_STATUS, &overlay).with_context(|| format!("write {RIL_DATA_STATUS}"))?;
+    // The status bar shows each SIM's registration RAT. Query the other
+    // slot too; without this the data SIM says 5G while the idle SIM falls
+    // back to the direct helper's 4G reading.
+    let other = if data_sim == 1 { 2 } else { 1 };
+    if let Some(other_tech) = ril_technology(other, &result.apn) {
+        let mut updated = overlay;
+        updated.push_str(&format!("technology{other}={other_tech}\n"));
+        if let Err(e) = fs::write(RIL_DATA_STATUS, updated) {
+            note(&format!("ril: could not update other SIM technology: {e}"));
+        }
+    }
     Ok(())
 }
 

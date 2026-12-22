@@ -150,7 +150,7 @@ fn tile_name(l: Lang, id: &str) -> &'static str {
         return l.among("录屏", "錄影", "Screen recording");
     }
     if id == "cellular" {
-        return l.among("蜂窝网络", "蜂窩網路", "Cellular");
+        return l.among("移动数据", "移動數據", "Mobile data");
     }
     l.pick(match id {
         "wlan" => texts::page::WLAN,
@@ -1102,7 +1102,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
             Cellular::Stopping => l.among("停止中", "停止中", "Stopping"),
             Cellular::Failed(_) => l.among("失败", "失敗", "Failed"),
         };
-        let row = Row::new(l.among("蜂窝网络", "蜂窩網路", "Cellular"))
+        let row = Row::new(l.among("移动数据", "移動數據", "Mobile data"))
             .icon(GREEN, Icon::Phone)
             .trail(Trail::Value(value));
         let list = if active == Some(Screen::Cellular) {
@@ -4995,16 +4995,15 @@ pub fn advanced(cx: &Ctx) -> Frame {
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
 }
 
-/// The experimental cellular page: its switch and what the baseband did.
+/// The mobile-data page: its switch and what the baseband did.
 pub fn cellular(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
     let top = t.m.content_top;
     let on = matches!(s.cellular, Cellular::On(_) | Cellular::Starting | Cellular::Stopping);
     let switch = widgets::list(&mut c, t, f, top, &[
-        Row::new(l.among("蜂窝网络", "蜂窩網路", "Cellular"))
+        Row::new(l.among("移动数据", "移動數據", "Mobile data"))
             .icon(GREEN, Icon::Phone)
-            .subtitle(l.among("实验功能", "實驗功能", "Experimental"))
             .trail(Trail::Switch(on)),
     ]);
     let mut out = hits(&switch.rows, &[Action::CellularToggle]);
@@ -5080,7 +5079,7 @@ pub fn cellular(cx: &Ctx) -> Frame {
             ),
         );
     }
-    let title = l.among("蜂窝网络", "蜂窩網路", "Cellular");
+    let title = l.among("移动数据", "移動數據", "Mobile data");
     Frame::new(t, fit(c, t, y), out, title, top)
 }
 

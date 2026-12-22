@@ -3266,9 +3266,8 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 link.ril = true;
                 if let Some(value) = overlay.get("address") { link.address = (*value).to_string(); }
                 if let Some(value) = overlay.get("gateway") { link.gateway = (*value).to_string(); }
-                if let Some(value) = overlay.get("technology").filter(|value| !value.is_empty()) {
-                    let index = link.data_sim.saturating_sub(1) as usize;
-                    if index < 2 {
+                for (key, index) in [("technology1", 0usize), ("technology2", 1usize)] {
+                    if let Some(value) = overlay.get(key).filter(|value| !value.is_empty()) {
                         link.technology[index] = (*value).to_string();
                     }
                 }
