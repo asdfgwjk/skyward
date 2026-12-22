@@ -38,7 +38,7 @@ use crate::partition;
 use skyward_net::download::{self, Failure};
 use skyward_net::http::Servers;
 use skyward_net::release::{Installed, Release, Unanswered};
-use skyward_net::wlan::{Power as WlanPower, Stage as Joining, Wlan};
+use skyward_net::wlan::{Power as WlanPower, Stage as Joining, Traffic, Wlan};
 use crate::apps;
 use crate::fetch;
 use crate::fast_charge;
@@ -1678,6 +1678,10 @@ struct Pages<'a> {
     cellular_auto_started: bool,
     /// When the helper's link status file was last read.
     cellular_status_at: Option<Instant>,
+    /// When the cellular traffic counters were last sampled.
+    cellular_traffic_at: Option<Instant>,
+    /// The last cellular byte counters, for the speed between samples.
+    cellular_traffic_last: Option<(u64, u64)>,
     /// The browser engine, once its runtime is in place and it is started.
     browser: Option<wpe::Host>,
     /// Fetching and unpacking the browser's runtime, and starting the engine.
@@ -1995,6 +1999,8 @@ impl<'a> Pages<'a> {
             cellular_restart: false,
             cellular_auto_started: false,
             cellular_status_at: None,
+            cellular_traffic_at: None,
+            cellular_traffic_last: None,
             browser: None,
             web_worker: None,
             web_pending: false,
@@ -3354,7 +3360,32 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             self.cellular_status_at = None;
             self.app.cellular_link(None);
         }
+        self.cellular_traffic_told();
         Ok(())
+    }
+
+    /// Measure cellular throughput once a second from the rmnet interfaces.
+    fn cellular_traffic_told(&mut self) {
+        if self.cellular_outcome.is_none() && self.cellular_worker.is_none() {
+            self.cellular_traffic_at = None;
+            self.cellular_traffic_last = None;
+            self.app.set_cellular_traffic(Traffic::default());
+            return;
+        }
+        let now = Instant::now();
+        if self.cellular_traffic_at.is_some_and(|at| now.duration_since(at) < Duration::from_secs(1)) {
+            return;
+        }
+        let Some((rx, tx)) = cellular::rmnet_traffic() else { return };
+        if let (Some((last_rx, last_tx)), Some(at)) = (self.cellular_traffic_last, self.cellular_traffic_at) {
+            let secs = now.duration_since(at).as_secs_f64();
+            if secs > 0.0 {
+                let rate = |now: u64, before: u64| (now.saturating_sub(before) as f64 / secs).round() as u64;
+                self.app.set_cellular_traffic(Traffic { rx: rate(rx, last_rx), tx: rate(tx, last_tx) });
+            }
+        }
+        self.cellular_traffic_at = Some(now);
+        self.cellular_traffic_last = Some((rx, tx));
     }
 
     fn modules_told(&mut self, now: u64) {

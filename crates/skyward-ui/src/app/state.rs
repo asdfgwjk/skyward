@@ -174,6 +174,8 @@ pub struct State {
     pub cellular: Cellular,
     /// The direct QMI helper's latest mobile-data status.
     pub cellular_link: CellularLink,
+    /// How fast cellular data is moving, sampled from the rmnet interfaces.
+    pub cellular_traffic: Traffic,
     /// Which SIM's data switch is on. The two are mutually exclusive, as
     /// stock Android's default-data SIM is; both off means no data call.
     pub cellular_data: [bool; 2],
@@ -640,6 +642,7 @@ impl Default for State {
             skyward_check: SkywardCheck::Idle,
             skyward_job: None,
             traffic: Traffic::default(),
+            cellular_traffic: Traffic::default(),
         }
     }
 }

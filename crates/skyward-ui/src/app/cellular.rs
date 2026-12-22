@@ -30,6 +30,14 @@ impl App {
         self.refresh();
     }
 
+    /// Take the latest cellular traffic measurement, sampled by the runtime.
+    pub fn set_cellular_traffic(&mut self, traffic: Traffic) {
+        if self.state.cellular_traffic != traffic {
+            self.state.cellular_traffic = traffic;
+            self.refresh();
+        }
+    }
+
     /// Take the direct QMI helper's latest link and signal reading.
     pub fn cellular_link(&mut self, link: Option<CellularLink>) {
         let link = link.unwrap_or_default();
@@ -102,6 +110,26 @@ mod tests {
         );
         app.cellular_stopped(0);
         assert_eq!(app.bar("12:00", &info).cell, None);
+    }
+
+    #[test]
+    fn cellular_speed_shows_when_cellular_carries_the_data() {
+        let (_, info) = (fonts(), info());
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_done(Ok("modem running".into()), 0);
+        app.cellular_link(Some(CellularLink {
+            connected: true,
+            present: [true, true],
+            bars: [Some(3), Some(4)],
+            ..Default::default()
+        }));
+        app.set_cellular_traffic(skyward_net::wlan::Traffic { rx: 42_000, tx: 0 });
+        assert_eq!(app.bar("12:00", &info).cell_speed, Some(("41.0".into(), "KB/s")));
+        // With Wi-Fi joined the status bar uses the Wi-Fi speed instead.
+        app.set_wlan(connected("Skyward"));
+        let bar = app.bar("12:00", &info);
+        assert_eq!(bar.cell_speed, None);
+        assert!(bar.wlan.is_some());
     }
 
     #[test]

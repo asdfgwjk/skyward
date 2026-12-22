@@ -877,6 +877,31 @@ fn restart_qcrild(
     false
 }
 
+/// Sum the received and sent bytes over every cellular rmnet data link,
+/// excluding the IPA parent and the control device. The status bar shows a
+/// speed for the total, as the stock bar does for its network.
+pub fn rmnet_traffic() -> Option<(u64, u64)> {
+    let mut rx_total = 0u64;
+    let mut tx_total = 0u64;
+    let mut found = false;
+    for entry in fs::read_dir("/sys/class/net").ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("rmnet_") || name == "rmnet_ipa0" || name == "rmnet_ctl" {
+            continue;
+        }
+        let stats = entry.path().join("statistics");
+        let read = |field: &str| -> Option<u64> {
+            fs::read_to_string(stats.join(field)).ok()?.trim().parse::<u64>().ok()
+        };
+        if let (Some(rx), Some(tx)) = (read("rx_bytes"), read("tx_bytes")) {
+            rx_total = rx_total.saturating_add(rx);
+            tx_total = tx_total.saturating_add(tx);
+            found = true;
+        }
+    }
+    found.then_some((rx_total, tx_total))
+}
+
 fn cleanup_stale_rmnet() {
     let mut cmd = Command::new(QMI_DATA);
     cmd.arg("--cleanup-rmnet");

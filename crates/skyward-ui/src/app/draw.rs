@@ -30,6 +30,7 @@ impl App {
             battery: battery.map(|b| (b.level, b.charging().then_some(if b.quick { Bolt::Quick } else { Bolt::Charging }))),
             wlan: self.wlan_mark(),
             cell: self.cellular_mark(),
+            cell_speed: self.cellular_speed_mark(),
             data: match self.state.data {
                 Data::Erased => None,
                 Data::Open => Some(true),
@@ -76,6 +77,16 @@ impl App {
             None
         };
         Some(CellMark { bars, second, label })
+    }
+
+    /// The mobile data speed shown at the far left while the cellular link
+    /// carries the session's data, matching the stock speed text.
+    fn cellular_speed_mark(&self) -> Option<(String, &'static str)> {
+        if !self.state.cellular_link.connected || self.wlan_mark().is_some() {
+            return None;
+        }
+        let t = self.state.cellular_traffic;
+        Some(fmt::speed(t.rx + t.tx))
     }
 
     /// Render the current page if what it shows has changed: the rows of
