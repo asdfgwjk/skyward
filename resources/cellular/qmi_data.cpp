@@ -527,6 +527,10 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   Log("ipanetm module step complete");
   LoadModule("rmnet_core");
   Log("rmnet_core module step complete");
+  // NICM (nicmd + libnicm) talks over TIPC. Stock init loads the module;
+  // a recovery does not, so DSI's dsi_init_query_nicm would spin forever.
+  LoadModule("tipc");
+  Log("tipc module step complete");
   std::vector<Endpoint> endpoints;
   Endpoint nas_endpoint{};
   bool found = false;

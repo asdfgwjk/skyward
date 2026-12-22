@@ -210,6 +210,7 @@ static int data_log_interesting(const char *tag, const char *message) {
     static const char *keys[] = {
         "dsi", "qdi", "wds", "qmi", "pdn", "apn", "profile", "setup", "cause",
         "call end", "callmanager", "fail", "error", "dnn", "bearer", "transport",
+        "nicm", "tipc", "socket", "interface",
     };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
         if (contains_ci(tag, keys[i]) || contains_ci(message, keys[i])) return 1;

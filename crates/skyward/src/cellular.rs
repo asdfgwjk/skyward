@@ -692,9 +692,12 @@ fn start_ril_stack(
                 // starts querying NICM; otherwise dsi_init_query_nicm spins
                 // forever and the DSI init callback never fires.
                 std::thread::sleep(Duration::from_secs(2));
-                if let Ok(log) = fs::read_to_string("/data/vendor/nicmd/nicmd.log") {
-                    let start = log.len().saturating_sub(3000);
-                    note(&format!("ril: nicmd log tail: {}", String::from_utf8_lossy(&log.as_bytes()[start..])));
+                match fs::read_to_string("/data/vendor/nicmd/nicmd.log") {
+                    Ok(log) => {
+                        let start = log.len().saturating_sub(3000);
+                        note(&format!("ril: nicmd log tail: {}", String::from_utf8_lossy(&log.as_bytes()[start..])));
+                    }
+                    Err(e) => note(&format!("ril: nicmd log unavailable: {e}")),
                 }
             }
             Err(e) => note(&format!("ril: nicmd: {e:#}")),
@@ -1860,6 +1863,8 @@ fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libr
             "LD_PRELOAD",
             "/system/lib64/libqcrild_binder_init.so:/system/lib64/libqcril_trace.so",
         );
+    } else if label == "nicmd" {
+        cmd.env("LD_PRELOAD", "/system/lib64/libqcril_trace.so");
     }
     if let Some(who) = who {
         let groups = who.groups.clone();
