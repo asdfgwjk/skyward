@@ -321,10 +321,26 @@ void WriteMobileStatus(const std::string &text) {
   const std::string path = "/skyward/run/qmi-data.status";
   const std::string temp = path + ".new";
   const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-  if (fd < 0) return;
+  if (fd < 0) {
+    Log(std::string("cannot open status file: ") + strerror(errno));
+    return;
+  }
   const ssize_t written = write(fd, text.data(), text.size());
+  const int write_errno = errno;
   close(fd);
-  if (written == static_cast<ssize_t>(text.size())) rename(temp.c_str(), path.c_str());
+  if (written != static_cast<ssize_t>(text.size())) {
+    Log(std::string("cannot write status file: ") + strerror(write_errno));
+    return;
+  }
+  if (rename(temp.c_str(), path.c_str()) != 0) {
+    Log(std::string("cannot rename status file: ") + strerror(errno));
+    return;
+  }
+  static bool reported = false;
+  if (!reported) {
+    reported = true;
+    Log("status file written: " + path);
+  }
 }
 
 std::string ConnectedStatus(const SignalInfo &signal, const std::string &address,

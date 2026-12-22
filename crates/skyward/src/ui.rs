@@ -3165,6 +3165,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         }
         if let Some(outcome) = done {
             self.cellular_worker = None;
+            skyward_sys::kmsg(&format!("cellular outcome: ok={}", outcome.ok))?;
             if outcome.ok {
                 self.cellular_outcome = Some(outcome.clone());
                 self.app.cellular_done(Ok(outcome.report), now);
@@ -3181,9 +3182,18 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         if self.cellular_outcome.is_some() {
             let due = self.cellular_status_at.is_none_or(|at| at.elapsed() >= Duration::from_millis(500));
             if due {
+                let first = self.cellular_status_at.is_none();
                 self.cellular_status_at = Some(Instant::now());
                 let link = Self::read_cellular_link();
+                let before = self.app.state.cellular_link.clone();
                 self.app.cellular_link(link);
+                if self.app.state.cellular_link != before || first {
+                    let link = &self.app.state.cellular_link;
+                    skyward_sys::kmsg(&format!(
+                        "cellular status: connected={} bars={:?} tech={:?} operator={:?}",
+                        link.connected, link.bars, link.technology, link.operator
+                    ))?;
+                }
             }
         } else {
             self.cellular_status_at = None;
