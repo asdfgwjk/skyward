@@ -312,29 +312,41 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
     let cy = m.status_cy;
     // Digits carry no descender, so centre on half their height (≈0.72 em).
     c.text(&f.status, bar.clock, m.status_x, cy + m.status_px * 0.36, m.status_px, ink, None);
-    let mut right = m.w as f32 - m.status_right;
+    let margin_right = m.w as f32 - m.status_right;
+    // The battery sits a little closer to the edge than the network marks;
+    // the marks stay where they were, which opens the gap the SIM icon was
+    // crowding.
+    let battery_shift = m.dp(2.5);
+    let mut marks_right = margin_right;
     if let Some((level, charging)) = bar.battery {
+        let mut battery_right = margin_right;
+        let mut bolt_x = None;
         if let Some(kind) = charging {
             let x = m.w as f32 - m.status_bolt_right - m.dp(BOLT_W_DP);
-            let (art, ox, oy) = bolt(t, kind, x, cy);
-            c.lay(&art, ox, oy, 1.0);
-            right = x - m.dp(2.42);
+            bolt_x = Some((kind, x));
+            battery_right = x - m.dp(2.42);
         }
-        let (art, ox, oy) = battery(t, f, level, charging.is_some(), right, cy);
+        // Network marks keep the battery's old left edge.
+        marks_right = battery_right - m.dp(BATTERY_W_DP + BATTERY_CAP_DP);
+        battery_right += battery_shift;
+        if let Some((kind, x)) = bolt_x {
+            let (art, ox, oy) = bolt(t, kind, x + battery_shift, cy);
+            c.lay(&art, ox, oy, 1.0);
+        }
+        let (art, ox, oy) = battery(t, f, level, charging.is_some(), battery_right, cy);
         c.lay(&art, ox, oy, 1.0);
-        right -= m.dp(BATTERY_W_DP + BATTERY_CAP_DP);
     }
     // From the battery leftwards: the network's fan, the data partition's
     // lock, the slot's badge, the temperature, and leftmost, as the stock
     // bar keeps it, how fast data goes.
     let gap = m.dp(MARK_GAP_DP);
-    let mut left = right;
+    let mut left = marks_right;
     if let Some(w) = &bar.wlan {
-        left = wlan_mark(c, t, w, right, cy, ink);
+        left = wlan_mark(c, t, w, marks_right, cy, ink);
     }
     if let Some(mark) = bar.cell {
         let cell_gap = gap + m.dp(1.8);
-        left = cell_mark(c, t, mark, if bar.wlan.is_some() { left - cell_gap } else { right - m.dp(1.2) }, cy, ink);
+        left = cell_mark(c, t, mark, if bar.wlan.is_some() { left - cell_gap } else { marks_right - m.dp(1.2) }, cy, ink);
         // Give the signal icon a little more air before the lock/badge on
         // its left; the four bars and dots otherwise crowd it.
         left -= m.dp(1.2);
@@ -518,13 +530,13 @@ fn cell_mark(c: &mut Canvas, t: &Theme, mark: CellMark, right: f32, cy: f32, ink
     if let Some(second) = mark.second {
         // Stacked dual-SIM style: the data SIM's bars sit above the other
         // SIM's four dots. Both share one icon place.
-        let base = cy + m.dp(0.9);
+        let base = cy + m.dp(1.8);
         let heights = [3.0f32, 5.2, 7.4, 9.6];
         for (i, height) in heights.into_iter().enumerate() {
             c.fill_rect(x0 + i as f32 * (bar_w + gap), base - m.dp(height), bar_w,
                         m.dp(height), if i < mark.bars as usize { ink } else { dim });
         }
-        let y = cy + m.dp(6.2);
+        let y = cy + m.dp(4.9);
         for i in 0..4 {
             let center = x0 + i as f32 * (bar_w + gap) + bar_w / 2.0;
             c.fill_circle(center, y, m.dp(1.12),

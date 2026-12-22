@@ -146,12 +146,14 @@ mod tests {
     }
 
     #[test]
-    fn the_cellular_page_offers_its_switch_and_its_logs() {
+    fn the_cellular_page_offers_the_switch_and_both_sim_data_switches() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Cellular, W, H, PPD);
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularToggle));
-        assert!(frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::Logs)));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularDataToggle(1)));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularDataToggle(2)));
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::Logs)), "the cellular page no longer carries the report/logs block");
     }
 
     #[test]

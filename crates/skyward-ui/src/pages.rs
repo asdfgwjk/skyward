@@ -5028,11 +5028,13 @@ pub fn cellular(cx: &Ctx) -> Frame {
         Cellular::On(_report) if !s.cellular_link.data_on && s.cellular_link.present[0] => {
             l.among("数据已关闭，两张 SIM 的信号仍显示。", "資料已關閉，兩張 SIM 的訊號仍顯示。", "Data is off; both SIMs' signal continues.").to_string()
         }
-        Cellular::On(report) => l.among(format!("已启动：{report}"), format!("已啟動：{report}"), format!("Started: {report}")),
+        Cellular::On(_report) => String::new(),
         Cellular::Stopping => l.among("正在停止…", "正在停止…", "Stopping…").to_string(),
         Cellular::Failed(why) => l.among(format!("启动失败：{why}"), format!("啟動失敗：{why}"), format!("Could not start: {why}")),
     };
-    y = widgets::footnote(&mut c, t, f, y, &status);
+    if !status.is_empty() {
+        y = widgets::footnote(&mut c, t, f, y, &status);
+    }
     let sim_status = |i: usize| -> String {
         let link = &s.cellular_link;
         let op = link.operator[i].as_str();
@@ -5064,17 +5066,6 @@ pub fn cellular(cx: &Ctx) -> Frame {
             "The two data switches are exclusive, like the system's default-data SIM; turning the active one off leaves neither SIM on data.",
         ),
     );
-    y = widgets::footnote(
-        &mut c,
-        t,
-        f,
-        y,
-        l.among(
-            "直接 QMI 实验版：由 remoteproc 直接启动 modem，经 QRTR 的 DMS/NAS/WDS/WDA/DPM/IPA 建立数据连接，不调用 Oplus 的 setRadioPower。启动 modem 仍可能导致内核卡死，需要强制重启。",
-            "直接 QMI 實驗版：由 remoteproc 直接啟動 modem，經 QRTR 的 DMS/NAS/WDS/WDA/DPM/IPA 建立資料連線，不呼叫 Oplus 的 setRadioPower。啟動 modem 仍可能導致內核卡死，需要強制重啟。",
-            "Direct QMI experimental build: remoteproc starts the modem and data comes up through QRTR DMS/NAS/WDS/WDA/DPM/IPA, without Oplus setRadioPower. Starting the modem can still hang the kernel and need a forced restart.",
-        ),
-    );
     if !matches!(s.data, Data::Open) {
         y = widgets::footnote(
             &mut c,
@@ -5088,13 +5079,8 @@ pub fn cellular(cx: &Ctx) -> Frame {
             ),
         );
     }
-    let logs = widgets::list(&mut c, t, f, y + t.m.card_gap, &[
-        Row::new(l.among("日志", "日誌", "Logs")).icon(SLATE, Icon::Log).subtitle(l.among("导出本次与上一次启动", "匯出本次與上一次啟動", "Export this start and the last start")).trail(Trail::Arrow),
-    ]);
-    out.extend(hits(&logs.rows, &[Action::Open(Screen::Logs)]));
-    let bottom = logs.bottom;
     let title = l.among("蜂窝网络", "蜂窩網路", "Cellular");
-    Frame::new(t, fit(c, t, bottom), out, title, top)
+    Frame::new(t, fit(c, t, y), out, title, top)
 }
 
 /// The tasks under way, each opening its own page: work begun on a page
