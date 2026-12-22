@@ -98,22 +98,26 @@ class Netlink {
     if (reply->nlmsg_type != NLMSG_ERROR || reply->nlmsg_seq != sequence_ || error->error != 0)
       Fail(std::string("kernel rejected the network request: ") + strerror(std::abs(error->error)));
   }
+  void RemoveLink() {
+    const unsigned existing = if_nametoindex(kInterface);
+    if (!existing) return;
+    Bytes packet(NLMSG_LENGTH(sizeof(ifinfomsg)));
+    auto *header = reinterpret_cast<nlmsghdr *>(packet.data());
+    header->nlmsg_len = packet.size();
+    header->nlmsg_type = RTM_DELLINK;
+    header->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+    auto *body = reinterpret_cast<ifinfomsg *>(NLMSG_DATA(header));
+    body->ifi_family = AF_UNSPEC;
+    body->ifi_index = static_cast<int>(existing);
+    Request(packet);
+  }
+
   void CreateLink() {
     const unsigned parent = if_nametoindex(kParent);
     if (!parent) Fail("rmnet parent link is unavailable");
     // A previous stop may have left the named link behind. Replace it so a
     // second start of the switch does not fail with "already in use".
-    if (if_nametoindex(kInterface)) {
-      Bytes packet(NLMSG_LENGTH(sizeof(ifinfomsg)));
-      auto *header = reinterpret_cast<nlmsghdr *>(packet.data());
-      header->nlmsg_len = packet.size();
-      header->nlmsg_type = RTM_DELLINK;
-      header->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
-      auto *body = reinterpret_cast<ifinfomsg *>(NLMSG_DATA(header));
-      body->ifi_family = AF_UNSPEC;
-      body->ifi_index = static_cast<int>(if_nametoindex(kInterface));
-      Request(packet);
-    }
+    RemoveLink();
     Bytes data = NlAttribute(1, Bytes{1, 0});
     NlAppend(data, NlAttribute(2, Words({0xbc000071, 0xffffffff})));
     Bytes info = NlAttribute(1, NlString("rmnet"));
@@ -317,6 +321,31 @@ SignalInfo QuerySignal(QmiClient &nas) {
   return out;
 }
 
+void ReadBothSignals(QmiClient &data_nas, QmiClient *other_nas, int data_sim,
+                     SignalInfo &sim1, SignalInfo &sim2) {
+  SignalInfo data;
+  try {
+    data = QuerySignal(data_nas);
+  } catch (const std::exception &error) {
+    Log(std::string("data-SIM signal query failed: ") + error.what());
+  }
+  SignalInfo other;
+  if (other_nas) {
+    try {
+      other = QuerySignal(*other_nas);
+    } catch (const std::exception &error) {
+      Log(std::string("secondary-SIM signal query failed: ") + error.what());
+    }
+  }
+  if (data_sim == 1) {
+    sim1 = data;
+    sim2 = other;
+  } else {
+    sim1 = other;
+    sim2 = data;
+  }
+}
+
 void WriteMobileStatus(const std::string &text) {
   const std::string path = "/skyward/run/qmi-data.status";
   const std::string temp = path + ".new";
@@ -343,29 +372,44 @@ void WriteMobileStatus(const std::string &text) {
   }
 }
 
-std::string ConnectedStatus(const SignalInfo &signal, const std::string &address,
-                            const std::string &gateway, const std::string &dns1,
-                            const std::string &dns2, int mtu) {
+std::string MobileStatus(bool connected, bool data_on, int data_sim,
+                         const SignalInfo &sim1, const SignalInfo &sim2, bool sim2_present,
+                         const std::string &address, const std::string &gateway,
+                         const std::string &dns1, const std::string &dns2, int mtu) {
   std::ostringstream status;
-  status << "state=connected\nconnected=1\n";
-  status << "registered=" << (signal.registered ? 1 : 0) << "\n";
-  status << "signal_valid=" << (signal.valid ? 1 : 0) << "\n";
-  status << "bars=" << signal.bars << "\n";
-  status << "signal_dbm=" << signal.dbm << "\n";
-  status << "technology=" << signal.technology << "\n";
-  status << "operator=" << signal.operator_name << "\n";
-  status << "address=" << address << "\n";
-  status << "gateway=" << gateway << "\n";
-  status << "dns1=" << dns1 << "\n";
-  status << "dns2=" << dns2 << "\n";
-  status << "mtu=" << mtu << "\n";
+  status << "state=up\n";
+  status << "data_on=" << (data_on ? 1 : 0) << "\n";
+  status << "data_sim=" << data_sim << "\n";
+  status << "connected=" << (connected ? 1 : 0) << "\n";
+  auto emit = [&](int slot, const SignalInfo &signal, bool present) {
+    status << "present" << slot << "=" << (present ? 1 : 0) << "\n";
+    status << "bars" << slot << "=" << (present ? signal.bars : -1) << "\n";
+    status << "signal" << slot << "_valid=" << (present && signal.valid ? 1 : 0) << "\n";
+    status << "signal" << slot << "_dbm=" << signal.dbm << "\n";
+    status << "technology" << slot << "=" << (present ? signal.technology : "") << "\n";
+    status << "operator" << slot << "=" << (present ? signal.operator_name : "") << "\n";
+  };
+  emit(1, sim1, true);
+  emit(2, sim2, sim2_present);
+  if (connected) {
+    status << "address=" << address << "\n";
+    status << "gateway=" << gateway << "\n";
+    status << "dns1=" << dns1 << "\n";
+    status << "dns2=" << dns2 << "\n";
+    status << "mtu=" << mtu << "\n";
+  }
   return status.str();
 }
 
-void WriteOffStatus() { WriteMobileStatus("state=off\nconnected=0\nregistered=0\nsignal_valid=0\nbars=-1\n"); }
+void WriteOffStatus() { WriteMobileStatus("state=off\n"); }
 
-void Connect(const std::string &apn, int subscription) {
-  Log("starting direct QMI, APN " + apn + " subscription " + std::to_string(subscription));
+void Connect(const std::string &apn, int subscription, bool data_on) {
+  Log("starting direct QMI, APN " + apn + " subscription " + std::to_string(subscription) +
+      (data_on ? " data" : " signal-only"));
+  {
+    Netlink stale;
+    stale.RemoveLink();
+  }
   LoadModule("rmnet_ctl");
   Log("rmnet_ctl module step complete");
   LoadModule("ipanetm");
@@ -428,6 +472,33 @@ void Connect(const std::string &apn, int subscription) {
     Bytes nas_binding;
     Tlv(nas_binding, 1, {static_cast<uint8_t>(subscription - 1)});
     nas.Call(0x45, nas_binding, 6);
+  }
+  QmiClient nas_other(nas_endpoint);
+  bool other_bound = false;
+  if (subscription) {
+    const int other = subscription == 1 ? 2 : 1;
+    try {
+      Bytes other_binding;
+      Tlv(other_binding, 1, {static_cast<uint8_t>(other - 1)});
+      nas_other.Call(0x45, other_binding, 6);
+      other_bound = true;
+    } catch (const std::exception &error) {
+      Log(std::string("secondary SIM NAS bind failed: ") + error.what());
+    }
+  }
+  if (!data_on) {
+    SignalInfo sim1{}, sim2{};
+    ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
+    WriteMobileStatus(MobileStatus(false, false, subscription, sim1, sim2, other_bound,
+                                   "", "", "", "", 1500));
+    Log("signal-only mode; bars1=" + std::to_string(sim1.bars) +
+        " bars2=" + std::to_string(sim2.bars));
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::seconds(3));
+      ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
+      WriteMobileStatus(MobileStatus(false, false, subscription, sim1, sim2, other_bound,
+                                     "", "", "", "", 1500));
+    }
   }
   bool attached = false;
   for (int attempt = 0; attempt < 80 && !attached; ++attempt) {
@@ -508,14 +579,13 @@ void Connect(const std::string &apn, int subscription) {
   Ipa(channel);
   netlink.AddDefaultRoute(gw.s_addr, 900);
   WriteResolver(dns1, dns2);
-  auto signal = SignalInfo{};
-  try { signal = QuerySignal(nas); } catch (const std::exception &error) {
-    Log(std::string("signal query failed: ") + error.what());
-  }
-  WriteMobileStatus(ConnectedStatus(signal, address, gateway, dns1, dns2, mtu));
+  SignalInfo sim1{}, sim2{};
+  ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
+  WriteMobileStatus(MobileStatus(true, true, subscription, sim1, sim2, other_bound,
+                                 address, gateway, dns1, dns2, mtu));
   Log("connected iface=" + std::string(kInterface) + " ip=" + address + " gw=" + gateway +
       " dns=" + dns1 + "," + dns2 + " mtu=" + std::to_string(mtu) +
-      " bars=" + std::to_string(signal.bars));
+      " bars1=" + std::to_string(sim1.bars) + " bars2=" + std::to_string(sim2.bars));
   for (;;) {
     std::this_thread::sleep_for(std::chrono::seconds(3));
     try {
@@ -532,8 +602,9 @@ void Connect(const std::string &apn, int subscription) {
       return;
     }
     try {
-      signal = QuerySignal(nas);
-      WriteMobileStatus(ConnectedStatus(signal, address, gateway, dns1, dns2, mtu));
+      ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
+      WriteMobileStatus(MobileStatus(true, true, subscription, sim1, sim2, other_bound,
+                                     address, gateway, dns1, dns2, mtu));
     } catch (const std::exception &error) {
       Log(std::string("signal refresh failed: ") + error.what());
     }
@@ -544,8 +615,9 @@ void Connect(const std::string &apn, int subscription) {
 int main(int argc, char **argv) {
   const std::string apn = argc > 1 ? argv[1] : "cmnet";
   const int subscription = argc > 2 ? std::atoi(argv[2]) : 1;
+  const bool data_on = argc > 3 ? std::atoi(argv[3]) != 0 : true;
   try {
-    Connect(apn, subscription);
+    Connect(apn, subscription, data_on);
     return 0;
   } catch (const std::exception &error) {
     Log(std::string("failed: ") + error.what());

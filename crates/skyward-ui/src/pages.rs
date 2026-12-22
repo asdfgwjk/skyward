@@ -1086,6 +1086,33 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         out.extend(hits(&list.rows, &[Action::Open(Screen::Wlan)]));
         after = list.bottom;
     }
+    {
+        let gap = if cx.state.wlan.is_some() {
+            m.card_gap
+        } else if !had_alerts {
+            m.dp(19.0)
+        } else {
+            m.card_gap
+        };
+        let value = match &cx.state.cellular {
+            Cellular::Off => l.among("已关闭", "已關閉", "Off"),
+            Cellular::Starting => l.among("启动中", "啟動中", "Starting"),
+            Cellular::On(_) if cx.state.cellular_link.connected => l.among("已连接", "已連線", "Connected"),
+            Cellular::On(_) => l.among("已打开", "已開啟", "On"),
+            Cellular::Stopping => l.among("停止中", "停止中", "Stopping"),
+            Cellular::Failed(_) => l.among("失败", "失敗", "Failed"),
+        };
+        let row = Row::new(l.among("蜂窝网络", "蜂窩網路", "Cellular"))
+            .icon(GREEN, Icon::Phone)
+            .trail(Trail::Value(value));
+        let list = if active == Some(Screen::Cellular) {
+            widgets::list_active(&mut c, t, f, after + gap, &[row], Some(0))
+        } else {
+            widgets::list(&mut c, t, f, after + gap, &[row])
+        };
+        out.extend(hits(&list.rows, &[Action::Open(Screen::Cellular)]));
+        after = list.bottom;
+    }
 
     let groups_only = active.is_none();
     let quick_y = after + m.card_gap;
@@ -4963,9 +4990,8 @@ pub fn advanced(cx: &Ctx) -> Frame {
     let tools = widgets::list(&mut c, t, f, top, &[
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
-        Row::new(l.among("蜂窝网络", "蜂窩網路", "Cellular")).icon(GREEN, Icon::Phone).subtitle(l.among("实验功能", "實驗功能", "Experimental")),
     ]);
-    let out = hits(&tools.rows, &[Action::Open(Screen::Terminal), Action::Open(Screen::Relabel), Action::Open(Screen::Cellular)]);
+    let out = hits(&tools.rows, &[Action::Open(Screen::Terminal), Action::Open(Screen::Relabel)]);
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
 }
 
@@ -4988,18 +5014,56 @@ pub fn cellular(cx: &Ctx) -> Frame {
         Cellular::Starting => l.among("正在启动 modem 和数据连接…", "正在啟動 modem 和資料連線…", "Starting the modem and the data connection…").to_string(),
         Cellular::On(_report) if s.cellular_link.connected => {
             let link = &s.cellular_link;
+            let i = (link.data_sim.saturating_sub(1) as usize).min(1);
             let route = if link.address.is_empty() { String::new() } else { format!(" · {}", link.address) };
             l.among(
-                format!("已连接：{} {} {}{}", link.technology, link.operator, route, ""),
-                format!("已連線：{} {} {}{}", link.technology, link.operator, route, ""),
-                format!("Connected: {} {}{}", link.technology, link.operator, route),
+                format!("已连接：{} {} {}{}", link.technology[i], link.operator[i], route, ""),
+                format!("已連線：{} {} {}{}", link.technology[i], link.operator[i], route, ""),
+                format!("Connected: {} {}{}", link.technology[i], link.operator[i], route),
             )
+        }
+        Cellular::On(_report) if s.cellular_link.data_on && !s.cellular_link.connected => {
+            l.among("数据未连接，信号仍可用。", "資料未連線，訊號仍可用。", "Data is not connected; signal remains.").to_string()
+        }
+        Cellular::On(_report) if !s.cellular_link.data_on && s.cellular_link.present[0] => {
+            l.among("数据已关闭，两张 SIM 的信号仍显示。", "資料已關閉，兩張 SIM 的訊號仍顯示。", "Data is off; both SIMs' signal continues.").to_string()
         }
         Cellular::On(report) => l.among(format!("已启动：{report}"), format!("已啟動：{report}"), format!("Started: {report}")),
         Cellular::Stopping => l.among("正在停止…", "正在停止…", "Stopping…").to_string(),
         Cellular::Failed(why) => l.among(format!("启动失败：{why}"), format!("啟動失敗：{why}"), format!("Could not start: {why}")),
     };
     y = widgets::footnote(&mut c, t, f, y, &status);
+    let sim_status = |i: usize| -> String {
+        let link = &s.cellular_link;
+        let op = link.operator[i].as_str();
+        let tech = link.technology[i].as_str();
+        if !link.present[i] && link.bars[i].is_none() {
+            l.among("等待 SIM 状态", "等待 SIM 狀態", "Waiting for SIM state").to_string()
+        } else if op.is_empty() && tech.is_empty() {
+            l.among("数据开关", "資料開關", "Data switch").to_string()
+        } else if tech.is_empty() {
+            format!("{} · {op}", l.among("数据", "資料", "Data"))
+        } else {
+            format!("{} · {op} · {tech}", l.among("数据", "資料", "Data"))
+        }
+    };
+    let sims = widgets::list(&mut c, t, f, y + t.m.card_gap, &[
+        Row::new("SIM 1").icon(GREEN, Icon::Phone).subtitle(&sim_status(0)).trail(Trail::Switch(s.cellular_data[0])),
+        Row::new("SIM 2").icon(GREEN, Icon::Phone).subtitle(&sim_status(1)).trail(Trail::Switch(s.cellular_data[1])),
+    ]);
+    out.extend(hits(&sims.rows, &[Action::CellularDataToggle(1), Action::CellularDataToggle(2)]));
+    y = sims.bottom;
+    y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.among(
+            "两个数据开关互斥，和系统中的默认数据卡一样；关闭正在使用数据的卡后，两张卡都不建立数据呼叫。",
+            "兩個資料開關互斥，和系統中的預設資料卡一樣；關閉正在使用資料的卡後，兩張卡都不建立資料呼叫。",
+            "The two data switches are exclusive, like the system's default-data SIM; turning the active one off leaves neither SIM on data.",
+        ),
+    );
     y = widgets::footnote(
         &mut c,
         t,

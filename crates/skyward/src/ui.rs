@@ -1672,6 +1672,10 @@ struct Pages<'a> {
     /// Starting the experimental cellular baseband, and what it started.
     cellular_worker: Option<cellular::Worker>,
     cellular_outcome: Option<cellular::Outcome>,
+    /// A data SIM switch changed while the baseband was still starting.
+    cellular_restart: bool,
+    /// Cellular has been started once by default, after data opened.
+    cellular_auto_started: bool,
     /// When the helper's link status file was last read.
     cellular_status_at: Option<Instant>,
     /// The browser engine, once its runtime is in place and it is started.
@@ -1988,6 +1992,8 @@ impl<'a> Pages<'a> {
             app_reads: VecDeque::new(),
             cellular_worker: None,
             cellular_outcome: None,
+            cellular_restart: false,
+            cellular_auto_started: false,
             cellular_status_at: None,
             browser: None,
             web_worker: None,
@@ -2196,6 +2202,14 @@ impl<'a> Pages<'a> {
         }
         self.tick(now)?;
         self.take_readings(now)?;
+        // Cellular is on by default, but it needs the files /data holds.
+        // Start it once data opens rather than failing on the lock screen.
+        if !self.cellular_auto_started && matches!(self.app.state.data, Data::Open) {
+            self.cellular_auto_started = true;
+            if self.cellular_worker.is_none() && self.cellular_outcome.is_none() {
+                self.start_cellular_worker()?;
+            }
+        }
         // In fastboot the page follows fastbootd and the cable each second.
         if self.fastboot && self.port_at.elapsed().as_secs() >= 1 {
             let (running, link) = fastboot_status()?;
@@ -3096,6 +3110,35 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         Ok(())
     }
 
+    /// Which data SIM the switches choose and whether data is enabled.
+    fn cellular_settings(&self) -> (u8, bool) {
+        let data = self.app.state.cellular_data;
+        let sim = if data[1] { 2 } else { 1 };
+        (sim, data[0] || data[1])
+    }
+
+    /// Start the baseband worker with the SIM data switches' current state.
+    fn start_cellular_worker(&mut self) -> Result<()> {
+        let (sim, on) = self.cellular_settings();
+        self.app.cellular_starting();
+        self.cellular_restart = false;
+        self.cellular_worker = Some(cellular::Worker::start(sim, on)?);
+        Ok(())
+    }
+
+    /// A SIM data switch changed. If the baseband is up, restart it so the
+    /// helper binds the chosen subscription; if it is still starting, the
+    /// outcome handler applies the choice once it arrives.
+    fn cellular_data(&mut self, _now: u64) -> Result<()> {
+        if let Some(outcome) = self.cellular_outcome.take() {
+            cellular::stop(&outcome);
+            self.start_cellular_worker()?;
+        } else if self.cellular_worker.is_some() {
+            self.cellular_restart = true;
+        }
+        Ok(())
+    }
+
     /// Read the direct QMI helper's status file. The helper writes it after
     /// the data call and refreshes it every three seconds.
     fn read_cellular_link() -> Option<CellularLink> {
@@ -3121,29 +3164,48 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 fields.insert(name.trim(), value.trim());
             }
         }
-        if fields.get("state") != Some(&"connected") || fields.get("connected") != Some(&"1") {
+        if fields.get("state") != Some(&"up") {
             return None;
         }
-        let bars = fields
-            .get("bars")
-            .and_then(|value| value.parse::<i32>().ok())
-            .filter(|level| (0..=4).contains(level))
-            .map(|level| level as u8);
-        let signal_dbm = fields
-            .get("signal_dbm")
-            .and_then(|value| value.parse::<i32>().ok())
-            .filter(|_| fields.get("signal_valid") == Some(&"1"));
+        let flag = |name: &str| fields.get(name) == Some(&"1");
+        let parse_bars = |name: &str| {
+            fields
+                .get(name)
+                .and_then(|value| value.parse::<i32>().ok())
+                .filter(|level| (0..=4).contains(level))
+                .map(|level| level as u8)
+        };
+        let parse_dbm = |name: &str, valid: &str| {
+            fields
+                .get(name)
+                .and_then(|value| value.parse::<i32>().ok())
+                .filter(|_| fields.get(valid) == Some(&"1"))
+        };
+        let data_sim = fields
+            .get("data_sim")
+            .and_then(|value| value.parse::<u8>().ok())
+            .filter(|sim| (1..=2).contains(sim))
+            .unwrap_or(1);
         let dns = match (fields.get("dns1"), fields.get("dns2")) {
             (Some(a), Some(b)) if a != b => format!("{a}, {b}"),
             (Some(a), _) => (*a).to_string(),
             _ => String::new(),
         };
         Some(CellularLink {
-            connected: true,
-            bars,
-            signal_dbm,
-            technology: fields.get("technology").copied().unwrap_or("").to_string(),
-            operator: fields.get("operator").copied().unwrap_or("").to_string(),
+            connected: flag("connected"),
+            data_sim,
+            data_on: flag("data_on"),
+            present: [flag("present1"), flag("present2")],
+            bars: [parse_bars("bars1"), parse_bars("bars2")],
+            signal_dbm: [parse_dbm("signal1_dbm", "signal1_valid"), parse_dbm("signal2_dbm", "signal2_valid")],
+            technology: [
+                fields.get("technology1").copied().unwrap_or("").to_string(),
+                fields.get("technology2").copied().unwrap_or("").to_string(),
+            ],
+            operator: [
+                fields.get("operator1").copied().unwrap_or("").to_string(),
+                fields.get("operator2").copied().unwrap_or("").to_string(),
+            ],
             address: fields.get("address").copied().unwrap_or("").to_string(),
             gateway: fields.get("gateway").copied().unwrap_or("").to_string(),
             dns,
@@ -3158,12 +3220,16 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 let _ = fs::remove_file(cellular::QMI_STATUS);
                 self.cellular_status_at = None;
                 self.app.cellular_link(None);
-                self.cellular_worker = Some(cellular::Worker::start()?);
+                self.start_cellular_worker()?;
             }
         } else if self.cellular_worker.is_none() {
             if let Some(outcome) = self.cellular_outcome.take() {
                 cellular::stop(&outcome);
             }
+            self.cellular_restart = false;
+            self.app.cellular_stopped(now);
+        } else {
+            self.cellular_restart = false;
             self.app.cellular_stopped(now);
         }
         Ok(())
@@ -3181,7 +3247,14 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         if let Some(outcome) = done {
             self.cellular_worker = None;
             skyward_sys::kmsg(&format!("cellular outcome: ok={}", outcome.ok))?;
-            if outcome.ok {
+            if self.cellular_restart {
+                // A data switch changed while the baseband was starting.
+                // Stop what this run started and start again with the
+                // subscription the switches now ask for.
+                self.cellular_restart = false;
+                cellular::stop(&outcome);
+                self.start_cellular_worker()?;
+            } else if outcome.ok {
                 self.cellular_outcome = Some(outcome.clone());
                 self.app.cellular_done(Ok(outcome.report), now);
             } else {
@@ -3205,8 +3278,8 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 if self.app.state.cellular_link != before || first {
                     let link = &self.app.state.cellular_link;
                     skyward_sys::kmsg(&format!(
-                        "cellular status: connected={} bars={:?} tech={:?} operator={:?}",
-                        link.connected, link.bars, link.technology, link.operator
+                        "cellular status: connected={} data_on={} data_sim={} bars1={:?} bars2={:?}",
+                        link.connected, link.data_on, link.data_sim, link.bars[0], link.bars[1]
                     ))?;
                 }
             }
@@ -4263,6 +4336,7 @@ impl Pages<'_> {
                 _ => self.app.layout_failed(now),
             },
             Effect::Cellular(on) => self.cellular_switch(on, now)?,
+            Effect::CellularData => self.cellular_data(now)?,
             Effect::WlanSettings { auto_join, remember } => {
                 wlan_worker(&self.wlan)?.send(wlan::Command::Settings { auto_join, remember });
             }

@@ -28,15 +28,30 @@ impl App {
     /// The SIM signal bars the status bar shows while the direct QMI data
     /// link is up. The cellular page's own switch is the source of truth;
     /// the link arrives from the helper's status file.
-    fn cellular_mark(&self) -> Option<u8> {
-        if !matches!(self.state.cellular, Cellular::On(_) | Cellular::Stopping) {
+    fn cellular_mark(&self) -> Option<CellMark> {
+        if !matches!(self.state.cellular, Cellular::Starting | Cellular::On(_) | Cellular::Stopping) {
             return None;
         }
         let link = &self.state.cellular_link;
-        // The SIM icon appears as soon as the cellular switch is on, before
-        // the helper has written its first link report; its bars fill in
-        // once that file is read.
-        Some(link.bars.unwrap_or(0))
+        // The large bars follow the selected data SIM; the dots under them
+        // are the other SIM. Before the helper's first report the icon is
+        // still drawn, with both at zero and the data SIM the switch chose.
+        let chosen = if self.state.cellular_data[1] {
+            1
+        } else if self.state.cellular_data[0] {
+            0
+        } else if link.data_sim == 2 {
+            1
+        } else {
+            0
+        };
+        let other = 1 - chosen;
+        let bars = link.bars[chosen].unwrap_or(0);
+        // This phone's two SIMs share one stacked icon: the other SIM's
+        // four dots sit under the data SIM's bars even before the first
+        // signal report arrives.
+        let second = Some(link.bars[other].unwrap_or(0));
+        Some(CellMark { bars, second })
     }
 
     /// Render the current page if what it shows has changed: the rows of

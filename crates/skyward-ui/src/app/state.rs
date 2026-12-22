@@ -174,6 +174,9 @@ pub struct State {
     pub cellular: Cellular,
     /// The direct QMI helper's latest mobile-data status.
     pub cellular_link: CellularLink,
+    /// Which SIM's data switch is on. The two are mutually exclusive, as
+    /// stock Android's default-data SIM is; both off means no data call.
+    pub cellular_data: [bool; 2],
     /// Whether the WLAN was on at the last start, and is turned on again.
     pub wlan_on: bool,
     /// Whether the WLAN joins the saved networks it finds in reach.
@@ -517,6 +520,7 @@ impl Default for State {
             remember_password: false,
             cellular: Cellular::Off,
             cellular_link: CellularLink::default(),
+            cellular_data: [true, false],
             wlan_on: false,
             wlan_auto: true,
             wlan_remember: true,

@@ -22,7 +22,7 @@ use crate::settings::Settings;
 use crate::term::{self, Term, TermKey};
 use crate::texts;
 use crate::theme::Theme;
-use crate::widgets::{self, Bar, Bolt, Cap, Layer, WlanMark};
+use crate::widgets::{self, Bar, Bolt, Cap, CellMark, Layer, WlanMark};
 use std::net::Ipv4Addr;
 use skyward_info::DeviceInfo;
 use skyward_install::{Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage, Target as FlashTarget};
@@ -383,17 +383,21 @@ pub enum Confirm {
     AppRemove,
 }
 
-/// What the direct QMI helper last reported about the mobile data link.
+/// What the direct QMI helper last reported about the two SIMs and the data
+/// link. A SIM's fields are indexed 0 and 1 for SIM 1 and SIM 2.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CellularLink {
     pub connected: bool,
-    /// Four bars, as the status bar draws a SIM's signal. `0` is a live
-    /// connection with no valid signal measurement; `None` is connected but
-    /// waiting for the modem's first signal report.
-    pub bars: Option<u8>,
-    pub signal_dbm: Option<i32>,
-    pub technology: String,
-    pub operator: String,
+    /// The SIM currently carrying data, 1 or 2.
+    pub data_sim: u8,
+    pub data_on: bool,
+    /// Whether the modem reports a SIM in each slot.
+    pub present: [bool; 2],
+    /// Four bars for each SIM. `None` means no valid measurement, not zero.
+    pub bars: [Option<u8>; 2],
+    pub signal_dbm: [Option<i32>; 2],
+    pub technology: [String; 2],
+    pub operator: [String; 2],
     pub address: String,
     pub gateway: String,
     pub dns: String,
@@ -431,6 +435,8 @@ pub enum Action {
     RebootTarget(usize),
     /// Start or stop the experimental cellular baseband.
     CellularToggle,
+    /// One SIM's data switch is turned; 1 for SIM 1, 2 for SIM 2.
+    CellularDataToggle(u8),
     /// Choose or leave out what the wipe page erases.
     WipeItem(Wipe),
     /// Choose what a factory reset leaves of internal storage.
@@ -873,6 +879,8 @@ pub enum Effect {
     LoadLayout,
     /// Start or stop the experimental cellular baseband.
     Cellular(bool),
+    /// Apply a SIM data switch after the app changed it.
+    CellularData,
     /// How the WLAN joins and keeps what it joins with.
     WlanSettings { auto_join: bool, remember: bool },
     /// The address given by hand, which the WLAN takes instead of DHCP's.

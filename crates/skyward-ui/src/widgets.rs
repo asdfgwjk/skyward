@@ -257,9 +257,9 @@ pub struct Bar<'a> {
     pub battery: Option<(u8, Option<Bolt>)>,
     /// The network joined, while it has an address.
     pub wlan: Option<WlanMark>,
-    /// A live mobile data link: how many of the four SIM signal bars it
-    /// lights. `0` keeps the icon while the modem has no measurement yet.
-    pub cell: Option<u8>,
+    /// The two SIMs' signal: the large bars for the data SIM and, when a
+    /// second SIM is present, the four small dots below it for the other.
+    pub cell: Option<CellMark>,
     /// The data partition, open or not; nothing once it is wiped, when
     /// there is nothing in it to open.
     pub data: Option<bool>,
@@ -268,6 +268,15 @@ pub struct Bar<'a> {
     /// The battery's temperature, in tenths of a degree Celsius, which the
     /// bar gives to the tenth.
     pub temp: Option<i32>,
+}
+
+/// The two SIM signal marks in the status bar, in the ColorOS stacked
+/// style: four large bars for the data SIM and, when dual SIM is present,
+/// four small dots under them for the other SIM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellMark {
+    pub bars: u8,
+    pub second: Option<u8>,
 }
 
 /// The bolt past the battery while the cable is in, as the stock bar draws
@@ -323,8 +332,12 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
     if let Some(w) = &bar.wlan {
         left = wlan_mark(c, t, w, right, cy, ink);
     }
-    if let Some(bars) = bar.cell {
-        left = cell_mark(c, t, bars, if bar.wlan.is_some() { left - gap } else { right }, cy, ink);
+    if let Some(mark) = bar.cell {
+        let cell_gap = gap + m.dp(1.8);
+        left = cell_mark(c, t, mark, if bar.wlan.is_some() { left - cell_gap } else { right - m.dp(1.2) }, cy, ink);
+        // Give the signal icon a little more air before the lock/badge on
+        // its left; the four bars and dots otherwise crowd it.
+        left -= m.dp(1.2);
     }
     if let Some(open) = bar.data {
         let (art, ox, oy, w) = lock_mark(t, open, left - gap, cy, ink);
@@ -496,16 +509,34 @@ const ARROW_ROUND_DP: (f32, f32) = (0.63, 0.33);
 /// The SIM's four signal bars, left of `right` and on the bar's middle
 /// `cy`: short to tall, the first `level` of them lit. Returns where they
 /// start.
-fn cell_mark(c: &mut Canvas, t: &Theme, level: u8, right: f32, cy: f32, ink: Rgba) -> f32 {
+fn cell_mark(c: &mut Canvas, t: &Theme, mark: CellMark, right: f32, cy: f32, ink: Rgba) -> f32 {
     let m = &t.m;
     let dim = t.pal.battery.empty;
-    let (bar_w, gap, base) = (m.dp(2.15), m.dp(1.45), cy + m.dp(5.1));
-    let heights = [3.2f32, 6.1, 9.0, 11.9];
+    let (bar_w, gap) = (m.dp(2.2), m.dp(1.75));
     let total = 4.0 * bar_w + 3.0 * gap;
     let x0 = right - total;
-    for (i, height) in heights.into_iter().enumerate() {
-        c.fill_rect(x0 + i as f32 * (bar_w + gap), base - m.dp(height), bar_w, m.dp(height),
-                    if i < level as usize { ink } else { dim });
+    if let Some(second) = mark.second {
+        // Stacked dual-SIM style: the data SIM's bars sit above the other
+        // SIM's four dots. Both share one icon place.
+        let base = cy + m.dp(0.9);
+        let heights = [3.0f32, 5.2, 7.4, 9.6];
+        for (i, height) in heights.into_iter().enumerate() {
+            c.fill_rect(x0 + i as f32 * (bar_w + gap), base - m.dp(height), bar_w,
+                        m.dp(height), if i < mark.bars as usize { ink } else { dim });
+        }
+        let y = cy + m.dp(6.2);
+        for i in 0..4 {
+            let center = x0 + i as f32 * (bar_w + gap) + bar_w / 2.0;
+            c.fill_circle(center, y, m.dp(1.12),
+                          if i < second as usize { ink } else { dim });
+        }
+    } else {
+        let base = cy + m.dp(5.1);
+        let heights = [3.2f32, 6.1, 9.0, 11.9];
+        for (i, height) in heights.into_iter().enumerate() {
+            c.fill_rect(x0 + i as f32 * (bar_w + gap), base - m.dp(height), bar_w,
+                        m.dp(height), if i < mark.bars as usize { ink } else { dim });
+        }
     }
     x0
 }

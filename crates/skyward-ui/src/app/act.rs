@@ -26,6 +26,17 @@ impl App {
                 }
                 Cellular::Starting | Cellular::Stopping => {}
             },
+            Action::CellularDataToggle(sim) if (1..=2).contains(&sim) => {
+                let index = (sim - 1) as usize;
+                let now_on = !self.state.cellular_data[index];
+                // Stock Android has one default-data SIM. Turning one on is
+                // choosing it; turning the chosen one off leaves both off.
+                self.state.cellular_data = [false, false];
+                self.state.cellular_data[index] = now_on;
+                self.refresh();
+                return vec![Effect::CellularData];
+            }
+            Action::CellularDataToggle(_) => {}
             Action::PowerMenu => {
                 if self.screen() == Screen::Control {
                     self.stack.pop();

@@ -77,9 +77,9 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start() -> Result<Worker> {
-        let worker = skyward_sys::worker::Worker::start("cellular", |tell| {
-            let outcome = run();
+    pub fn start(data_sim: u8, data_on: bool) -> Result<Worker> {
+        let worker = skyward_sys::worker::Worker::start("cellular", move |tell| {
+            let outcome = run(data_sim, data_on);
             tell.tell(Event::Done(outcome));
         })?;
         Ok(Worker { worker })
@@ -149,7 +149,7 @@ fn note(text: &str) {
 /// AERA-style modem bring-up: do not start qcrild/pm-service. Register the
 /// storage and RFS services, then start the modem remoteproc directly and let
 /// the direct QMI helper put DMS online and create the data call.
-fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name: String) -> Outcome {
+fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name: String, data_sim: u8, data_on: bool) -> Outcome {
     let libraries = libraries();
     let vendor_libs = vendor_libraries();
     let system = Credentials::system(known);
@@ -204,16 +204,18 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
             parts.push(why);
         }
     }
+    let sim = data_sim.clamp(1, 2).to_string();
+    let on = if data_on { "1" } else { "0" };
     match spawn(
         QMI_DATA,
-        &[CELLULAR_APN, "1"],
+        &[CELLULAR_APN, &sim, on],
         "qmi-data",
         None,
         &libraries,
         Some("u:r:rild:s0"),
     ) {
         Ok(pid) => {
-            note(&format!("qmi-data started as pid {pid} with APN {CELLULAR_APN} for slot 1 (direct modem)"));
+            note(&format!("qmi-data started as pid {pid} with APN {CELLULAR_APN} for slot {sim} data={on} (direct modem)"));
             started.push(("qmi-data", pid));
         }
         Err(e) => {
@@ -236,7 +238,7 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
 /// Start the modem, then the two programs that talk to it. Errors after the
 /// modem is running are reported but do not undo it; the switch stays on so
 /// the logs can be read and the page can stop it cleanly.
-fn run() -> Outcome {
+fn run(data_sim: u8, data_on: bool) -> Outcome {
     let known = accounts();
 
     let baseband = skyward_sys::prop("ro.baseband");
@@ -275,7 +277,7 @@ fn run() -> Outcome {
         }
     };
     note(&format!("modem {modem_name} state {:?}; using the direct QMI path", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));
-    run_direct_qmi(&known, modem_path, modem_name)
+    run_direct_qmi(&known, modem_path, modem_name, data_sim, data_on)
 }
 
 fn modem_disabled() -> bool {

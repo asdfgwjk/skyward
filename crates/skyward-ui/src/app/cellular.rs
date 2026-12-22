@@ -3,6 +3,16 @@
 use super::*;
 
 impl App {
+    /// The runtime is starting (or restarting) the baseband after a SIM
+    /// data switch changed, without showing the switch as stopped.
+    pub fn cellular_starting(&mut self) {
+        if !matches!(self.state.cellular, Cellular::Starting) {
+            self.state.cellular = Cellular::Starting;
+            self.state.cellular_link = CellularLink::default();
+            self.refresh();
+        }
+    }
+
     /// The baseband experiment finished starting, or why it could not.
     pub fn cellular_done(&mut self, result: Result<String, String>, now: u64) {
         let l = self.state.lang;
@@ -71,17 +81,68 @@ mod tests {
         let (_, info) = (fonts(), info());
         let mut app = App::new(Screen::Cellular, W, H, PPD);
         app.cellular_done(Ok("modem running".into()), 0);
-        assert_eq!(app.bar("12:00", &info).cell, Some(0), "the SIM icon waits for the link bars");
+        assert_eq!(
+            app.bar("12:00", &info).cell,
+            Some(crate::widgets::CellMark { bars: 0, second: Some(0) }),
+            "the SIM icon waits for the link bars"
+        );
         app.cellular_link(Some(CellularLink {
             connected: true,
-            bars: Some(3),
-            technology: "5G".into(),
-            operator: "CMCC".into(),
+            data_sim: 1,
+            data_on: true,
+            present: [true, true],
+            bars: [Some(3), Some(4)],
+            technology: ["5G".into(), "4G".into()],
+            operator: ["CMCC".into(), "CMCC".into()],
             ..Default::default()
         }));
-        assert_eq!(app.bar("12:00", &info).cell, Some(3));
+        assert_eq!(
+            app.bar("12:00", &info).cell,
+            Some(crate::widgets::CellMark { bars: 3, second: Some(4) })
+        );
         app.cellular_stopped(0);
         assert_eq!(app.bar("12:00", &info).cell, None);
+    }
+
+    #[test]
+    fn the_large_bars_follow_the_data_sim_and_the_other_sim_is_dots() {
+        let (_, info) = (fonts(), info());
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_done(Ok("modem running".into()), 0);
+        app.cellular_link(Some(CellularLink {
+            connected: true,
+            data_sim: 1,
+            data_on: true,
+            present: [true, true],
+            bars: [Some(3), Some(4)],
+            ..Default::default()
+        }));
+        assert_eq!(
+            app.bar("12:00", &info).cell,
+            Some(crate::widgets::CellMark { bars: 3, second: Some(4) })
+        );
+        // Choosing SIM 2 for data swaps which SIM gets the large bars.
+        let _ = app.act(Action::CellularDataToggle(2), 0);
+        assert_eq!(
+            app.bar("12:00", &info).cell,
+            Some(crate::widgets::CellMark { bars: 4, second: Some(3) })
+        );
+    }
+
+    #[test]
+    fn one_data_switch_is_chosen_at_a_time() {
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_done(Ok("modem running".into()), 0);
+        assert_eq!(app.state.cellular_data, [true, false]);
+        let fx = app.act(Action::CellularDataToggle(2), 0);
+        assert!(matches!(fx.as_slice(), [Effect::CellularData]));
+        assert_eq!(app.state.cellular_data, [false, true]);
+        // Turning the active one off leaves both off.
+        let _ = app.act(Action::CellularDataToggle(2), 0);
+        assert_eq!(app.state.cellular_data, [false, false]);
+        // Turning SIM 1 on chooses it and turns the other off.
+        let _ = app.act(Action::CellularDataToggle(1), 0);
+        assert_eq!(app.state.cellular_data, [true, false]);
     }
 
     #[test]
