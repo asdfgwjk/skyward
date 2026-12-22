@@ -3266,6 +3266,12 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 link.ril = true;
                 if let Some(value) = overlay.get("address") { link.address = (*value).to_string(); }
                 if let Some(value) = overlay.get("gateway") { link.gateway = (*value).to_string(); }
+                if let Some(value) = overlay.get("technology").filter(|value| !value.is_empty()) {
+                    let index = link.data_sim.saturating_sub(1) as usize;
+                    if index < 2 {
+                        link.technology[index] = (*value).to_string();
+                    }
+                }
                 let dns1 = overlay.get("dns1").copied().unwrap_or("");
                 let dns2 = overlay.get("dns2").copied().unwrap_or("");
                 link.dns = match (dns1, dns2) {

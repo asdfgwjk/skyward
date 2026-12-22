@@ -770,6 +770,19 @@ fn ipv4_with_prefix(value: &str) -> Option<(String, u8)> {
     (prefix <= 32).then(|| (address.to_string(), prefix))
 }
 
+/// The AIDL radio technology of the call that carried the RIL/DSI data
+/// setup. qcrild reports 5G here even when its preferred data transport is
+/// LTE (5G NSA), which is what the stock status bar shows.
+fn rat_technology(rat: i32) -> Option<&'static str> {
+    match rat {
+        20 => Some("5G"),
+        14 | 19 => Some("4G"),
+        3 | 9 | 10 | 11 | 15 | 17 => Some("3G"),
+        1 | 2 | 16 => Some("2G"),
+        _ => None,
+    }
+}
+
 /// Apply a successful RIL SetupDataCallResult to the kernel: link up, IPv4
 /// address, default route and DNS. The interface itself and the data call
 /// were made by qcrild/DSI.
@@ -798,8 +811,9 @@ fn configure_ril_interface(result: &RilResult, data_sim: u8) -> Result<()> {
         "RIL interface configured: {} {address}/{prefix} via {gateway} dns {dns1},{dns2} mtu {}",
         result.ifname, result.mtu
     ));
+    let technology = rat_technology(result.rat).unwrap_or("");
     let overlay = format!(
-        "active=1\ndata_sim={data_sim}\napn={}\nifname={}\naddress={address}/{prefix}\ngateway={gateway}\ndns1={dns1}\ndns2={dns2}\nmtu={}\n",
+        "active=1\ndata_sim={data_sim}\napn={}\nifname={}\naddress={address}/{prefix}\ngateway={gateway}\ndns1={dns1}\ndns2={dns2}\nmtu={}\ntechnology={technology}\n",
         result.apn, result.ifname, result.mtu
     );
     fs::write(RIL_DATA_STATUS, overlay).with_context(|| format!("write {RIL_DATA_STATUS}"))?;
@@ -1939,6 +1953,15 @@ mod tests {
         assert!(active.active);
         assert!(parse_ril_result("active=1\n").active);
         assert!(!parse_ril_result("active=0\n").active);
+    }
+
+    #[test]
+    fn ril_registration_technology_maps_to_the_status_label() {
+        assert_eq!(rat_technology(20), Some("5G"));
+        assert_eq!(rat_technology(14), Some("4G"));
+        assert_eq!(rat_technology(3), Some("3G"));
+        assert_eq!(rat_technology(1), Some("2G"));
+        assert_eq!(rat_technology(0), None);
     }
 
     #[test]
