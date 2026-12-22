@@ -563,6 +563,8 @@ fn start_ril_stack(
     let vendor_libs = vendor_libraries();
     let installed = installed_sdk();
     let system = Credentials::system(known);
+    let _ = skyward_sys::set_prop("persist.vendor.radio.ril_extra_debug", "1");
+    let _ = skyward_sys::set_prop("persist.vendor.radio.adb_log_on", "1");
     ensure_bootstrap_loader();
     add_vnd_service_contexts();
 

@@ -393,9 +393,10 @@ public:
 
 static DataProfileInfo profile_for(const std::string& apn) {
     DataProfileInfo p;
-    // ID_DEFAULT, not ID_TETHERED: qcrild resolves profileId 1 to the
-    // tethering profile and rejects a normal mobile-data setup.
-    p.profileId = DataProfileInfo::ID_DEFAULT;
+    // Use the inline profile rather than looking up a modem profile by id:
+    // ID_DEFAULT/ID_TETHERED did not produce a usable call on this phone.
+    // AOSP sends ID_INVALID and persistent=false for a non-persistent APN.
+    p.profileId = DataProfileInfo::ID_INVALID;
     p.apn = apn;
     p.protocol = PdpProtocolType::IPV4V6;
     p.roamingProtocol = PdpProtocolType::IPV4V6;
@@ -410,7 +411,7 @@ static DataProfileInfo profile_for(const std::string& apn) {
     p.mtuV4 = 1500;
     p.mtuV6 = 1500;
     p.preferred = true;
-    p.persistent = true;
+    p.persistent = false;
     p.alwaysOn = false;
     p.infrastructureBitmap = 1;
     return p;
@@ -706,7 +707,7 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
-    {
+    if (profile.persistent) {
         report("data.setDataProfile", data->setDataProfile(251, std::vector<DataProfileInfo>{profile}));
         auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         for (;;) {
@@ -718,6 +719,8 @@ int main(int argc, char** argv) {
             if (seen || std::chrono::steady_clock::now() >= until) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
+    } else {
+        emit("[radio] data profile is non-persistent; using the inline profile");
     }
     report("data.setDataAllowed", data->setDataAllowed(201, true));
     report("data.setupDataCall", data->setupDataCall(202, access, profile, true, DataRequestReason::NORMAL,
