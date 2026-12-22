@@ -270,9 +270,9 @@ pub struct Bar<'a> {
     pub temp: Option<i32>,
 }
 
-/// The two SIM signal marks in the status bar, in the ColorOS stacked
-/// style: four large bars for the data SIM and, when dual SIM is present,
-/// four small dots under them for the other SIM.
+/// The two SIM signal marks in the status bar, in the ColorOS 17 stacked
+/// style: four rounded bars for the data SIM and, when dual SIM is
+/// present, four dots under them for the other SIM, all in a 19×16dp place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellMark {
     pub bars: u8,
@@ -345,11 +345,7 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
         left = wlan_mark(c, t, w, marks_right, cy, ink);
     }
     if let Some(mark) = bar.cell {
-        let cell_gap = gap + m.dp(1.8);
-        left = cell_mark(c, t, mark, if bar.wlan.is_some() { left - cell_gap } else { marks_right - m.dp(1.2) }, cy, ink);
-        // Give the signal icon a little more air before the lock/badge on
-        // its left; the four bars and dots otherwise crowd it.
-        left -= m.dp(1.2);
+        left = cell_mark(c, t, mark, if bar.wlan.is_some() { left - gap } else { marks_right }, cy, ink);
     }
     if let Some(open) = bar.data {
         let (art, ox, oy, w) = lock_mark(t, open, left - gap, cy, ink);
@@ -528,30 +524,39 @@ const ARROW_ROUND_DP: (f32, f32) = (0.63, 0.33);
 fn cell_mark(c: &mut Canvas, t: &Theme, mark: CellMark, right: f32, cy: f32, ink: Rgba) -> f32 {
     let m = &t.m;
     let dim = t.pal.battery.empty;
-    let (bar_w, gap) = (m.dp(2.2), m.dp(1.75));
-    let total = 4.0 * bar_w + 3.0 * gap;
-    let x0 = right - total;
+    // ColorOS 17's signal vectors are 19×16dp. Their bars and the stacked
+    // SIM's dots share that one place, so the whole icon is centred on the
+    // status bar's middle.
+    let x0 = right - m.dp(19.0);
+    let top = cy - m.dp(8.0);
     if let Some(second) = mark.second {
-        // Stacked dual-SIM style: the data SIM's bars sit above the other
-        // SIM's four dots. Both share one icon place.
-        let base = cy + m.dp(1.8);
-        let heights = [3.0f32, 5.2, 7.4, 9.6];
-        for (i, height) in heights.into_iter().enumerate() {
-            c.fill_rect(x0 + i as f32 * (bar_w + gap), base - m.dp(height), bar_w,
-                        m.dp(height), if i < mark.bars as usize { ink } else { dim });
-        }
-        let y = cy + m.dp(4.9);
+        // stat_signal_lte_signal_stacked_primary_*.xml
+        let xs = [2.26f32, 6.30, 10.40, 14.54];
+        let widths = [2.33f32, 2.30, 2.26, 2.26];
+        let tops = [7.76f32, 6.72, 4.97, 2.26];
+        let heights = [3.19f32, 4.23, 5.98, 8.69];
         for i in 0..4 {
-            let center = x0 + i as f32 * (bar_w + gap) + bar_w / 2.0;
-            c.fill_circle(center, y, m.dp(1.12),
+            let (x, width) = (m.dp(xs[i]), m.dp(widths[i]));
+            c.fill_round_rect(x0 + x, top + m.dp(tops[i]), width, m.dp(heights[i]), width / 2.0,
+                              if i < mark.bars as usize { ink } else { dim });
+        }
+        // stat_signal_lte_signal_stacked_secondary_*.xml
+        let centers = [3.39f32, 7.465, 11.54, 15.62];
+        let y = top + m.dp(12.81);
+        for (i, center) in centers.into_iter().enumerate() {
+            c.fill_circle(x0 + m.dp(center), y, m.dp(1.23),
                           if i < second as usize { ink } else { dim });
         }
     } else {
-        let base = cy + m.dp(5.1);
-        let heights = [3.2f32, 6.1, 9.0, 11.9];
-        for (i, height) in heights.into_iter().enumerate() {
-            c.fill_rect(x0 + i as f32 * (bar_w + gap), base - m.dp(height), bar_w,
-                        m.dp(height), if i < mark.bars as usize { ink } else { dim });
+        // stat_signal_signal_lte_single_*_os17.xml
+        let xs = [1.58f32, 5.99, 10.35, 14.84];
+        let widths = [2.54f32, 2.52, 2.52, 2.61];
+        let tops = [10.25f32, 9.13, 6.42, 2.17];
+        let heights = [3.47f32, 4.59, 7.30, 11.55];
+        for i in 0..4 {
+            let (x, width) = (m.dp(xs[i]), m.dp(widths[i]));
+            c.fill_round_rect(x0 + x, top + m.dp(tops[i]), width, m.dp(heights[i]), width / 2.0,
+                              if i < mark.bars as usize { ink } else { dim });
         }
     }
     x0
