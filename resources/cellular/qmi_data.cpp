@@ -227,24 +227,31 @@ void WriteResolver(const std::string &dns1, const std::string &dns2) {
 }
 
 void Connect(const std::string &apn, int subscription) {
+  Log("starting direct QMI, APN " + apn + " subscription " + std::to_string(subscription));
   LoadModule("rmnet_ctl");
+  Log("rmnet_ctl module step complete");
   LoadModule("ipanetm");
+  Log("ipanetm module step complete");
   LoadModule("rmnet_core");
+  Log("rmnet_core module step complete");
   std::vector<Endpoint> endpoints;
   Endpoint nas_endpoint{};
   bool found = false;
-  for (int attempt = 0; attempt < 40 && !found; ++attempt) {
+  for (int attempt = 0; attempt < 20 && !found; ++attempt) {
     try {
       // On SM8750 the modem's DMS/NAS/WDS services appear on the local
       // QRTR node 0 (the qrtr-lookup table shows node 0). AERA excludes local
       // services to skip a WLAN helper advertising DMS, but on this phone
       // those are the real modem services, so include them.
       endpoints = Discover(nullptr, true);
+      if (attempt == 0) Log("QRTR discover returned " + std::to_string(endpoints.size()) + " endpoints");
       nas_endpoint = Find(endpoints, 3, UINT32_MAX);
       Find(endpoints, 2, nas_endpoint.node);
       Find(endpoints, 1, nas_endpoint.node);
       found = true;
-    } catch (const std::exception &) {
+    } catch (const std::exception &error) {
+      if (attempt == 0 || attempt % 10 == 0)
+        Log("QRTR lookup/select failed: " + std::string(error.what()));
       std::this_thread::sleep_for(std::chrono::milliseconds(300));
     }
   }
