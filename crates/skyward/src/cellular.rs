@@ -697,9 +697,8 @@ fn start_ril_stack(
                     std::thread::sleep(Duration::from_millis(100));
                 }
                 note(&format!("ril: nicmd socket entries={names:?}"));
-                // nicmd creates its server sockets asynchronously. Give it
-                // a short grace period before qcrild starts querying NICM.
-                std::thread::sleep(Duration::from_millis(500));
+                // The socket already exists; qcrild's own startup gives
+                // nicmd time to finish before its DSI thread queries NICM.
                 match fs::read_to_string("/data/vendor/nicmd/nicmd.log") {
                     Ok(log) => {
                         let start = log.len().saturating_sub(3000);
@@ -917,7 +916,7 @@ fn preflight_ril(slot: &str, apn: &str) -> (bool, RilResult) {
     for attempt in 1..=2 {
         let _ = fs::remove_file(out);
         let mut cmd = Command::new(RADIO_PROBE);
-        cmd.args([slot, apn, out, "ngran", "status"]);
+        cmd.args([slot, apn, out, "ngran", "preflight"]);
         environment(&mut cmd, &libraries);
         let status_ok = match cmd.status() {
             Ok(status) => {
