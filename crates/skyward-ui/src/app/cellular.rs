@@ -83,7 +83,7 @@ mod tests {
         app.cellular_done(Ok("modem running".into()), 0);
         assert_eq!(
             app.bar("12:00", &info).cell,
-            Some(crate::widgets::CellMark { bars: 0, second: Some(0) }),
+            Some(crate::widgets::CellMark { bars: 0, second: Some(0), label: None }),
             "the SIM icon waits for the link bars"
         );
         app.cellular_link(Some(CellularLink {
@@ -98,10 +98,36 @@ mod tests {
         }));
         assert_eq!(
             app.bar("12:00", &info).cell,
-            Some(crate::widgets::CellMark { bars: 3, second: Some(4) })
+            Some(crate::widgets::CellMark { bars: 3, second: Some(4), label: Some("5") })
         );
         app.cellular_stopped(0);
         assert_eq!(app.bar("12:00", &info).cell, None);
+    }
+
+    #[test]
+    fn the_signal_mark_shows_the_compact_network_type_or_roaming_r() {
+        let (_, info) = (fonts(), info());
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_done(Ok("modem running".into()), 0);
+        app.cellular_link(Some(CellularLink {
+            connected: true,
+            present: [true, true],
+            bars: [Some(4), Some(3)],
+            technology: ["4G".into(), "5G".into()],
+            ..Default::default()
+        }));
+        assert_eq!(app.bar("12:00", &info).cell.unwrap().label, Some("4"));
+        // With Wi-Fi joined ColorOS hides the cellular type mark.
+        app.set_wlan(connected("Skyward"));
+        assert_eq!(app.bar("12:00", &info).cell.unwrap().label, None);
+        // Roaming R still shows when the data call is down.
+        app.cellular_link(Some(CellularLink {
+            present: [true, true],
+            bars: [Some(2), Some(0)],
+            roaming: [true, false],
+            ..Default::default()
+        }));
+        assert_eq!(app.bar("12:00", &info).cell.unwrap().label, Some("R"));
     }
 
     #[test]
@@ -119,13 +145,13 @@ mod tests {
         }));
         assert_eq!(
             app.bar("12:00", &info).cell,
-            Some(crate::widgets::CellMark { bars: 3, second: Some(4) })
+            Some(crate::widgets::CellMark { bars: 3, second: Some(4), label: None })
         );
         // Choosing SIM 2 for data swaps which SIM gets the large bars.
         let _ = app.act(Action::CellularDataToggle(2), 0);
         assert_eq!(
             app.bar("12:00", &info).cell,
-            Some(crate::widgets::CellMark { bars: 4, second: Some(3) })
+            Some(crate::widgets::CellMark { bars: 4, second: Some(3), label: None })
         );
     }
 

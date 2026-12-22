@@ -4,6 +4,21 @@
 
 use super::*;
 
+/// ColorOS 17 writes the network type compactly in the signal icon's free
+/// upper-left: 5 for 5G, 4 for 4G, 2 for 2G, while 3G and the plus forms
+/// keep their letters.
+fn compact_network(technology: &str) -> Option<&'static str> {
+    match technology.trim() {
+        "5G" | "5GA" | "5G+" | "NR" => Some("5"),
+        "4G+" | "LTE+" => Some("4G+"),
+        "4G" | "LTE" => Some("4"),
+        "3G+" | "HSPA+" => Some("3G+"),
+        "3G" | "UMTS" | "HSPA" => Some("3G"),
+        "2G" | "GSM" | "EDGE" => Some("2"),
+        _ => None,
+    }
+}
+
 impl App {
     /// What the status bar shows, its clock reading `clock`: the battery,
     /// the network joined, the data partition's lock, the slot the system
@@ -51,7 +66,16 @@ impl App {
         // four dots sit under the data SIM's bars even before the first
         // signal report arrives.
         let second = Some(link.bars[other].unwrap_or(0));
-        Some(CellMark { bars, second })
+        let label = if !link.present[chosen] {
+            None
+        } else if link.roaming[chosen] {
+            Some("R")
+        } else if link.connected && self.wlan_mark().is_none() {
+            compact_network(&link.technology[chosen])
+        } else {
+            None
+        };
+        Some(CellMark { bars, second, label })
     }
 
     /// Render the current page if what it shows has changed: the rows of

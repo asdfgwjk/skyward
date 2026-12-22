@@ -274,6 +274,7 @@ struct SignalInfo {
   int dbm = 0;
   std::string technology;
   std::string operator_name;
+  bool roaming = false;
 };
 
 bool ValidUtf8(const std::vector<uint8_t> &bytes) {
@@ -387,6 +388,9 @@ SignalInfo QuerySignal(QmiClient &nas) {
     else if (rat == "2G" && Field(info, 0x12).size() >= 1)
       dbm = static_cast<int8_t>(Field(info, 0x12)[0]);
   } catch (const std::exception &) {}
+  // NAS Get Serving System TLV 0x10: 0 = roaming, 1 = home.
+  const auto &roaming = Field(serving, 0x10);
+  out.roaming = !roaming.empty() && roaming[0] == 0;
   out.technology = out.registered ? rat : "";
   out.valid = out.registered && dbm >= -160 && dbm <= -20;
   if (out.valid) {
@@ -470,6 +474,7 @@ std::string MobileStatus(bool connected, bool data_on, int data_sim,
     status << "signal" << slot << "_dbm=" << signal.dbm << "\n";
     status << "technology" << slot << "=" << (present ? signal.technology : "") << "\n";
     status << "operator" << slot << "=" << (present ? signal.operator_name : "") << "\n";
+    status << "roaming" << slot << "=" << (present && signal.roaming ? 1 : 0) << "\n";
   };
   emit(1, sim1, true);
   emit(2, sim2, sim2_present);

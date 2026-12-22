@@ -398,6 +398,8 @@ pub struct CellularLink {
     pub signal_dbm: [Option<i32>; 2],
     pub technology: [String; 2],
     pub operator: [String; 2],
+    /// Whether each SIM is registered on a roaming network.
+    pub roaming: [bool; 2],
     pub address: String,
     pub gateway: String,
     pub dns: String,

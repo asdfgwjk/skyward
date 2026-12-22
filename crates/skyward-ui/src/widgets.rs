@@ -277,6 +277,9 @@ pub struct Bar<'a> {
 pub struct CellMark {
     pub bars: u8,
     pub second: Option<u8>,
+    /// A compact radio-access or roaming mark at the signal icon's upper
+    /// left, as ColorOS 17 draws it (2, 3G, 4, 5 or R).
+    pub label: Option<&'static str>,
 }
 
 /// The bolt past the battery while the cable is in, as the stock bar draws
@@ -345,7 +348,7 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
         left = wlan_mark(c, t, w, marks_right, cy, ink);
     }
     if let Some(mark) = bar.cell {
-        left = cell_mark(c, t, mark, if bar.wlan.is_some() { left - gap } else { marks_right }, cy, ink);
+        left = cell_mark(c, t, f, mark, if bar.wlan.is_some() { left - gap } else { marks_right }, cy, ink);
     }
     if let Some(open) = bar.data {
         let (art, ox, oy, w) = lock_mark(t, open, left - gap, cy, ink);
@@ -521,7 +524,7 @@ const ARROW_ROUND_DP: (f32, f32) = (0.63, 0.33);
 /// The SIM's four signal bars, left of `right` and on the bar's middle
 /// `cy`: short to tall, the first `level` of them lit. Returns where they
 /// start.
-fn cell_mark(c: &mut Canvas, t: &Theme, mark: CellMark, right: f32, cy: f32, ink: Rgba) -> f32 {
+fn cell_mark(c: &mut Canvas, t: &Theme, f: &Fonts, mark: CellMark, right: f32, cy: f32, ink: Rgba) -> f32 {
     let m = &t.m;
     let dim = t.pal.battery.empty;
     // ColorOS 17's signal vectors are 19×16dp. Their bars and the stacked
@@ -558,6 +561,11 @@ fn cell_mark(c: &mut Canvas, t: &Theme, mark: CellMark, right: f32, cy: f32, ink
             c.fill_round_rect(x0 + x, top + m.dp(tops[i]), width, m.dp(heights[i]), width / 2.0,
                               if i < mark.bars as usize { ink } else { dim });
         }
+    }
+    if let Some(label) = mark.label {
+        // ColorOS 17 leaves the upper-left of the signal cells free for the
+        // compact network type (5, 4, 3G, 3G+, 4G+) or the roaming R.
+        c.text(&f.speed, label, x0 + m.dp(2.2), top + m.dp(6.15), m.dp(6.4), ink, None);
     }
     x0
 }

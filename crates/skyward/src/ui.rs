@@ -3235,6 +3235,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 fields.get("operator1").copied().unwrap_or("").to_string(),
                 fields.get("operator2").copied().unwrap_or("").to_string(),
             ],
+            roaming: [flag("roaming1"), flag("roaming2")],
             address: fields.get("address").copied().unwrap_or("").to_string(),
             gateway: fields.get("gateway").copied().unwrap_or("").to_string(),
             dns,
