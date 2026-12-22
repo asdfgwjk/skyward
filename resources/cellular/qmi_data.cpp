@@ -211,7 +211,17 @@ int Prefix(const std::string &netmask) {
 
 Endpoint Find(const std::vector<Endpoint> &endpoints, uint32_t service, uint32_t node) {
   for (const auto &e : endpoints)
-    if (e.service == service && (e.instance >> 8) == 0 && e.node == node) return e;
+    if (e.service == service && (e.instance >> 8) == 0 &&
+        (node == UINT32_MAX || e.node == node)) return e;
+  // On SM8750 the primary DMS/NAS/WDS instances can carry a nonzero
+  // instance byte on the local node. Prefer the primary above, but accept
+  // the matching service instance instead of rejecting the whole path.
+  for (const auto &e : endpoints)
+    if (e.service == service && (node == UINT32_MAX || e.node == node)) {
+      Log("using non-primary service " + std::to_string(service) + " instance " +
+          std::to_string(e.instance) + " node " + std::to_string(e.node));
+      return e;
+    }
   Fail("required QMI service " + std::to_string(service) + " is missing");
 }
 
@@ -244,7 +254,15 @@ void Connect(const std::string &apn, int subscription) {
       // services to skip a WLAN helper advertising DMS, but on this phone
       // those are the real modem services, so include them.
       endpoints = Discover(nullptr, true);
-      if (attempt == 0) Log("QRTR discover returned " + std::to_string(endpoints.size()) + " endpoints");
+      if (attempt == 0) {
+        Log("QRTR discover returned " + std::to_string(endpoints.size()) + " endpoints");
+        for (const auto &e : endpoints) {
+          if (e.service == 1 || e.service == 2 || e.service == 3 || e.service == 26 || e.service == 47)
+            Log("endpoint service=" + std::to_string(e.service) + " instance=" +
+                std::to_string(e.instance) + " node=" + std::to_string(e.node) +
+                " port=" + std::to_string(e.port));
+        }
+      }
       nas_endpoint = Find(endpoints, 3, UINT32_MAX);
       Find(endpoints, 2, nas_endpoint.node);
       Find(endpoints, 1, nas_endpoint.node);
