@@ -79,6 +79,9 @@ pub struct Outcome {
     /// The direct QMI helper's pid, which can be replaced on its own when
     /// the SIM data switch changes; the modem stays running.
     pub qmi: Option<u32>,
+    /// qcrild processes for slots 1 and 2, retained so a dead one can be
+    /// revived while the radio services are awaited.
+    pub qcrild: [Option<u32>; 2],
     /// The modem processor, and whether this run started it.
     pub modem: Option<PathBuf>,
     pub modem_started: bool,
@@ -291,11 +294,16 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
     start_ril_stack(known, &mut started, &mut parts);
     let report = parts.join("; ");
     note(&format!("direct baseband start finished: {report}"));
+    let qcrild = [
+        started.iter().find(|(label, _)| *label == "qcrild").map(|(_, pid)| *pid),
+        started.iter().find(|(label, _)| *label == "qcrild2").map(|(_, pid)| *pid),
+    ];
     Outcome {
         ok: true,
         report,
         pids: started.iter().map(|(_, pid)| *pid).collect(),
         qmi,
+        qcrild,
         modem: Some(modem_path),
         modem_started: modem_was_offline,
     }
@@ -323,7 +331,7 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
     }
 
     if modem_disabled() {
-        return Outcome { ok: false, report: "the phone reports its modem disabled".into(), pids: Vec::new(), qmi: None, modem: None, modem_started: false };
+        return Outcome { ok: false, report: "the phone reports its modem disabled".into(), pids: Vec::new(), qmi: None, qcrild: [None, None], modem: None, modem_started: false };
     }
 
     if let Err(e) = prepare(&known) {
@@ -340,13 +348,13 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
         Err(e) => {
             let why = format!("modem: {e:#}");
             note(&why);
-            return Outcome { ok: false, report: why, pids: Vec::new(), qmi: None, modem: None, modem_started: false };
+            return Outcome { ok: false, report: why, pids: Vec::new(), qmi: None, qcrild: [None, None], modem: None, modem_started: false };
         }
     };
     note(&format!("modem {modem_name} state {:?}; using the direct QMI path", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));
     let mut outcome = run_direct_qmi(&known, modem_path, modem_name, data_sim, data_on);
     if data_on {
-        try_ril_data(&mut outcome, data_sim);
+        try_ril_data(&known, &mut outcome, data_sim);
     }
     outcome
 }
@@ -713,14 +721,33 @@ fn configure_ril_interface(result: &RilResult, data_sim: u8) -> Result<()> {
 /// registered IRadioData for the selected slot; the direct helper is paused
 /// while setupDataCall runs and restored if RIL fails or sends no IPv4
 /// address/gateway.
-fn try_ril_data(outcome: &mut Outcome, data_sim: u8) -> bool {
+fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u8) -> bool {
     let installed = installed_sdk();
     let until = Instant::now() + RADIO_SERVICES_WAIT;
     let mut services = Vec::new();
+    let qcrild = qcrild_binary();
+    let credentials = Credentials::radio(known);
+    let libraries = libraries();
     while Instant::now() < until {
         services = radio_services(installed);
         if services.iter().any(|name| name.contains(&format!("IRadioData/slot{data_sim}"))) {
             break;
+        }
+        for (index, (label, args)) in [("qcrild", &[][..]), ("qcrild2", &["-c", "2"][..])].into_iter().enumerate() {
+            if outcome.qcrild[index].is_some_and(alive) {
+                continue;
+            }
+            if let Some(old) = outcome.qcrild[index].take() {
+                outcome.pids.retain(|pid| *pid != old);
+            }
+            match spawn(qcrild, args, label, Some(&credentials), &libraries, Some("u:r:rild:s0")) {
+                Ok(pid) => {
+                    note(&format!("ril: {label} revived as pid {pid} while waiting for radio services"));
+                    outcome.qcrild[index] = Some(pid);
+                    outcome.pids.push(pid);
+                }
+                Err(e) => note(&format!("ril: {label} revive failed: {e:#}")),
+            }
         }
         std::thread::sleep(Duration::from_millis(500));
     }
@@ -745,7 +772,6 @@ fn try_ril_data(outcome: &mut Outcome, data_sim: u8) -> bool {
 
     let out = RIL_STATUS;
     let _ = fs::remove_file(out);
-    let libraries = libraries();
     let mut cmd = Command::new(RADIO_PROBE);
     let slot = data_sim.to_string();
     cmd.args([&slot, CELLULAR_APN, out, "ngran", "full"]);
