@@ -71,7 +71,7 @@ mod tests {
         let (_, info) = (fonts(), info());
         let mut app = App::new(Screen::Cellular, W, H, PPD);
         app.cellular_done(Ok("modem running".into()), 0);
-        assert_eq!(app.bar("12:00", &info).cell, None, "no link yet");
+        assert_eq!(app.bar("12:00", &info).cell, Some(0), "the SIM icon waits for the link bars");
         app.cellular_link(Some(CellularLink {
             connected: true,
             bars: Some(3),

@@ -33,7 +33,10 @@ impl App {
             return None;
         }
         let link = &self.state.cellular_link;
-        link.connected.then_some(link.bars.unwrap_or(0))
+        // The SIM icon appears as soon as the cellular switch is on, before
+        // the helper has written its first link report; its bars fill in
+        // once that file is read.
+        Some(link.bars.unwrap_or(0))
     }
 
     /// Render the current page if what it shows has changed: the rows of
