@@ -3099,7 +3099,22 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
     /// Read the direct QMI helper's status file. The helper writes it after
     /// the data call and refreshes it every three seconds.
     fn read_cellular_link() -> Option<CellularLink> {
-        let text = fs::read_to_string(cellular::QMI_STATUS).ok()?;
+        static SEEN_CONTENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        static SEEN_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let text = match fs::read_to_string(cellular::QMI_STATUS) {
+            Ok(text) => {
+                if !SEEN_CONTENT.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    let _ = skyward_sys::kmsg(&format!("cellular status file: {text:?}"));
+                }
+                text
+            }
+            Err(e) => {
+                if !SEEN_MISSING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    let _ = skyward_sys::kmsg(&format!("cellular status file unreadable: {e}"));
+                }
+                return None;
+            }
+        };
         let mut fields = std::collections::HashMap::new();
         for line in text.lines() {
             if let Some((name, value)) = line.split_once('=') {
