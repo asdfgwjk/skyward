@@ -3144,8 +3144,12 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
     fn read_cellular_link() -> Option<CellularLink> {
         static SEEN_CONTENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         static SEEN_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        let text = match fs::read_to_string(cellular::QMI_STATUS) {
-            Ok(text) => {
+        static SEEN_ERROR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let text = match fs::read(cellular::QMI_STATUS) {
+            Ok(bytes) => {
+                // The modem's operator name may arrive as non-UTF-8 bytes;
+                // decode lossily but keep the ASCII fields intact.
+                let text = String::from_utf8_lossy(&bytes).into_owned();
                 if !SEEN_CONTENT.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     let _ = skyward_sys::kmsg(&format!("cellular status file: {text:?}"));
                 }
@@ -3154,6 +3158,8 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             Err(e) => {
                 if !SEEN_MISSING.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     let _ = skyward_sys::kmsg(&format!("cellular status file unreadable: {e}"));
+                } else if !SEEN_ERROR.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    let _ = skyward_sys::kmsg(&format!("cellular status file later error: {e}"));
                 }
                 return None;
             }
