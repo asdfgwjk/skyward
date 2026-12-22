@@ -105,6 +105,13 @@ pub struct RilResult {
     pub responded: bool,
     pub error: i32,
     pub cause: i32,
+    pub cid: i32,
+    pub modem_enabled: bool,
+    pub radio_state: i32,
+    pub sim_ready: bool,
+    pub reg_state: i32,
+    pub data_registered: bool,
+    pub rat: i32,
 }
 
 pub enum Event {
@@ -666,6 +673,13 @@ fn parse_ril_result(text: &str) -> RilResult {
             "responded" => out.responded = value == "1" || value.eq_ignore_ascii_case("true"),
             "error" => out.error = value.parse().unwrap_or(0),
             "cause" => out.cause = value.parse().unwrap_or(0),
+            "cid" => out.cid = value.parse().unwrap_or(0),
+            "modem_enabled" => out.modem_enabled = value == "1",
+            "radio_state" => out.radio_state = value.parse().unwrap_or(0),
+            "sim_ready" => out.sim_ready = value == "1",
+            "reg_state" => out.reg_state = value.parse().unwrap_or(0),
+            "data_registered" => out.data_registered = value == "1",
+            "rat" => out.rat = value.parse().unwrap_or(0),
             "mtu4" => out.mtu = value.parse().unwrap_or(1500),
             "address" => out.addresses.push(value.to_string()),
             "gateway" => out.gateways.push(value.to_string()),
@@ -777,47 +791,57 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
     };
 
     let out = RIL_STATUS;
-    let _ = fs::remove_file(out);
-    let mut cmd = Command::new(RADIO_PROBE);
     let slot = data_sim.to_string();
     let apn = cellular_apn();
-    cmd.args([&slot, &apn, out, "ngran", "full"]);
-    environment(&mut cmd, &libraries);
-    let probe_ok = match cmd.status() {
-        Ok(status) => {
-            note(&format!("ril: full probe finished {status}"));
-            status.success()
-        }
-        Err(e) => {
-            note(&format!("ril: full probe could not start: {e}"));
-            false
-        }
-    };
-    let result = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
-    let call_ok = probe_ok
-        && result.responded
-        && result.active
-        && result.error == 0
-        && !result.ifname.is_empty()
-        && result.addresses.iter().any(|value| ipv4_with_prefix(value).is_some())
-        && result.gateways.iter().any(|value| value.parse::<std::net::Ipv4Addr>().is_ok());
-    if call_ok {
-        match configure_ril_interface(&result, data_sim) {
-            Ok(()) => {
-                note(&format!(
-                    "ril: data connected slot {data_sim} ifname={} active={} addresses={:?} dns={:?}",
-                    result.ifname, result.active, result.addresses, result.dns
-                ));
-                outcome.report.push_str(&format!("; RIL slot {data_sim}: {}", result.ifname));
-                return true;
+    for mode in ["direct", "full"] {
+        let _ = fs::remove_file(out);
+        let mut cmd = Command::new(RADIO_PROBE);
+        cmd.args([&slot, &apn, out, "ngran", mode]);
+        environment(&mut cmd, &libraries);
+        let probe_ok = match cmd.status() {
+            Ok(status) => {
+                note(&format!("ril: {mode} probe finished {status}"));
+                status.success()
             }
-            Err(e) => note(&format!("ril: setupDataCall succeeded but netcfg failed: {e:#}")),
-        }
-    } else {
+            Err(e) => {
+                note(&format!("ril: {mode} probe could not start: {e}"));
+                false
+            }
+        };
+        let result = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
+        let call_ok = probe_ok
+            && result.responded
+            && result.active
+            && result.error == 0
+            && !result.ifname.is_empty()
+            && result.addresses.iter().any(|value| ipv4_with_prefix(value).is_some())
+            && result.gateways.iter().any(|value| value.parse::<std::net::Ipv4Addr>().is_ok());
         note(&format!(
-            "ril: setupDataCall failed slot {data_sim} responded={} active={} error={} cause={} ifname={:?} addresses={:?} gateways={:?}",
-            result.responded, result.active, result.error, result.cause, result.ifname, result.addresses, result.gateways
+            "ril: {mode} result responded={} error={} cause={} cid={} active={} ifname={:?} modem={} radio={} sim={} reg={} data_registered={} rat={} addresses={:?} gateways={:?}",
+            result.responded, result.error, result.cause, result.cid, result.active, result.ifname,
+            result.modem_enabled, result.radio_state, result.sim_ready, result.reg_state,
+            result.data_registered, result.rat, result.addresses, result.gateways
         ));
+        if call_ok {
+            match configure_ril_interface(&result, data_sim) {
+                Ok(()) => {
+                    note(&format!(
+                        "ril: data connected slot {data_sim} via {mode} ifname={} addresses={:?} dns={:?}",
+                        result.ifname, result.addresses, result.dns
+                    ));
+                    outcome.report.push_str(&format!("; RIL slot {data_sim}: {}", result.ifname));
+                    return true;
+                }
+                Err(e) => {
+                    note(&format!("ril: {mode} setupDataCall succeeded but netcfg failed: {e:#}"));
+                    break;
+                }
+            }
+        }
+        if result.active {
+            note(&format!("ril: {mode} left an active call without usable IPv4 settings; not retrying"));
+            break;
+        }
     }
 
     let _ = fs::remove_file(RIL_DATA_STATUS);
