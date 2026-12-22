@@ -278,8 +278,15 @@ void Connect(const std::string &apn, int subscription) {
   QmiClient dms(Find(endpoints, 2, nas_endpoint.node));
   Bytes online;
   Tlv(online, 1, {0});
-  dms.Call(0x2e, online, 12);
-  Log("DMS operating mode set online (without setRadioPower)");
+  try {
+    dms.Call(0x2e, online, 12);
+    Log("DMS operating mode set online (without setRadioPower)");
+  } catch (const QmiError &error) {
+    // QMI protocol error 60 is InvalidTransition. qcrild has usually
+    // already left the modem online; setting online again is then rejected.
+    if (error.code != 60) throw;
+    Log("DMS already online or in transition (QMI 60 InvalidTransition); continuing");
+  }
   QmiClient nas(nas_endpoint);
   QmiClient wds(Find(endpoints, 1, nas_endpoint.node));
   if (subscription) {
