@@ -1674,8 +1674,10 @@ struct Pages<'a> {
     cellular_outcome: Option<cellular::Outcome>,
     /// A data SIM switch changed while the baseband was still starting.
     cellular_restart: bool,
-    /// Cellular has been started once by default, after data opened.
+    /// Cellular has been started once by default, during the boot animation.
     cellular_auto_started: bool,
+    /// Whether the worker has been told that /data is open.
+    data_open_marked: bool,
     /// When the helper's link status file was last read.
     cellular_status_at: Option<Instant>,
     /// When the cellular traffic counters were last sampled.
@@ -1998,6 +2000,7 @@ impl<'a> Pages<'a> {
             cellular_outcome: None,
             cellular_restart: false,
             cellular_auto_started: false,
+            data_open_marked: false,
             cellular_status_at: None,
             cellular_traffic_at: None,
             cellular_traffic_last: None,
@@ -2026,6 +2029,24 @@ impl<'a> Pages<'a> {
 
 
     fn begin(&mut self) -> Result<()> {
+        // Bring mobile data up with the boot animation. The worker prewarms
+        // the modem and TIPC immediately; qcrild waits for the data marker
+        // so an encrypted /data is never touched before the lock is answered.
+        let _ = fs::create_dir_all("/skyward/run");
+        let _ = fs::remove_file(cellular::DATA_OPEN_MARKER);
+        self.data_open_marked = matches!(self.app.state.data, Data::Open);
+        if self.data_open_marked {
+            let _ = fs::write(cellular::DATA_OPEN_MARKER, b"1");
+        }
+        if !self.cellular_auto_started
+            && matches!(self.request.work, Work::Menu)
+            && !matches!(self.app.state.data, Data::Erased | Data::Failed(_))
+        {
+            self.cellular_auto_started = true;
+            if self.cellular_worker.is_none() && self.cellular_outcome.is_none() {
+                self.start_cellular_worker()?;
+            }
+        }
         self.boot_animation()?;
         let cfg = self.cfg;
         match &self.request.work {
@@ -2208,8 +2229,14 @@ impl<'a> Pages<'a> {
         }
         self.tick(now)?;
         self.take_readings(now)?;
-        // Cellular is on by default, but it needs the files /data holds.
-        // Start it once data opens rather than failing on the lock screen.
+        // The boot animation starts the cellular worker before /data opens.
+        // Tell it when that happens, and cover requests that do not start
+        // the worker during the animation.
+        if matches!(self.app.state.data, Data::Open) && !self.data_open_marked {
+            if fs::write(cellular::DATA_OPEN_MARKER, b"1").is_ok() {
+                self.data_open_marked = true;
+            }
+        }
         if !self.cellular_auto_started && matches!(self.app.state.data, Data::Open) {
             self.cellular_auto_started = true;
             if self.cellular_worker.is_none() && self.cellular_outcome.is_none() {

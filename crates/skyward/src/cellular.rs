@@ -225,10 +225,30 @@ fn note(text: &str) {
     let _ = skyward_sys::kmsg(&format!("cellular: {text}"));
 }
 
-/// AERA-style modem bring-up: do not start qcrild/pm-service. Register the
-/// storage and RFS services, then start the modem remoteproc directly and let
-/// the direct QMI helper put DMS online and create the data call.
-fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name: String, data_sim: u8, start_ril: bool) -> Outcome {
+/// Qtrace marker the pages write when the data partition is usable. The
+/// cellular worker starts with the boot animation and prewarms the modem
+/// while the lock is still up, but qcrild needs /data and waits for this.
+pub const DATA_OPEN_MARKER: &str = "/skyward/run/data-open";
+
+struct BasebandStart {
+    started: Vec<(&'static str, u32)>,
+    parts: Vec<String>,
+    modem_path: PathBuf,
+    modem_name: String,
+    modem_started: bool,
+}
+
+/// Start the storage services and modem, then load the rmnet/TIPC modules
+/// and put DMS online with the short-lived init-only helper. This part does
+/// not need /data, so it runs during the boot animation while the lock is
+/// still up.
+fn start_baseband(
+    known: &HashMap<String, u32>,
+    modem_path: PathBuf,
+    modem_name: String,
+    data_sim: u8,
+    start_ril: bool,
+) -> BasebandStart {
     let libraries = libraries();
     let vendor_libs = vendor_libraries();
     let system = Credentials::system(known);
@@ -257,6 +277,7 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
         }
     }
     std::thread::sleep(Duration::from_secs(2));
+    let sim = data_sim.clamp(1, 2).to_string();
     let state_before = fs::read_to_string(modem_path.join("state")).unwrap_or_default();
     let modem_was_offline = state_before.trim() != "running";
     let start_result = if modem_was_offline {
@@ -283,13 +304,10 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
             parts.push(why);
         }
     }
-    let apn = cellular_apn();
-    let sim = data_sim.clamp(1, 2).to_string();
-    let mut qmi = None;
     if start_ril {
-        // For RIL we only need the helper to load rmnet/tipc and put DMS
-        // online. It exits before qcrild starts, so no QMI clients of the
-        // direct helper can delay qcrild's DSI/NICM initialization.
+        // Modules (including TIPC for NICM) and DMS online are ready before
+        // the data partition opens; qcrild only needs to start its AIDL and
+        // DSI/NICM stacks later.
         match spawn(
             QMI_DATA,
             &["--init-only", &sim],
@@ -316,8 +334,24 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
                 parts.push(why);
             }
         }
-    } else {
-        // Data off: the helper is only needed for signal/status.
+    }
+    BasebandStart { started, parts, modem_path, modem_name, modem_started: modem_was_offline }
+}
+
+/// Finish the baseband once /data is open: bring up qcrild for RIL, or the
+/// signal-only helper when data is off.
+fn run_direct_qmi(
+    known: &HashMap<String, u32>,
+    baseband: BasebandStart,
+    data_sim: u8,
+    start_ril: bool,
+) -> Outcome {
+    let BasebandStart { mut started, mut parts, modem_path, modem_name: _, modem_started } = baseband;
+    let apn = cellular_apn();
+    let sim = data_sim.clamp(1, 2).to_string();
+    let libraries = libraries();
+    let mut qmi = None;
+    if !start_ril {
         match spawn(
             QMI_DATA,
             &[&apn, &sim, "0"],
@@ -354,13 +388,27 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
         qmi,
         qcrild,
         modem: Some(modem_path),
-        modem_started: modem_was_offline,
+        modem_started,
     }
 }
 
-/// Start the modem, then the two programs that talk to it. Errors after the
-/// modem is running are reported but do not undo it; the switch stays on so
-/// the logs can be read and the page can stop it cleanly.
+/// qcrild needs `/data/vendor` and its feature map; wait until the lock has
+/// opened the data partition. The modem and TIPC are already being brought
+/// up during the boot animation.
+fn wait_for_data_open() {
+    if Path::new(DATA_OPEN_MARKER).exists() {
+        return;
+    }
+    note("cellular: prewarmed modem; waiting for /data before starting qcrild");
+    loop {
+        if Path::new(DATA_OPEN_MARKER).exists() {
+            note("cellular: data opened; starting qcrild and RIL/DSI");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn run(data_sim: u8, data_on: bool) -> Outcome {
     let known = accounts();
     let _ = fs::remove_file(RIL_DATA_STATUS);
@@ -370,9 +418,6 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
     let noril = skyward_sys::prop("ro.vendor.radio.noril");
     note(&format!("ro.baseband={baseband:?} multisim={multisim:?} noril={noril:?}"));
     if baseband.is_none() {
-        // The scripts of the phone's own recovery start qcrild only when
-        // this says msm; its qcrild does not itself need it, but its
-        // libraries may read it for the features they enable.
         match skyward_sys::set_prop("ro.baseband", "msm") {
             Ok(()) => note("set ro.baseband to msm"),
             Err(e) => note(&format!("could not set ro.baseband: {e:#}")),
@@ -383,15 +428,12 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
         return Outcome { ok: false, report: "the phone reports its modem disabled".into(), pids: Vec::new(), qmi: None, qcrild: [None, None], modem: None, modem_started: false };
     }
 
-    if let Err(e) = prepare(&known) {
-        note(&format!("prepare radio folders: {e:#}"));
+    // Vendor links, /persist, the modem feature record and the NICM tools
+    // do not need /data, and the modem needs them before it is powered on.
+    if let Err(e) = prepare_vendor(&known) {
+        note(&format!("prepare radio vendor files: {e:#}"));
     }
 
-    // Let the phone's peripheral manager start the modem, as the installed
-    // system does: qcrild first votes for it, then pm-service powers it on.
-    // Starting the remoteproc by hand first leaves pm-service believing the
-    // modem is still off-line and, in the earlier experiments, the radio
-    // stopped answering once it was asked to power up.
     let (modem_path, modem_name) = match find_modem() {
         Ok(node) => node,
         Err(e) => {
@@ -401,7 +443,12 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
         }
     };
     note(&format!("modem {modem_name} state {:?}; using the direct QMI path", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));
-    let mut outcome = run_direct_qmi(&known, modem_path, modem_name, data_sim, data_on);
+    let baseband = start_baseband(&known, modem_path, modem_name, data_sim, data_on);
+    wait_for_data_open();
+    if let Err(e) = prepare(&known) {
+        note(&format!("prepare radio data files: {e:#}"));
+    }
+    let mut outcome = run_direct_qmi(&known, baseband, data_sim, data_on);
     if data_on {
         try_ril_data(&known, &mut outcome, data_sim);
     }
@@ -1497,7 +1544,7 @@ fn load_oem_modem_features() {
     }
 }
 
-fn prepare(known: &HashMap<String, u32>) -> Result<()> {
+fn prepare_vendor(known: &HashMap<String, u32>) -> Result<()> {
     let radio = id(known, "radio", 1001);
     let system = id(known, "system", 1000);
     adopt_radio_properties();
@@ -1573,6 +1620,16 @@ fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     // clientLoop connects to /dev/socket/qmux_radio/ril_ipc; without the
     // directory qcrild's QtiBus peer cannot bind and the client aborts.
     ensure_dir("/dev/socket/qmux_radio", 0o2770, radio, radio)?;
+    // The modem feature record must be in place before the modem
+    // starts, even when /data is still locked behind the screen lock.
+    load_oem_modem_features();
+    Ok(())
+}
+
+fn prepare(known: &HashMap<String, u32>) -> Result<()> {
+    prepare_vendor(known)?;
+    let radio = id(known, "radio", 1001);
+    let system = id(known, "system", 1000);
     ensure_dir("/data/vendor", 0o771, system, system)?;
     ensure_dir("/data/vendor/radio", 0o770, system, radio)?;
     ensure_dir("/data/vendor/modem_config", 0o570, radio, 0)?;
@@ -1602,7 +1659,6 @@ fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     if !Path::new("/data/vendor/nicmd/nicm_recovery").exists() {
         ensure_file("/data/vendor/nicmd/nicm_recovery", b"", 0o660, radio, radio)?;
     }
-    load_oem_modem_features();
     prepare_modem_config(radio)?;
     Ok(())
 }
