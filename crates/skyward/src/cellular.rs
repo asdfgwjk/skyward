@@ -1171,6 +1171,16 @@ fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     let radio = id(known, "radio", 1001);
     let system = id(known, "system", 1000);
     adopt_radio_properties();
+    // qcrild reads sys.oplus_boot_mode and has an explicit FTM branch. A
+    // custom recovery starts this vendor init's normal boot-mode setup
+    // before that setup runs, so the property is empty/recovery while the
+    // modem is expected to act as a normal system. Tell qcrild the normal
+    // mode before any radio process starts; leave a log of the old value.
+    let boot_mode = skyward_sys::prop("sys.oplus_boot_mode");
+    match skyward_sys::set_prop("sys.oplus_boot_mode", "normal") {
+        Ok(()) => note(&format!("set sys.oplus_boot_mode=normal before qcrild (was {boot_mode:?})")),
+        Err(e) => note(&format!("could not set sys.oplus_boot_mode=normal (was {boot_mode:?}): {e:#}")),
+    }
     // libdsi (loaded into qcrild) needs the installed system's
     // /system/vendor view (dsi_config.xml and the vendor libraries its
     // QMI data path reaches). The installed system has /system/vendor ->
