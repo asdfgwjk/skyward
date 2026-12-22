@@ -656,11 +656,14 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   if (mtu_field.size() == 4) mtu = static_cast<int>(U32(mtu_field.data()));
   if (mtu < 576 || mtu > 9000) Fail("invalid modem MTU");
   Netlink netlink;
+  Log("netlink setup: creating " + g_interface);
   netlink.CreateLink();
+  Log("netlink setup: link up");
   netlink.SetLinkUp(mtu);
   in_addr ipv4{}, gw{};
   if (inet_pton(AF_INET, address.c_str(), &ipv4) != 1 || inet_pton(AF_INET, gateway.c_str(), &gw) != 1)
     Fail("invalid modem IPv4 address");
+  Log("netlink setup: adding address");
   netlink.AddAddress(ipv4.s_addr, Prefix(netmask));
   // The IPA parent's data format and mux channel were already set by the
   // first helper. They survive deleting and recreating rmnet_aera, so a
@@ -681,7 +684,9 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   } catch (const std::exception &error) {
     Log(std::string("IPA mux channel on the existing parent: ") + error.what());
   }
+  Log("netlink setup: adding default route");
   netlink.AddDefaultRoute(gw.s_addr, 900);
+  Log("netlink setup: route complete");
   WriteResolver(dns1, dns2);
   SignalInfo sim1{}, sim2{};
   ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);

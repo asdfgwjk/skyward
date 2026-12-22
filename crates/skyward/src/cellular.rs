@@ -109,6 +109,7 @@ pub struct RilResult {
     pub cid: i32,
     pub modem_enabled: bool,
     pub radio_state: i32,
+    pub card_state: i32,
     pub sim_ready: bool,
     pub reg_state: i32,
     pub data_registered: bool,
@@ -226,7 +227,7 @@ fn note(text: &str) {
 /// AERA-style modem bring-up: do not start qcrild/pm-service. Register the
 /// storage and RFS services, then start the modem remoteproc directly and let
 /// the direct QMI helper put DMS online and create the data call.
-fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name: String, data_sim: u8, data_on: bool) -> Outcome {
+fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name: String, data_sim: u8, start_ril: bool) -> Outcome {
     let libraries = libraries();
     let vendor_libs = vendor_libraries();
     let system = Credentials::system(known);
@@ -283,7 +284,9 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
     }
     let apn = cellular_apn();
     let sim = data_sim.clamp(1, 2).to_string();
-    let on = if data_on { "1" } else { "0" };
+    // The helper starts signal-only. RIL/DSI is tried first; if it fails,
+    // qcrild is stopped and the same helper is restarted with data=1.
+    let on = "0";
     let mut qmi = None;
     match spawn(
         QMI_DATA,
@@ -294,7 +297,7 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
         Some("u:r:rild:s0"),
     ) {
         Ok(pid) => {
-            note(&format!("qmi-data started as pid {pid} with APN {apn} for slot {sim} data={on} (direct modem)"));
+            note(&format!("qmi-data started as pid {pid} with APN {apn} for slot {sim} signal-only (direct modem)"));
             started.push(("qmi-data", pid));
             qmi = Some(pid);
         }
@@ -304,9 +307,10 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
             parts.push(why);
         }
     }
-    // Bring qcrild/RIL up beside the direct QMI data helper. Its AIDL
-    // diagnostic runs in the background; direct QMI remains the data path.
-    start_ril_stack(known, &mut started, &mut parts);
+    // With data requested, bring qcrild/RIL up beside the signal-only helper.
+    if start_ril {
+        start_ril_stack(known, &mut started, &mut parts);
+    }
     let report = parts.join("; ");
     note(&format!("direct baseband start finished: {report}"));
     let qcrild = [
@@ -678,6 +682,7 @@ fn parse_ril_result(text: &str) -> RilResult {
             "cid" => out.cid = value.parse().unwrap_or(0),
             "modem_enabled" => out.modem_enabled = value == "1",
             "radio_state" => out.radio_state = value.parse().unwrap_or(0),
+            "card_state" => out.card_state = value.parse().unwrap_or(0),
             "sim_ready" => out.sim_ready = value == "1",
             "reg_state" => out.reg_state = value.parse().unwrap_or(0),
             "data_registered" => out.data_registered = value == "1",
@@ -770,10 +775,110 @@ fn deactivate_ril_data(data_sim: u8, cid: i32) -> bool {
     result && stop.deactivated && stop.error == 0
 }
 
+fn stop_qcrild(outcome: &mut Outcome) {
+    for index in 0..2 {
+        if let Some(pid) = outcome.qcrild[index].take() {
+            terminate(pid);
+            outcome.pids.retain(|p| *p != pid);
+        }
+    }
+}
+
+/// Run the status-only RIL probe twice at most. `ready` means the qcrild
+/// status callbacks actually arrived and the selected SIM is both present
+/// and registered for data.
+fn preflight_ril(slot: &str, apn: &str) -> (bool, RilResult) {
+    let out = RIL_STATUS;
+    let libraries = libraries();
+    let mut result = RilResult::default();
+    let mut ready = false;
+    for attempt in 1..=2 {
+        let _ = fs::remove_file(out);
+        let mut cmd = Command::new(RADIO_PROBE);
+        cmd.args([slot, apn, out, "ngran", "status"]);
+        environment(&mut cmd, &libraries);
+        let status_ok = match cmd.status() {
+            Ok(status) => {
+                note(&format!("ril: status preflight {attempt} finished {status}"));
+                status.success()
+            }
+            Err(e) => {
+                note(&format!("ril: status preflight {attempt} could not start: {e}"));
+                false
+            }
+        };
+        result = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
+        note(&format!(
+            "ril: preflight {attempt} modem={} radio={} card={} sim={} reg={} data_registered={} rat={}",
+            result.modem_enabled, result.radio_state, result.card_state, result.sim_ready,
+            result.reg_state, result.data_registered, result.rat
+        ));
+        ready = status_ok && result.sim_ready && result.data_registered;
+        if ready {
+            break;
+        }
+        if attempt < 2 {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    (ready, result)
+}
+
+/// qcrild registers its AIDL services before its QMI clients are ready. A
+/// fresh instance after the modem's DMS/NAS/WDS services exist is needed;
+/// otherwise requests are accepted but no callbacks ever arrive.
+fn restart_qcrild(
+    known: &HashMap<String, u32>,
+    outcome: &mut Outcome,
+    installed: u32,
+    data_sim: u8,
+) -> bool {
+    stop_qcrild(outcome);
+    std::thread::sleep(Duration::from_secs(1));
+    let qcrild = qcrild_binary();
+    let credentials = Credentials::radio(known);
+    let libraries = libraries();
+    for (index, (label, args)) in [("qcrild", &[][..]), ("qcrild2", &["-c", "2"][..])].into_iter().enumerate() {
+        match spawn(qcrild, args, label, Some(&credentials), &libraries, Some("u:r:rild:s0")) {
+            Ok(pid) => {
+                note(&format!("ril: {label} restarted as pid {pid} after modem QMI services were up"));
+                outcome.qcrild[index] = Some(pid);
+                outcome.pids.push(pid);
+            }
+            Err(e) => note(&format!("ril: {label} restart failed: {e:#}")),
+        }
+    }
+    let until = Instant::now() + RADIO_SERVICES_WAIT;
+    while Instant::now() < until {
+        let services = radio_services(installed);
+        if services.iter().any(|name| name.contains(&format!("IRadioData/slot{data_sim}"))) {
+            note(&format!("ril: restarted qcrild registered IRadioData/slot{data_sim}"));
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    note(&format!("ril: restarted qcrild did not register IRadioData/slot{data_sim}"));
+    false
+}
+
+/// Kill qcrild, then let the direct helper take data. qcrild may have an
+/// initial-attach DSI call that owns rmnet data; that call must be gone before
+/// the direct helper creates its own rmnet link, or the kernel rejects it.
+fn fallback_direct(outcome: &mut Outcome, data_sim: u8, reason: &str) {
+    note(&format!("ril: {reason}; stopping qcrild and starting direct QMI data"));
+    stop_qcrild(outcome);
+    std::thread::sleep(Duration::from_secs(1));
+    let _ = fs::remove_file(RIL_DATA_STATUS);
+    match switch_data(outcome, data_sim, true) {
+        Ok(()) => note("ril: direct QMI data helper started after qcrild stop"),
+        Err(e) => note(&format!("ril: direct QMI fallback failed: {e:#}")),
+    }
+}
+
 /// Try the RIL/DSI data call before direct QMI data. qcrild must have
-/// registered IRadioData for the selected slot; the direct helper is paused
-/// while setupDataCall runs and restored if RIL fails or sends no IPv4
-/// address/gateway.
+/// registered IRadioData for the selected slot. The direct helper stays
+/// signal-only during the attempt; on failure qcrild is stopped so its
+/// initial DSI call cannot block the direct helper's rmnet link.
 fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u8) -> bool {
     let installed = installed_sdk();
     let until = Instant::now() + RADIO_SERVICES_WAIT;
@@ -805,65 +910,29 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
         std::thread::sleep(Duration::from_millis(500));
     }
     if !services.iter().any(|name| name.contains(&format!("IRadioData/slot{data_sim}"))) {
-        note(&format!("ril: no IRadioData/slot{data_sim}; keeping direct QMI"));
-        let _ = fs::remove_file(RIL_DATA_STATUS);
+        fallback_direct(outcome, data_sim, &format!("no IRadioData/slot{data_sim}"));
         return false;
     }
     note(&format!("ril: trying setupDataCall slot {data_sim}, services={services:?}"));
     let out = RIL_STATUS;
     let slot = data_sim.to_string();
     let apn = cellular_apn();
-    let mut preflight = RilResult::default();
-    let mut preflight_ready = false;
-    for attempt in 1..=2 {
-        let _ = fs::remove_file(out);
-        let mut status_cmd = Command::new(RADIO_PROBE);
-        status_cmd.args([&slot, &apn, out, "ngran", "status"]);
-        environment(&mut status_cmd, &libraries);
-        let status_ok = match status_cmd.status() {
-            Ok(status) => {
-                note(&format!("ril: status preflight {attempt} finished {status}"));
-                status.success()
-            }
-            Err(e) => {
-                note(&format!("ril: status preflight {attempt} could not start: {e}"));
-                false
-            }
-        };
-        preflight = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
-        note(&format!(
-            "ril: preflight {attempt} responded={} error={} modem={} radio={} sim={} reg={} data_registered={} rat={}",
-            preflight.responded, preflight.error, preflight.modem_enabled, preflight.radio_state,
-            preflight.sim_ready, preflight.reg_state, preflight.data_registered, preflight.rat
-        ));
-        preflight_ready = status_ok && preflight.sim_ready && preflight.data_registered;
-        if preflight_ready {
-            break;
-        }
-        if attempt < 2 {
-            std::thread::sleep(Duration::from_secs(1));
+    let (mut preflight_ready, mut preflight) = preflight_ril(&slot, &apn);
+    if preflight.radio_state < 0 && preflight.reg_state < 0 {
+        note("ril: status preflight received no callbacks; restarting qcrild now that modem QMI is up");
+        if restart_qcrild(known, outcome, installed, data_sim) {
+            (preflight_ready, preflight) = preflight_ril(&slot, &apn);
+        } else {
+            note("ril: restarted qcrild did not provide radio services");
         }
     }
     if !preflight.sim_ready {
-        note("ril: preflight has no ready SIM; keeping direct QMI data");
-        let _ = fs::remove_file(RIL_DATA_STATUS);
+        fallback_direct(outcome, data_sim, "preflight has no ready SIM");
         return false;
     }
     if !preflight_ready {
         note("ril: SIM ready but data not registered; trying full RIL power path");
     }
-
-    let direct_off = if outcome.qmi.is_some() {
-        match switch_data(outcome, data_sim, false) {
-            Ok(()) => true,
-            Err(e) => {
-                note(&format!("ril: could not pause direct QMI: {e:#}"));
-                false
-            }
-        }
-    } else {
-        false
-    };
 
     let modes: &[&str] = if preflight.data_registered { &["direct", "full"] } else { &["full"] };
     for mode in modes {
@@ -925,13 +994,7 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
         }
     }
 
-    let _ = fs::remove_file(RIL_DATA_STATUS);
-    if direct_off {
-        match switch_data(outcome, data_sim, true) {
-            Ok(()) => note("ril: fell back to direct QMI data"),
-            Err(e) => note(&format!("ril: direct QMI fallback failed: {e:#}")),
-        }
-    }
+    fallback_direct(outcome, data_sim, "RIL data call did not connect");
     false
 }
 
