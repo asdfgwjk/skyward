@@ -235,7 +235,11 @@ void Connect(const std::string &apn, int subscription) {
   bool found = false;
   for (int attempt = 0; attempt < 40 && !found; ++attempt) {
     try {
-      endpoints = Discover();
+      // On SM8750 the modem's DMS/NAS/WDS services appear on the local
+      // QRTR node 0 (the qrtr-lookup table shows node 0). AERA excludes local
+      // services to skip a WLAN helper advertising DMS, but on this phone
+      // those are the real modem services, so include them.
+      endpoints = Discover(nullptr, true);
       nas_endpoint = Find(endpoints, 3, UINT32_MAX);
       Find(endpoints, 2, nas_endpoint.node);
       Find(endpoints, 1, nas_endpoint.node);
