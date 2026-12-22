@@ -39,14 +39,10 @@ const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "l
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
 /// The first data-call probe, built from the installed Android 17 AIDL V3
 /// radio interfaces. It asks each slot to bring up China Mobile's `cmnet`.
-const RADIO_PROBE: &str = "/system/bin/skyward-radio";
 const QMI_DATA: &str = "/system/bin/skyward-qmi";
 const CELLULAR_APN: &str = "cmnet";
-const CELLULAR_ACCESS: &str = "ngran";
 /// VINTF-stable callbacks, enable the modem and turn its radio on; still no
 /// data call.
-const RADIO_STAGE: &str = "power";
-const DATA_PATHS: [&str; 2] = ["/skyward/run/cellular-data-1.txt", "/skyward/run/cellular-data-2.txt"];
 const CAPABILITY_VERSION_3: u32 = 0x2008_0522;
 /// qcrild loads its modules and its seccomp filter before it adds its AIDL
 /// services; the first start can take more than the few seconds a recovery
@@ -471,7 +467,7 @@ fn run() -> Outcome {
     let waiting = Instant::now();
     let until = waiting + RADIO_SERVICES_WAIT;
     let mut next = 5;
-    let mut registered = Vec::new();
+    let mut registered;
     loop {
         registered = radio_services(installed_sdk);
         if !registered.is_empty() || Instant::now() >= until {
@@ -723,41 +719,23 @@ fn run() -> Outcome {
         parts.push("modem: did not come online through pm-service".into());
     }
 
-    // With the radio directory up, ask each slot for a data call. The
-    // probe writes the callback's result to its own file; both run in
-    // parallel while the second radio slot finishes starting.
-    let mut data_pids = Vec::new();
-    if RADIO_STAGE == "off" {
-        let monitor_start = Instant::now();
-        for target in [2u64, 6, 12, 18, 24] {
-            let wait = Duration::from_secs(target).saturating_sub(monitor_start.elapsed());
-            if !wait.is_zero() {
-                std::thread::sleep(wait);
-            }
-            let when = format!("{target}s after registration");
-            for label in ["qcrild", "qcrild2"] {
-                if let Some((_, pid)) = started.iter().find(|(name, _)| *name == label) {
-                    qcrild_state(*pid, label, &when);
-                }
-            }
-        }
-    } else if modem_running && registered.iter().any(|name| name.contains("IRadioData")) {
+    // With the radio directory up, start AERA's direct QMI data path.
+    // qcrild is still used to bring the modem up, but the data call is
+    // made directly instead of through the Oplus setRadioPower path.
+    if modem_running && registered.iter().any(|name| name.contains("IRadioData")) {
         // AERA's direct QRTR/QMI data path. It does not call the Oplus
         // setRadioPower request that returns NO_RF_CALIBRATION_INFO (71);
         // it puts the modem's DMS online and starts WDS itself.
-        let direct = spawn(
+        match spawn(
             QMI_DATA,
             &[CELLULAR_APN, "1"],
             "qmi-data",
             None,
             &libraries,
             Some("u:r:rild:s0"),
-        );
-        let mut direct_started = false;
-        match direct {
+        ) {
             Ok(pid) => {
                 note(&format!("qmi-data started as pid {pid} with APN {CELLULAR_APN} for slot 1"));
-                direct_started = true;
                 started.push(("qmi-data", pid));
             }
             Err(e) => {
@@ -765,45 +743,6 @@ fn run() -> Outcome {
                 note(&why);
                 parts.push(why);
             }
-        }
-        if direct_started {
-            // Keep the direct-QMI process as the only data path; running the
-            // old AIDL setRadioPower probe here would undo the point of it.
-        } else {
-        for (slot, label, path) in [(1u32, "radio-data-1", DATA_PATHS[0]), (2u32, "radio-data-2", DATA_PATHS[1])] {
-            let _ = fs::remove_file(path);
-            let slot = slot.to_string();
-            match spawn(RADIO_PROBE, &[&slot, CELLULAR_APN, path, CELLULAR_ACCESS, RADIO_STAGE], label, None, &libraries, Some("u:r:rild:s0")) {
-                Ok(pid) => {
-                    note(&format!("{label} started as pid {pid} for slot {slot} with APN {CELLULAR_APN}"));
-                    data_pids.push(pid);
-                }
-                Err(e) => {
-                    let why = format!("{label}: {e:#}");
-                    note(&why);
-                    parts.push(why);
-                }
-            }
-        }
-        let deadline = Instant::now() + Duration::from_secs(75);
-        while Instant::now() < deadline && data_pids.iter().any(|pid| alive(*pid)) {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        for (slot, path) in DATA_PATHS.iter().enumerate() {
-            let slot = (slot + 1) as u32;
-            match fs::read_to_string(path) {
-                Ok(text) => {
-                    let summary = data_summary(slot, &text);
-                    note(&format!("radio data: {summary}"));
-                    parts.push(summary);
-                }
-                Err(e) => {
-                    let why = format!("radio-data-{slot}: no result ({e})");
-                    note(&why);
-                    parts.push(why);
-                }
-            }
-        }
         }
     }
 
@@ -817,7 +756,7 @@ fn run() -> Outcome {
 
     let report = parts.join("; ");
     note(&format!("baseband start finished: {report}"));
-    let pids = started.iter().map(|(_, pid)| *pid).chain(data_pids.iter().copied()).collect();
+    let pids = started.iter().map(|(_, pid)| *pid).collect();
     Outcome { ok: true, report, pids, modem: Some(modem_path), modem_started: modem_was_offline && modem_running }
 }
 
@@ -844,88 +783,7 @@ fn binder_files(pid: u32) -> Vec<String> {
     files
 }
 
-/// A short reading of one data probe's key/value file.
-fn data_summary(slot: u32, text: &str) -> String {
-    let mut fields = HashMap::new();
-    for line in text.lines() {
-        if let Some((key, value)) = line.split_once('=') {
-            fields.insert(key, value);
-        }
-    }
-    let get = |key: &str| fields.get(key).copied().unwrap_or("");
-    format!(
-        "slot {slot} data: sim={} registered={} rat={} responded={} error={} cause={} ifname={}",
-        get("sim_ready"),
-        get("data_registered"),
-        get("rat"),
-        get("responded"),
-        get("error"),
-        get("cause"),
-        get("ifname")
-    )
-}
 
-/// One qcrild's process state, file descriptors, and thread wait points, for
-/// telling a broken QMI bring-up from a callback that simply was not called.
-fn qcrild_state(pid: u32, label: &str, when: &str) {
-    let status = match fs::read_to_string(format!("/proc/{pid}/status")) {
-        Ok(text) => text,
-        Err(e) => {
-            note(&format!("{label} state at {when} could not be read: {e}"));
-            return;
-        }
-    };
-    let find = |key: &str| {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix(key))
-            .map(|line| line.trim().to_string())
-            .unwrap_or_default()
-    };
-    note(&format!(
-        "{label} at {when}: state={} threads={} uid={} gid={}",
-        find("State:"),
-        find("Threads:"),
-        find("Uid:"),
-        find("Gid:")
-    ));
-    let mut fds = Vec::new();
-    if let Ok(entries) = fs::read_dir(format!("/proc/{pid}/fd")) {
-        for entry in entries.flatten() {
-            if let Ok(target) = fs::read_link(entry.path()) {
-                fds.push(target.to_string_lossy().into_owned());
-            }
-        }
-    }
-    fds.sort();
-    fds.dedup();
-    note(&format!("{label} at {when} fds: {}", fds.join(", ")));
-    let mut tasks = Vec::new();
-    if let Ok(entries) = fs::read_dir(format!("/proc/{pid}/task")) {
-        for entry in entries.flatten() {
-            if let Ok(tid) = entry.file_name().to_string_lossy().parse::<u32>() {
-                tasks.push(tid);
-            }
-        }
-    }
-    tasks.sort_unstable();
-    for tid in tasks {
-        let task = format!("/proc/{pid}/task/{tid}");
-        let comm = fs::read_to_string(format!("{task}/comm")).unwrap_or_default().trim().to_string();
-        let wchan = fs::read_to_string(format!("{task}/wchan")).unwrap_or_default().trim().to_string();
-        note(&format!("{label} at {when} thread {tid} {comm} wchan={wchan}"));
-        if tid == pid || comm.contains("qmi") || comm.contains("qcril") || comm.contains("main") {
-            match fs::read_to_string(format!("{task}/stack")) {
-                Ok(stack) => {
-                    for line in stack.lines() {
-                        note(&format!("{label} at {when} thread {tid} stack: {}", line.trim()));
-                    }
-                }
-                Err(e) => note(&format!("{label} at {when} thread {tid} stack unavailable: {e}")),
-            }
-        }
-    }
-}
 
 fn vendor_directory_interface() -> Result<String> {
     let binder = skyward_binder::driver::Binder::vendor()?;
@@ -1278,16 +1136,6 @@ fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     let radio = id(known, "radio", 1001);
     let system = id(known, "system", 1000);
     adopt_radio_properties();
-    // qcrild reads sys.oplus_boot_mode and has an explicit FTM branch. A
-    // custom recovery starts this vendor init's normal boot-mode setup
-    // before that setup runs, so the property is empty/recovery while the
-    // modem is expected to act as a normal system. Tell qcrild the normal
-    // mode before any radio process starts; leave a log of the old value.
-    let boot_mode = skyward_sys::prop("sys.oplus_boot_mode");
-    match skyward_sys::set_prop("sys.oplus_boot_mode", "normal") {
-        Ok(()) => note(&format!("set sys.oplus_boot_mode=normal before qcrild (was {boot_mode:?})")),
-        Err(e) => note(&format!("could not set sys.oplus_boot_mode=normal (was {boot_mode:?}): {e:#}")),
-    }
     // libdsi (loaded into qcrild) needs the installed system's
     // /system/vendor view (dsi_config.xml and the vendor libraries its
     // QMI data path reaches). The installed system has /system/vendor ->
