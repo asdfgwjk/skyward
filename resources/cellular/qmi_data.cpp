@@ -496,6 +496,18 @@ void StopWdsCall(QmiClient &wds, uint32_t handle) {
   }
 }
 
+// If interface setup throws after the modem already allocated a WDS handle,
+// release that call so a retry (or the next direct helper) does not inherit it.
+struct DataCallGuard {
+  QmiClient &wds;
+  uint32_t handle;
+  bool active = true;
+  ~DataCallGuard() {
+    if (!active) return;
+    StopWdsCall(wds, handle);
+  }
+};
+
 void Connect(const std::string &apn, int subscription, bool data_on) {
   Log("starting direct QMI, APN " + apn + " subscription " + std::to_string(subscription) +
       (data_on ? " data" : " signal-only"));
@@ -640,6 +652,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   const auto &handle_value = Field(started, 1);
   if (handle_value.size() != 4) Fail("modem returned no data session handle");
   const uint32_t handle = U32(handle_value.data());
+  DataCallGuard call_guard{wds, handle};
   Log("WDS data call started, handle " + std::to_string(handle));
   Bytes settings_request;
   Tlv(settings_request, 0x10, Words({0x2310}));
@@ -698,6 +711,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
       " bars1=" + std::to_string(sim1.bars) + " bars2=" + std::to_string(sim2.bars));
   for (;;) {
     if (!WaitForStop(3)) {
+      call_guard.active = false;
       StopWdsCall(wds, handle);
       return;
     }
@@ -715,6 +729,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
       return;
     }
     if (g_terminate) {
+      call_guard.active = false;
       StopWdsCall(wds, handle);
       return;
     }
@@ -801,12 +816,16 @@ int main(int argc, char **argv) {
   const std::string apn = argc > 1 ? argv[1] : "cmnet";
   const int subscription = argc > 2 ? std::atoi(argv[2]) : 1;
   const bool data_on = argc > 3 ? std::atoi(argv[3]) != 0 : true;
-  try {
-    Connect(apn, subscription, data_on);
-    return 0;
-  } catch (const std::exception &error) {
-    Log(std::string("failed: ") + error.what());
-    WriteOffStatus();
-    return 1;
+  for (int attempt = 1; attempt <= 3; ++attempt) {
+    try {
+      Connect(apn, subscription, data_on);
+      return 0;
+    } catch (const std::exception &error) {
+      Log("failed (attempt " + std::to_string(attempt) + "/3): " + error.what());
+      WriteOffStatus();
+      if (g_terminate || attempt == 3) break;
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+    }
   }
+  return 1;
 }
