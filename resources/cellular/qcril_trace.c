@@ -177,3 +177,85 @@ void ABinderProcess_startThreadPool(void) {
         line("[qcril-trace] could not find the real startThreadPool\n");
     }
 }
+
+/*
+ * The recovery has no logd, so qcrild's DSI/data diagnostics vanish into
+ * Android's log calls. Forward only the lines that describe a data setup,
+ * PDN/profile lookup or DSI failure into the recovery log, without adding
+ * a logd dependency. The real logger is intentionally not called: there
+ * is no logd and calling it made no difference on the device.
+ */
+static int contains_ci(const char *haystack, const char *needle) {
+    if (haystack == NULL || needle == NULL) return 0;
+    size_t n = strlen(needle);
+    if (n == 0) return 1;
+    for (const char *p = haystack; *p != '\0'; ++p) {
+        size_t i = 0;
+        while (i < n && p[i] != '\0') {
+            char a = p[i];
+            char b = needle[i];
+            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+            if (a != b) break;
+            ++i;
+        }
+        if (i == n) return 1;
+    }
+    return 0;
+}
+
+static int data_log_interesting(const char *tag, const char *message) {
+    static const char *keys[] = {
+        "dsi", "qdi", "wds", "qmi", "pdn", "apn", "profile", "setup", "cause",
+        "call end", "callmanager", "fail", "error", "dnn", "bearer", "transport",
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        if (contains_ci(tag, keys[i]) || contains_ci(message, keys[i])) return 1;
+    }
+    return 0;
+}
+
+static void data_log_line(const char *tag, const char *message) {
+    if (!data_log_interesting(tag, message)) return;
+    char out[4096];
+    int n = snprintf(out, sizeof(out), "[qcril-android] %s: %s\n", tag != NULL ? tag : "",
+                     message != NULL ? message : "");
+    if (n > 0) {
+        ssize_t ignored = write(2, out, (size_t)n < sizeof(out) ? (size_t)n : sizeof(out) - 1);
+        (void)ignored;
+    }
+}
+
+int __android_log_print(int prio, const char *tag, const char *fmt, ...) {
+    (void)prio;
+    if (fmt == NULL) return 0;
+    char message[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(message, sizeof(message), fmt, ap);
+    va_end(ap);
+    data_log_line(tag, message);
+    return 0;
+}
+
+int __android_log_vprint(int prio, const char *tag, const char *fmt, va_list ap) {
+    (void)prio;
+    if (fmt == NULL) return 0;
+    char message[2048];
+    vsnprintf(message, sizeof(message), fmt, ap);
+    data_log_line(tag, message);
+    return 0;
+}
+
+int __android_log_write(int prio, const char *tag, const char *text) {
+    (void)prio;
+    data_log_line(tag, text);
+    return 0;
+}
+
+int __android_log_buf_write(int bufid, int prio, const char *tag, const char *text) {
+    (void)bufid;
+    (void)prio;
+    data_log_line(tag, text);
+    return 0;
+}
