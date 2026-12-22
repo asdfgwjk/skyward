@@ -4,17 +4,16 @@
 
 use super::*;
 
-/// ColorOS 17 writes the network type compactly in the signal icon's free
-/// upper-left: 5 for 5G, 4 for 4G, 2 for 2G, while 3G and the plus forms
-/// keep their letters.
+/// ColorOS writes the current network type in the signal icon's free
+/// upper-left: 2G, 3G, 4G, 5G and their plus forms.
 fn compact_network(technology: &str) -> Option<&'static str> {
     match technology.trim() {
-        "5G" | "5GA" | "5G+" | "NR" => Some("5"),
+        "5G" | "5GA" | "5G+" | "NR" => Some("5G"),
         "4G+" | "LTE+" => Some("4G+"),
-        "4G" | "LTE" => Some("4"),
+        "4G" | "LTE" => Some("4G"),
         "3G+" | "HSPA+" => Some("3G+"),
         "3G" | "UMTS" | "HSPA" => Some("3G"),
-        "2G" | "GSM" | "EDGE" => Some("2"),
+        "2G" | "GSM" | "EDGE" => Some("2G"),
         _ => None,
     }
 }
@@ -71,7 +70,7 @@ impl App {
             None
         } else if link.roaming[chosen] {
             Some("R")
-        } else if link.connected && self.wlan_mark().is_none() {
+        } else if self.wlan_mark().is_none() {
             compact_network(&link.technology[chosen])
         } else {
             None

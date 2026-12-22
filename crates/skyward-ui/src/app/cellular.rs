@@ -106,7 +106,7 @@ mod tests {
         }));
         assert_eq!(
             app.bar("12:00", &info).cell,
-            Some(crate::widgets::CellMark { bars: 3, second: Some(4), label: Some("5") })
+            Some(crate::widgets::CellMark { bars: 3, second: Some(4), label: Some("5G") })
         );
         app.cellular_stopped(0);
         assert_eq!(app.bar("12:00", &info).cell, None);
@@ -144,7 +144,7 @@ mod tests {
             technology: ["4G".into(), "5G".into()],
             ..Default::default()
         }));
-        assert_eq!(app.bar("12:00", &info).cell.unwrap().label, Some("4"));
+        assert_eq!(app.bar("12:00", &info).cell.unwrap().label, Some("4G"));
         // With Wi-Fi joined ColorOS hides the cellular type mark.
         app.set_wlan(connected("Skyward"));
         assert_eq!(app.bar("12:00", &info).cell.unwrap().label, None);
@@ -156,6 +156,20 @@ mod tests {
             ..Default::default()
         }));
         assert_eq!(app.bar("12:00", &info).cell.unwrap().label, Some("R"));
+    }
+
+    #[test]
+    fn the_5g_type_shows_without_an_active_data_call() {
+        let (_, info) = (fonts(), info());
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_done(Ok("modem running".into()), 0);
+        app.cellular_link(Some(CellularLink {
+            present: [true, true],
+            bars: [Some(3), Some(4)],
+            technology: ["5G".into(), "4G".into()],
+            ..Default::default()
+        }));
+        assert_eq!(app.bar("12:00", &info).cell.unwrap().label, Some("5G"));
     }
 
     #[test]
