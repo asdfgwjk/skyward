@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs::{self, OpenOptions};
-use std::io;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::RawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
@@ -1167,6 +1167,83 @@ fn adopt_radio_properties() {
     ));
 }
 
+fn xml_tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}>");
+    let close = format!("</{name}>");
+    let start = xml.find(&open)? + open.len();
+    let rest = &xml[start..];
+    let end = rest.find(&close)?;
+    let value = &rest[..end];
+    if value.is_empty() || value.contains('<') || value.contains('>') {
+        return None;
+    }
+    Some(value)
+}
+
+/// AERA's OnePlus 13 (SM8750) reads the existing feature record from
+/// oplusreserve1 and hands it to `/dev/mdmfeature` before the modem starts.
+/// The normal system's OEM utility does the same; recovery's own init does
+/// not. Without it DMS returns no IMEI, and some Oplus modem features are
+/// not initialised. This only copies the record; it never writes the NV
+/// partition or runs the stock NV-writing utility.
+fn load_oem_modem_features() {
+    const PARTITION: &str = "/dev/block/bootdevice/by-name/oplusreserve1";
+    const SIZE: usize = 12 * 1024;
+    let mut file = match fs::File::open(PARTITION) {
+        Ok(file) => file,
+        Err(e) => {
+            note(&format!("could not open {PARTITION} for the modem feature record: {e}"));
+            return;
+        }
+    };
+    let mut chosen: Option<Vec<u8>> = None;
+    let mut chosen_offset = 0u64;
+    for offset in [0x493000u64, 0x46a000u64] {
+        let mut record = vec![0u8; SIZE];
+        if file.seek(SeekFrom::Start(offset)).is_ok() && file.read_exact(&mut record).is_ok() {
+            let Some(end) = record.iter().position(|&byte| byte == 0) else { continue };
+            let Ok(xml) = std::str::from_utf8(&record[..end]) else { continue };
+            let Some(feature) = xml_tag(xml, "mdmfeature") else { continue };
+            let Some(emmcid) = xml_tag(xml, "emmcid") else { continue };
+            let Some(svn) = xml_tag(xml, "imeiSv") else { continue };
+            if feature != "true"
+                || emmcid.is_empty()
+                || emmcid.len() > 32
+                || !emmcid.bytes().all(|b| b.is_ascii_digit())
+                || svn.is_empty()
+                || svn.len() > 2
+                || !svn.bytes().all(|b| b.is_ascii_digit())
+            {
+                continue;
+            }
+            note(&format!(
+                "modem feature record: offset={offset:#x} bytes={} emmcid_len={} imeiSv_len={}",
+                end, emmcid.len(), svn.len()
+            ));
+            chosen = Some(record[..end + 1].to_vec());
+            chosen_offset = offset;
+            break;
+        }
+    }
+    let Some(record) = chosen else {
+        note("no valid modem feature record found in oplusreserve1; leaving /dev/mdmfeature empty");
+        return;
+    };
+    let mut target = match OpenOptions::new().write(true).open("/dev/mdmfeature") {
+        Ok(target) => target,
+        Err(e) => {
+            note(&format!("could not open /dev/mdmfeature (record offset {chosen_offset:#x}): {e}"));
+            return;
+        }
+    };
+    use std::io::Write;
+    if let Err(e) = target.write_all(&record) {
+        note(&format!("could not write the modem feature record: {e}"));
+    } else {
+        note("wrote the installed modem feature record to /dev/mdmfeature before the modem starts");
+    }
+}
+
 fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     let radio = id(known, "radio", 1001);
     let system = id(known, "system", 1000);
@@ -1260,6 +1337,7 @@ fn prepare(known: &HashMap<String, u32>) -> Result<()> {
     if !Path::new("/data/vendor/nicmd/nicm_recovery").exists() {
         ensure_file("/data/vendor/nicmd/nicm_recovery", b"", 0o660, radio, radio)?;
     }
+    load_oem_modem_features();
     prepare_modem_config(radio)?;
     Ok(())
 }
