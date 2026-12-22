@@ -1073,7 +1073,19 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
                 note("ril: could not tear down the active RIL call");
                 break;
             }
+            if *mode == "direct" && result.responded {
+                note("ril: direct setup answered; not asking qcrild to re-power the radio");
+                break;
+            }
             continue;
+        }
+        if *mode == "direct" && result.responded {
+            // A real setupDataCall response means qcrild was already usable.
+            // Calling enableModem/setRadioPower only to retry would make the
+            // modem fall from 5G to LTE on this phone and lose the user's
+            // network. Keep the current radio and go straight to direct QMI.
+            note("ril: direct setup answered; not asking qcrild to re-power the radio");
+            break;
         }
     }
 

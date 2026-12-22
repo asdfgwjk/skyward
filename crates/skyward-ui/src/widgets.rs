@@ -570,7 +570,7 @@ fn cell_mark(c: &mut Canvas, t: &Theme, f: &Fonts, mark: CellMark, right: f32, c
     if let Some(label) = mark.label {
         // ColorOS 17 leaves the upper-left of the signal cells free for the
         // compact network type (5, 4, 3G, 3G+, 4G+) or the roaming R.
-        c.text(&f.speed, label, x0 + m.dp(2.2), top + m.dp(6.15), m.dp(6.4), ink, None);
+        c.text(&f.speed, label, x0 + m.dp(2.2), top + m.dp(4.95), m.dp(6.4), ink, None);
     }
     x0
 }
