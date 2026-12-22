@@ -4995,19 +4995,73 @@ pub fn advanced(cx: &Ctx) -> Frame {
     Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
 }
 
-/// The mobile-data page: its switch and what the baseband did.
+/// The mobile-data page: the two SIM cards, the default data SIM, its
+/// switch and what the baseband did.
 pub fn cellular(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
-    let top = t.m.content_top;
+    let m = &t.m;
+    let top = m.content_top;
     let on = matches!(s.cellular, Cellular::On(_) | Cellular::Starting | Cellular::Stopping);
-    let switch = widgets::list(&mut c, t, f, top, &[
-        Row::new(l.among("移动数据", "移動數據", "Mobile data"))
-            .icon(GREEN, Icon::Phone)
-            .trail(Trail::Switch(on)),
+    let mut out = Vec::new();
+    let link = &s.cellular_link;
+    let sim_name = |i: usize| -> String {
+        let operator = link.operator[i].trim();
+        if operator.is_empty() { format!("SIM {}", i + 1) } else { format!("{operator}{}", i + 1) }
+    };
+    let sim_number = |i: usize| -> String {
+        if !link.present[i] {
+            l.among("等待 SIM 状态", "等待 SIM 狀態", "Waiting for SIM state").to_string()
+        } else if link.number[i].is_empty() {
+            l.among("号码未读取", "號碼未讀取", "Number unavailable").to_string()
+        } else {
+            link.number[i].clone()
+        }
+    };
+
+    // Two SIM cards side by side, as the stock mobile-network page shows
+    // them: the slot badge, the carrier with its slot number and the number
+    // read from the SIM.
+    let card_gap = m.dp(12.0);
+    let card_w = (m.w as f32 - m.margin * 2.0 - card_gap) / 2.0;
+    let card_h = m.dp(124.0);
+    for i in 0..2 {
+        let x = m.margin + i as f32 * (card_w + card_gap);
+        let y = top;
+        c.fill_round_rect(x, y, card_w, card_h, m.card_radius, t.pal.card);
+        let badge = m.dp(30.0);
+        let bx = x + m.dp(18.0);
+        let by = y + m.dp(18.0);
+        c.fill_round_rect(bx, by, badge, badge, m.dp(8.0), if i == 0 { GREEN } else { BLUE });
+        c.text_center(&f.value, &(i + 1).to_string(), bx + badge / 2.0, by + badge / 2.0, m.dp(17.0), Rgba::rgb(255, 255, 255));
+        let name = sim_name(i);
+        let number = sim_number(i);
+        c.text_top(&f.heading, &name, x + m.dp(18.0), y + m.dp(60.0), m.row_title_px, t.pal.text, Some(card_w - m.dp(36.0)));
+        c.text_top(&f.body, &number, x + m.dp(18.0), y + m.dp(88.0), m.sub_px, t.pal.subtitle, Some(card_w - m.dp(36.0)));
+    }
+    let mut y = top + card_h;
+
+    // The reference's default-data row: a choice, not two independent
+    // data switches. Tapping it moves the one default data SIM to the other.
+    let selected = if s.cellular_data[1] { 1 } else if s.cellular_data[0] { 0 } else { usize::MAX };
+    let current = if selected < 2 {
+        sim_name(selected)
+    } else {
+        l.among("未选择", "未選擇", "Not selected").to_string()
+    };
+    let target: u8 = if selected == 0 { 2 } else { 1 };
+    let default = widgets::list(&mut c, t, f, y + m.card_gap, &[
+        Row::new(l.among("默认上网", "預設上網", "Default data")).trail(Trail::Choice(&current)),
     ]);
-    let mut out = hits(&switch.rows, &[Action::CellularToggle]);
-    let mut y = switch.bottom;
+    out.extend(hits(&default.rows, &[Action::CellularDataToggle(target)]));
+    y = default.bottom;
+
+    let switch = widgets::list(&mut c, t, f, y + m.card_gap, &[
+        Row::new(l.among("移动数据", "移動數據", "Mobile data")).trail(Trail::Switch(on)),
+    ]);
+    out.extend(hits(&switch.rows, &[Action::CellularToggle]));
+    y = switch.bottom;
+
     let status = match &s.cellular {
         Cellular::Off => l.among("未启动。打开后才会启动 modem。", "未啟動。開啟後才會啟動 modem。", "Off. The modem is started only when this is turned on.").to_string(),
         Cellular::Starting => l.among("正在启动 modem 和数据连接…", "正在啟動 modem 和資料連線…", "Starting the modem and the data connection…").to_string(),
@@ -5035,37 +5089,6 @@ pub fn cellular(cx: &Ctx) -> Frame {
     if !status.is_empty() {
         y = widgets::footnote(&mut c, t, f, y, &status);
     }
-    let sim_status = |i: usize| -> String {
-        let link = &s.cellular_link;
-        let op = link.operator[i].as_str();
-        let tech = link.technology[i].as_str();
-        if !link.present[i] && link.bars[i].is_none() {
-            l.among("等待 SIM 状态", "等待 SIM 狀態", "Waiting for SIM state").to_string()
-        } else if op.is_empty() && tech.is_empty() {
-            l.among("数据开关", "資料開關", "Data switch").to_string()
-        } else if tech.is_empty() {
-            format!("{} · {op}", l.among("数据", "資料", "Data"))
-        } else {
-            format!("{} · {op} · {tech}", l.among("数据", "資料", "Data"))
-        }
-    };
-    let sims = widgets::list(&mut c, t, f, y + t.m.card_gap, &[
-        Row::new("SIM 1").icon(GREEN, Icon::Phone).subtitle(&sim_status(0)).trail(Trail::Switch(s.cellular_data[0])),
-        Row::new("SIM 2").icon(GREEN, Icon::Phone).subtitle(&sim_status(1)).trail(Trail::Switch(s.cellular_data[1])),
-    ]);
-    out.extend(hits(&sims.rows, &[Action::CellularDataToggle(1), Action::CellularDataToggle(2)]));
-    y = sims.bottom;
-    y = widgets::footnote(
-        &mut c,
-        t,
-        f,
-        y,
-        l.among(
-            "两个数据开关互斥，和系统中的默认数据卡一样；关闭正在使用数据的卡后，两张卡都不建立数据呼叫。",
-            "兩個資料開關互斥，和系統中的預設資料卡一樣；關閉正在使用資料的卡後，兩張卡都不建立資料呼叫。",
-            "The two data switches are exclusive, like the system's default-data SIM; turning the active one off leaves neither SIM on data.",
-        ),
-    );
     if !matches!(s.data, Data::Open) {
         y = widgets::footnote(
             &mut c,

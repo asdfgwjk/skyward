@@ -42,6 +42,7 @@ hex = { workspace = true }
 skyward-backup = { path = "../skyward-backup" }
 skyward-binder = { path = "../skyward-binder" }
 skyward-crypto = { path = "../skyward-crypto" }
+rusqlite = { version = "0.40.2", features = ["bundled"] }
 skyward-files = { path = "../skyward-files" }
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 libc = { workspace = true }

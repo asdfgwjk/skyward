@@ -230,6 +230,11 @@ fn note(text: &str) {
 /// while the lock is still up, but qcrild needs /data and waits for this.
 pub const DATA_OPEN_MARKER: &str = "/skyward/run/data-open";
 
+/// The stock telephony database's SIM numbers, written once /data opens.
+/// qcrild/QMI can also supply them; the database is the fallback for modems
+/// whose DMS GetMSISDN has no subscription binding.
+pub const SIM_NUMBERS_STATUS: &str = "/skyward/run/sim-numbers.status";
+
 struct BasebandStart {
     started: Vec<(&'static str, u32)>,
     parts: Vec<String>,
@@ -336,6 +341,93 @@ fn start_baseband(
         }
     }
     BasebandStart { started, parts, modem_path, modem_name, modem_started: modem_was_offline }
+}
+
+fn clean_telephony_number(raw: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in raw.trim().chars().enumerate() {
+        if ch.is_ascii_digit() {
+            out.push(ch);
+        } else if ch == '+' && i == 0 {
+            out.push(ch);
+        } else if ch == ' ' || ch == '-' || ch == '(' || ch == ')' {
+            continue;
+        } else {
+            return String::new();
+        }
+    }
+    if out.len() < 3 || out.len() > 24 || out == "+" {
+        String::new()
+    } else {
+        out
+    }
+}
+
+/// Read the stock TelephonyProvider's siminfo table for the two physical
+/// SIMs. The provider stores the user's line numbers there; this is the same
+/// source the stock mobile-network page displays.
+fn stock_sim_numbers() -> [String; 2] {
+    const DATABASES: [&str; 5] = [
+        "/data/user_de/0/com.android.providers.telephony/databases/telephony.db",
+        "/data_mirror/data_de/null/0/com.android.providers.telephony/databases/telephony.db",
+        "/data/data/com.android.providers.telephony/databases/telephony.db",
+        "/data/user/0/com.android.providers.telephony/databases/telephony.db",
+        "/data_mirror/data_ce/null/0/com.android.providers.telephony/databases/telephony.db",
+    ];
+    let mut numbers = [String::new(), String::new()];
+    for path in DATABASES {
+        if !Path::new(path).is_file() {
+            continue;
+        }
+        let Ok(db) = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+            continue;
+        };
+        let Ok(mut statement) = db.prepare("SELECT sim_id, number FROM siminfo") else {
+            continue;
+        };
+        let Ok(rows) = statement.query_map([], |row| {
+            let sim: i64 = row.get(0)?;
+            let number: Option<String> = row.get(1)?;
+            Ok((sim, number))
+        }) else {
+            continue;
+        };
+        let mut found = false;
+        for row in rows.flatten() {
+            let (sim, number) = row;
+            if !(0..=1).contains(&sim) {
+                continue;
+            }
+            let Some(number) = number else { continue };
+            let number = clean_telephony_number(&number);
+            if number.is_empty() {
+                continue;
+            }
+            numbers[sim as usize] = number;
+            found = true;
+        }
+        if found {
+            break;
+        }
+    }
+    numbers
+}
+
+fn write_stock_sim_numbers() {
+    let numbers = stock_sim_numbers();
+    if numbers[0].is_empty() && numbers[1].is_empty() {
+        return;
+    }
+    let body = format!("number1={}\nnumber2={}\n", numbers[0], numbers[1]);
+    if let Err(e) = fs::write(SIM_NUMBERS_STATUS, body) {
+        note(&format!("could not write the stock SIM numbers: {e}"));
+    } else {
+        note(&format!(
+            "stock telephony numbers: sim1={} sim2={}",
+            if numbers[0].is_empty() { "no" } else { "yes" },
+            if numbers[1].is_empty() { "no" } else { "yes" }
+        ));
+    }
 }
 
 /// Finish the baseband once /data is open: bring up qcrild for RIL, or the
@@ -445,6 +537,9 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
     note(&format!("modem {modem_name} state {:?}; using the direct QMI path", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));
     let baseband = start_baseband(&known, modem_path, modem_name, data_sim, data_on);
     wait_for_data_open();
+    // The stock database holds the same line numbers its mobile-network
+    // page shows; read it off the startup path.
+    std::thread::spawn(write_stock_sim_numbers);
     if let Err(e) = prepare(&known) {
         note(&format!("prepare radio data files: {e:#}"));
     }

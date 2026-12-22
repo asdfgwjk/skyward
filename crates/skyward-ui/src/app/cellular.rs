@@ -214,14 +214,25 @@ mod tests {
     }
 
     #[test]
-    fn the_cellular_page_offers_the_switch_and_both_sim_data_switches() {
+    fn the_cellular_page_offers_the_switch_and_a_default_data_choice() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Cellular, W, H, PPD);
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularToggle));
-        assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularDataToggle(1)));
-        assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularDataToggle(2)));
+        let choices: Vec<_> = frame.hits.iter().filter_map(|hit| match hit.action {
+            Action::CellularDataToggle(sim) => Some(sim),
+            _ => None,
+        }).collect();
+        assert_eq!(choices, vec![2], "the default-data row chooses the other SIM");
         assert!(!frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::Logs)), "the cellular page no longer carries the report/logs block");
+
+        let _ = app.act(Action::CellularDataToggle(2), 0);
+        let frame = app.frame(&f, &i);
+        let choices: Vec<_> = frame.hits.iter().filter_map(|hit| match hit.action {
+            Action::CellularDataToggle(sim) => Some(sim),
+            _ => None,
+        }).collect();
+        assert_eq!(choices, vec![1]);
     }
 
     #[test]

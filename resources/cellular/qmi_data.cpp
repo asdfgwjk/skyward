@@ -22,6 +22,7 @@
 #include <map>
 #include <sstream>
 #include <chrono>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -409,6 +410,43 @@ SignalInfo QuerySignal(QmiClient &nas) {
   return out;
 }
 
+std::string ValidMsisdn(const std::vector<uint8_t> &bytes) {
+  std::string s(bytes.begin(), bytes.end());
+  while (!s.empty() && (s.back() == '\0' || std::isspace(static_cast<unsigned char>(s.back())))) s.pop_back();
+  if (s.size() < 3 || s.size() > 24) return "";
+  size_t i = 0;
+  if (s[0] == '+') i = 1;
+  if (i == s.size()) return "";
+  for (; i < s.size(); ++i)
+    if (!std::isdigit(static_cast<unsigned char>(s[i]))) return "";
+  return s;
+}
+
+// DMS Get MSISDN (0x0024) is per subscription. The phone shows one DMS
+// endpoint, so bind a fresh client to the slot (0 = primary, 1 = secondary)
+// before asking. The primary may already be the default and can work
+// without the bind when the firmware does not implement it.
+std::string QueryMsisdn(const Endpoint &dms_endpoint, int slot) {
+  for (int binding : {slot - 1, -1}) {
+    if (slot == 2 && binding < 0) continue;
+    try {
+      QmiClient dms(dms_endpoint);
+      if (binding >= 0) {
+        Bytes bind;
+        Tlv(bind, 1, Words({static_cast<uint32_t>(binding)}));
+        dms.Call(0x54, bind, 2);
+      }
+      const auto reply = dms.Call(0x24, {}, 2);
+      std::string number = ValidMsisdn(Field(reply, 1));
+      if (!number.empty()) return number;
+    } catch (const std::exception &) {
+      // Not provisioned or this firmware has no subscription bind; the
+      // next variant, or no number, is fine.
+    }
+  }
+  return "";
+}
+
 void ReadBothSignals(QmiClient &data_nas, QmiClient *other_nas, int data_sim,
                      SignalInfo &sim1, SignalInfo &sim2) {
   SignalInfo data;
@@ -463,23 +501,25 @@ void WriteMobileStatus(const std::string &text) {
 std::string MobileStatus(bool connected, bool data_on, int data_sim,
                          const SignalInfo &sim1, const SignalInfo &sim2, bool sim2_present,
                          const std::string &address, const std::string &gateway,
-                         const std::string &dns1, const std::string &dns2, int mtu) {
+                         const std::string &dns1, const std::string &dns2, int mtu,
+                         const std::string &number1, const std::string &number2) {
   std::ostringstream status;
   status << "state=up\n";
   status << "data_on=" << (data_on ? 1 : 0) << "\n";
   status << "data_sim=" << data_sim << "\n";
   status << "connected=" << (connected ? 1 : 0) << "\n";
-  auto emit = [&](int slot, const SignalInfo &signal, bool present) {
+  auto emit = [&](int slot, const SignalInfo &signal, bool present, const std::string &number) {
     status << "present" << slot << "=" << (present ? 1 : 0) << "\n";
     status << "bars" << slot << "=" << (present ? signal.bars : -1) << "\n";
     status << "signal" << slot << "_valid=" << (present && signal.valid ? 1 : 0) << "\n";
     status << "signal" << slot << "_dbm=" << signal.dbm << "\n";
     status << "technology" << slot << "=" << (present ? signal.technology : "") << "\n";
     status << "operator" << slot << "=" << (present ? signal.operator_name : "") << "\n";
+    status << "number" << slot << "=" << (present ? number : "") << "\n";
     status << "roaming" << slot << "=" << (present && signal.roaming ? 1 : 0) << "\n";
   };
-  emit(1, sim1, true);
-  emit(2, sim2, sim2_present);
+  emit(1, sim1, true, number1);
+  emit(2, sim2, sim2_present, number2);
   if (connected) {
     status << "address=" << address << "\n";
     status << "gateway=" << gateway << "\n";
@@ -563,7 +603,8 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   }
   if (!found) Fail("the modem's DMS/NAS/WDS services are not available");
   Log("modem QMI services found on node " + std::to_string(nas_endpoint.node));
-  QmiClient dms(Find(endpoints, 2, nas_endpoint.node));
+  const Endpoint dms_endpoint = Find(endpoints, 2, nas_endpoint.node);
+  QmiClient dms(dms_endpoint);
   Bytes online;
   Tlv(online, 1, {0});
   try {
@@ -601,16 +642,21 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   if (!data_on) {
     SignalInfo sim1{}, sim2{};
     ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
+    std::string number1, number2;
     WriteMobileStatus(MobileStatus(false, false, subscription, sim1, sim2, other_bound,
-                                   "", "", "", "", 1500));
+                                   "", "", "", "", 1500, number1, number2));
     Log("signal-only mode; bars1=" + std::to_string(sim1.bars) +
         " bars2=" + std::to_string(sim2.bars) +
         " tech1=" + sim1.technology + " tech2=" + sim2.technology);
+    number1 = QueryMsisdn(dms_endpoint, 1);
+    number2 = QueryMsisdn(dms_endpoint, 2);
+    Log("MSISDN read: sim1=" + std::string(number1.empty() ? "no" : "yes") +
+        " sim2=" + std::string(number2.empty() ? "no" : "yes"));
     for (;;) {
       if (!WaitForStop(3)) return;
       ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
       WriteMobileStatus(MobileStatus(false, false, subscription, sim1, sim2, other_bound,
-                                     "", "", "", "", 1500));
+                                     "", "", "", "", 1500, number1, number2));
     }
   }
   // Only the data path creates and binds a WDS client. Holding a WDS
@@ -763,12 +809,17 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   WriteResolver(dns1, dns2);
   SignalInfo sim1{}, sim2{};
   ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
+  std::string number1, number2;
   WriteMobileStatus(MobileStatus(true, true, subscription, sim1, sim2, other_bound,
-                                 address, gateway, dns1, dns2, mtu));
+                                 address, gateway, dns1, dns2, mtu, number1, number2));
   Log("connected iface=" + g_interface + " ip=" + address + " gw=" + gateway +
       " dns=" + dns1 + "," + dns2 + " mtu=" + std::to_string(mtu) +
       " bars1=" + std::to_string(sim1.bars) + " bars2=" + std::to_string(sim2.bars) +
       " tech1=" + sim1.technology + " tech2=" + sim2.technology);
+  number1 = QueryMsisdn(dms_endpoint, 1);
+  number2 = QueryMsisdn(dms_endpoint, 2);
+  Log("MSISDN read: sim1=" + std::string(number1.empty() ? "no" : "yes") +
+      " sim2=" + std::string(number2.empty() ? "no" : "yes"));
   for (;;) {
     if (!WaitForStop(3)) {
       call_guard.active = false;
@@ -796,7 +847,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
     try {
       ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
       WriteMobileStatus(MobileStatus(true, true, subscription, sim1, sim2, other_bound,
-                                     address, gateway, dns1, dns2, mtu));
+                                     address, gateway, dns1, dns2, mtu, number1, number2));
     } catch (const std::exception &error) {
       Log(std::string("signal refresh failed: ") + error.what());
     }

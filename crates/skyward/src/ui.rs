@@ -3268,6 +3268,10 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 fields.get("operator1").copied().unwrap_or("").to_string(),
                 fields.get("operator2").copied().unwrap_or("").to_string(),
             ],
+            number: [
+                fields.get("number1").copied().unwrap_or("").to_string(),
+                fields.get("number2").copied().unwrap_or("").to_string(),
+            ],
             roaming: [flag("roaming1"), flag("roaming2")],
             address: fields.get("address").copied().unwrap_or("").to_string(),
             gateway: fields.get("gateway").copied().unwrap_or("").to_string(),
@@ -3305,6 +3309,23 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                     (a, _) if !a.is_empty() => a.to_string(),
                     _ => String::new(),
                 };
+            }
+        }
+        if link.number.iter().any(String::is_empty)
+            && let Ok(text) = fs::read_to_string(cellular::SIM_NUMBERS_STATUS)
+        {
+            for line in text.lines() {
+                if let Some((name, value)) = line.split_once('=') {
+                    let index = match name.trim() {
+                        "number1" => 0usize,
+                        "number2" => 1usize,
+                        _ => continue,
+                    };
+                    let value = value.trim();
+                    if link.number[index].is_empty() && !value.is_empty() {
+                        link.number[index] = value.to_string();
+                    }
+                }
             }
         }
         Some(link)

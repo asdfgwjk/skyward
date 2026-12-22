@@ -398,6 +398,9 @@ pub struct CellularLink {
     pub signal_dbm: [Option<i32>; 2],
     pub technology: [String; 2],
     pub operator: [String; 2],
+    /// The subscriber numbers QMI read from each SIM, when the carrier
+    /// provisioned them. Empty when unavailable.
+    pub number: [String; 2],
     /// Whether each SIM is registered on a roaming network.
     pub roaming: [bool; 2],
     pub address: String,
