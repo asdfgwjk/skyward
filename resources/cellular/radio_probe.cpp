@@ -97,6 +97,8 @@ struct SharedState {
     SetupDataCallResult setupResult{};
     bool deactivateSeen = false;
     RadioResponseInfo deactivateInfo{};
+    bool profileSeen = false;
+    RadioResponseInfo profileInfo{};
 };
 
 static bool registered(int32_t state) {
@@ -149,6 +151,12 @@ public:
     }
     ::ndk::ScopedAStatus setDataProfileResponse(const RadioResponseInfo& info) override {
         emit("[radio] setDataProfileResponse serial=%d error=%d", info.serial, (int)info.error);
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->profileSeen = true;
+            state->profileInfo = info;
+        }
+        state->changed.notify_all();
         return ::ndk::ScopedAStatus::ok();
     }
     ::ndk::ScopedAStatus setDataThrottlingResponse(const RadioResponseInfo& info) override {
@@ -693,6 +701,19 @@ int main(int argc, char** argv) {
             {
                 std::lock_guard<std::mutex> guard(state->lock);
                 seen = state->attachSeen;
+            }
+            if (seen || std::chrono::steady_clock::now() >= until) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    {
+        report("data.setDataProfile", data->setDataProfile(251, std::vector<DataProfileInfo>{profile}));
+        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        for (;;) {
+            bool seen;
+            {
+                std::lock_guard<std::mutex> guard(state->lock);
+                seen = state->profileSeen;
             }
             if (seen || std::chrono::steady_clock::now() >= until) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
