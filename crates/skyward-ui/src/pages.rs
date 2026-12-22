@@ -5016,10 +5016,11 @@ pub fn cellular(cx: &Ctx) -> Frame {
             let link = &s.cellular_link;
             let i = (link.data_sim.saturating_sub(1) as usize).min(1);
             let route = if link.address.is_empty() { String::new() } else { format!(" · {}", link.address) };
+            let source = if link.ril { "RIL/DSI" } else { "QMI" };
             l.among(
-                format!("已连接：{} {} {}{}", link.technology[i], link.operator[i], route, ""),
-                format!("已連線：{} {} {}{}", link.technology[i], link.operator[i], route, ""),
-                format!("Connected: {} {}{}", link.technology[i], link.operator[i], route),
+                format!("已连接（{source}）：{} {} {}{}", link.technology[i], link.operator[i], route, ""),
+                format!("已連線（{source}）：{} {} {}{}", link.technology[i], link.operator[i], route, ""),
+                format!("Connected ({source}): {} {}{}", link.technology[i], link.operator[i], route),
             )
         }
         Cellular::On(_report) if s.cellular_link.data_on && !s.cellular_link.connected => {

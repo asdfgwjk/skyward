@@ -401,6 +401,9 @@ pub struct CellularLink {
     pub address: String,
     pub gateway: String,
     pub dns: String,
+    /// Whether this link came through qcrild's RIL/DSI setupDataCall
+    /// rather than the direct QMI helper.
+    pub ril: bool,
 }
 
 /// The experimental cellular switch: off until the user starts the baseband.

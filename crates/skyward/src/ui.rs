@@ -3238,6 +3238,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             address: fields.get("address").copied().unwrap_or("").to_string(),
             gateway: fields.get("gateway").copied().unwrap_or("").to_string(),
             dns,
+            ril: false,
         };
         // RIL/DSI data calls do not use the direct QMI helper's connected
         // fields. The helper still supplies the two SIMs' signal, while this
@@ -3255,6 +3256,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 }
                 link.connected = true;
                 link.data_on = true;
+                link.ril = true;
                 if let Some(value) = overlay.get("address") { link.address = (*value).to_string(); }
                 if let Some(value) = overlay.get("gateway") { link.gateway = (*value).to_string(); }
                 let dns1 = overlay.get("dns1").copied().unwrap_or("");
