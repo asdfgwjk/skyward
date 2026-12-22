@@ -3,7 +3,7 @@
 
 use crate::services;
 use anyhow::{Context, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -19,10 +19,21 @@ const REMOTE_PROC: &str = "/sys/class/remoteproc";
 
 /// The programs that bring the radio up, and the socket and data folders
 /// their init scripts make before them.
+const NICMD: &str = "/vendor/bin/nicmd";
+const QCRILD: &str = "/vendor/bin/hw/qcrilNrd";
+const QCRILD_RUN: &str = "/system/bin/qcrilNrd";
 /// The installed system's service directory program, which takes the
 /// binder device to serve as its argument. The recovery's own is built for
 /// Android 15 and numbers its methods as that version does; qcrild is
 /// built against the installed Android 17 and cannot register with it.
+const SYSTEM_SERVICEMANAGER: &str = "/mnt/system/system/bin/servicemanager";
+const VNDSERVICEMANAGER: &str = "/vendor/bin/vndservicemanager";
+const PM_SERVICE: &str = "/vendor/bin/pm-service";
+const VNDBINDER: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
+const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
+const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
+const RADIO_SERVICES_WAIT: Duration = Duration::from_secs(30);
+const RADIO_PROBE: &str = "/system/bin/skyward-radio";
 const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
 /// The modem's remote-storage server. The modem reads its persistent files
 /// through this QMI service; without it the modem stack does not finish
@@ -255,6 +266,9 @@ fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name:
             parts.push(why);
         }
     }
+    // Bring qcrild/RIL up beside the direct QMI data helper. Its AIDL
+    // diagnostic runs in the background; direct QMI remains the data path.
+    start_ril_stack(known, &mut started, &mut parts);
     let report = parts.join("; ");
     note(&format!("direct baseband start finished: {report}"));
     Outcome {
@@ -310,6 +324,322 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
     };
     note(&format!("modem {modem_name} state {:?}; using the direct QMI path", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));
     run_direct_qmi(&known, modem_path, modem_name, data_sim, data_on)
+}
+
+fn vendor_services(installed_sdk: u32) -> Result<Vec<String>> {
+    let binder = skyward_binder::driver::Binder::vendor()?;
+    skyward_binder::service::names_with_sdk(&binder, installed_sdk)
+}
+
+/// The radio services the phone's service directories now hold. qcrild
+/// adds them to the vendor directory, as a vendor AIDL program; the
+/// recovery's own directory is checked too for a service that lands there.
+fn radio_services(installed_sdk: u32) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Ok(binder) = skyward_binder::driver::Binder::open()
+        && let Ok(list) = skyward_binder::service::names(&binder)
+    {
+        names.extend(list);
+    }
+    if let Ok(binder) = skyward_binder::driver::Binder::vendor()
+        && let Ok(list) = skyward_binder::service::names_with_sdk(&binder, installed_sdk)
+    {
+        names.extend(list);
+    }
+    names.sort();
+    names.dedup();
+    names.into_iter().filter(|name| name.contains("radio") || name.contains("qcril")).collect()
+}
+
+/// Wait until a folder the started program makes an entry in has one, at
+/// most for `within`. A program that does not make one still leaves the
+/// rest of the start to run.
+fn wait_for_any(parent: &str, within: Duration) {
+    let until = Instant::now() + within;
+    while Instant::now() < until {
+        if fs::read_dir(parent).ok().is_some_and(|mut entries| entries.next().is_some()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+
+fn add_vnd_service_contexts() {
+    let from = "/vendor/etc/selinux/vndservice_contexts";
+    let into = "/system/etc/selinux/plat_service_contexts";
+    let Ok(source) = fs::read_to_string(from) else {
+        note(&format!("could not read {from}"));
+        return;
+    };
+    let Ok(existing) = fs::read_to_string(into) else {
+        note(&format!("could not read {into}"));
+        return;
+    };
+    let names: HashSet<&str> = existing.lines().filter_map(|line| line.split_whitespace().next()).collect();
+    let extra: Vec<&str> = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter(|line| line.split_whitespace().next().is_some_and(|name| !names.contains(name)))
+        .collect();
+    if extra.is_empty() {
+        note(&format!("{into} already held the vendor service names"));
+        return;
+    }
+    let mut merged = existing;
+    if !merged.ends_with('\n') {
+        merged.push('\n');
+    }
+    for line in &extra {
+        merged.push_str(line);
+        merged.push('\n');
+    }
+    match fs::write(into, merged) {
+        Ok(()) => note(&format!("added {} vendor service names to {into}", extra.len())),
+        Err(e) => note(&format!("could not write {into}: {e}")),
+    }
+}
+
+/// The same for qcrild: a copy in /system gives it the installed system's
+/// libbinder and libbinder_ndk instead of the recovery's older copies.
+fn qcrild_binary() -> &'static str {
+    match fs::copy(QCRILD, QCRILD_RUN) {
+        Ok(_) => {
+            match fs::set_permissions(QCRILD_RUN, fs::Permissions::from_mode(0o755)) {
+                Ok(()) => {
+                    note(&format!("qcrild copied to {QCRILD_RUN} for its own linker namespace"));
+                    QCRILD_RUN
+                }
+                Err(e) => {
+                    note(&format!("could not make {QCRILD_RUN} executable: {e}"));
+                    QCRILD
+                }
+            }
+        }
+        Err(e) => {
+            note(&format!("could not copy qcrild to {QCRILD_RUN}: {e}"));
+            QCRILD
+        }
+    }
+}
+
+/// run from /system so the linker gives it the system namespace, where the
+/// installed system's libraries can be reached; a vendor binary keeps the
+/// vendor namespace and falls back to the recovery's own old libbinder.
+fn pm_service_binary() -> &'static str {
+    let copy = "/system/bin/pm-service";
+    match fs::copy(PM_SERVICE, copy) {
+        Ok(_) => {
+            match fs::set_permissions(copy, fs::Permissions::from_mode(0o755)) {
+                Ok(()) => {
+                    note(&format!("pm-service copied to {copy} for its own linker namespace"));
+                    copy
+                }
+                Err(e) => {
+                    note(&format!("could not make {copy} executable: {e}"));
+                    PM_SERVICE
+                }
+            }
+        }
+        Err(e) => {
+            note(&format!("could not copy pm-service to {copy}: {e}"));
+            PM_SERVICE
+        }
+    }
+}
+
+/// The installed system's programs at the first stage ask for their own
+/// loader under /system/bin/bootstrap, which a recovery does not carry.
+/// The installed system's manager is one of them; give it the runtime
+/// bundle's loader, as the phone's own recovery does for its key programs.
+fn ensure_bootstrap_loader() {
+    let loader = Path::new("/system/bin/bootstrap/linker64");
+    if loader.exists() {
+        return;
+    }
+    let from = Path::new("/apex/com.android.runtime/bin/linker64");
+    if !from.is_file() {
+        note(&format!("the runtime bundle has no {}", from.display()));
+        return;
+    }
+    let dir = loader.parent().expect("the loader is in a directory");
+    if let Err(e) = fs::create_dir_all(dir) {
+        note(&format!("could not make {}: {e}", dir.display()));
+        return;
+    }
+    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o755));
+    match std::os::unix::fs::symlink(from, loader) {
+        Ok(()) => note(&format!("{} points at {}", loader.display(), from.display())),
+        Err(e) => note(&format!("could not point {} at {}: {e}", loader.display(), from.display())),
+    }
+}
+
+/// The Android version the installed system was built as, read from its
+/// own build.prop. The recovery is older; the two service managers number
+/// their methods differently.
+fn installed_sdk() -> u32 {
+    if let Ok(text) = fs::read_to_string("/mnt/system/system/build.prop") {
+        for line in text.lines() {
+            if let Some(value) = line.strip_prefix("ro.build.version.sdk=")
+                && let Ok(sdk) = value.trim().parse()
+            {
+                return sdk;
+            }
+        }
+    }
+    35
+}
+
+/// Start the RIL side of the modem beside the direct QMI helper: qcrild,
+/// its vendor binder service, pm-service and nicmd. A background thread waits
+/// for the radio AIDL services and runs the AIDL diagnostic in status mode.
+/// The direct QMI helper stays the data path until RIL setupDataCall is
+/// brought in.
+fn start_ril_stack(
+    known: &HashMap<String, u32>,
+    started: &mut Vec<(&'static str, u32)>,
+    parts: &mut Vec<String>,
+) {
+    let libraries = libraries();
+    let vendor_libs = vendor_libraries();
+    let installed = installed_sdk();
+    let system = Credentials::system(known);
+    ensure_bootstrap_loader();
+    add_vnd_service_contexts();
+
+    if vendor_services(installed).is_err() {
+        let Some(node) = VNDBINDER.iter().copied().find(|p| Path::new(p).exists()) else {
+            let why = "ril: no /dev/vndbinder node".to_string();
+            note(&why);
+            parts.push(why);
+            return;
+        };
+        let mut manager = false;
+        match spawn(SYSTEM_SERVICEMANAGER, &[node], "vndservicemanager", Some(&system), &libraries, None) {
+            Ok(pid) => {
+                std::thread::sleep(Duration::from_millis(250));
+                if alive(pid) {
+                    note(&format!("ril: vndservicemanager pid {pid} on {node}"));
+                    started.push(("vndservicemanager", pid));
+                    manager = true;
+                }
+            }
+            Err(e) => note(&format!("ril: vndservicemanager: {e:#}")),
+        }
+        if !manager {
+            match spawn(
+                VNDSERVICEMANAGER,
+                &[node],
+                "vndservicemanager",
+                Some(&system),
+                &vendor_libs,
+                Some("u:r:vndservicemanager:s0"),
+            ) {
+                Ok(pid) => {
+                    note(&format!("ril: vendor vndservicemanager pid {pid} on {node}"));
+                    started.push(("vndservicemanager", pid));
+                    manager = true;
+                }
+                Err(e) => note(&format!("ril: vendor vndservicemanager: {e:#}")),
+            }
+        }
+        if manager {
+            let until = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < until && vendor_services(installed).is_err() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        if vendor_services(installed).is_err() {
+            let why = "ril: vendor service directory is not readable".to_string();
+            note(&why);
+            parts.push(why);
+        }
+    }
+
+    let pm = pm_service_binary();
+    let mut pm_running = services::running(pm).is_some();
+    for attempt in 1..=3 {
+        if pm_running {
+            break;
+        }
+        match spawn(pm, &[], "pm-service", Some(&system), &libraries, Some("u:r:vendor_per_mgr:s0")) {
+            Ok(pid) => {
+                std::thread::sleep(Duration::from_millis(250));
+                if alive(pid) {
+                    note(&format!("ril: pm-service pid {pid} (attempt {attempt})"));
+                    parts.push(format!("pm-service: pid {pid}"));
+                    started.push(("pm-service", pid));
+                    pm_running = true;
+                }
+            }
+            Err(e) => note(&format!("ril: pm-service: {e:#}")),
+        }
+        if !pm_running && attempt < 3 {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    if !pm_running {
+        parts.push("ril: pm-service did not stay running".into());
+    }
+
+    if services::running(NICMD).is_none() {
+        match spawn(NICMD, &[], "nicmd", None, &libraries, None) {
+            Ok(pid) => {
+                note(&format!("ril: nicmd pid {pid}"));
+                parts.push(format!("nicmd: pid {pid}"));
+                started.push(("nicmd", pid));
+                wait_for_any("/dev/socket/nicmd", Duration::from_secs(2));
+            }
+            Err(e) => note(&format!("ril: nicmd: {e:#}")),
+        }
+    }
+
+    let qcrild = qcrild_binary();
+    if services::running(qcrild).is_none() {
+        let credentials = Credentials::radio(known);
+        for (args, label) in [(&[][..], "qcrild"), (&["-c", "2"][..], "qcrild2")] {
+            match spawn(qcrild, args, label, Some(&credentials), &libraries, Some("u:r:rild:s0")) {
+                Ok(pid) => {
+                    note(&format!("ril: {label} pid {pid}"));
+                    parts.push(format!("{label}: pid {pid}"));
+                    started.push((label, pid));
+                }
+                Err(e) => note(&format!("ril: {label}: {e:#}")),
+            }
+        }
+    }
+
+    // Do not hold the baseband switch open while qcrild registers. The
+    // status-only AIDL probe does not power the radio or start data.
+    std::thread::spawn(move || {
+        let until = Instant::now() + RADIO_SERVICES_WAIT;
+        let mut services: Vec<String> = Vec::new();
+        while Instant::now() < until {
+            services = radio_services(installed);
+            if services.iter().any(|name| name.contains("IRadioData/slot1")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        note(&format!("ril: radio services: {services:?}"));
+        let out = "/skyward/run/ril-status.txt";
+        let _ = fs::remove_file(out);
+        if !services.iter().any(|name| name.contains("IRadioData/slot1")) {
+            note("ril: radio data service did not register");
+            return;
+        }
+        let mut cmd = Command::new(RADIO_PROBE);
+        cmd.args(["1", CELLULAR_APN, out, "ngran", "status"]);
+        environment(&mut cmd, &libraries);
+        match cmd.status() {
+            Ok(status) => note(&format!("ril: status probe finished {status}")),
+            Err(e) => note(&format!("ril: status probe could not start: {e}")),
+        }
+        if let Ok(text) = fs::read_to_string(out) {
+            note(&format!("ril: status result: {text:?}"));
+        }
+    });
 }
 
 fn modem_disabled() -> bool {
@@ -368,6 +698,21 @@ impl Credentials {
         Credentials { uid: id(known, "system", 1000), groups, caps: 0 }
     }
 
+    fn radio(known: &HashMap<String, u32>) -> Credentials {
+        let mut groups = Vec::new();
+        for name in QCRILD_GROUPS {
+            if let Some(id) = skyward_sys::ueventd::account(known, name)
+                && !groups.contains(&id)
+            {
+                groups.push(id);
+            }
+        }
+        let caps = QCRILD_CAPABILITIES
+            .iter()
+            .filter_map(|name| skyward_config::capability(name))
+            .fold(0u64, |mask, bit| mask | 1u64 << bit);
+        Credentials { uid: id(known, "radio", 1001), groups, caps }
+    }
 }
 
 fn prctl(option: libc::c_int, a: libc::c_ulong, b: libc::c_ulong) -> io::Result<()> {
@@ -953,6 +1298,14 @@ fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libr
     let mut cmd = Command::new(path);
     cmd.args(args);
     environment(&mut cmd, libraries);
+    if label == "pm-service" {
+        cmd.env("LD_PRELOAD", "/system/lib64/libpm_log.so");
+    } else if label == "qcrild" || label == "qcrild2" {
+        cmd.env(
+            "LD_PRELOAD",
+            "/system/lib64/libqcrild_binder_init.so:/system/lib64/libqcril_trace.so",
+        );
+    }
     if let Some(who) = who {
         let groups = who.groups.clone();
         let gid = groups.first().copied().unwrap_or(1001);
