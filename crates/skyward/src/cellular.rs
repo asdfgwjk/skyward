@@ -844,10 +844,13 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
             std::thread::sleep(Duration::from_secs(1));
         }
     }
-    if !preflight_ready {
-        note("ril: preflight not ready; keeping direct QMI data");
+    if !preflight.sim_ready {
+        note("ril: preflight has no ready SIM; keeping direct QMI data");
         let _ = fs::remove_file(RIL_DATA_STATUS);
         return false;
+    }
+    if !preflight_ready {
+        note("ril: SIM ready but data not registered; trying full RIL power path");
     }
 
     let direct_off = if outcome.qmi.is_some() {
@@ -862,7 +865,8 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
         false
     };
 
-    for mode in ["direct", "full"] {
+    let modes: &[&str] = if preflight.data_registered { &["direct", "full"] } else { &["full"] };
+    for mode in modes {
         let _ = fs::remove_file(out);
         let mut cmd = Command::new(RADIO_PROBE);
         cmd.args([&slot, &apn, out, "ngran", mode]);
