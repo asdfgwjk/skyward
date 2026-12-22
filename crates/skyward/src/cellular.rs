@@ -736,7 +736,7 @@ fn parse_ril_result(text: &str) -> RilResult {
             "slot" => out.slot = value.parse().unwrap_or(0),
             "apn" => out.apn = value.to_string(),
             "ifname" => out.ifname = value.to_string(),
-            "active" => out.active = value == "1" || value.eq_ignore_ascii_case("true"),
+            "active" => out.active = value.parse::<i32>().map(|v| v != 0).unwrap_or_else(|_| value.eq_ignore_ascii_case("true")),
             "responded" => out.responded = value == "1" || value.eq_ignore_ascii_case("true"),
             "error" => out.error = value.parse().unwrap_or(0),
             "cause" => out.cause = value.parse().unwrap_or(0),
@@ -1930,6 +1930,16 @@ fn spawn(path: &str, args: &[&str], label: &str, who: Option<&Credentials>, libr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_active_data_connection_status_is_parsed_as_active() {
+        // AIDL SetupDataCallResult.active uses DATA_CONNECTION_STATUS_ACTIVE=2
+        // and DORMANT=1, not the string "1" the probe used to write.
+        let active = parse_ril_result("responded=1\nerror=0\ncause=0\nactive=2\nifname=rmnet_data0\n");
+        assert!(active.active);
+        assert!(parse_ril_result("active=1\n").active);
+        assert!(!parse_ril_result("active=0\n").active);
+    }
 
     #[test]
     fn the_ril_result_keeps_slot_addresses_and_dns() {
