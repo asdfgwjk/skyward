@@ -34,6 +34,7 @@ const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
 /// through this QMI service; without it the modem stack does not finish
 /// coming up. The phone's init starts it in class core, before qcrild.
 const RMT_STORAGE: &str = "/vendor/bin/rmt_storage";
+const TFTP_SERVER: &str = "/vendor/bin/tftp_server";
 const VNDBINDER: [&str; 2] = ["/dev/vndbinder", "/dev/binderfs/vndbinder"];
 const QCRILD_GROUPS: [&str; 10] = ["radio", "cache", "inet", "misc", "audio", "log", "readproc", "wakelock", "oem_2901", "oem_2912"];
 const QCRILD_CAPABILITIES: [&str; 3] = ["BLOCK_SUSPEND", "NET_ADMIN", "NET_RAW"];
@@ -178,6 +179,93 @@ fn revive_dead_qcrild(qcrild: &str, started: &mut Vec<(&'static str, u32)>, who:
     }
 }
 
+/// AERA-style modem bring-up: do not start qcrild/pm-service. Register the
+/// storage and RFS services, then start the modem remoteproc directly and let
+/// the direct QMI helper put DMS online and create the data call.
+fn run_direct_qmi(known: &HashMap<String, u32>, modem_path: PathBuf, modem_name: String) -> Outcome {
+    let libraries = libraries();
+    let vendor_libs = vendor_libraries();
+    let system = Credentials::system(known);
+    let mut started: Vec<(&'static str, u32)> = Vec::new();
+    let mut parts = Vec::new();
+    for (path, label, who, libs, domain) in [
+        (PD_MAPPER, "pd-mapper", Some(&system), &vendor_libs, Some("u:r:vendor_pd_mapper:s0")),
+        (RMT_STORAGE, "rmt_storage", None, &libraries, None),
+        (TFTP_SERVER, "tftp-server", None, &libraries, None),
+    ] {
+        if services::running(path).is_some() {
+            parts.push(format!("{label}: already running"));
+            continue;
+        }
+        match spawn(path, &[], label, who, libs, domain) {
+            Ok(pid) => {
+                note(&format!("{label} started as pid {pid}"));
+                parts.push(format!("{label}: pid {pid}"));
+                started.push((label, pid));
+            }
+            Err(e) => {
+                let why = format!("{label}: {e:#}");
+                note(&why);
+                parts.push(why);
+            }
+        }
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    let state_before = fs::read_to_string(modem_path.join("state")).unwrap_or_default();
+    let modem_was_offline = state_before.trim() != "running";
+    let start_result = if modem_was_offline {
+        fs::write(modem_path.join("state"), "start")
+    } else {
+        Ok(())
+    };
+    match start_result {
+        Ok(()) => {
+            let until = Instant::now() + Duration::from_secs(20);
+            while Instant::now() < until {
+                if fs::read_to_string(modem_path.join("state")).unwrap_or_default().trim() == "running" {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let state = fs::read_to_string(modem_path.join("state")).unwrap_or_default();
+            note(&format!("modem {modem_name} state {state:?} after direct start"));
+            parts.push(format!("modem: direct start ({})", state.trim()));
+        }
+        Err(e) => {
+            let why = format!("modem direct start: {e}");
+            note(&why);
+            parts.push(why);
+        }
+    }
+    match spawn(
+        QMI_DATA,
+        &[CELLULAR_APN, "1"],
+        "qmi-data",
+        None,
+        &libraries,
+        Some("u:r:rild:s0"),
+    ) {
+        Ok(pid) => {
+            note(&format!("qmi-data started as pid {pid} with APN {CELLULAR_APN} for slot 1 (direct modem)"));
+            started.push(("qmi-data", pid));
+        }
+        Err(e) => {
+            let why = format!("qmi-data: {e:#}");
+            note(&why);
+            parts.push(why);
+        }
+    }
+    let report = parts.join("; ");
+    note(&format!("direct baseband start finished: {report}"));
+    Outcome {
+        ok: true,
+        report,
+        pids: started.iter().map(|(_, pid)| *pid).collect(),
+        modem: Some(modem_path),
+        modem_started: modem_was_offline,
+    }
+}
+
 /// Start the modem, then the two programs that talk to it. Errors after the
 /// modem is running are reported but do not undo it; the switch stays on so
 /// the logs can be read and the page can stop it cleanly.
@@ -228,8 +316,9 @@ fn run() -> Outcome {
     };
     let modem_before = fs::read_to_string(modem_path.join("state")).unwrap_or_default();
     let modem_was_offline = modem_before.trim() != "running";
-    note(&format!("modem {modem_name} state {modem_before:?}; leaving it to pm-service"));
-    parts.push(format!("modem: {}", if modem_was_offline { "left to pm-service" } else { "already running" }));
+    note(&format!("modem {modem_name} state {modem_before:?}; using the direct QMI path"));
+    parts.push(format!("modem: {}", if modem_was_offline { "left to direct start" } else { "already running" }));
+    return run_direct_qmi(&known, modem_path, modem_name);
 
     // The radio and nicmd load libraries from the installed system and the
     // bundles its processes are built against. A recovery's own /system is
