@@ -36,6 +36,7 @@ const RADIO_SERVICES_WAIT: Duration = Duration::from_secs(20);
 const RADIO_PROBE: &str = "/system/bin/skyward-radio";
 pub const RIL_STATUS: &str = "/skyward/run/ril-status.txt";
 pub const RIL_DATA_STATUS: &str = "/skyward/run/ril-data.status";
+const RIL_STOP_STATUS: &str = "/skyward/run/ril-stop.txt";
 const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
 /// The modem's remote-storage server. The modem reads its persistent files
 /// through this QMI service; without it the modem stack does not finish
@@ -112,6 +113,7 @@ pub struct RilResult {
     pub reg_state: i32,
     pub data_registered: bool,
     pub rat: i32,
+    pub deactivated: bool,
 }
 
 pub enum Event {
@@ -680,6 +682,7 @@ fn parse_ril_result(text: &str) -> RilResult {
             "reg_state" => out.reg_state = value.parse().unwrap_or(0),
             "data_registered" => out.data_registered = value == "1",
             "rat" => out.rat = value.parse().unwrap_or(0),
+            "deactivated" => out.deactivated = value == "1",
             "mtu4" => out.mtu = value.parse().unwrap_or(1500),
             "address" => out.addresses.push(value.to_string()),
             "gateway" => out.gateways.push(value.to_string()),
@@ -735,6 +738,36 @@ fn configure_ril_interface(result: &RilResult, data_sim: u8) -> Result<()> {
     );
     fs::write(RIL_DATA_STATUS, overlay).with_context(|| format!("write {RIL_DATA_STATUS}"))?;
     Ok(())
+}
+
+/// Ask qcrild/DSI to tear down one RIL data call by CID. This is used when
+/// setupDataCall left an active call without usable IPv4 settings or netcfg
+/// failed, so the direct QMI fallback can start cleanly.
+fn deactivate_ril_data(data_sim: u8, cid: i32) -> bool {
+    if cid <= 0 {
+        return true;
+    }
+    let out = RIL_STOP_STATUS;
+    let libraries = libraries();
+    let mut cmd = Command::new(RADIO_PROBE);
+    let slot = data_sim.to_string();
+    let apn = cellular_apn();
+    let mode = format!("stop:{cid}");
+    cmd.args([&slot, &apn, out, "ngran", &mode]);
+    environment(&mut cmd, &libraries);
+    let result = match cmd.status() {
+        Ok(status) => {
+            note(&format!("ril: stop probe for cid {cid} finished {status}"));
+            status.success()
+        }
+        Err(e) => {
+            note(&format!("ril: stop probe for cid {cid} could not start: {e}"));
+            false
+        }
+    };
+    let stop = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
+    note(&format!("ril: stop cid={cid} deactivated={} error={}", stop.deactivated, stop.error));
+    result && stop.deactivated && stop.error == 0
 }
 
 /// Try the RIL/DSI data call before direct QMI data. qcrild must have
@@ -859,13 +892,21 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
                 }
                 Err(e) => {
                     note(&format!("ril: {mode} setupDataCall succeeded but netcfg failed: {e:#}"));
+                    if result.active {
+                        deactivate_ril_data(data_sim, result.cid);
+                    }
                     break;
                 }
             }
         }
         if result.active {
-            note(&format!("ril: {mode} left an active call without usable IPv4 settings; not retrying"));
-            break;
+            note(&format!("ril: {mode} left an active call without usable IPv4 settings; tearing it down"));
+            let stopped = deactivate_ril_data(data_sim, result.cid);
+            if !stopped {
+                note("ril: could not tear down the active RIL call");
+                break;
+            }
+            continue;
         }
     }
 

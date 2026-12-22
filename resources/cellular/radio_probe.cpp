@@ -95,6 +95,8 @@ struct SharedState {
     bool setupSeen = false;
     RadioResponseInfo setupInfo{};
     SetupDataCallResult setupResult{};
+    bool deactivateSeen = false;
+    RadioResponseInfo deactivateInfo{};
 };
 
 static bool registered(int32_t state) {
@@ -120,6 +122,11 @@ public:
     }
     ::ndk::ScopedAStatus deactivateDataCallResponse(const RadioResponseInfo& info) override {
         emit("[radio] deactivateDataCallResponse serial=%d error=%d", info.serial, (int)info.error);
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->deactivateSeen = true;
+            state->deactivateInfo = info;
+        }
         return ::ndk::ScopedAStatus::ok();
     }
     ::ndk::ScopedAStatus getDataCallListResponse(const RadioResponseInfo& info, const std::vector<SetupDataCallResult>& list) override {
@@ -558,6 +565,39 @@ int main(int argc, char** argv) {
     };
     status();
     report("network.getAllowedNetworkTypesBitmap", network->getAllowedNetworkTypesBitmap(serial++));
+    if (mode.rfind("stop:", 0) == 0) {
+        const int cid = std::atoi(mode.c_str() + 5);
+        if (cid <= 0) {
+            emit("[radio] stop mode needs a positive cid");
+            return 2;
+        }
+        report("data.deactivateDataCall", data->deactivateDataCall(serial++, cid, DataRequestReason::NORMAL));
+        {
+            auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            for (;;) {
+                bool seen;
+                {
+                    std::lock_guard<std::mutex> guard(state->lock);
+                    seen = state->deactivateSeen;
+                }
+                if (seen || std::chrono::steady_clock::now() >= until) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+        std::lock_guard<std::mutex> guard(state->lock);
+        emit("[radio] stop done cid=%d seen=%d error=%d", cid, state->deactivateSeen ? 1 : 0,
+             (int)state->deactivateInfo.error);
+        if (!out.empty()) {
+            FILE* f = std::fopen(out.c_str(), "w");
+            if (f) {
+                std::fprintf(f, "deactivated=%d\nerror=%d\ncid=%d\n",
+                             state->deactivateSeen && state->deactivateInfo.error == RadioError::NONE ? 1 : 0,
+                             (int)state->deactivateInfo.error, cid);
+                std::fclose(f);
+            }
+        }
+        return 0;
+    }
     if (mode == "status") {
         report("network.getOperator", network->getOperator(serial++));
         for (int i = 0; i < 10; ++i) {
