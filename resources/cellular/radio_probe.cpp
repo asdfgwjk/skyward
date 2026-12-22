@@ -635,8 +635,12 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (mode == "direct") {
-        emit("[radio] direct mode: skipping setRadioPower");
+        emit("[radio] direct mode: skipping enableModem/setRadioPower");
     } else {
+        // Match the stock bring-up order: enable the modem, let it settle,
+        // then ask for the radio. r106 used this same sequence in power mode.
+        report("modem.enableModem", modem->enableModem(serial++, true));
+        std::this_thread::sleep_for(std::chrono::seconds(2));
         report("modem.setRadioPower", modem->setRadioPower(serial++, true, false, false));
         std::this_thread::sleep_for(std::chrono::seconds(1));
     }
