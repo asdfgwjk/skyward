@@ -653,7 +653,7 @@ mod tests {
             (Screen::Advanced, Screen::Relabel),
             (Screen::Settings, Screen::Language),
             (Screen::Settings, Screen::TimeZone),
-            (Screen::About, Screen::Logs),
+            (Screen::About, Screen::Specs),
             (Screen::Specs, Screen::License),
             (Screen::Specs, Screen::FontLicense),
         ];
