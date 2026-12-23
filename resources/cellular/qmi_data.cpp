@@ -423,11 +423,11 @@ std::string ValidMsisdn(const std::vector<uint8_t> &bytes) {
 }
 
 // DMS Get MSISDN (0x0024) is per subscription. The phone shows one DMS
-// endpoint, so bind a fresh client to the slot (0 = primary, 1 = secondary)
+// endpoint, so bind a fresh client to the slot (1 = primary, 2 = secondary)
 // before asking. The primary may already be the default and can work
 // without the bind when the firmware does not implement it.
 std::string QueryMsisdn(const Endpoint &dms_endpoint, int slot) {
-  for (int binding : {slot - 1, -1}) {
+  for (int binding : {slot, -1}) {
     if (slot == 2 && binding < 0) continue;
     try {
       QmiClient dms(dms_endpoint);
@@ -438,6 +438,9 @@ std::string QueryMsisdn(const Endpoint &dms_endpoint, int slot) {
       }
       const auto reply = dms.Call(0x24, {}, 2);
       std::string number = ValidMsisdn(Field(reply, 1));
+      Log("MSISDN sim " + std::to_string(slot) + " " +
+          (binding >= 0 ? "binding " + std::to_string(binding) : std::string("no binding")) +
+          ": " + (number.empty() ? "no" : "yes"));
       if (!number.empty()) return number;
     } catch (const std::exception &) {
       // Not provisioned or this firmware has no subscription bind; the

@@ -3185,9 +3185,7 @@ pub fn about(cx: &Ctx) -> Frame {
     let mut c = long_page(cx);
     let mut out = Vec::new();
     let mut y = about_hero(&mut c, t, f, i, l, top);
-    let (device_bottom, device_hits) = about_device_card(&mut c, t, f, i, l, y + m.card_gap);
-    out.extend(device_hits);
-    y = device_bottom;
+    y = about_device_card(&mut c, t, f, i, l, y + m.card_gap);
     let items = about_specs(i, l);
     let title = about_phone_name(l, &i.model);
     y = widgets::about_specs_card(&mut c, t, f, y + m.card_gap, &title, i.build.as_deref(), &items);
@@ -3258,9 +3256,9 @@ fn about_hero(c: &mut Canvas, t: &Theme, f: &Fonts, i: &DeviceInfo, l: Lang, top
 }
 
 /// The phone name and storage card, with the storage bar under its rows.
-/// Both rows open the detailed device page; a recovery cannot rename the
-/// phone or move the installed system's storage page here.
-fn about_device_card(c: &mut Canvas, t: &Theme, f: &Fonts, i: &DeviceInfo, l: Lang, top: f32) -> (f32, Vec<Hit>) {
+/// The rows are informational; a recovery cannot rename the phone or move
+/// the installed system's storage page here.
+fn about_device_card(c: &mut Canvas, t: &Theme, f: &Fonts, i: &DeviceInfo, l: Lang, top: f32) -> f32 {
     let m = &t.m;
     let (card_x, right) = (m.margin, m.w as f32 - m.margin);
     let w = right - card_x;
@@ -3276,12 +3274,10 @@ fn about_device_card(c: &mut Canvas, t: &Theme, f: &Fonts, i: &DeviceInfo, l: La
         let cy = top + row_h * (index as f32 + 0.5);
         let left = card_x + m.inner;
         c.text_vc(&f.heading, &labels[index], left, cy, m.row_title_px, t.pal.text, None);
-        let chevron_right = right - m.chevron_inset;
-        let value_right = chevron_right - m.chevron_w - m.value_gap;
+        let value_right = right - m.inner;
         let room = (value_right - left - m.dp(20.0)).max(1.0);
         let value_w = c.text_width(&f.value, &values[index], m.sub_px).min(room);
         c.text_vc(&f.value, &values[index], value_right - value_w, cy, m.sub_px, t.pal.subtitle, Some(room));
-        widgets::chevron(c, t, chevron_right, cy, t.pal.chevron);
     }
     if let Some(storage) = &i.storage
         && let Some(free) = storage.free
@@ -3289,11 +3285,7 @@ fn about_device_card(c: &mut Canvas, t: &Theme, f: &Fonts, i: &DeviceInfo, l: La
         let used = (1.0 - free as f32 / storage.total.max(1) as f32).clamp(0.0, 1.0);
         widgets::progress_bar(c, t, card_x + m.inner, top + row_h * 2.0 + m.dp(2.0), w - m.inner * 2.0, used);
     }
-    let hits = vec![
-        Hit { rect: Rect::new(card_x, top, w, row_h), action: Action::Open(Screen::Specs) },
-        Hit { rect: Rect::new(card_x, top + row_h, w, row_h), action: Action::Open(Screen::Specs) },
-    ];
-    (bottom, hits)
+    bottom
 }
 
 /// The specifications of the ColorOS About card. The Ace 6 profile is

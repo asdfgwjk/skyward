@@ -3160,20 +3160,38 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         Ok(())
     }
 
-    /// A SIM data switch changed. Leave the modem and its services up and
-    /// replace only the direct QMI helper, so the data switch is much
-    /// quicker than stopping and starting the whole baseband. If the baseband
-    /// is still starting, the outcome handler applies the choice when it
-    /// arrives.
+    /// A SIM data switch changed. A live RIL/DSI call is handed to the
+    /// other slot without restarting the modem and qcrild; that work runs in
+    /// a worker so the page stays responsive. If the baseband is still
+    /// starting, the outcome handler applies the choice when it arrives.
     fn cellular_data(&mut self, _now: u64) -> Result<()> {
         let (sim, on) = self.cellular_settings();
         if fs::metadata(cellular::RIL_DATA_STATUS).is_ok() {
-            // A RIL/DSI call carries its own interface; replace the whole
-            // baseband so qcrild and the direct helper both take the new
-            // slot/data choice.
             if let Some(outcome) = self.cellular_outcome.take() {
-                cellular::stop(&outcome);
-                self.start_cellular_worker()?;
+                if on {
+                    let backup = outcome.clone();
+                    self.cellular_restart = false;
+                    self.cellular_status_at = None;
+                    self.app.cellular_starting();
+                    self.app.cellular_link(None);
+                    match cellular::Worker::start_switch(outcome, sim) {
+                        Ok(worker) => {
+                            self.cellular_worker = Some(worker);
+                            skyward_sys::kmsg(&format!("cellular: starting fast RIL data switch to slot {sim}"))?;
+                        }
+                        Err(e) => {
+                            skyward_sys::kmsg(&format!("cellular: fast switch worker could not start: {e:#}"))?;
+                            cellular::stop(&backup);
+                            self.start_cellular_worker()?;
+                        }
+                    }
+                } else {
+                    // Turning data off still tears down the RIL call with
+                    // the baseband; the fast helper swap is for a live call
+                    // moving to the other SIM.
+                    cellular::stop(&outcome);
+                    self.start_cellular_worker()?;
+                }
             } else if self.cellular_worker.is_some() {
                 self.cellular_restart = true;
             }

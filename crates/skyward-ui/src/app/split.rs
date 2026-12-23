@@ -1035,13 +1035,21 @@ mod tests {
         assert!(app.light_on(Pane::Sidebar, tb_scroll).is_none());
         assert!(app.light(app.top().1).is_some());
 
-        press(&mut app, Key::VolumeUp, 3200);
+        // The device card is informational now, so the first control in
+        // Detail (Version info) is down the page. VolumeUp first scrolls the
+        // page to its top, then crosses back to Sidebar.
+        for ms in 1..=20u64 {
+            press(&mut app, Key::VolumeUp, 3300 + ms * 10);
+            if app.focus_pane() == Pane::Sidebar {
+                break;
+            }
+        }
         assert_eq!(app.focus_pane(), Pane::Sidebar);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Root))));
 
         // Navigate back up to Settings in Sidebar and activate it with Power.
         for ms in 1..=20u64 {
-            press(&mut app, Key::VolumeUp, 3200 + ms * 10);
+            press(&mut app, Key::VolumeUp, 3600 + ms * 10);
             if lit(&mut app, &f, &i) == Some(Stop::Hit(Action::Open(Screen::Settings))) {
                 break;
             }

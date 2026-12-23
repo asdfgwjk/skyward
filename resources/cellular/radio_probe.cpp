@@ -596,8 +596,8 @@ int main(int argc, char** argv) {
     report("network.getAllowedNetworkTypesBitmap", network->getAllowedNetworkTypesBitmap(serial++));
     if (mode.rfind("stop:", 0) == 0) {
         const int cid = std::atoi(mode.c_str() + 5);
-        if (cid <= 0) {
-            emit("[radio] stop mode needs a positive cid");
+        if (cid < 0) {
+            emit("[radio] stop mode needs a call id");
             return 2;
         }
         report("data.deactivateDataCall", data->deactivateDataCall(serial++, cid, DataRequestReason::NORMAL));

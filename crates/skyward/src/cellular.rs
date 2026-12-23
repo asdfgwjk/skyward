@@ -135,6 +135,17 @@ impl Worker {
         Ok(Worker { worker })
     }
 
+    /// Change the data SIM on a live RIL/DSI baseband without restarting the
+    /// modem and qcrild. A worker is used so the page stays responsive; the
+    /// function falls back to a full baseband start if the fast handoff fails.
+    pub fn start_switch(outcome: Outcome, data_sim: u8) -> Result<Worker> {
+        let worker = skyward_sys::worker::Worker::start("cellular-switch", move |tell| {
+            let outcome = switch_ril(outcome, data_sim);
+            tell.tell(Event::Done(outcome));
+        })?;
+        Ok(Worker { worker })
+    }
+
     pub fn fd(&self) -> RawFd {
         self.worker.fd()
     }
@@ -182,6 +193,51 @@ pub fn active_ril_sim() -> Option<u8> {
         }
     }
     active.then_some(sim).flatten()
+}
+
+/// The call id of an active RIL/DSI data call, as written by the RIL path.
+pub fn active_ril_cid() -> Option<i32> {
+    let text = fs::read_to_string(RIL_DATA_STATUS).ok()?;
+    let mut active = false;
+    let mut cid = None;
+    for line in text.lines() {
+        let Some((name, value)) = line.split_once('=') else { continue };
+        match name.trim() {
+            "active" => active = value.trim() == "1",
+            "cid" => cid = value.trim().parse::<i32>().ok(),
+            _ => {}
+        }
+    }
+    active.then_some(cid).flatten()
+}
+
+/// Move an active RIL data call to the other SIM in place. If the call
+/// cannot be handed off, stop the old stack and run the normal full startup.
+fn switch_ril(mut outcome: Outcome, data_sim: u8) -> Outcome {
+    let (Some(old_sim), Some(cid)) = (active_ril_sim(), active_ril_cid()) else {
+        note("ril: no active data call id for a fast switch; starting the baseband again");
+        stop(&outcome);
+        return run(data_sim, true);
+    };
+    if old_sim == data_sim {
+        note(&format!("ril: fast data switch already on slot {data_sim}"));
+        return outcome;
+    }
+    note(&format!("ril: fast data switch {old_sim}->{data_sim}, cid={cid}"));
+    let known = accounts();
+    if deactivate_ril_data(old_sim, cid) {
+        let _ = fs::remove_file(RIL_DATA_STATUS);
+        let _ = fs::remove_file(RIL_STATUS);
+        if try_ril_data(&known, &mut outcome, data_sim) {
+            note(&format!("ril: fast data switch to slot {data_sim} finished"));
+            return outcome;
+        }
+        note("ril: fast data switch setup failed; starting the baseband again");
+    } else {
+        note("ril: fast data switch deactivate failed; starting the baseband again");
+    }
+    stop(&outcome);
+    run(data_sim, true)
 }
 
 /// Replace only the direct QMI helper, leaving pd-mapper, rmt_storage,
@@ -1005,8 +1061,8 @@ fn configure_ril_interface(result: &RilResult, data_sim: u8) -> Result<()> {
     let technology = rat_technology(result.rat);
     let data_tech = technology.unwrap_or("");
     let overlay = format!(
-        "active=1\ndata_sim={data_sim}\napn={}\nifname={}\naddress={address}/{prefix}\ngateway={gateway}\ndns1={dns1}\ndns2={dns2}\nmtu={}\ntechnology{data_sim}={data_tech}\n",
-        result.apn, result.ifname, result.mtu
+        "active=1\ndata_sim={data_sim}\napn={}\nifname={}\naddress={address}/{prefix}\ngateway={gateway}\ndns1={dns1}\ndns2={dns2}\nmtu={}\ncid={}\ntechnology{data_sim}={data_tech}\n",
+        result.apn, result.ifname, result.mtu, result.cid
     );
     fs::write(RIL_DATA_STATUS, &overlay).with_context(|| format!("write {RIL_DATA_STATUS}"))?;
     // The status bar shows each SIM's registration RAT. Query the other
@@ -1031,7 +1087,7 @@ fn configure_ril_interface(result: &RilResult, data_sim: u8) -> Result<()> {
 /// setupDataCall left an active call without usable IPv4 settings or netcfg
 /// failed, so the direct QMI fallback can start cleanly.
 fn deactivate_ril_data(data_sim: u8, cid: i32) -> bool {
-    if cid <= 0 {
+    if cid < 0 {
         return true;
     }
     let out = RIL_STOP_STATUS;
