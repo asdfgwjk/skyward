@@ -376,8 +376,9 @@ SignalInfo QuerySignal(QmiClient &nas) {
       }
     }
   }
-  // NR service must actually be available; a stored NR measurement alone
-  // is not evidence that the current connection is using 5G.
+  // A 5G SA service list names NR5G directly.  On 5G NSA the serving RAT
+  // stays LTE while NR5G is the secondary data leg, so the signal info
+  // check below also accepts a valid NR5G RSRP beside LTE for the 5G label.
   try {
     const auto info = nas.Call(0x4d, {}, 3);
     const auto &nr = Field(info, 0x4a);
@@ -386,8 +387,14 @@ SignalInfo QuerySignal(QmiClient &nas) {
   int dbm = 0;
   try {
     const auto info = nas.Call(0x4f, {}, 3);
-    if (rat == "5G" && Field(info, 0x17).size() >= 2)
-      dbm = static_cast<int16_t>(U16(Field(info, 0x17).data()));
+    const auto &nr5g = Field(info, 0x17);
+    // 5G NSA reports LTE as the serving RAT while NR5G is the active data
+    // leg. A valid NR5G RSRP beside the LTE serving system is the NSA
+    // indication; without this the phone stays on the 4G label after a data
+    // SIM switch even though the modem has NR5G registered.
+    if (rat == "4G" && nr5g.size() >= 2) rat = "5G";
+    if (rat == "5G" && nr5g.size() >= 2)
+      dbm = static_cast<int16_t>(U16(nr5g.data()));
     else if (rat == "4G" && Field(info, 0x14).size() >= 4)
       dbm = static_cast<int16_t>(U16(&Field(info, 0x14)[2]));
     else if (rat == "3G" && Field(info, 0x13).size() >= 1)

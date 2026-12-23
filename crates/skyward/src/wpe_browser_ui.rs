@@ -30,6 +30,7 @@ use skyward_ui::fling::Fling;
 use skyward_ui::fmt::file_size;
 use skyward_ui::geom::Rect;
 use skyward_ui::lang::{Lang, tri};
+use skyward_ui::motion::Spring;
 use skyward_ui::pinyin::{self, Pinyin, PinyinKey};
 use skyward_ui::widgets::{self, Bar, Cap, Layer};
 use skyward_ui::{Canvas, Fonts, Rgba, Theme};
@@ -51,31 +52,26 @@ const EOF_GRACE_MS: u64 = 600;
 /// repeat interval.
 const REPEAT_DELAY_MS: u64 = 420;
 const REPEAT_EVERY_MS: u64 = 60;
-/// The present cadence, microseconds: the panel's 60 Hz
+/// The present cadence, microseconds: the panel's 120 Hz
 /// period. New frames are read and presented on this fixed
 /// grid, newest only — a frame arriving early waits for its
 /// slot, frames arriving faster than the grid coalesce
 /// unread, and a slot missed by a slow turn resyncs instead
-/// of bursting catch-up presents. There is no vsync handle
-/// in this loop to align to (the surface presents when
-/// drawn), so the grid is the pacing: steady 16.7 ms steps
-/// rather than presents chasing every launcher frame at
-/// whatever phase it landed, which is what swung the rate
-/// and flickered.
-const PRESENT_EVERY_US: u64 = 16_667;
-/// A/B switch (media26-nogrid): when false, frame reads are
-/// not gated to the fixed grid above — a new frame is read
-/// and presented as soon as the loop sees it, leaving the
-/// surface's flip/vsync wait as the only pacing. The grid's
-/// phase owes nothing to the panel's vsync, so grid + flip
-/// double-pacing may quantise presents to the next vsync
-/// (38 fps presented median, 17.6 ms present, 22.7 ms frame
-/// age on 2026-12-14) and coalesce launcher frames unread.
-/// Risk: the grid was added to cure flicker from presents
-/// chasing launcher frames at arbitrary phase; with it off
-/// that flicker may return. Flip back to true to restore
-/// media25 pacing exactly.
-const PRESENT_GRID: bool = false;
+/// of bursting catch-up presents. The browser chrome and its
+/// back-gesture cue are drawn by the same loop, so they follow
+/// the 120 Hz panel while WPE's snapshot path produces page
+/// frames only as fast as its readback allows.
+const PRESENT_EVERY_US: u64 = 8_333;
+/// The present grid is on at the 120 Hz cadence. The browser
+/// chrome, the edge back cue and page transitions draw at
+/// the panel rate; a WPE snapshot that misses its slot
+/// resyncs instead of bursting catch-up presents.
+const PRESENT_GRID: bool = true;
+/// The edge back cue's center sits this many dp above the
+/// touch that began it, as the system back gesture's does.
+const CUE_LIFT_DP: f32 = 9.0;
+/// How long the released edge back cue takes to sink back.
+const CUE_PERIOD: f32 = 0.15;
 /// Presents between `browser present-skyward` timing lines.
 const LOG_EVERY_PRESENTS: u64 = 60;
 /// How many saved addresses the browser keeps, newest first.
@@ -140,6 +136,16 @@ fn back_target(sheet: bool, keyboard: bool, can_back: bool, at_home: bool) -> Ba
     } else {
         BackTarget::Exit
     }
+}
+
+/// The visible back cue during an edge swipe and while it sinks back.
+#[derive(Clone, Copy, Debug)]
+struct EdgeCue {
+    from_left: bool,
+    cy: f32,
+    depth: f32,
+    armed: bool,
+    spring: Option<Spring>,
 }
 
 /// Where a touch that began on the side edge wants to go: a page scroll if
@@ -350,6 +356,8 @@ pub struct Browser {
     lang: Lang,
     dirty: bool,
     finger: Finger,
+    /// The edge-swipe back cue, while the finger is down or after it lifts.
+    edge_cue: Option<EdgeCue>,
     last_pos: (f32, f32),
     button_pressed: Option<usize>,
     /// Address-bar editing: the text as typed. `url_fresh`
@@ -386,7 +394,7 @@ pub struct Browser {
     frame_pending: bool,
     /// When the next frame may be read and presented, on the
     /// monotonic millisecond clock the loop passes in, in
-    /// microseconds so the 16.7 ms grid does not quantise to
+    /// microseconds so the 8.3 ms grid does not quantise to
     /// 16 or 17. Zero until the first present: the first
     /// frame shows at once, not at a slot.
     next_present_us: u64,
@@ -535,6 +543,7 @@ impl Browser {
             lang,
             dirty: true,
             finger: Finger::Idle,
+            edge_cue: None,
             last_pos: (0.0, 0.0),
             button_pressed: None,
             url_edit: None,
@@ -700,6 +709,10 @@ impl Browser {
     /// Whether the panel wants drawing again at `now`: anything
     /// changed, or the address caret blinking.
     pub fn needs_draw(&mut self, now: u64) -> bool {
+        if self.edge_cue.is_some_and(|cue| cue.spring.is_some()) {
+            self.dirty = true;
+            self.chrome_stale = true;
+        }
         if self.candidate_fling.is_some() {
             self.dirty = true;
             self.chrome_stale = true;
@@ -790,6 +803,7 @@ impl Browser {
         self.primary_id = None;
         self.button_pressed = None;
         self.pressed = None;
+        self.edge_cue = None;
     }
 
     /// The back key: keyboard away first, then the page back, then the
@@ -802,6 +816,11 @@ impl Browser {
     fn at_home(&self) -> bool {
         let uri = self.session.state.uri.as_str();
         uri.is_empty() || uri.ends_with("/start.html")
+    }
+
+    fn edge_cue_depth(&self, travel: f32) -> f32 {
+        let theme = Theme::light(self.layout.w, self.layout.h, self.layout.px_per_dp);
+        widgets::back_cue_depth(&theme, travel)
     }
 
     /// Back one level. `exit_at_home` is false for the toolbar button, which
@@ -1006,6 +1025,9 @@ impl Browser {
     /// should click: a chrome button taken, a key pressed.
     pub fn touch(&mut self, touch: Touch, at: u64) -> bool {
         self.chrome_stale = true;
+        if matches!(touch, Touch::Down(..)) {
+            self.edge_cue = None;
+        }
         match touch {
             Touch::Down(id, x, y) => {
                 // The sheet takes every finger while it stands. A swipe from
@@ -1219,6 +1241,8 @@ impl Browser {
                 }
             }
             Finger::EdgeSide { left, start_x, start_y } => {
+                let travel = if left { x - start_x } else { start_x - x };
+                let depth = self.edge_cue_depth(travel);
                 match side_edge_move(
                     left,
                     start_x,
@@ -1230,20 +1254,43 @@ impl Browser {
                     self.sheet.is_some(),
                 ) {
                     EdgeSideMove::Back => {
-                        self.finger = Finger::Ignored;
-                        // Same levels as the back key: close the sheet or
-                        // the keys first, go back a page, fall back to the
-                        // browser home page, and only then leave the browser.
-                        self.back(at, true);
+                        // Armed. Keep the cue standing with its arrow until
+                        // the finger lifts, as the system back gesture does;
+                        // the release decides the action.
+                        self.edge_cue = Some(EdgeCue {
+                            from_left: left,
+                            cy: start_y - self.layout.dp(CUE_LIFT_DP),
+                            depth,
+                            armed: true,
+                            spring: None,
+                        });
+                        self.dirty = true;
+                        self.chrome_stale = true;
                     }
                     EdgeSideMove::Page => {
                         // A vertical drag from the edge was a page scroll after
                         // all. Hand it over whole, from where the finger began.
+                        self.edge_cue = None;
+                        self.dirty = true;
                         self.finger = Finger::Viewport;
                         self.viewport_touch(TouchPhase::Down, start_x, start_y, at);
                         self.viewport_touch(TouchPhase::Move, x, y, at);
                     }
-                    EdgeSideMove::Undecided => {}
+                    EdgeSideMove::Undecided => {
+                        if travel > 0.0 {
+                            self.edge_cue = Some(EdgeCue {
+                                from_left: left,
+                                cy: start_y - self.layout.dp(CUE_LIFT_DP),
+                                depth,
+                                armed: false,
+                                spring: None,
+                            });
+                        } else {
+                            self.edge_cue = None;
+                        }
+                        self.dirty = true;
+                        self.chrome_stale = true;
+                    }
                 }
             }
             Finger::Candidate { start_x, start_scroll, last_x, last_at, vel, .. } => {
@@ -1309,10 +1356,23 @@ impl Browser {
             Finger::Sheet { x: down_x, y: down_y } => self.sheet_tap(down_x, down_y),
             Finger::Pinch => false,
             Finger::EdgeSide { start_x, start_y, .. } => {
-                // A tap at the edge is the sheet's when one stands, the
-                // page's otherwise. A short drag that did not reach the back
-                // threshold is neither a back gesture nor a tap.
-                if dist((start_x, start_y), (x, y)) <= self.layout.dp(8.0) {
+                let released = self.edge_cue.take();
+                let armed = released.is_some_and(|cue| cue.armed);
+                if let Some(cue) = released
+                    && cue.depth > 0.0
+                {
+                    self.edge_cue = Some(EdgeCue { armed: false, spring: Some(Spring::new(at, cue.depth, 0.0, CUE_PERIOD)), ..cue });
+                    self.dirty = true;
+                }
+                if armed {
+                    // Same levels as the back key: close the sheet or the keys
+                    // first, go back a page, fall back to the browser home page,
+                    // and only then leave the browser.
+                    self.back(at, true);
+                    false
+                } else if dist((start_x, start_y), (x, y)) <= self.layout.dp(8.0) {
+                    // A tap at the edge is the sheet's when one stands, the
+                    // page's otherwise.
                     if self.sheet.is_some() {
                         self.sheet_tap(start_x, start_y)
                     } else {
@@ -1961,13 +2021,14 @@ impl Browser {
         {
             // Clear the status band first: its icons and text are
             // alpha-blended, so drawing over the last present every
-            // frame (up to 60 a second while a page scrolls or a
+            // frame (up to 120 a second while a page scrolls or a
             // video plays) piles the ink up black and leaves the old
             // clock, traffic and battery standing as ghosts under
             // the new. The full path clears the whole chrome; the
             // frame-only path must clear at least this band.
             canvas.fill_rect(0.0, 0.0, w, layout.status_h, theme.pal.bg);
             widgets::status_bar(canvas, theme, fonts, bar, theme.pal.status);
+            self.draw_edge_cue(canvas, theme, now);
             self.presented(now, blit_ms, draw_began.elapsed().as_secs_f64() * 1000.0, false);
             return;
         }
@@ -2040,7 +2101,31 @@ impl Browser {
             self.key_rects.clear();
             self.candidate_rects.clear();
         }
+        self.draw_edge_cue(canvas, theme, now);
         self.presented(now, blit_ms, draw_began.elapsed().as_secs_f64() * 1000.0, true);
+    }
+
+    /// The back cue follows the finger from the edge and holds a white arrow
+    /// once the swipe is armed; after release it sinks back on a short spring.
+    fn draw_edge_cue(&mut self, canvas: &mut Canvas, theme: &Theme, now: u64) {
+        let Some(mut cue) = self.edge_cue else { return };
+        let (depth, armed) = match cue.spring {
+            Some(spring) => {
+                let (depth, done) = spring.at(now);
+                if done || depth <= 0.0 {
+                    self.edge_cue = None;
+                    return;
+                }
+                (depth, false)
+            }
+            None => (cue.depth, cue.armed),
+        };
+        if depth > 0.0 {
+            widgets::back_cue(canvas, theme, cue.from_left, cue.cy, depth, armed);
+        }
+        cue.depth = depth;
+        cue.armed = armed;
+        self.edge_cue = Some(cue);
     }
 
     /// A draw has presented the canvas: where it carried a
@@ -2536,7 +2621,7 @@ fn tail_fitting(canvas: &Canvas, fonts: &Fonts, text: &str, px: f32, room: f32) 
 /// one: pushing it a further period on, as this once did,
 /// made the present after an early one wait up to nearly two
 /// periods (the early present up to ~12 ms ahead of its slot,
-/// the next gate at slot + 16.7 ms), which only another
+/// the next gate at slot + 8.3 ms), which only another
 /// early read could rescue, and during a page load, where
 /// frames land sparsely, nothing rescued it. The long-run
 /// rate is unchanged: early presents borrow against the
@@ -2686,7 +2771,7 @@ mod tests {
         // earlier either, the early present having borrowed
         // against this slot.
         assert_eq!(present_slot(slot, slot - 2_000), slot);
-        assert_eq!(present_slot(slot, slot - 12_000), slot);
+        assert_eq!(present_slot(slot, slot - 6_000), slot);
         // Presented late but within the period: still the grid.
         assert_eq!(present_slot(slot, slot + 5_000), slot + PRESENT_EVERY_US);
         // A stall of many periods: resync from now, one slot
