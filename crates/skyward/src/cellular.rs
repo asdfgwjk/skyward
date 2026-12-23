@@ -225,7 +225,15 @@ fn switch_ril(mut outcome: Outcome, data_sim: u8) -> Outcome {
     }
     note(&format!("ril: fast data switch {old_sim}->{data_sim}, cid={cid}"));
     let known = accounts();
-    if deactivate_ril_data(old_sim, cid) {
+    let mut deactivated = deactivate_ril_data(old_sim, cid);
+    if !deactivated && cid == 0 {
+        // qcrild sometimes reports the modem call id as 0 while its own
+        // call map uses 1-based ids. Try the first map id before falling
+        // back to a full baseband restart.
+        note("ril: deactivate with cid 0 rejected; trying cid 1");
+        deactivated = deactivate_ril_data(old_sim, 1);
+    }
+    if deactivated {
         let _ = fs::remove_file(RIL_DATA_STATUS);
         let _ = fs::remove_file(RIL_STATUS);
         if try_ril_data(&known, &mut outcome, data_sim) {
