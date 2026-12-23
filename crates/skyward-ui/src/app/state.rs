@@ -226,9 +226,6 @@ pub struct State {
     pub magisk: Option<Result<MagiskStatus, String>>,
     /// Writing Magisk, or how it last ended.
     pub magisk_job: Option<KernelSuJob>,
-    /// The browser page: its address, what the engine draws, and how far it
-    /// has come.
-    pub web: Web,
     /// The WPE browser's saved addresses, newest first.
     pub browser_bookmarks: Vec<String>,
     /// The WPE browser's visited addresses, newest first.
@@ -549,7 +546,6 @@ impl Default for State {
             kernel_su_job: None,
             magisk: None,
             magisk_job: None,
-            web: Web::default(),
             browser_bookmarks: Vec::new(),
             browser_history: Vec::new(),
             browser_zoom_percent: 100,

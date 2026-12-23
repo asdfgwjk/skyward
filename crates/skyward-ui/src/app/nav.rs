@@ -13,13 +13,6 @@ impl App {
         // typing into.
         self.state.typing = false;
         self.leave(false);
-        if screen == Screen::Web
-            && let Some(turn) = self.turn.as_ref().filter(|turn| !turn.back)
-        {
-            if let Some(origin) = self.home_return.as_mut() {
-                origin.under = Some(turn.left.clone());
-            }
-        }
         self.push(screen);
     }
 
@@ -106,7 +99,7 @@ impl App {
     /// and in a place, until it reaches the place's top.
     pub(super) fn back(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
-        let lifted = std::mem::take(&mut self.fold_from);
+        let lifted = 0.0;
         if self.screen() == Screen::Home && self.state.home_group.take().is_some() {
             self.forget_home_return();
             self.refresh();
@@ -408,13 +401,6 @@ impl App {
                 vec![Effect::ReadModules]
             }
             Screen::Lsp => vec![Effect::ReadLsp],
-            Screen::Web => {
-                self.state.typing = false;
-                self.state.web.panel = WebPanel::None;
-                self.state.web.panel_page = 0;
-                self.state.web.downloads_open = false;
-                vec![Effect::WebStart { url: self.state.web.uri.clone() }]
-            }
             Screen::ChooseKo(place) if self.state.place_open(place) => {
                 vec![Effect::ReadKoPlace(place, self.state.folder(s).path.clone())]
             }

@@ -48,7 +48,6 @@ mod draw;
 mod editing;
 mod entry;
 mod filesystem;
-mod foot;
 mod frame;
 mod input;
 mod install;
@@ -74,7 +73,6 @@ mod state;
 mod systems;
 mod split;
 mod terminal;
-mod web;
 #[cfg(test)]
 mod testing;
 mod update;
@@ -112,7 +110,6 @@ pub use relabel::*;
 pub use tasks::*;
 pub use skyward::*;
 pub use state::*;
-pub use web::*;
 pub use systems::*;
 pub use terminal::*;
 pub use update::*;
@@ -145,8 +142,9 @@ pub enum Screen {
     SystemApps,
     /// One application's own page.
     AppInfo,
-    /// The browser page: the engine's picture and its controls.
-    Web,
+    /// The browser tile's page identity. The WPE browser itself is launched
+    /// as an overlay by [`Action::Browser`], not shown as a page.
+    Browser,
     /// The images kept of the partitions, to write back or delete.
     ImageBackup,
     /// The USB drive's files, browsed as the OTG page.
@@ -768,46 +766,6 @@ pub enum Action {
     PowerChoose(usize),
     /// Take the power menu's confirmation row at this place.
     PowerAnswer(usize),
-    /// Put the keys up for the browser's address bar.
-    WebOpen,
-    /// Put the keys away, whichever field asked for them.
-    WebKeysOff,
-    /// Show the engine's downloads over the page, or put them away.
-    WebDownloads,
-    /// Open or put away the browser's own menu.
-    WebMenu,
-    /// Put away the browser's menu or saved list.
-    WebPanelClose,
-    /// Show another page of the browser's saved list.
-    WebPanelPage(usize),
-    /// Open the browser's home page.
-    WebHome,
-    /// Save the page shown as a bookmark, or take it out of the bookmarks.
-    WebBookmark,
-    /// Show the browser's bookmarks.
-    WebBookmarks,
-    /// Show the addresses the browser remembers visiting.
-    WebHistory,
-    /// Open an entry of the bookmarks or history list shown.
-    WebSaved(usize),
-    /// Take an entry out of the browser's bookmarks.
-    WebBookmarkRemove(usize),
-    /// Forget the addresses the browser remembers visiting.
-    WebHistoryClear,
-    /// Call off the browser's download of this id.
-    WebDownloadCancel(u32),
-    /// Go back one page in the browser.
-    WebBack,
-    /// Go forward one page in the browser.
-    WebForward,
-    /// Ask for the browser runtime and engine again after a failure.
-    WebRetry,
-    /// Load the browser's address again.
-    WebReload,
-    /// Stop the browser loading.
-    WebStop,
-    /// Close the browser and leave its page.
-    WebClose,
     /// Run the WPE browser: download and unpack its runtime where needed,
     /// then launch it over the pages.
     Browser,
@@ -818,10 +776,6 @@ pub enum Action {
     BrowserRetry,
     /// Confirm downloading the WPE runtime into the temporary folder.
     BrowserTempConfirm,
-    /// A finger on the browser's picture.
-    WebTouch,
-    /// Bring the compact bar back over the page.
-    WebBar,
     /// A control whose work is not wired up yet; touching it says so.
     Unavailable(&'static str),
 }
@@ -1023,15 +977,6 @@ pub enum Effect {
     /// [`App::wipe_others`], [`App::wipe_modules`] and
     /// [`App::reset_held`].
     MeasureWipe,
-    /// Show the browser: fetch and unpack its runtime if needed, then start
-    /// the engine on `url`.
-    WebStart { url: String },
-    /// Tell the browser's engine what the page asks of it.
-    WebSend(WebOut),
-    /// Stop the browser loading, but keep the engine running.
-    WebStop,
-    /// Close the browser and leave its page.
-    WebClose,
     /// Run the WPE browser: download and unpack its runtime where needed,
     /// then launch it over the pages.
     Browser,
@@ -1203,11 +1148,6 @@ enum Drag {
     /// The control center's panel dragged up by a finger that came down at
     /// `y0`: it follows the finger and goes or comes back when let go.
     ControlPanel { y0: f32 },
-    /// A finger on the browser's picture, by the finger's id.
-    Web { id: u8 },
-    /// A finger at the foot of the browser page, pulling it up toward the
-    /// home page, down from where it landed.
-    Foot { from: f32 },
 }
 
 /// Where the keys are on a page.
@@ -1301,6 +1241,10 @@ const BEHIND_DIM: f32 = 0.47;
 /// The most lines of what an install script shows that its page keeps,
 /// the latest; the log keeps them all.
 const SCRIPT_LINES: usize = 500;
+/// How many saved addresses the browser keeps, newest first.
+pub const BROWSER_BOOKMARKS_MAX: usize = 100;
+/// How many visited addresses the browser keeps, newest first.
+pub const BROWSER_HISTORY_MAX: usize = 200;
 /// How long a finger rests on an entry, or on the editor's text, before
 /// it counts as held, as the system's long press does.
 const LONG_PRESS_MS: u64 = 400;
@@ -1664,9 +1608,6 @@ struct PopupReturn {
     /// The icon's square on the screen, in pixels.
     target: Rect,
     icon: Option<Canvas>,
-    /// The home page and its pop-up as they stood under the page, for a
-    /// pull from its foot to reveal.
-    under: Option<Canvas>,
 }
 
 /// A page folding back into the home pop-up tile it came from.
@@ -1804,10 +1745,6 @@ pub struct App {
     /// the decrypt page's grid, is wiped from it.
     pattern_wipe: Option<u64>,
     drag: Drag,
-    /// The newest frame the browser engine drew, for the browser page.
-    pub web_frame: Option<WebFrame>,
-    /// Where each finger on the browser's picture was last sent.
-    web_fingers: [Option<(i16, i16)>; 2],
     /// The field of the editor's bar a finger is on, if it is putting the
     /// caret there.
     field: Option<widgets::TextBox>,
@@ -1897,12 +1834,6 @@ pub struct App {
     home_return: Option<PopupReturn>,
     /// A page folding back into that tile while the pop-up stays open.
     shrink: Option<Shrink>,
-    /// A finger at the foot of the browser page, lifting it toward the
-    /// home page and its pop-up.
-    foot: Option<foot::Foot>,
-    /// How far the page had been pulled up when a foot pull let it go, for
-    /// the fold to start from there.
-    fold_from: f32,
     /// While a page slides: the page shown drawn on its own, and how it
     /// showed, to slide it again as it was while it shows the same.
     layer: Option<(View, Canvas)>,
@@ -1979,8 +1910,6 @@ impl App {
             toast: None,
             pattern_wipe: None,
             drag: Drag::Idle,
-            web_frame: None,
-            web_fingers: [None; 2],
             field: None,
             tracker: Tracker::default(),
             fling: None,
@@ -2017,8 +1946,6 @@ impl App {
             turn: None,
             home_return: None,
             shrink: None,
-            foot: None,
-            fold_from: 0.0,
             layer: None,
             stale: Vec::new(),
             cols: 0,
@@ -2075,8 +2002,6 @@ impl App {
         self.layer = None;
         self.turn = None;
         self.shrink = None;
-        self.foot = None;
-        self.fold_from = 0.0;
         self.drawn.clear();
         self.spare.clear();
         self.chip = None;
@@ -2298,7 +2223,6 @@ impl App {
                 || self.morph.is_some()
                 || self.turn.is_some()
                 || self.shrink.is_some()
-                || self.foot.as_ref().is_some_and(|foot| foot.spring.is_some())
                 || self.lock_slide.is_some()
                 || self.power_menu_moving(now)
                 || self.control_slide.is_some()
@@ -2397,7 +2321,6 @@ impl App {
         if self.record_tick(now) {
             self.dirty = true;
         }
-        fx.extend(self.settle_foot(now));
         if self.lock_tick(now) {
             self.dirty = true;
         }

@@ -19,7 +19,6 @@ use crate::systems;
 use crate::updates;
 use crate::wipe::{self, Eraser, Measurer, Step};
 mod browser_host;
-use crate::wpe;
 use crate::wlan;
 use anyhow::{anyhow, ensure, Context, Result};
 use skyward_block::fsck::Fixed;
@@ -54,7 +53,7 @@ use skyward_ui::app::{
     Missing, MountFailure, Part, PartKind, PartStop,
     Place, Key, RenameRefused, Screen, Shot,
     SkywardEnd, SkywardStage, Target, Touch, UsbDrive,
-    UsbLink, WebOut, WebStanding, Wipe, DATA_OPENING,
+    UsbLink, Wipe, DATA_OPENING,
     DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE, NotUnlocked,
 };
 use skyward_ui::fmt::TimeZone;
@@ -1688,15 +1687,6 @@ struct Pages<'a> {
     cellular_traffic_at: Option<Instant>,
     /// The last cellular byte counters, for the speed between samples.
     cellular_traffic_last: Option<(u64, u64)>,
-    /// The browser engine, once its runtime is in place and it is started.
-    browser: Option<wpe::Host>,
-    /// Fetching and unpacking the browser's runtime, and starting the engine.
-    web_worker: Option<WebWorker>,
-    /// The page asked for the engine and waits for its runtime.
-    web_pending: bool,
-    /// A runtime download failed with no DNS server; start it again when
-    /// the network gives one.
-    web_retry_dns: bool,
     /// The WPE browser runtime's download or unpacking, while it runs.
     wpe_worker: Option<WpeWork>,
     /// The WPE browser session, while it stands over the pages.
@@ -2009,10 +1999,6 @@ impl<'a> Pages<'a> {
             cellular_status_at: None,
             cellular_traffic_at: None,
             cellular_traffic_last: None,
-            browser: None,
-            web_worker: None,
-            web_pending: false,
-            web_retry_dns: false,
             wpe_worker: None,
             wpe_browser: None,
             wpe_root: PathBuf::from(crate::wpe_test::ROOT),
@@ -2254,13 +2240,8 @@ impl<'a> Pages<'a> {
             self.app.set_fastboot(running, link);
             self.port_at = Instant::now();
         }
-        self.web_told();
-        self.web_network_retry();
         self.wpe_told(now)?;
         self.browser_told(now)?;
-        if self.app.screen() == Screen::Web {
-            self.web_poll();
-        }
         let (lit, shown) = self.show(now)?;
         self.wait(sleeper, uevents, now, lit, shown)?;
         let now = monotonic_ms();
@@ -2307,7 +2288,6 @@ impl<'a> Pages<'a> {
         self.decrypt_told(now)?;
         self.shell_told()?;
         self.take_in(drive_told, now)?;
-        self.release_web();
         self.export_told();
         self.restore_told();
         self.fetch_told();
@@ -2520,151 +2500,6 @@ impl<'a> Pages<'a> {
     /// Wait until something the loop listens to has something, or the page
     /// is due to change; the phone is let sleep meanwhile where nothing
     /// needs it awake. `lit` and `shown` are as [`Pages::show`] gave them.
-    /// Fetch the runtime and start the engine, if neither is under way.
-    fn start_web(&mut self) {
-        if self.browser.is_none() && !self.web_pending {
-            self.web_pending = true;
-            self.web_retry_dns = false;
-            self.web_worker = Some(WebWorker::start(self.app.state.data.storage_open(), self.servers.clone()));
-            self.app.web_preparing();
-        }
-    }
-
-    /// A download that stopped because the phone had no DNS server waits for
-    /// the network to give one, and then starts again by itself.
-    fn web_network_retry(&mut self) {
-        if self.web_retry_dns
-            && self.browser.is_none()
-            && !self.web_pending
-            && self.app.screen() == Screen::Web
-            && self.servers.lock().is_ok_and(|servers| !servers.is_empty())
-        {
-            self.start_web();
-        }
-    }
-
-    /// What the runtime thread last said: the download's progress, the
-    /// engine starting, or why it could not.
-    fn web_told(&mut self) {
-        let told: Vec<WebWorkerTold> = self.web_worker.as_ref().map(|w| w.events.try_iter().collect()).unwrap_or_default();
-        for told in told {
-            match told {
-                WebWorkerTold::Step(step) => self.app.web_stage(web_standing(step)),
-                WebWorkerTold::Ready(host) => {
-                    self.web_worker = None;
-                    self.web_pending = false;
-                    self.browser = Some(host);
-                    self.app.web_ready();
-                    let uri = self.app.state.web.uri.clone();
-                    self.web_send(WebOut::Open(uri));
-                }
-                WebWorkerTold::Failed(why) => {
-                    if why.to_ascii_lowercase().contains("dns")
-                        && self.servers.lock().is_ok_and(|servers| servers.is_empty())
-                    {
-                        self.web_retry_dns = true;
-                    }
-                    self.web_worker = None;
-                    self.web_pending = false;
-                    self.app.web_failed(why);
-                }
-            }
-        }
-    }
-
-    /// The engine's news: its frames, where the page is, its keys and its
-    /// downloads.
-    fn web_poll(&mut self) {
-        let events = match self.browser.as_mut() {
-            Some(host) => match host.poll() {
-                Ok(events) => events,
-                Err(e) => {
-                    self.app.web_error(format!("{e:#}"));
-                    return;
-                }
-            },
-            None => return,
-        };
-        for event in events {
-            match event {
-                wpe::Event::Frame { sequence } => {
-                    if let Some(host) = self.browser.as_ref() {
-                        let frame = host.frame(sequence);
-                        self.app.web_frame_copied(sequence, frame);
-                    }
-                }
-                wpe::Event::Status { progress, can_back, can_forward, uri } => {
-                    self.app.web_status(progress, can_back, can_forward, uri);
-                }
-                wpe::Event::Error(why) => self.app.web_error(why),
-                wpe::Event::Keyboard { show, purpose } => {
-                    self.app.web_keyboard(show, purpose.min(u8::MAX as u32) as u8);
-                }
-                wpe::Event::Download(download) => {
-                    let running = !matches!(
-                        download.stage,
-                        skyward_browser::DownloadStage::Finished
-                            | skyward_browser::DownloadStage::Failed
-                            | skyward_browser::DownloadStage::Cancelled
-                    );
-                    self.app.web_download(
-                        download.id,
-                        download.name,
-                        download.percent,
-                        download.total_kib,
-                        download.got_kib,
-                        running,
-                    );
-                }
-                wpe::Event::Cleared(_) => {}
-                wpe::Event::Closed { reason } => {
-                    if let Some(host) = self.browser.take() {
-                        let _ = host.close();
-                    }
-                    self.app.web_closed(reason);
-                }
-            }
-        }
-    }
-
-    /// Tell the engine what the page asks of it.
-    fn web_send(&mut self, out: WebOut) {
-        if let Some(host) = self.browser.as_mut()
-            && let Err(e) = host.send(wpe_out(out))
-        {
-            self.app.web_error(format!("{e:#}"));
-        }
-    }
-
-    /// Close the browser and whatever is fetching its runtime. The page
-    /// drives them only while it is in front, so leaving it does not leave
-    /// the worker running behind another page.
-    fn close_web(&mut self) {
-        self.web_pending = false;
-        self.web_retry_dns = false;
-        if let Some(worker) = self.web_worker.take() {
-            worker.stop();
-        }
-        if let Some(host) = self.browser.take()
-            && let Err(e) = host.close()
-        {
-            self.app.web_error(format!("{e:#}"));
-        }
-        self.app.web_closed(None);
-    }
-
-    /// The browser has been left: close its engine, or the fetch bringing
-    /// its runtime up. Entering the page again starts it afresh.
-    fn release_web(&mut self) {
-        if self.app.screen() == Screen::Web {
-            return;
-        }
-        if self.browser.is_none() && self.web_worker.is_none() && !self.web_pending {
-            return;
-        }
-        self.close_web();
-    }
-
     fn wait(&mut self, sleeper: &Sleeper, uevents: &uevent::Listener, now: u64, lit: bool, shown: bool) -> Result<()> {
         // A page at rest draws the rows it has yet to while nothing else
         // is to be done, a band at a time, looking for input between bands.
@@ -2674,7 +2509,6 @@ impl<'a> Pages<'a> {
         // gets at least a millisecond.
         let floor = if shown { 0 } else { 1 };
         let until_due = self.app.deadline(now).map(|d| d.saturating_sub(now) as i32);
-        let browser_active = self.browser.is_some() && self.app.screen() == Screen::Web;
         let wpe_active = self.wpe_browser.is_some() && lit;
         let wpe_cap = if !wpe_active {
             1000
@@ -2686,7 +2520,7 @@ impl<'a> Pages<'a> {
                 .map_or(16, |b| b.present_due_in_ms(now).min(12) as i32)
                 .max(1)
         };
-        let cap = if browser_active { 16 } else if wpe_active { wpe_cap } else if self.web_pending { 100 } else { 1000 };
+        let cap = if wpe_active { wpe_cap } else { 1000 };
         let timeout = if ahead { 0 } else { until_due.map_or(cap, |t| t.clamp(floor, cap)) };
         sleeper.allow(self.may_sleep()?);
         let mut fds = vec![self.inputs.fd(), uevents.fd(), sleeper.fd()];
@@ -2753,9 +2587,6 @@ impl<'a> Pages<'a> {
         if let Some(w) = &self.cellular_worker {
             fds.push(w.fd());
         }
-        if let Some(b) = &self.browser {
-            fds.push(b.fd());
-        }
         if let Some(w) = &self.wpe_worker {
             fds.push(w.worker.fd());
         }
@@ -2794,8 +2625,6 @@ impl<'a> Pages<'a> {
             || self.app_reader.is_some()
             || !self.app_reads.is_empty()
             || self.cellular_worker.is_some()
-            || self.browser.is_some()
-            || self.web_pending
             || self.wpe_worker.is_some()
             || self.wpe_browser.is_some()
             || systems_busy;
@@ -4633,39 +4462,6 @@ impl Pages<'_> {
                     self.app.lsp_toggle_failed(format!("{e:#}"));
                 }
             },
-            // The browser page runs the engine from a runtime package that
-            // is fetched the first time it is needed.
-            Effect::WebStart { url: _ } => {
-                // The old page browser may be chosen from a WPE failure
-                // prompt; put that card away before the page opens.
-                self.app.close_browser_prompt(now);
-                self.start_web()
-            }
-            Effect::WebSend(out) => {
-                if self.browser.is_some() {
-                    self.web_send(out);
-                }
-            }
-            Effect::WebStop => {
-                if self.browser.is_some() {
-                    self.web_send(WebOut::Stop);
-                }
-                if self.web_pending {
-                    self.web_retry_dns = false;
-                    self.web_pending = false;
-                    if let Some(worker) = self.web_worker.take() {
-                        worker.stop();
-                    }
-                    let why = self
-                        .app
-                        .state
-                        .lang
-                        .pick3(["已停止下载浏览器运行时", "已停止下載瀏覽器執行環境", "Stopped fetching the browser runtime"])
-                        .to_string();
-                    self.app.web_stage(WebStanding::Stopped(why));
-                }
-            }
-            Effect::WebClose => self.close_web(),
             Effect::Browser => self.start_browser(now)?,
             Effect::BrowserCancel => self.cancel_browser_work(now),
             Effect::BrowserRetry => self.retry_browser(now)?,
@@ -5332,86 +5128,5 @@ impl Pages<'_> {
             self.app.report(&format!("{e:#}"), now);
         }
         Ok(())
-    }
-}
-
-/// What the browser runtime's thread says to the loop.
-enum WebWorkerTold {
-    Step(wpe::Step),
-    Ready(wpe::Host),
-    Failed(String),
-}
-
-/// Fetching the browser runtime and starting the engine on a thread of its
-/// own: the download and the jail's startup take long enough that the page
-/// would show them as a freeze.
-struct WebWorker {
-    events: std::sync::mpsc::Receiver<WebWorkerTold>,
-    stop: Arc<std::sync::atomic::AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
-}
-
-impl WebWorker {
-    fn start(data_open: bool, servers: Servers) -> WebWorker {
-        let (tx, events) = std::sync::mpsc::channel();
-        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stopper = stop.clone();
-        let base = wpe::base(data_open);
-        let thread = std::thread::Builder::new()
-            .name("browser-runtime".into())
-            .spawn(move || {
-                let outcome = {
-                    let mut told = |step: wpe::Step| {
-                        let _ = tx.send(WebWorkerTold::Step(step));
-                    };
-                    wpe::prepare(&base, servers, &stopper, &mut told).and_then(|()| wpe::Host::open(&base, data_open))
-                };
-                let told = match outcome {
-                    Ok(host) => WebWorkerTold::Ready(host),
-                    Err(e) => WebWorkerTold::Failed(format!("{e:#}")),
-                };
-                let _ = tx.send(told);
-            })
-            .expect("a browser-runtime thread");
-        WebWorker { events, stop, thread: Some(thread) }
-    }
-
-    fn stop(&self) {
-        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-impl Drop for WebWorker {
-    fn drop(&mut self) {
-        // A download notices the flag at its next piece, but a stalled
-        // socket may take a while to: let the thread go rather than join it.
-        self.stop();
-        let _ = self.thread.take();
-    }
-}
-
-/// The browser runtime's steps, as the page says them.
-fn web_standing(step: wpe::Step) -> WebStanding {
-    match step {
-        wpe::Step::Fetching { done, total } => WebStanding::Fetching { done, total },
-        wpe::Step::Unpacking => WebStanding::Unpacking,
-        wpe::Step::Ready => WebStanding::Prepared,
-    }
-}
-
-/// What the page asks of the engine, as the engine hears it.
-fn wpe_out(out: WebOut) -> wpe::Out {
-    match out {
-        WebOut::Open(url) => wpe::Out::Open(url),
-        WebOut::Back => wpe::Out::Back,
-        WebOut::Forward => wpe::Out::Forward,
-        WebOut::Reload => wpe::Out::Reload,
-        WebOut::Stop => wpe::Out::Stop,
-        WebOut::CancelDownload(id) => wpe::Out::CancelDownload(id),
-        WebOut::Key(ch) => wpe::Out::Key(ch),
-        WebOut::TouchDown { x, y, id } => wpe::Out::TouchDown(skyward_browser::Touch { x: x.into(), y: y.into(), id }),
-        WebOut::TouchMove { x, y, id } => wpe::Out::TouchMove(skyward_browser::Touch { x: x.into(), y: y.into(), id }),
-        WebOut::TouchUp { x, y, id } => wpe::Out::TouchUp(skyward_browser::Touch { x: x.into(), y: y.into(), id }),
-        WebOut::Close => wpe::Out::Close,
     }
 }

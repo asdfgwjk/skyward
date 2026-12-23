@@ -417,7 +417,7 @@ impl Settings {
         for url in self.web_bookmarks.iter().filter(|url| web_address(url)) {
             if !bookmarks.contains(url) {
                 bookmarks.push(url.clone());
-                if bookmarks.len() >= crate::app::WEB_BOOKMARKS_MAX {
+                if bookmarks.len() >= crate::app::BROWSER_BOOKMARKS_MAX {
                     break;
                 }
             }
@@ -427,7 +427,7 @@ impl Settings {
         for url in self.web_history.iter().filter(|url| web_address(url)) {
             if !history.contains(url) {
                 history.push(url.clone());
-                if history.len() >= crate::app::WEB_HISTORY_MAX {
+                if history.len() >= crate::app::BROWSER_HISTORY_MAX {
                     break;
                 }
             }
@@ -703,6 +703,29 @@ mod tests {
             back.system_zone, state.system_zone,
             "a zone of the system's that the pages do not list"
         );
+    }
+
+    #[test]
+    fn the_browser_library_goes_round_through_the_file() {
+        let state = State {
+            browser_bookmarks: vec![
+                "https://example.com/a".into(),
+                "file:///not-web".into(),
+                "https://example.com/a".into(),
+                "http://example.org".into(),
+            ],
+            browser_history: vec!["https://example.org/b".into(), "javascript:void(0)".into()],
+            ..State::default()
+        };
+        let kept = Settings::of(&state);
+        let mut back = State::default();
+        Settings::read(&kept.text()).unwrap().apply(&mut back);
+        assert_eq!(
+            back.browser_bookmarks,
+            ["https://example.com/a", "http://example.org"],
+            "only web addresses, once each, in the order saved"
+        );
+        assert_eq!(back.browser_history, ["https://example.org/b"]);
     }
 
     #[test]

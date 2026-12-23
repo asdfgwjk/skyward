@@ -117,7 +117,7 @@ impl Entry {
             Entry::Record => Screen::Record,
             Entry::Tasks => Screen::Tasks,
             Entry::Fetch => Screen::Fetch,
-            Entry::Browser => Screen::Web,
+            Entry::Browser => Screen::Browser,
             Entry::Update => Screen::Update,
             Entry::Avb => Screen::Avb,
             Entry::Root => Screen::Root,
@@ -429,66 +429,6 @@ mod tests {
         assert!(matches!(effects.as_slice(), [Effect::Browser]), "{effects:?}");
         assert_eq!(app.screen(), Screen::Home, "the browser stands over the popup, it is not a page");
         assert!(app.state.home_group.is_some(), "the pop-up stays where the browser will return to");
-    }
-
-    #[test]
-    fn a_browser_page_pulls_up_by_its_foot_and_folds_into_its_tile() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        let mut out = crate::canvas::Canvas::new(W, H);
-        app.act(Action::HomeGroup(HomeGroupId::Section(1)), 0);
-        app.compose(&mut out, &f, &i, "12:00", 0);
-        // The AERA page is no longer opened from the browser tile; its foot
-        // gesture is still checked here as a page the pop-up opened.
-        app.remember_home_return(Entry::Browser);
-        app.act(Action::Open(Screen::Web), 0);
-        assert_eq!((app.screen(), app.state.home_group.is_some()), (Screen::Web, true));
-        assert!(app.home_return.as_ref().is_some_and(|origin| origin.under.is_some()), "the pull can show the pop-up behind");
-        app.compose(&mut out, &f, &i, "12:00", 1000);
-        assert!(app.foot_ready(), "the browser page can be pulled up by its foot");
-        let x = W as f32 / 2.0;
-        let y = H as f32 - 5.0;
-        app.touch(Touch::Down(x, y), &f, 1000);
-        app.touch(Touch::Move(x, y - 100.0), &f, 1010);
-        assert!(app.foot.is_some(), "the upward drag lifts the page");
-        app.touch(Touch::Move(x, y - 600.0), &f, 1020);
-        app.compose(&mut out, &f, &i, "12:00", 1020);
-        assert!(app.foot.as_ref().is_some_and(|foot| foot.pull > H as f32 * 0.125), "the pull is past the mark");
-        // A finger held still before lifting is a slow release.
-        app.touch(Touch::Up, &f, 1220);
-        app.tick(1220);
-        assert_eq!(app.screen(), Screen::Home, "letting go past the mark leaves the browser");
-        assert!(app.shrink.is_some(), "and folds the page into the tile it came from");
-        assert!(app.shrink.as_ref().is_some_and(|shrink| shrink.lifted > 0.0), "the fold starts from where the pull left the page");
-        assert!(app.state.home_group.is_some(), "the pop-up stays open behind");
-        app.compose(&mut out, &f, &i, "12:00", 1980);
-        assert!(app.shrink.is_none());
-    }
-
-    #[test]
-    fn a_short_browser_foot_pull_sinks_back() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        let mut out = crate::canvas::Canvas::new(W, H);
-        app.act(Action::HomeGroup(HomeGroupId::Section(1)), 0);
-        app.compose(&mut out, &f, &i, "12:00", 0);
-        app.remember_home_return(Entry::Browser);
-        app.act(Action::Open(Screen::Web), 0);
-        app.compose(&mut out, &f, &i, "12:00", 1000);
-        let (x, y) = (W as f32 / 2.0, H as f32 - 5.0);
-        app.touch(Touch::Down(x, y), &f, 1000);
-        app.touch(Touch::Move(x, y - 100.0), &f, 1010);
-        app.touch(Touch::Move(x, y - 200.0), &f, 1020);
-        app.compose(&mut out, &f, &i, "12:00", 1020);
-        assert!(app.foot.as_ref().is_some_and(|foot| foot.pull < H as f32 * 0.125), "the pull is short of the mark");
-        app.touch(Touch::Up, &f, 1220);
-        app.tick(1220);
-        assert!(app.foot.is_some(), "the page starts to sink back");
-        app.tick(2000);
-        assert!(app.foot.is_none(), "and settles where it stood");
-        assert_eq!(app.screen(), Screen::Web, "a short pull does not leave the browser");
-        assert!(app.shrink.is_none());
-        assert!(app.state.home_group.is_some(), "the pop-up stays open behind");
     }
 
     #[test]

@@ -116,12 +116,64 @@ enum Finger {
     Ignored,
 }
 
-/// What one poll found, for the loop to act on.
+/// What a back gesture does in the browser: close the sheet or keyboard in
+/// front, go back a page where there is one, or leave the browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BackTarget {
+    Sheet,
+    Keyboard,
+    Page,
+    Exit,
+}
+
+fn back_target(sheet: bool, keyboard: bool, can_back: bool) -> BackTarget {
+    if sheet {
+        BackTarget::Sheet
+    } else if keyboard {
+        BackTarget::Keyboard
+    } else if can_back {
+        BackTarget::Page
+    } else {
+        BackTarget::Exit
+    }
+}
+
 /// What the browser keeps between sessions: saved and visited addresses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BrowserLibrary {
     pub bookmarks: Vec<String>,
     pub history: Vec<String>,
+}
+
+/// Add a browser address at the head of a library list, removing an older
+/// copy and keeping the list within its limit. Only web addresses count.
+fn remember_in(list: &mut Vec<String>, uri: &str, limit: usize) -> bool {
+    if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+        return false;
+    }
+    if list.first().map(String::as_str) == Some(uri) {
+        return false;
+    }
+    if let Some(at) = list.iter().position(|url| url == uri) {
+        list.remove(at);
+    }
+    list.insert(0, uri.to_string());
+    list.truncate(limit);
+    true
+}
+
+/// Put the page shown into the bookmarks, or take it out if it is there.
+fn toggle_in(list: &mut Vec<String>, uri: &str, limit: usize) -> bool {
+    if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+        return false;
+    }
+    if let Some(at) = list.iter().position(|url| url == uri) {
+        list.remove(at);
+    } else {
+        list.insert(0, uri.to_string());
+        list.truncate(limit);
+    }
+    true
 }
 
 /// Which sheet stands over the page.
@@ -133,6 +185,7 @@ enum Sheet {
     History,
 }
 
+/// What one poll found, for the loop to act on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// The browser stands.
@@ -594,16 +647,17 @@ impl Browser {
     /// The back key: keyboard away first, then the page back,
     /// then out of the browser.
     pub fn hardware_back(&mut self, now: u64) {
-        if self.sheet.is_some() {
-            self.close_sheet();
-        } else if self.keyboard.is_some() {
-            self.url_edit = None;
-            self.set_keyboard(None);
-        } else if self.session.state.can_back {
-            self.session.send(Cmd::Back);
-            self.dirty = true;
-        } else {
-            self.close(now);
+        match back_target(self.sheet.is_some(), self.keyboard.is_some(), self.session.state.can_back) {
+            BackTarget::Sheet => self.close_sheet(),
+            BackTarget::Keyboard => {
+                self.url_edit = None;
+                self.set_keyboard(None);
+            }
+            BackTarget::Page => {
+                self.session.send(Cmd::Back);
+                self.dirty = true;
+            }
+            BackTarget::Exit => self.close(now),
         }
     }
 
@@ -771,9 +825,15 @@ impl Browser {
         self.chrome_stale = true;
         match touch {
             Touch::Down(id, x, y) => {
-                // The sheet takes every finger while it stands.
+                // The sheet takes every finger while it stands. A swipe from
+                // a side edge still goes back: closing that sheet first.
                 if self.sheet.is_some() {
-                    self.finger = Finger::Sheet { x, y };
+                    let edge = self.layout.dp(SIDE_EDGE_DP);
+                    if x < edge || x > self.layout.w as f32 - edge {
+                        self.finger = Finger::EdgeSide { left: x < edge, start_x: x, x, y };
+                    } else {
+                        self.finger = Finger::Sheet { x, y };
+                    }
                     return false;
                 }
                 // A second finger on the page starts a pinch
@@ -979,19 +1039,25 @@ impl Browser {
                 let travel = if left { x - start_x } else { start_x - x };
                 if travel >= self.layout.dp(SWIPE_DP) {
                     self.finger = Finger::Ignored;
-                    // Back where the page can go back, out of
-                    // the browser where it cannot: the pages'
-                    // edge swipe, one level further.
-                    if self.keyboard.is_some() {
-                        self.url_edit = None;
-                        self.set_keyboard(None);
-                    } else if self.session.state.can_back {
-                        self.session.send(Cmd::Back);
-                        self.dirty = true;
-                    } else {
-                        self.close(at);
+                    // Back where a page can go back, out of the browser where
+                    // it cannot: the pages' edge swipe, one level further,
+                    // closing a sheet or the keys first as the back key does.
+                    match back_target(self.sheet.is_some(), self.keyboard.is_some(), self.session.state.can_back) {
+                        BackTarget::Sheet => self.close_sheet(),
+                        BackTarget::Keyboard => {
+                            self.url_edit = None;
+                            self.set_keyboard(None);
+                        }
+                        BackTarget::Page => {
+                            self.session.send(Cmd::Back);
+                            self.dirty = true;
+                        }
+                        BackTarget::Exit => self.close(at),
                     }
-                } else if travel.abs() > self.layout.dp(8.0) && self.finger != Finger::Viewport {
+                } else if travel.abs() > self.layout.dp(8.0)
+                    && self.finger != Finger::Viewport
+                    && self.sheet.is_none()
+                {
                     // Travelling, but not as a swipe back: it
                     // was the page's after all — a scroll
                     // starting at the edge. Hand it over whole.
@@ -1063,10 +1129,15 @@ impl Browser {
             Finger::Sheet { x: down_x, y: down_y } => self.sheet_tap(down_x, down_y),
             Finger::Pinch => false,
             Finger::EdgeSide { x: down_x, y: down_y, .. } => {
-                // A tap at the edge is the page's.
-                self.viewport_touch(TouchPhase::Down, down_x, down_y, at);
-                self.viewport_touch(TouchPhase::Up, down_x, down_y, at);
-                false
+                // A tap at the edge is the sheet's when one stands, the
+                // page's otherwise.
+                if self.sheet.is_some() {
+                    self.sheet_tap(down_x, down_y)
+                } else {
+                    self.viewport_touch(TouchPhase::Down, down_x, down_y, at);
+                    self.viewport_touch(TouchPhase::Up, down_x, down_y, at);
+                    false
+                }
             }
             Finger::Button(which) => {
                 self.button_pressed = None;
@@ -1451,33 +1522,17 @@ impl Browser {
 
     fn toggle_bookmark(&mut self) {
         let uri = self.session.state.uri.clone();
-        if !(uri.starts_with("http://") || uri.starts_with("https://")) {
-            return;
+        if toggle_in(&mut self.bookmarks, &uri, BOOKMARKS_MAX) {
+            self.library_dirty = true;
+            self.dirty = true;
+            self.chrome_stale = true;
         }
-        if let Some(at) = self.bookmarks.iter().position(|url| url == &uri) {
-            self.bookmarks.remove(at);
-        } else {
-            self.bookmarks.insert(0, uri);
-            self.bookmarks.truncate(BOOKMARKS_MAX);
-        }
-        self.library_dirty = true;
-        self.dirty = true;
-        self.chrome_stale = true;
     }
 
     fn remember_visit(&mut self, uri: &str) {
-        if !(uri.starts_with("http://") || uri.starts_with("https://")) {
-            return;
+        if remember_in(&mut self.history, uri, HISTORY_MAX) {
+            self.library_dirty = true;
         }
-        if self.history.first().map(String::as_str) == Some(uri) {
-            return;
-        }
-        if let Some(at) = self.history.iter().position(|url| url == uri) {
-            self.history.remove(at);
-        }
-        self.history.insert(0, uri.to_string());
-        self.history.truncate(HISTORY_MAX);
-        self.library_dirty = true;
     }
 
     fn enter(&mut self) {
@@ -1966,13 +2021,14 @@ impl Browser {
                 label(canvas, 1, bookmark, if self.bookmarkable() { theme.pal.text } else { theme.pal.placeholder });
                 label(canvas, 2, self.lang.pick(tri("书签", "書籤", "Bookmarks")), theme.pal.text);
                 label(canvas, 3, self.lang.pick(tri("历史", "歷史", "History")), theme.pal.text);
-                label(canvas, 4, self.lang.pick(tri("录屏", "錄屏", "Screen recording")), theme.pal.text);
+                let record_label = if self.recording && self.recording_paused {
+                    self.lang.pick(tri("已暂停", "已暫停", "Paused"))
+                } else {
+                    self.lang.pick(tri("录屏", "錄屏", "Screen recording"))
+                };
+                label(canvas, 4, record_label, theme.pal.text);
                 let record_text = if self.recording {
-                    let state = if self.recording_paused {
-                        self.lang.pick(tri("已暂停", "已暫停", "Paused"))
-                    } else {
-                        self.lang.pick(tri("停止录屏", "停止錄屏", "Stop"))
-                    };
+                    let state = self.lang.pick(tri("停止录屏", "停止錄屏", "Stop recording"));
                     format!("{} {}", state, self.recording_elapsed)
                 } else {
                     self.lang.pick(tri("开始录屏", "開始錄屏", "Start recording")).to_string()
@@ -1981,7 +2037,8 @@ impl Browser {
                 let record_x = sw - layout.dp(20.0) - record_w;
                 let record_y = sy + layout.dp(8.0) + row_h * 4.0 + row_h / 2.0;
                 if self.recording {
-                    canvas.fill_circle(record_x - layout.dp(14.0), record_y, layout.dp(5.0), Rgba::rgb(0xfa, 0x38, 0x2e));
+                    let dot = if self.recording_paused { Rgba::rgb(255, 255, 255) } else { Rgba::rgb(0xfa, 0x38, 0x2e) };
+                    canvas.fill_circle(record_x - layout.dp(14.0), record_y, layout.dp(5.0), dot);
                 }
                 canvas.text_vc(&fonts.body, &record_text, record_x, record_y, layout.dp(16.0), theme.pal.text, None);
                 label(canvas, 5, self.lang.pick(tri("设置", "設定", "Settings")), theme.pal.text);
@@ -2206,6 +2263,34 @@ fn present_slot(next_us: u64, now_us: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_and_visited_addresses_put_the_page_first_and_drop_duplicates() {
+        let mut history = vec!["https://example.org/".to_string(), "https://example.com/".to_string()];
+        assert!(remember_in(&mut history, "https://example.com/", 2));
+        assert_eq!(history, ["https://example.com/", "https://example.org/"]);
+        assert!(!remember_in(&mut history, "https://example.com/", 2), "the page already at the head is not told again");
+        assert!(remember_in(&mut history, "https://example.net/", 2));
+        assert_eq!(history, ["https://example.net/", "https://example.com/"], "the oldest leaves");
+        assert!(!remember_in(&mut history, "file:///start.html", 2), "the start page is not history");
+
+        let mut bookmarks = Vec::new();
+        assert!(toggle_in(&mut bookmarks, "https://example.com/", 2));
+        assert!(toggle_in(&mut bookmarks, "https://example.org/", 2));
+        assert_eq!(bookmarks, ["https://example.org/", "https://example.com/"], "the newest is first");
+        assert!(toggle_in(&mut bookmarks, "https://example.com/", 2));
+        assert_eq!(bookmarks, ["https://example.org/"], "saving the page again removes it");
+        assert!(!toggle_in(&mut bookmarks, "file:///start.html", 2));
+        assert_eq!(site_of("https://example.com/a/b?q=1"), "example.com");
+    }
+
+    #[test]
+    fn a_back_gesture_closes_what_stands_in_front_then_goes_back() {
+        assert_eq!(back_target(true, true, true), BackTarget::Sheet);
+        assert_eq!(back_target(false, true, true), BackTarget::Keyboard);
+        assert_eq!(back_target(false, false, true), BackTarget::Page);
+        assert_eq!(back_target(false, false, false), BackTarget::Exit);
+    }
 
     #[test]
     fn a_pinch_zooms_around_the_fingers_and_clamps() {

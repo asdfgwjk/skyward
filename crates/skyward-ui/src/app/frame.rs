@@ -44,8 +44,6 @@ pub struct Frame {
     /// A strip held at the bottom of the screen over the page; the page
     /// scrolls far enough for nothing to stay under it.
     pub dock: Option<Dock>,
-    /// The browser picture's place on the page, for touches to map into it.
-    pub web_view: Option<Rect>,
     /// A text field's blinking cursor, in page coordinates.
     pub caret: Option<widgets::Caret>,
     /// A list open over the page from its bar.
@@ -241,7 +239,6 @@ impl Frame {
             fold: None,
             scrollback: None,
             dock: None,
-            web_view: None,
             caret: None,
             menu: None,
             sheet: None,

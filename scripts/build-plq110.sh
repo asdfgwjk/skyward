@@ -181,7 +181,6 @@ set -- recovery \
     --also resources/fonts/NotoColorEmoji.ttf:skyward/NotoColorEmoji.ttf:0644 \
     --also resources/fonts/NotoColorEmojiFlags.ttf:skyward/NotoColorEmojiFlags.ttf:0644 \
     --also resources/fonts/NotoColorEmoji-OFL.txt:skyward/NotoColorEmoji-OFL.txt:0644 \
-    --also resources/browser/libskyward_wpe_hook.so:skyward/libskyward_wpe_hook.so:0644 \
     --also resources/cellular/libqcril_trace.so:system/lib64/libqcril_trace.so:0644 \
     --also resources/cellular/libpm_log.so:system/lib64/libpm_log.so:0644 \
     --also resources/cellular/libqcrild_binder_init.so:system/lib64/libqcrild_binder_init.so:0644 \

@@ -94,7 +94,7 @@ mod advanced_tests {
             Screen::Serve,
             Screen::Fetch,
             Screen::Record,
-            Screen::Web,
+            Screen::Browser,
             Screen::Files,
             Screen::Root,
             Screen::Partitions,

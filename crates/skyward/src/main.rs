@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "android")]
 mod backup;
 #[allow(dead_code, clippy::all)]
-mod browser;
 #[cfg(target_os = "android")]
 mod decrypt;
 #[cfg(target_os = "android")]
@@ -68,7 +67,6 @@ mod wipe;
 mod wlan;
 
 #[allow(dead_code, clippy::all)]
-mod wpe;
 
 // The WPE browser's checking, unpacking and result-reading are plain
 // file work, tried on a computer; only its download and worker are the

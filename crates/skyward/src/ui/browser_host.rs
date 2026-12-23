@@ -5,18 +5,10 @@
 use super::*;
 use skyward_ui::app::Action;
 
-/// The rows a failed WPE browser offer: try again, close, or fall back to
-/// the page browser this phone had before. The last is a working browser
-/// even where the PD2031 runtime's graphics stack does not fit.
+/// The rows a failed WPE browser offers: try again, or close.
 fn failure_rows(again: skyward_ui::lang::Text) -> Vec<Vec<(skyward_ui::lang::Text, Action)>> {
     use skyward_ui::lang::tri;
-    vec![
-        vec![(again, Action::BrowserRetry), (tri("关闭", "關閉", "Close"), Action::BrowserCancel)],
-        vec![(
-            tri("旧浏览器", "舊瀏覽器", "Legacy browser"),
-            Action::Open(skyward_ui::app::Screen::Web),
-        )],
-    ]
+    vec![vec![(again, Action::BrowserRetry), (tri("关闭", "關閉", "Close"), Action::BrowserCancel)]]
 }
 
 impl Pages<'_> {
