@@ -23,10 +23,11 @@
 //! ends the process group; a launcher that ends on its own is
 //! a crash, said with its log's path and a retry.
 
-use crate::wpe_browser::{BOTTOM_EDGE_DP, BrowserEvent, BrowserPrefs, Cmd, Hit, Layout, NamedKey, SIDE_EDGE_DP, SWIPE_DP, Session, TouchPhase, mobile_url, normalize_url};
+use crate::wpe_browser::{BOTTOM_EDGE_DP, BrowserEvent, BrowserPrefs, Cmd, DownloadState, Hit, Layout, NamedKey, SIDE_EDGE_DP, SWIPE_DP, Session, TouchPhase, mobile_url, normalize_url};
 use crate::wpe_test::FrameKind;
 use skyward_ui::slots::Touch;
 use skyward_ui::fling::Fling;
+use skyward_ui::fmt::file_size;
 use skyward_ui::geom::Rect;
 use skyward_ui::lang::{Lang, tri};
 use skyward_ui::pinyin::{self, Pinyin, PinyinKey};
@@ -176,6 +177,96 @@ fn toggle_in(list: &mut Vec<String>, uri: &str, limit: usize) -> bool {
     true
 }
 
+/// What a download row says under its name, and whether it is a failure.
+fn download_status(lang: Lang, download: &Download) -> (String, bool) {
+    if download.cancelling && download.state.running() {
+        return (lang.pick(tri("正在取消…", "正在取消…", "Cancelling…")).to_string(), false);
+    }
+    match download.state {
+        DownloadState::Started | DownloadState::Progress => {
+            let state = lang.pick(tri("下载中", "下載中", "Downloading"));
+            if download.total_kib > 0 {
+                (
+                    format!(
+                        "{} {}% · {} / {}",
+                        state,
+                        download.percent,
+                        file_size(download.got_kib.saturating_mul(1024)),
+                        file_size(download.total_kib.saturating_mul(1024))
+                    ),
+                    false,
+                )
+            } else {
+                (format!("{} {}%", state, download.percent), false)
+            }
+        }
+        DownloadState::Finished => {
+            let state = lang.pick(tri("已完成", "已完成", "Finished"));
+            let bytes = if download.total_kib > 0 { download.total_kib } else { download.got_kib };
+            if bytes > 0 {
+                (format!("{} · {}", state, file_size(bytes.saturating_mul(1024))), false)
+            } else {
+                (state.to_string(), false)
+            }
+        }
+        DownloadState::Failed => {
+            if download.error.is_empty() {
+                (lang.pick(tri("下载失败", "下載失敗", "Download failed")).to_string(), true)
+            } else {
+                (download.error.clone(), true)
+            }
+        }
+        DownloadState::Cancelled => (lang.pick(tri("已取消", "已取消", "Cancelled")).to_string(), false),
+    }
+}
+
+/// Fold a download event into the list, newest first. Events for an id
+/// already listed update it; a terminal state clears a pending cancel.
+fn record_download(
+    downloads: &mut Vec<Download>,
+    id: u32,
+    state: DownloadState,
+    percent: u32,
+    total_kib: u64,
+    got_kib: u64,
+    name: &str,
+    path: &str,
+    error: &str,
+) {
+    if let Some(shown) = downloads.iter_mut().find(|download| download.id == id) {
+        shown.state = state;
+        shown.percent = percent;
+        shown.total_kib = total_kib;
+        shown.got_kib = got_kib;
+        if !name.is_empty() {
+            shown.name = name.to_string();
+        }
+        if !path.is_empty() {
+            shown.path = path.to_string();
+        }
+        shown.error = error.to_string();
+        if !state.running() {
+            shown.cancelling = false;
+        }
+    } else {
+        downloads.insert(
+            0,
+            Download {
+                id,
+                name: name.to_string(),
+                path: path.to_string(),
+                percent,
+                total_kib,
+                got_kib,
+                state,
+                error: error.to_string(),
+                cancelling: false,
+            },
+        );
+        downloads.truncate(16);
+    }
+}
+
 /// Which sheet stands over the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sheet {
@@ -183,6 +274,21 @@ enum Sheet {
     Settings,
     Bookmarks,
     History,
+    Downloads,
+}
+
+/// One download as the browser shows it.
+#[derive(Debug, Clone)]
+struct Download {
+    id: u32,
+    name: String,
+    path: String,
+    percent: u32,
+    total_kib: u64,
+    got_kib: u64,
+    state: DownloadState,
+    error: String,
+    cancelling: bool,
 }
 
 /// What one poll found, for the loop to act on.
@@ -312,6 +418,8 @@ pub struct Browser {
     bookmarks: Vec<String>,
     history: Vec<String>,
     library_dirty: bool,
+    /// Downloads the preloaded bridge has announced, newest first.
+    downloads: Vec<Download>,
     /// The generated start page's file URL, for the menu's Home entry.
     home_url: String,
     /// The recording the pages' recorder is running, as the menu shows it.
@@ -449,6 +557,7 @@ impl Browser {
             bookmarks: library.bookmarks,
             history: library.history,
             library_dirty: false,
+            downloads: Vec::new(),
             home_url: format!("file://{}", root.join(crate::wpe_browser::START_PAGE).display()),
             recording: false,
             recording_paused: false,
@@ -733,6 +842,7 @@ impl Browser {
                         // desktop and is clickable (tap slop).
                     }
                 }
+                BrowserEvent::Download { .. } => self.download_event(event),
                 BrowserEvent::Snapshot { .. } | BrowserEvent::Heartbeat { .. } => {}
             }
         }
@@ -1239,9 +1349,11 @@ impl Browser {
     fn sheet_rect(&self) -> (f32, f32, f32, f32) {
         let row_h = self.layout.dp(64.0);
         let h = match self.sheet.unwrap_or(Sheet::Settings) {
-            Sheet::Menu => row_h * 6.0 + self.layout.dp(16.0),
+            Sheet::Menu => row_h * 7.0 + self.layout.dp(16.0),
             Sheet::Settings => row_h * 4.0 + self.layout.dp(16.0),
-            Sheet::Bookmarks | Sheet::History => self.layout.dp(52.0) + row_h * LIST_ROWS as f32 + self.layout.dp(48.0),
+            Sheet::Bookmarks | Sheet::History | Sheet::Downloads => {
+                self.layout.dp(52.0) + row_h * LIST_ROWS as f32 + self.layout.dp(48.0)
+            }
         };
         (0.0, self.layout.h as f32 - h, self.layout.w as f32, h)
     }
@@ -1311,11 +1423,16 @@ impl Browser {
                         true
                     }
                     4 => {
+                        self.sheet = Some(Sheet::Downloads);
+                        self.list_page = 0;
+                        true
+                    }
+                    5 => {
                         self.record_toggle = Some(!self.recording);
                         self.close_sheet();
                         true
                     }
-                    5 => {
+                    6 => {
                         self.sheet = Some(Sheet::Settings);
                         self.list_page = 0;
                         true
@@ -1398,6 +1515,43 @@ impl Browser {
                 let pager_y = rows_end;
                 if y >= pager_y && y <= pager_y + self.layout.dp(48.0) {
                     let pages = self.list_pages(len);
+                    let page = self.list_page.min(pages - 1);
+                    if x < self.layout.dp(130.0) && page > 0 {
+                        self.list_page = page - 1;
+                        return true;
+                    }
+                    if x > sw - self.layout.dp(130.0) && page + 1 < pages {
+                        self.list_page = page + 1;
+                        return true;
+                    }
+                }
+                false
+            }
+            Sheet::Downloads => {
+                let header_h = self.layout.dp(52.0);
+                let row_h = self.layout.dp(64.0);
+                let list_top = sy + header_h;
+                let rows_end = list_top + row_h * LIST_ROWS as f32;
+                if y >= list_top && y < rows_end {
+                    let row = ((y - list_top) / row_h) as usize;
+                    let pages = self.list_pages(self.downloads.len());
+                    let page = self.list_page.min(pages - 1);
+                    let at = page * LIST_ROWS + row;
+                    if let Some(download) = self.downloads.get(at) {
+                        if download.state.running() && !download.cancelling && x >= sw - self.layout.dp(48.0) {
+                            let id = download.id;
+                            if let Some(shown) = self.downloads.get_mut(at) {
+                                shown.cancelling = true;
+                            }
+                            self.session.cancel_download(id);
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                let pager_y = rows_end;
+                if y >= pager_y && y <= pager_y + self.layout.dp(48.0) {
+                    let pages = self.list_pages(self.downloads.len());
                     let page = self.list_page.min(pages - 1);
                     if x < self.layout.dp(130.0) && page > 0 {
                         self.list_page = page - 1;
@@ -1496,6 +1650,19 @@ impl Browser {
             None => {}
         }
         self.dirty = true;
+    }
+
+    /// Fold one download event into the list. The menu and the downloads
+    /// sheet show it; while neither is open the page is left to its frames.
+    fn download_event(&mut self, event: &BrowserEvent) {
+        let BrowserEvent::Download { id, state, percent, total_kib, got_kib, name, path, error } = event else {
+            return;
+        };
+        record_download(&mut self.downloads, *id, *state, *percent, *total_kib, *got_kib, name, path, error);
+        if matches!(self.sheet, Some(Sheet::Menu) | Some(Sheet::Downloads)) {
+            self.dirty = true;
+            self.chrome_stale = true;
+        }
     }
 
     fn load_url(&mut self, url: &str) {
@@ -2021,12 +2188,27 @@ impl Browser {
                 label(canvas, 1, bookmark, if self.bookmarkable() { theme.pal.text } else { theme.pal.placeholder });
                 label(canvas, 2, self.lang.pick(tri("书签", "書籤", "Bookmarks")), theme.pal.text);
                 label(canvas, 3, self.lang.pick(tri("历史", "歷史", "History")), theme.pal.text);
+                label(canvas, 4, self.lang.pick(tri("下载", "下載", "Downloads")), theme.pal.text);
+                let active = self.downloads.iter().filter(|download| download.state.running()).count();
+                if active > 0 {
+                    let count = active.to_string();
+                    let count_w = canvas.text_width(&fonts.body, &count, layout.dp(16.0));
+                    canvas.text_vc(
+                        &fonts.body,
+                        &count,
+                        sw - layout.dp(20.0) - count_w,
+                        sy + layout.dp(8.0) + row_h * 4.0 + row_h / 2.0,
+                        layout.dp(16.0),
+                        theme.pal.subtitle,
+                        None,
+                    );
+                }
                 let record_label = if self.recording && self.recording_paused {
                     self.lang.pick(tri("已暂停", "已暫停", "Paused"))
                 } else {
                     self.lang.pick(tri("录屏", "錄屏", "Screen recording"))
                 };
-                label(canvas, 4, record_label, theme.pal.text);
+                label(canvas, 5, record_label, theme.pal.text);
                 let record_text = if self.recording {
                     let state = self.lang.pick(tri("停止录屏", "停止錄屏", "Stop recording"));
                     format!("{} {}", state, self.recording_elapsed)
@@ -2035,13 +2217,13 @@ impl Browser {
                 };
                 let record_w = canvas.text_width(&fonts.body, &record_text, layout.dp(16.0));
                 let record_x = sw - layout.dp(20.0) - record_w;
-                let record_y = sy + layout.dp(8.0) + row_h * 4.0 + row_h / 2.0;
+                let record_y = sy + layout.dp(8.0) + row_h * 5.0 + row_h / 2.0;
                 if self.recording {
                     let dot = if self.recording_paused { Rgba::rgb(255, 255, 255) } else { Rgba::rgb(0xfa, 0x38, 0x2e) };
                     canvas.fill_circle(record_x - layout.dp(14.0), record_y, layout.dp(5.0), dot);
                 }
                 canvas.text_vc(&fonts.body, &record_text, record_x, record_y, layout.dp(16.0), theme.pal.text, None);
-                label(canvas, 5, self.lang.pick(tri("设置", "設定", "Settings")), theme.pal.text);
+                label(canvas, 6, self.lang.pick(tri("设置", "設定", "Settings")), theme.pal.text);
             }
             Sheet::Bookmarks | Sheet::History => {
                 let bookmarks = self.sheet == Some(Sheet::Bookmarks);
@@ -2081,6 +2263,47 @@ impl Browser {
                     canvas.text_vc(&fonts.body, &site, layout.dp(18.0), y + row_h * 0.34, layout.dp(18.0), theme.pal.text, Some(room));
                     canvas.text_vc(&fonts.body, url, layout.dp(18.0), y + row_h * 0.68, layout.dp(14.0), theme.pal.subtitle, Some(room));
                     if bookmarks {
+                        let (cx, cy) = (sw - layout.dp(28.0), y + row_h / 2.0);
+                        let s = layout.dp(6.0);
+                        canvas.line(cx - s, cy - s, cx + s, cy + s, layout.dp(2.0), theme.pal.subtitle);
+                        canvas.line(cx + s, cy - s, cx - s, cy + s, layout.dp(2.0), theme.pal.subtitle);
+                    }
+                }
+                if pages > 1 {
+                    let prev = self.lang.pick(tri("上一页", "上一頁", "Previous"));
+                    let next = self.lang.pick(tri("下一页", "下一頁", "Next"));
+                    let ink = |enabled: bool| if enabled { theme.pal.text } else { theme.pal.placeholder };
+                    canvas.text_center(&fonts.body, prev, layout.dp(65.0), pager_y + pager_h / 2.0, layout.dp(16.0), ink(page > 0));
+                    canvas.text_center(&fonts.body, &format!("{} / {}", page + 1, pages), sw / 2.0, pager_y + pager_h / 2.0, layout.dp(15.0), theme.pal.subtitle);
+                    canvas.text_center(&fonts.body, next, sw - layout.dp(65.0), pager_y + pager_h / 2.0, layout.dp(16.0), ink(page + 1 < pages));
+                }
+            }
+            Sheet::Downloads => {
+                let header_h = layout.dp(52.0);
+                let pager_h = layout.dp(48.0);
+                let list_top = sy + header_h;
+                let pager_y = list_top + row_h * LIST_ROWS as f32;
+                let title = self.lang.pick(tri("下载", "下載", "Downloads"));
+                canvas.text_vc(&fonts.heading, title, layout.dp(20.0), sy + header_h / 2.0, layout.dp(20.0), theme.pal.text, None);
+                let total = self.downloads.len();
+                let pages = self.list_pages(total);
+                let page = self.list_page.min(pages - 1);
+                let first = page * LIST_ROWS;
+                let last = (first + LIST_ROWS).min(total);
+                if total == 0 {
+                    let empty = self.lang.pick(tri("还没有下载", "還沒有下載", "No downloads"));
+                    canvas.text_center(&fonts.body, empty, sw / 2.0, list_top + row_h * 2.0, layout.dp(17.0), theme.pal.subtitle);
+                }
+                for (seq, at) in (first..last).enumerate() {
+                    let y = list_top + row_h * seq as f32;
+                    let download = &self.downloads[at];
+                    let running = download.state.running();
+                    let room = sw - layout.dp(36.0) - if running { layout.dp(44.0) } else { 0.0 };
+                    canvas.text_vc(&fonts.body, &download.name, layout.dp(18.0), y + row_h * 0.34, layout.dp(18.0), theme.pal.text, Some(room));
+                    let (status, failed) = download_status(self.lang, download);
+                    let ink = if failed { theme.pal.danger } else { theme.pal.subtitle };
+                    canvas.text_vc(&fonts.body, &status, layout.dp(18.0), y + row_h * 0.68, layout.dp(14.0), ink, Some(room));
+                    if running && !download.cancelling {
                         let (cx, cy) = (sw - layout.dp(28.0), y + row_h / 2.0);
                         let s = layout.dp(6.0);
                         canvas.line(cx - s, cy - s, cx + s, cy + s, layout.dp(2.0), theme.pal.subtitle);
@@ -2263,6 +2486,48 @@ fn present_slot(next_us: u64, now_us: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_events_update_a_newest_first_list_and_clear_a_cancel() {
+        let mut downloads = Vec::new();
+        record_download(&mut downloads, 1, DownloadState::Started, 0, 2048, 0, "first.zip", "/tmp/first.zip", "");
+        assert_eq!(downloads.len(), 1);
+        assert_eq!(downloads[0].state, DownloadState::Started);
+        downloads[0].cancelling = true;
+        record_download(&mut downloads, 1, DownloadState::Progress, 40, 2048, 819, "first.zip", "/tmp/first.zip", "");
+        assert!(downloads[0].cancelling, "a progress tick does not undo the cancel request");
+        record_download(&mut downloads, 1, DownloadState::Cancelled, 40, 2048, 819, "first.zip", "/tmp/first.zip", "");
+        assert!(!downloads[0].cancelling && downloads[0].state == DownloadState::Cancelled);
+        record_download(&mut downloads, 2, DownloadState::Started, 0, 10, 0, "second.zip", "/tmp/second.zip", "");
+        assert_eq!(downloads[0].name, "second.zip", "the newest download stands first");
+        record_download(&mut downloads, 3, DownloadState::Failed, 0, 0, 0, "third.zip", "/tmp/third.zip", "disk full");
+        assert_eq!(downloads[0].error, "disk full");
+    }
+
+    #[test]
+    fn a_download_status_names_the_progress_and_any_failure() {
+        let mut download = Download {
+            id: 1,
+            name: "file.zip".into(),
+            path: "/tmp/file.zip".into(),
+            percent: 45,
+            total_kib: 2048,
+            got_kib: 921,
+            state: DownloadState::Progress,
+            error: String::new(),
+            cancelling: false,
+        };
+        let (text, failed) = download_status(Lang::En, &download);
+        assert!(!failed && text.starts_with("Downloading 45%"), "{text:?}");
+        download.state = DownloadState::Failed;
+        download.error = "disk full".into();
+        assert_eq!(download_status(Lang::En, &download), ("disk full".into(), true));
+        download.state = DownloadState::Cancelled;
+        assert_eq!(download_status(Lang::En, &download).0, "Cancelled");
+        download.state = DownloadState::Progress;
+        download.cancelling = true;
+        assert_eq!(download_status(Lang::En, &download).0, "Cancelling…");
+    }
 
     #[test]
     fn saved_and_visited_addresses_put_the_page_first_and_drop_duplicates() {

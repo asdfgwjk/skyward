@@ -18,8 +18,10 @@
 //! bundle root) with [`crate::wpe_test::SnapshotPoller`], blits
 //! it under its own status bar and chrome, and presents through
 //! the same surface
-//! the pages use. Commands and events ride two FIFOs, one
-//! tab-separated line each, text fields percent-encoded UTF-8:
+//! the pages use. Commands and events ride tab-separated FIFOs, one line
+//! each, text fields percent-encoded UTF-8. `browser.cmd` and
+//! `browser.event` are the launcher's; `browser.download` carries the
+//! download bridge's cancel command:
 //!
 //! ```text
 //! LOAD\t<enc-url>            BACK  FORWARD  RELOAD  STOP
@@ -35,6 +37,17 @@
 //! FOCUS\t<editable>\t<enc-type>
 //! ERROR\t<enc-msg>
 //! SNAPSHOT\t<seq>\t<ms>\t<w>\t<h>
+//! DOWNLOAD\t<id>\t<state>\t<percent>\t<total_kib>\t<got_kib>\t<enc-name>\t<enc-path>\t<enc-error>
+//! ```
+//!
+//! The launcher binary in the pinned bundle has no download handler; the
+//! image carries `libskyward_wpe_download.so`, preloaded into the launcher,
+//! which attaches WebKit's `download-started` signal and writes the
+//! `DOWNLOAD` events (state `started`, `progress`, `finished`, `failed` or
+//! `cancelled`). Its cancel commands travel on their own FIFO, one line:
+//!
+//! ```text
+//! DOWNLOAD_CANCEL\t<id>
 //! ```
 //!
 //! Touch coordinates are viewport-local device pixels: the
@@ -42,7 +55,7 @@
 //! under the status bar and chrome Skyward draws.
 //!
 //! FIFO open order, chosen so nothing can deadlock: Skyward
-//! creates both FIFOs, then opens the event FIFO
+//! creates the FIFOs, then opens the event FIFO
 //! `O_RDONLY|O_NONBLOCK` (a read open never waits for a writer
 //! when non-blocking) and the command FIFO
 //! `O_RDWR|O_NONBLOCK` (a write-only open would fail `ENXIO`
@@ -50,8 +63,10 @@
 //! end makes the open succeed and lets early commands buffer in
 //! the pipe until the launcher reads them — we never read the
 //! command FIFO ourselves, and quitting is said with `QUIT`
-//! plus the process group, never by EOF). Only then is the
-//! launcher spawned. One consequence: reads on the event FIFO
+//! plus the process group, never by EOF). The download FIFO is
+//! opened read-write the same way, so the preloaded bridge can
+//! open its read end at once. Only then is the launcher spawned.
+//! One consequence: reads on the event FIFO
 //! return 0 both before the launcher first opens its write end
 //! and after it closes it, so EOF is only believed once some
 //! event bytes have been seen; a launcher that dies before
@@ -71,6 +86,9 @@ use std::time::{Duration, Instant};
 pub const CMD_FIFO: &str = "browser.cmd";
 /// The event FIFO's name under the bundle root.
 pub const EVENT_FIFO: &str = "browser.event";
+/// The download bridge's command FIFO under the bundle root:
+/// `DOWNLOAD_CANCEL\t<id>` lines, read by the preloaded bridge.
+pub const DOWNLOAD_CMD_FIFO: &str = "browser.download";
 /// The snapshot stream's name under the bundle root: each frame
 /// replaced atomically by the launcher — a raw `SKFR` frame
 /// where real compositor frames flow, a binary PPM where the
@@ -269,6 +287,23 @@ impl Cmd {
     }
 }
 
+/// How a browser download stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadState {
+    Started,
+    Progress,
+    Finished,
+    Failed,
+    Cancelled,
+}
+
+impl DownloadState {
+    /// Still coming, and so able to be called off.
+    pub fn running(self) -> bool {
+        matches!(self, DownloadState::Started | DownloadState::Progress)
+    }
+}
+
 /// One event from the launcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrowserEvent {
@@ -281,6 +316,8 @@ pub enum BrowserEvent {
     /// (written) frames, snapshots. Its absence while the
     /// child lives is a main-loop stall.
     Heartbeat { frames: u64, presented: u64, snapshots: u64, age_p50_ms: Option<u64>, age_p90_ms: Option<u64> },
+    /// A download the preloaded bridge started, progressed, or ended.
+    Download { id: u32, state: DownloadState, percent: u32, total_kib: u64, got_kib: u64, name: String, path: String, error: String },
 }
 
 /// Parse one event line. Anything unrecognised — a future
@@ -317,6 +354,27 @@ pub fn parse_event(line: &str) -> Option<BrowserEvent> {
             w: fields.next()?.parse().ok()?,
             h: fields.next()?.parse().ok()?,
         }),
+        "DOWNLOAD" => {
+            let id = fields.next()?.parse().ok()?;
+            let state = match fields.next()? {
+                "started" => DownloadState::Started,
+                "progress" => DownloadState::Progress,
+                "finished" => DownloadState::Finished,
+                "failed" => DownloadState::Failed,
+                "cancelled" => DownloadState::Cancelled,
+                _ => return None,
+            };
+            Some(BrowserEvent::Download {
+                id,
+                state,
+                percent: fields.next()?.parse().ok()?,
+                total_kib: fields.next()?.parse().ok()?,
+                got_kib: fields.next()?.parse().ok()?,
+                name: percent_decode(fields.next()?)?,
+                path: percent_decode(fields.next()?)?,
+                error: percent_decode(fields.next().unwrap_or(""))?,
+            })
+        }
         "HEARTBEAT" => Some(BrowserEvent::Heartbeat {
             frames: fields.next()?.parse().ok()?,
             presented: fields.next()?.parse().ok()?,
@@ -392,7 +450,7 @@ impl PageState {
                 self.snapshot_seq = *seq;
                 self.snapshot_ms = *ms;
             }
-            BrowserEvent::Heartbeat { .. } => {}
+            BrowserEvent::Heartbeat { .. } | BrowserEvent::Download { .. } => {}
         }
         *self != before
     }
@@ -1043,11 +1101,14 @@ pub struct Polled {
 }
 
 /// A running browser: the launcher in its own process group,
-/// the two FIFOs, and the latest snapshot frame.
+/// the command, event and download FIFOs, and the latest snapshot frame.
 pub struct Session {
     child: Child,
     cmd: fs::File,
     queued: VecDeque<String>,
+    /// The download bridge's command FIFO, held read-write so its reader can
+    /// open it and a cancel never sees ENXIO.
+    download_cmd: fs::File,
     event: fs::File,
     partial: Vec<u8>,
     saw_event_bytes: bool,
@@ -1214,6 +1275,46 @@ fn prepare_wpe_runtime(root: &Path, log: &mut fs::File) {
     }
 }
 
+/// Where the browser's downloads are written: the phone's shared Download
+/// folder when its storage is open, the bundle's own folder in temporary
+/// mode, and a folder beside a host test's bundle.
+fn browser_download_dir(root: &Path) -> std::path::PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        if root.starts_with(Path::new(crate::wpe_test::TMP_ROOT)) {
+            return root.join("downloads");
+        }
+        let user = std::path::PathBuf::from("/sdcard/Download/Skyward");
+        if Path::new("/sdcard").is_dir() && fs::create_dir_all(&user).is_ok() {
+            return user;
+        }
+        return root.join("downloads");
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        root.join("downloads")
+    }
+}
+
+/// Load the download bridge beside the launcher's own shim. The bridge is
+/// part of the recovery image; a future bundle carrying its own copy takes
+/// precedence.
+fn add_download_preload(root: &Path, env: &mut Vec<(String, String)>) {
+    let shim = [root.join("out/libskyward_wpe_download.so"), std::path::PathBuf::from("/skyward/libskyward_wpe_download.so")]
+        .into_iter()
+        .find(|path| path.is_file());
+    let Some(shim) = shim else { return };
+    let shim = shim.display().to_string();
+    if let Some((_, preload)) = env.iter_mut().find(|(key, _)| key == "LD_PRELOAD") {
+        if !preload.split(':').any(|entry| entry == shim) {
+            if !preload.is_empty() {
+                preload.push(':');
+            }
+            preload.push_str(&shim);
+        }
+    }
+}
+
 impl Session {
     /// Start the browser on the verified bundle at `root`, its
     /// viewport `w`×`h` device pixels, on the generated start
@@ -1244,6 +1345,8 @@ impl Session {
         }
         let at = |name: &str| root.join(name).display().to_string();
         let stream = stream_path(root);
+        let download_dir = browser_download_dir(root);
+        let _ = fs::create_dir_all(&download_dir);
         // The EGL route browser_env chose: PD2031's Mali shim, the mounted
         // system's own EGL on an Adreno phone, or the bundle's stub. Keep it
         // rather than forcing Mali below.
@@ -1272,6 +1375,8 @@ impl Session {
                 "WPE_BROWSER"
                     | "WPE_CMD_FIFO"
                     | "WPE_EVENT_FIFO"
+                    | "WPE_DOWNLOAD_CMD_FIFO"
+                    | "SKYWARD_DOWNLOAD_DIR"
                     | "WPE_SNAPSHOT_STREAM"
                     | "WPE_WIDTH"
                     | "WPE_HEIGHT"
@@ -1304,6 +1409,8 @@ impl Session {
             ("WPE_BROWSER".to_string(), "1".to_string()),
             ("WPE_CMD_FIFO".to_string(), at(CMD_FIFO)),
             ("WPE_EVENT_FIFO".to_string(), at(EVENT_FIFO)),
+            ("WPE_DOWNLOAD_CMD_FIFO".to_string(), at(DOWNLOAD_CMD_FIFO)),
+            ("SKYWARD_DOWNLOAD_DIR".to_string(), download_dir.display().to_string()),
             ("WPE_SNAPSHOT_STREAM".to_string(), stream.display().to_string()),
             ("WPE_WIDTH".to_string(), w.to_string()),
             ("WPE_HEIGHT".to_string(), h.to_string()),
@@ -1341,6 +1448,7 @@ impl Session {
             ("WPE_UA".to_string(), prefs.user_agent().to_string()),
             ("WPE_ZOOM".to_string(), format!("{:.3}", prefs.launcher_zoom_for(w))),
         ]);
+        add_download_preload(root, &mut env);
         if egl_mode == "vendor" {
             // The bundle's forwarding shim is for the PD2031's Mali driver;
             // a system EGL (Adreno) needs no forwarding and no log shim.
@@ -1369,10 +1477,13 @@ impl Session {
         // held read-write, then the launcher itself.
         let cmd_path = root.join(CMD_FIFO);
         let event_path = root.join(EVENT_FIFO);
+        let download_cmd_path = root.join(DOWNLOAD_CMD_FIFO);
         make_fifo(&cmd_path)?;
         make_fifo(&event_path)?;
+        make_fifo(&download_cmd_path)?;
         let event = open_fifo(&event_path, libc::O_RDONLY)?;
         let cmd = open_fifo(&cmd_path, libc::O_RDWR)?;
+        let download_cmd = open_fifo(&download_cmd_path, libc::O_RDWR)?;
 
         let log_path = root.join("run.log");
         let mut log = fs::OpenOptions::new().create(true).append(true).open(&log_path).with_context(|| format!("open {}", log_path.display()))?;
@@ -1400,6 +1511,7 @@ impl Session {
             child,
             cmd,
             queued: VecDeque::new(),
+            download_cmd,
             event,
             partial: Vec::new(),
             saw_event_bytes: false,
@@ -1442,6 +1554,12 @@ impl Session {
         }
         self.queued.push_back(command.line());
         self.flush();
+    }
+
+    /// Ask the preloaded download bridge to call off a download.
+    pub fn cancel_download(&mut self, id: u32) {
+        let line = format!("DOWNLOAD_CANCEL\t{id}\n");
+        let _ = self.download_cmd.write_all(line.as_bytes());
     }
 
     fn flush(&mut self) {
@@ -1748,6 +1866,35 @@ mod tests {
             parse_event("HEARTBEAT\t100\t90\t3"),
             Some(BrowserEvent::Heartbeat { frames: 100, presented: 90, snapshots: 3, age_p50_ms: None, age_p90_ms: None })
         );
+        assert_eq!(
+            parse_event("DOWNLOAD\t7\tprogress\t45\t2048\t921\tmy%20file.zip\t%2Fsdcard%2FDownload%2FSkyward%2Fmy%20file.zip\t"),
+            Some(BrowserEvent::Download {
+                id: 7,
+                state: DownloadState::Progress,
+                percent: 45,
+                total_kib: 2048,
+                got_kib: 921,
+                name: "my file.zip".into(),
+                path: "/sdcard/Download/Skyward/my file.zip".into(),
+                error: String::new(),
+            })
+        );
+        assert_eq!(
+            parse_event("DOWNLOAD\t8\tfailed\t0\t0\t0\tnope.zip\t%2Ftmp%2Fnope.zip\tdisk%20full"),
+            Some(BrowserEvent::Download {
+                id: 8,
+                state: DownloadState::Failed,
+                percent: 0,
+                total_kib: 0,
+                got_kib: 0,
+                name: "nope.zip".into(),
+                path: "/tmp/nope.zip".into(),
+                error: "disk full".into(),
+            })
+        );
+        assert_eq!(parse_event("DOWNLOAD\t9\twat\t0\t0\t0\ta\tb\tc"), None);
+        assert!(DownloadState::Started.running() && DownloadState::Progress.running());
+        assert!(!DownloadState::Finished.running() && !DownloadState::Failed.running() && !DownloadState::Cancelled.running());
         assert_eq!(parse_event("WAT\t1"), None);
         assert_eq!(parse_event("STATE\tonly-title"), None);
         assert_eq!(parse_event("STATE\tt\tu\t2\t0\t0\t0"), None);
