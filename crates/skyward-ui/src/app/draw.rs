@@ -51,7 +51,7 @@ impl App {
         // The large bars follow the selected data SIM; the dots under them
         // are the other SIM. Before the helper's first report the icon is
         // still drawn, with both at zero and the data SIM the switch chose.
-        let chosen = if self.state.cellular_data[1] {
+        let preferred = if self.state.cellular_data[1] {
             1
         } else if self.state.cellular_data[0] {
             0
@@ -60,12 +60,18 @@ impl App {
         } else {
             0
         };
+        // A powered-down slot has no bars to show.  If the default-data SIM
+        // is disabled, the stacked icon follows the other enabled SIM.
+        let chosen = if self.state.sim_enabled[preferred] { preferred } else { 1 - preferred };
+        if !self.state.sim_enabled[chosen] {
+            return None;
+        }
         let other = 1 - chosen;
         let bars = link.bars[chosen].unwrap_or(0);
         // This phone's two SIMs share one stacked icon: the other SIM's
         // four dots sit under the data SIM's bars even before the first
         // signal report arrives.
-        let second = Some(link.bars[other].unwrap_or(0));
+        let second = if self.state.sim_enabled[other] { Some(link.bars[other].unwrap_or(0)) } else { None };
         let label = if !link.present[chosen] {
             None
         } else if link.roaming[chosen] {

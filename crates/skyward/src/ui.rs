@@ -46,7 +46,7 @@ use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
-    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
+    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
     FileRow, FileTask, FolderRefused, FsAction, FsRow, Have,
     Held, Keep, LeftOut, LeftOutWhy, LogSources,
     ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys,
@@ -1677,6 +1677,9 @@ struct Pages<'a> {
     cellular_outcome: Option<cellular::Outcome>,
     /// A data SIM switch changed while the baseband was still starting.
     cellular_restart: bool,
+    /// Powering one SIM slot while the baseband stays up.
+    sim_worker: Option<cellular::SimWorker>,
+    sim_pending: VecDeque<(u8, bool)>,
     /// Cellular has been started once by default, during the boot animation.
     cellular_auto_started: bool,
     /// Whether the worker has been told that /data is open.
@@ -2059,6 +2062,8 @@ impl<'a> Pages<'a> {
             cellular_worker: None,
             cellular_outcome: None,
             cellular_restart: false,
+            sim_worker: None,
+            sim_pending: VecDeque::new(),
             cellular_auto_started: false,
             data_open_marked: false,
             cellular_status_at: None,
@@ -3083,7 +3088,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         self.app.cellular_starting();
         self.cellular_restart = false;
         self.cellular_status_at = None;
-        self.cellular_worker = Some(cellular::Worker::start(sim, on)?);
+        self.cellular_worker = Some(cellular::Worker::start(sim, on, self.app.state.sim_enabled)?);
         Ok(())
     }
 
@@ -3314,6 +3319,52 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         Ok(())
     }
 
+    /// Power one SIM slot on or off without stopping the baseband.  If the
+    /// baseband is starting or another cellular worker is busy, the request
+    /// waits and is applied when the worker is free.
+    fn cellular_sim(&mut self, sim: u8, on: bool) -> Result<()> {
+        // Keep the running outcome's slot state current so a later baseband
+        // restart fallback (inside a data worker) applies this state too.
+        if let Some(outcome) = self.cellular_outcome.as_mut() {
+            outcome.sim_enabled[(sim.saturating_sub(1) as usize).min(1)] = on;
+        }
+        let live = matches!(self.app.state.cellular, Cellular::On(_) | Cellular::Starting | Cellular::Stopping);
+        if !live {
+            return Ok(());
+        }
+        if self.cellular_worker.is_some() || self.cellular_outcome.is_none() {
+            self.sim_pending.push_back((sim, on));
+            return Ok(());
+        }
+        match cellular::SimWorker::start(sim, on) {
+            Ok(worker) => self.sim_worker = Some(worker),
+            Err(e) => skyward_sys::kmsg(&format!("cellular: SIM {sim} power {} worker could not start: {e:#}", if on { "on" } else { "off" }))?,
+        }
+        Ok(())
+    }
+
+    /// Drain per-SIM power workers and start the next queued request.
+    fn cellular_sim_told(&mut self) -> Result<()> {
+        if let Some(worker) = &self.sim_worker {
+            for event in worker.events() {
+                let cellular::SimEvent::Done { sim, on, ok } = event;
+                skyward_sys::kmsg(&format!("cellular: SIM {sim} power {} finished ok={ok}", if on { "on" } else { "off" }))?;
+            }
+            if worker.ended() {
+                self.sim_worker = None;
+            }
+        }
+        if self.sim_worker.is_none() && self.cellular_worker.is_none() && self.cellular_outcome.is_some() {
+            if let Some((sim, on)) = self.sim_pending.pop_front() {
+                match cellular::SimWorker::start(sim, on) {
+                    Ok(worker) => self.sim_worker = Some(worker),
+                    Err(e) => skyward_sys::kmsg(&format!("cellular: SIM {sim} power {} worker could not start: {e:#}", if on { "on" } else { "off" }))?,
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Take what the cellular worker found, and keep what it started so
     /// the switch can stop it again.
     fn cellular_told(&mut self, now: u64) -> Result<()> {
@@ -3417,6 +3468,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             self.app.cellular_link(None);
         }
         self.cellular_traffic_told();
+        self.cellular_sim_told()?;
         Ok(())
     }
 
@@ -4510,6 +4562,7 @@ impl Pages<'_> {
             },
             Effect::Cellular(on) => self.cellular_switch(on, now)?,
             Effect::CellularData => self.cellular_data(now)?,
+            Effect::CellularSim { sim, on } => self.cellular_sim(sim, on)?,
             Effect::WlanSettings { auto_join, remember } => {
                 wlan_worker(&self.wlan)?.send(wlan::Command::Settings { auto_join, remember });
             }

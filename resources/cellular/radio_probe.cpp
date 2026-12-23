@@ -32,6 +32,7 @@
 #include <aidl/android/hardware/radio/sim/AppStatus.h>
 #include <aidl/android/hardware/radio/sim/BnRadioSimIndication.h>
 #include <aidl/android/hardware/radio/sim/BnRadioSimResponse.h>
+#include <aidl/android/hardware/radio/sim/CardPowerState.h>
 #include <aidl/android/hardware/radio/sim/CardStatus.h>
 #include <aidl/android/hardware/radio/sim/IRadioSim.h>
 #include <aidl/android/hardware/radio/sim/IRadioSimIndication.h>
@@ -81,6 +82,8 @@ struct SharedState {
     bool modemStatusSeen = false;
     bool modemEnabled = false;
     bool cardSeen = false;
+    bool simPowerSeen = false;
+    RadioResponseInfo simPowerInfo{};
     int32_t cardState = -1;
     bool simReady = false;
     std::string iccid;
@@ -386,6 +389,16 @@ public:
         emit("[radio] getImsiForAppResponse serial=%d error=%d imsi_len=%zu", info.serial, (int)info.error, imsi.size());
         return ::ndk::ScopedAStatus::ok();
     }
+    ::ndk::ScopedAStatus setSimCardPowerResponse(const RadioResponseInfo& info) override {
+        emit("[radio] setSimCardPowerResponse serial=%d error=%d", info.serial, (int)info.error);
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->simPowerSeen = true;
+            state->simPowerInfo = info;
+            state->changed.notify_all();
+        }
+        return ::ndk::ScopedAStatus::ok();
+    }
     ::ndk::ScopedAStatus getInterfaceVersion(int32_t* version) override {
         *version = 3;
         return ::ndk::ScopedAStatus::ok();
@@ -511,6 +524,61 @@ int main(int argc, char** argv) {
     }
 
     auto state = std::make_shared<SharedState>();
+    // Slot power is a SIM-service-only operation.  Do not connect or replace
+    // the response functions of the data/modem/network services here: the RIL
+    // data holder may already be alive and must keep its callbacks.
+    if (mode == "simon" || mode == "simoff") {
+        std::shared_ptr<IRadioSim> sim;
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (!sim) sim = try_service<IRadioSim>(sim_name.c_str(), "sim");
+            if (sim) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+        if (!sim) {
+            emit("[radio] simpower slot=%d missing IRadioSim", slot);
+            if (!out.empty()) {
+                FILE* f = std::fopen(out.c_str(), "w");
+                if (f) {
+                    std::fprintf(f, "sim_power=0\nerror=-1\ndone=1\n");
+                    std::fclose(f);
+                }
+            }
+            return 2;
+        }
+        auto simResponseImpl = ndk::SharedRefBase::make<SimResponse>(state);
+        auto simIndicationImpl = ndk::SharedRefBase::make<SimIndication>();
+        auto simResponse = ndk::SharedRefBase::make<IRadioSimResponseDelegator>(simResponseImpl);
+        auto simIndication = ndk::SharedRefBase::make<IRadioSimIndicationDelegator>(simIndicationImpl);
+        auto set = sim->setResponseFunctions(simResponse, simIndication);
+        emit("[radio] simpower setResponseFunctions ok=%d status=%d", set.isOk() ? 1 : 0, set.getStatus());
+        bool up = mode == "simon";
+        auto called = sim->setSimCardPower(1, up ? CardPowerState::POWER_UP : CardPowerState::POWER_DOWN);
+        emit("[radio] simpower setSimCardPower ok=%d status=%d", called.isOk() ? 1 : 0, called.getStatus());
+        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        for (;;) {
+            bool seen;
+            RadioResponseInfo info;
+            {
+                std::lock_guard<std::mutex> guard(state->lock);
+                seen = state->simPowerSeen;
+                info = state->simPowerInfo;
+            }
+            if (seen || std::chrono::steady_clock::now() >= until) {
+                bool ok = seen && info.error == RadioError::NONE;
+                emit("[radio] simpower slot=%d up=%d seen=%d error=%d ok=%d", slot, up ? 1 : 0, seen ? 1 : 0, (int)info.error, ok ? 1 : 0);
+                if (!out.empty()) {
+                    FILE* f = std::fopen(out.c_str(), "w");
+                    if (f) {
+                        std::fprintf(f, "sim_power=%d\nerror=%d\ndone=1\n", ok ? 1 : 0, (int)info.error);
+                        std::fclose(f);
+                    }
+                }
+                return ok ? 0 : 1;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    }
     std::shared_ptr<IRadioModem> modem;
     std::shared_ptr<IRadioNetwork> network;
     std::shared_ptr<IRadioSim> sim;

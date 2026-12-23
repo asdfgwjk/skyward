@@ -373,6 +373,73 @@ mod tests {
     }
 
     #[test]
+    fn each_sim_has_its_own_enable_and_disabling_the_data_sim_stops_data() {
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_done(Ok("modem running".into()), 0);
+        assert_eq!(app.state.sim_enabled, [true, true]);
+
+        // Disabling the non-data SIM does not touch data or the other SIM.
+        let fx = app.act(Action::CellularSimToggle(2), 0);
+        assert_eq!(app.state.sim_enabled, [true, false]);
+        assert!(matches!(fx.as_slice(), [Effect::CellularSim { sim: 2, on: false }]));
+        assert!(app.state.cellular_data_on);
+        assert_eq!(app.state.cellular_data, [true, false]);
+        assert_eq!(app.state.cellular, Cellular::On("modem running".into()));
+
+        // Enabling it again is a slot-only power request.
+        let fx = app.act(Action::CellularSimToggle(2), 0);
+        assert_eq!(app.state.sim_enabled, [true, true]);
+        assert!(matches!(fx.as_slice(), [Effect::CellularSim { sim: 2, on: true }]));
+
+        // Disabling the SIM that carries data turns mobile data off and asks
+        // for the data path to be taken down before the slot is powered off.
+        let fx = app.act(Action::CellularSimToggle(1), 0);
+        assert_eq!(app.state.sim_enabled, [false, true]);
+        assert!(!app.state.cellular_data_on);
+        assert!(matches!(fx.as_slice(), [Effect::CellularData, Effect::CellularSim { sim: 1, on: false }]));
+        assert_eq!(app.state.cellular, Cellular::On("modem running".into()));
+
+        // Data cannot be turned back on for a disabled default-data SIM, and
+        // the disabled SIM cannot be picked for data.
+        let _ = app.cellular_data_done();
+        assert!(app.act(Action::CellularDataSwitch, 0).is_empty());
+        assert!(!app.state.cellular_data_on);
+        assert!(app.act(Action::CellularPickData(1), 0).is_empty());
+        assert_eq!(app.state.cellular_data, [true, false]);
+        assert!(!app.state.cellular_choosing);
+    }
+
+    #[test]
+    fn the_status_bar_skips_a_disabled_slot() {
+        let (_, info) = (fonts(), info());
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_done(Ok("modem running".into()), 0);
+        app.cellular_link(Some(CellularLink {
+            connected: true,
+            data_sim: 1,
+            data_on: true,
+            present: [true, true],
+            bars: [Some(3), Some(4)],
+            technology: ["5G".into(), "4G".into()],
+            ..Default::default()
+        }));
+        assert_eq!(
+            app.bar("12:00", &info).cell,
+            Some(crate::widgets::CellMark { bars: 3, second: Some(4), label: Some("5G") })
+        );
+        // With SIM 1 disabled the large bars fall to SIM 2 and SIM 1's dots
+        // disappear.
+        let _ = app.act(Action::CellularSimToggle(1), 0);
+        assert_eq!(
+            app.bar("12:00", &info).cell,
+            Some(crate::widgets::CellMark { bars: 4, second: None, label: Some("4G") })
+        );
+        // Both disabled: no cellular mark at all.
+        let _ = app.act(Action::CellularSimToggle(2), 0);
+        assert_eq!(app.bar("12:00", &info).cell, None);
+    }
+
+    #[test]
     fn mobile_data_can_be_set_while_the_sim_cards_are_off() {
         let mut app = App::new(Screen::Cellular, W, H, PPD);
         assert_eq!(app.state.cellular, Cellular::Off);
@@ -389,6 +456,8 @@ mod tests {
         let mut app = App::new(Screen::Cellular, W, H, PPD);
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularToggle));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularSimToggle(1)));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularSimToggle(2)));
         assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularDataSwitch));
         assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularChooseData));
         assert!(!frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::Logs)), "the cellular page no longer carries the report/logs block");

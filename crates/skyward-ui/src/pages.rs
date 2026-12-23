@@ -5118,7 +5118,9 @@ pub fn cellular(cx: &Ctx) -> Frame {
         if operator.is_empty() { format!("SIM {}", i + 1) } else { format!("{operator}{}", i + 1) }
     };
     let sim_number = |i: usize| -> String {
-        if !link.present[i] {
+        if !s.sim_enabled[i] {
+            l.among("已停用", "已停用", "Disabled").to_string()
+        } else if !link.present[i] {
             l.among("等待 SIM 状态", "等待 SIM 狀態", "Waiting for SIM state").to_string()
         } else if link.number[i].is_empty() {
             l.among("号码未读取", "號碼未讀取", "Number unavailable").to_string()
@@ -5149,14 +5151,21 @@ pub fn cellular(cx: &Ctx) -> Frame {
     }
     let mut y = top + card_h;
 
-    // SIM-card enable and mobile data are separate: turning data off keeps
-    // the baseband and both SIMs running, and moving the data SIM never
-    // touches this switch.
-    let sims = widgets::list(&mut c, t, f, y + m.card_gap, &[
-        Row::new(l.among("SIM 卡启用", "SIM 卡啟用", "SIM cards")).trail(Trail::Switch(sim_on)),
-    ]);
-    out.extend(hits(&sims.rows, &[Action::CellularToggle]));
+    // The stock SIM info page's "启用" is per SIM.  These switches power the
+    // two SIM slots independently; the baseband master and mobile data are the
+    // two other, separate controls.
+    let sim_rows = [
+        Row::new(l.among("SIM 1 启用", "SIM 1 啟用", "SIM 1 enabled")).trail(Trail::Switch(s.sim_enabled[0])),
+        Row::new(l.among("SIM 2 启用", "SIM 2 啟用", "SIM 2 enabled")).trail(Trail::Switch(s.sim_enabled[1])),
+    ];
+    let sims = widgets::list(&mut c, t, f, y + m.card_gap, &sim_rows);
+    out.extend(hits(&sims.rows, &[Action::CellularSimToggle(1), Action::CellularSimToggle(2)]));
     y = sims.bottom;
+    let baseband = widgets::list(&mut c, t, f, y + m.card_gap, &[
+        Row::new(l.among("基带启用", "基帶啟用", "Baseband enabled")).trail(Trail::Switch(sim_on)),
+    ]);
+    out.extend(hits(&baseband.rows, &[Action::CellularToggle]));
+    y = baseband.bottom;
 
     // The reference's default-data row: a choice, not two independent
     // data switches. Tapping it moves the one default data SIM to the other.
@@ -5187,9 +5196,12 @@ pub fn cellular(cx: &Ctx) -> Frame {
         l.among("正在切换数据…", "正在切換資料…", "Switching data…").to_string()
     } else {
         match &s.cellular {
-            Cellular::Off => l.among("SIM 卡已关闭。打开后才会启动 modem。", "SIM 卡已關閉。開啟後才會啟動 modem。", "SIM cards are off. The modem starts only when they are turned on.").to_string(),
+            Cellular::Off => l.among("基带已关闭。打开后才会启动 modem。", "基帶已關閉。開啟後才會啟動 modem。", "Baseband is off. The modem starts only when it is turned on.").to_string(),
             Cellular::Starting if data_on => l.among("正在启动 modem 和数据连接…", "正在啟動 modem 和資料連線…", "Starting the modem and the data connection…").to_string(),
             Cellular::Starting => l.among("正在启动 modem…", "正在啟動 modem…", "Starting the modem…").to_string(),
+            Cellular::On(_report) if !s.sim_enabled[0] && !s.sim_enabled[1] => {
+                l.among("两张 SIM 卡都已停用。", "兩張 SIM 卡都已停用。", "Both SIM cards are disabled.").to_string()
+            }
             Cellular::On(_report) if s.cellular_link.connected => {
                 let link = &s.cellular_link;
                 let i = (link.data_sim.saturating_sub(1) as usize).min(1);
@@ -5205,7 +5217,7 @@ pub fn cellular(cx: &Ctx) -> Frame {
                 l.among("数据未连接，信号仍可用。", "資料未連線，訊號仍可用。", "Data is not connected; signal remains.").to_string()
             }
             Cellular::On(_report) if !s.cellular_link.data_on && s.cellular_link.present[0] => {
-                l.among("数据已关闭，两张 SIM 的信号仍显示。", "資料已關閉，兩張 SIM 的訊號仍顯示。", "Data is off; both SIMs' signal continues.").to_string()
+                l.among("数据已关闭，已启用的 SIM 信号仍显示。", "資料已關閉，已啟用的 SIM 訊號仍顯示。", "Data is off; enabled SIMs keep their signal.").to_string()
             }
             Cellular::On(_report) => String::new(),
             Cellular::Stopping => l.among("正在停止…", "正在停止…", "Stopping…").to_string(),
@@ -5233,7 +5245,12 @@ pub fn cellular(cx: &Ctx) -> Frame {
         // does, with the two SIM badges and the chosen one ticked.
         out.clear();
         out.push(Hit { rect: Rect::new(0.0, 0.0, m.w as f32, m.h as f32), action: Action::CloseChoices });
-        let names = [sim_name(0), sim_name(1)];
+        let mut names = [sim_name(0), sim_name(1)];
+        for i in 0..2 {
+            if !s.sim_enabled[i] {
+                names[i].push_str(l.among("（已停用）", "（已停用）", " (disabled)"));
+            }
+        }
         let chosen = if s.cellular_data[0] { Some(0) } else if s.cellular_data[1] { Some(1) } else { None };
         let held = match s.held {
             Some(Action::CellularPickData(1)) => Some(0),

@@ -180,6 +180,10 @@ pub struct State {
     /// while mobile data is off, so choosing a SIM and turning data on/off
     /// stay independent.
     pub cellular_data: [bool; 2],
+    /// Whether each SIM card is enabled.  This is the per-slot enable the
+    /// stock SIM settings page shows, separate from mobile data and from the
+    /// baseband master switch.
+    pub sim_enabled: [bool; 2],
     /// Whether mobile data is on, independently of the SIM-card enable.
     pub cellular_data_on: bool,
     /// A data-SIM switch or data on/off is in progress; the default-data row
@@ -532,6 +536,7 @@ impl Default for State {
             cellular: Cellular::Off,
             cellular_link: CellularLink::default(),
             cellular_data: [true, false],
+            sim_enabled: [true, true],
             cellular_data_on: true,
             cellular_data_switching: false,
             cellular_choosing: false,

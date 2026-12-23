@@ -104,6 +104,9 @@ pub struct Outcome {
     /// qcrild processes for slots 1 and 2, retained so a dead one can be
     /// revived while the radio services are awaited.
     pub qcrild: [Option<u32>; 2],
+    /// Which SIM slots were enabled when this baseband was started; a
+    /// restart fallback must apply the same slot power state.
+    pub sim_enabled: [bool; 2],
     /// The modem processor, and whether this run started it.
     pub modem: Option<PathBuf>,
     pub modem_started: bool,
@@ -143,9 +146,9 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(data_sim: u8, data_on: bool) -> Result<Worker> {
+    pub fn start(data_sim: u8, data_on: bool, sim_enabled: [bool; 2]) -> Result<Worker> {
         let worker = skyward_sys::worker::Worker::start("cellular", move |tell| {
-            let outcome = run(data_sim, data_on);
+            let outcome = run(data_sim, data_on, sim_enabled);
             tell.tell(Event::Done(outcome));
         })?;
         Ok(Worker { worker })
@@ -190,6 +193,36 @@ impl Worker {
     }
 
     pub fn events(&self) -> Vec<Event> {
+        self.worker.events()
+    }
+
+    pub fn ended(&self) -> bool {
+        self.worker.ended()
+    }
+}
+
+/// What a per-SIM power worker reports.
+#[derive(Debug, Clone)]
+pub enum SimEvent {
+    Done { sim: u8, on: bool, ok: bool },
+}
+
+/// Power one SIM card slot up or down while the baseband stays running.
+pub struct SimWorker {
+    worker: skyward_sys::worker::Worker<SimEvent>,
+}
+
+impl SimWorker {
+    pub fn start(sim: u8, on: bool) -> Result<SimWorker> {
+        let sim = sim.clamp(1, 2);
+        let worker = skyward_sys::worker::Worker::start("cellular-sim", move |tell| {
+            let ok = sim_power(sim, on).is_ok();
+            tell.tell(SimEvent::Done { sim, on, ok });
+        })?;
+        Ok(SimWorker { worker })
+    }
+
+    pub fn events(&self) -> Vec<SimEvent> {
         self.worker.events()
     }
 
@@ -257,7 +290,7 @@ fn switch_ril(mut outcome: Outcome, data_sim: u8) -> Outcome {
     let (Some(old_sim), Some(cid)) = (active_ril_sim(), active_ril_cid()) else {
         note("ril: no active data call id for a fast switch; starting the baseband again");
         stop(&outcome);
-        return run(data_sim, true);
+        return run(data_sim, true, outcome.sim_enabled);
     };
     if old_sim == data_sim {
         note(&format!("ril: fast data switch already on slot {data_sim}"));
@@ -295,7 +328,7 @@ fn switch_ril(mut outcome: Outcome, data_sim: u8) -> Outcome {
         note("ril: qcrild restart produced no target radio service; starting the baseband again");
     }
     stop(&outcome);
-    run(data_sim, true)
+    run(data_sim, true, outcome.sim_enabled)
 }
 
 /// Keep the signal-only QMI helper's last status across a pause. The RIL
@@ -373,7 +406,7 @@ fn stop_data(mut outcome: Outcome, data_sim: u8) -> Outcome {
         if !deactivate_ril_data(sim, cid) {
             note("cellular: could not deactivate the RIL data call; starting the baseband again");
             stop(&outcome);
-            return run(data_sim, false);
+            return run(data_sim, false, outcome.sim_enabled);
         }
     }
     let _ = fs::remove_file(RIL_DATA_STATUS);
@@ -634,6 +667,7 @@ fn run_direct_qmi(
     known: &HashMap<String, u32>,
     baseband: BasebandStart,
     data_sim: u8,
+    sim_enabled: [bool; 2],
 ) -> Outcome {
     let BasebandStart { mut started, mut parts, modem_path, modem_started } = baseband;
     let apn = cellular_apn();
@@ -646,6 +680,20 @@ fn run_direct_qmi(
         std::thread::sleep(RIL_INIT_GRACE);
     } else {
         note("ril: radio services were not ready before the direct QMI helper starts");
+    }
+    // The modem/qcrild start brings both SIM slots up.  A slot the caller
+    // disabled must be powered down before the signal helper and the data call
+    // read them; enabled slots are left as the baseband start brought them up.
+    for (index, enabled) in sim_enabled.into_iter().enumerate() {
+        if enabled {
+            continue;
+        }
+        let slot = (index + 1) as u8;
+        if let Err(e) = sim_power(slot, false) {
+            let why = format!("sim power slot {slot} off: {e:#}");
+            note(&why);
+            parts.push(why);
+        }
     }
     let mode = "0";
     let what = "signal-only";
@@ -683,6 +731,7 @@ fn run_direct_qmi(
         qmi,
         ril_holder: None,
         qcrild,
+        sim_enabled,
         modem: Some(modem_path),
         modem_started,
     }
@@ -705,7 +754,12 @@ fn wait_for_data_open() {
     }
 }
 
-fn run(data_sim: u8, data_on: bool) -> Outcome {
+fn run(data_sim: u8, data_on: bool, sim_enabled: [bool; 2]) -> Outcome {
+    let mut data_on = data_on;
+    if data_on && !sim_enabled[(data_sim.saturating_sub(1) as usize).min(1)] {
+        note(&format!("cellular: slot {data_sim} is disabled; starting the baseband with data off"));
+        data_on = false;
+    }
     let known = accounts();
     let _ = fs::remove_file(RIL_DATA_STATUS);
     let _ = fs::remove_file(QMI_STATUS);
@@ -723,7 +777,7 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
     }
 
     if modem_disabled() {
-        return Outcome { ok: false, report: "the phone reports its modem disabled".into(), pids: Vec::new(), qmi: None, ril_holder: None, qcrild: [None, None], modem: None, modem_started: false };
+        return Outcome { ok: false, report: "the phone reports its modem disabled".into(), pids: Vec::new(), qmi: None, ril_holder: None, qcrild: [None, None], sim_enabled, modem: None, modem_started: false };
     }
 
     // Vendor links, /persist, the modem feature record and the NICM tools
@@ -737,7 +791,7 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
         Err(e) => {
             let why = format!("modem: {e:#}");
             note(&why);
-            return Outcome { ok: false, report: why, pids: Vec::new(), qmi: None, ril_holder: None, qcrild: [None, None], modem: None, modem_started: false };
+            return Outcome { ok: false, report: why, pids: Vec::new(), qmi: None, ril_holder: None, qcrild: [None, None], sim_enabled, modem: None, modem_started: false };
         }
     };
     note(&format!("modem {modem_name} state {:?}; using the signal-only QMI helper and the RIL/DSI stack", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));
@@ -749,7 +803,7 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
     if let Err(e) = prepare(&known) {
         note(&format!("prepare radio data files: {e:#}"));
     }
-    let mut outcome = run_direct_qmi(&known, baseband, data_sim);
+    let mut outcome = run_direct_qmi(&known, baseband, data_sim, sim_enabled);
     if data_on {
         note("cellular: starting the RIL/DSI data call on the qcrild stack");
         try_ril_data(&known, &mut outcome, data_sim);
@@ -1469,6 +1523,40 @@ fn wait_for_ril_service(data_sim: u8) -> bool {
 /// Run one `radio_probe` setupDataCall mode. On success the probe process is
 /// left alive holding its IRadioData client; qcrild cleans all calls when that
 /// client exits. The probe writes `done=1` after its result, then sleeps.
+/// Power one SIM slot through the radio HAL's IRadioSim.  The process is a
+/// short-lived AIDL client: the data holder already keeps qcrild alive, and
+/// this client exits as soon as the power response arrives.
+fn sim_power(sim: u8, on: bool) -> Result<()> {
+    let sim = sim.clamp(1, 2);
+    let slot = sim.to_string();
+    let apn = cellular_apn();
+    let out = format!("/skyward/run/sim-power-{sim}.txt");
+    let _ = fs::remove_file(&out);
+    let mode = if on { "simon" } else { "simoff" };
+    let libraries = libraries();
+    let mut cmd = Command::new(RADIO_PROBE);
+    cmd.args([slot.as_str(), apn.as_str(), out.as_str(), "ngran", mode]);
+    environment(&mut cmd, &libraries);
+    let mut child = cmd.spawn().with_context(|| format!("start the {mode} radio probe for slot {sim}"))?;
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(status) = child.try_wait().context("wait for the SIM power probe")? {
+            if status.success() {
+                note(&format!("sim {sim}: power {} finished", if on { "on" } else { "off" }));
+                return Ok(());
+            }
+            let why = fs::read_to_string(&out).unwrap_or_default();
+            anyhow::bail!("SIM {sim} power {} failed ({status}): {}", if on { "on" } else { "off" }, why.trim());
+        }
+        if Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("SIM {sim} power {} did not finish in 15s", if on { "on" } else { "off" });
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 fn run_data_probe(
     slot: &str,
     apn: &str,

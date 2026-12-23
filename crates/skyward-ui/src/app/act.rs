@@ -28,7 +28,39 @@ impl App {
                 }
                 Cellular::Starting | Cellular::Stopping => {}
             },
+            Action::CellularSimToggle(sim) if (1..=2).contains(&sim) => {
+                let index = (sim - 1) as usize;
+                let on = !self.state.sim_enabled[index];
+                self.state.sim_enabled[index] = on;
+                let live = matches!(self.state.cellular, Cellular::On(_) | Cellular::Starting | Cellular::Stopping);
+                let data_sim = if self.state.cellular_data[1] { 1 } else { 0 };
+                // The data call cannot stay on a card that is being powered
+                // down.  Turn mobile data off with it; the data switch remains
+                // a separate setting and the user can choose the other card.
+                let stop_data = !on && index == data_sim && self.state.cellular_data_on;
+                if stop_data {
+                    self.state.cellular_data_on = false;
+                    if live {
+                        self.state.cellular_data_switching = true;
+                    }
+                }
+                self.refresh();
+                let mut effects = Vec::new();
+                if stop_data && live {
+                    effects.push(Effect::CellularData);
+                }
+                if live {
+                    effects.push(Effect::CellularSim { sim, on });
+                }
+                return effects;
+            }
+            Action::CellularSimToggle(_) => {}
             Action::CellularDataSwitch => {
+                let selected = if self.state.cellular_data[1] { 1 } else { 0 };
+                if !self.state.cellular_data_on && !self.state.sim_enabled[selected] {
+                    self.refresh();
+                    return vec![];
+                }
                 self.state.cellular_data_on = !self.state.cellular_data_on;
                 let live = matches!(self.state.cellular, Cellular::On(_) | Cellular::Starting | Cellular::Stopping);
                 if live {
@@ -48,6 +80,10 @@ impl App {
             Action::CellularPickData(sim) if (1..=2).contains(&sim) => {
                 self.state.cellular_choosing = false;
                 let index = (sim - 1) as usize;
+                if !self.state.sim_enabled[index] {
+                    self.refresh();
+                    return vec![];
+                }
                 if !self.state.cellular_data[index] {
                     self.state.cellular_data = [false, false];
                     self.state.cellular_data[index] = true;

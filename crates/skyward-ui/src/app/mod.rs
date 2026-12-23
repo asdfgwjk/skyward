@@ -441,6 +441,8 @@ pub enum Action {
     RebootTarget(usize),
     /// Start or stop the experimental cellular baseband.
     CellularToggle,
+    /// Turn one SIM card on or off; 1 for SIM 1, 2 for SIM 2.
+    CellularSimToggle(u8),
     /// Turn mobile data on or off, independently of the SIM cards and of
     /// which SIM is the default-data SIM.
     CellularDataSwitch,
@@ -848,6 +850,8 @@ pub enum Effect {
     Cellular(bool),
     /// Apply a SIM data switch after the app changed it.
     CellularData,
+    /// Power one SIM card slot on or off while the baseband runs.
+    CellularSim { sim: u8, on: bool },
     /// How the WLAN joins and keeps what it joins with.
     WlanSettings { auto_join: bool, remember: bool },
     /// The address given by hand, which the WLAN takes instead of DHCP's.
