@@ -1297,16 +1297,16 @@ fn browser_download_dir(root: &Path) -> std::path::PathBuf {
 }
 
 /// Feature and sandbox switches the browser adds to every session. The
-/// recovery has no user session or bubblewrap helper, and WebKit's
-/// cross-site process swap creates a fresh WebProcess whose compositor can
-/// crash on this runtime. Keep navigation in one WebProcess and let the
-/// helper processes keep the recovery's network namespace.
+/// recovery has no user session or bubblewrap helper, and this WPE runtime
+/// makes cross-site process swap mandatory. Its new WebProcess then crashes
+/// in ThreadedCompositor, so keep the browser on the non-accelerated Skia
+/// path (the same route the frame matrix proved) and leave helper processes
+/// in the recovery's network namespace.
 fn browser_feature_env() -> Vec<(String, String)> {
     vec![
-        ("WPE_FEATURES_ON".to_string(), "ForceCompositingMode".to_string()),
         (
             "WPE_FEATURES_OFF".to_string(),
-            "ProcessSwapOnCrossSiteNavigationEnabled;SiteIsolationEnabled".to_string(),
+            "AcceleratedCompositing;CanvasUsesAcceleratedDrawing;ForceCompositingMode".to_string(),
         ),
         ("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS".to_string(), "1".to_string()),
     ]
@@ -1857,12 +1857,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_browser_keeps_cross_site_navigation_in_one_process() {
+    fn the_browser_avoids_the_crashing_threaded_compositor() {
         let env: std::collections::HashMap<String, String> = browser_feature_env().into_iter().collect();
-        assert_eq!(env["WPE_FEATURES_ON"], "ForceCompositingMode");
         let off = &env["WPE_FEATURES_OFF"];
-        assert!(off.contains("ProcessSwapOnCrossSiteNavigationEnabled"));
-        assert!(off.contains("SiteIsolationEnabled"));
+        assert!(off.contains("AcceleratedCompositing"));
+        assert!(off.contains("CanvasUsesAcceleratedDrawing"));
+        assert!(off.contains("ForceCompositingMode"));
+        assert!(!env.contains_key("WPE_FEATURES_ON"));
         assert_eq!(env["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"], "1");
     }
 

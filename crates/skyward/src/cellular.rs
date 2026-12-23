@@ -43,6 +43,8 @@ const QMI_DATA_WAIT: Duration = Duration::from_secs(30);
 /// Let qcrild's DSI/QMI clients settle once its radio services appear, before
 /// the direct helper opens its own QMI clients.
 const RIL_INIT_GRACE: Duration = Duration::from_millis(500);
+/// Let a fresh RIL/DSI data call settle before checking that it stayed up.
+const RIL_DATA_SETTLE: Duration = Duration::from_secs(2);
 const RADIO_PROBE: &str = "/system/bin/skyward-radio";
 pub const RIL_STATUS: &str = "/skyward/run/ril-status.txt";
 pub const RIL_OTHER_STATUS: &str = "/skyward/run/ril-other-status.txt";
@@ -1455,6 +1457,18 @@ fn qmi_data_connected(data_sim: u8) -> bool {
         .is_ok_and(|text| qmi_status_connected(&text) && qmi_status_data_sim(&text) == Some(data_sim))
 }
 
+/// Whether `/proc/net/route` has a default IPv4 route on `ifname`.
+fn default_route_on(ifname: &str) -> bool {
+    let Ok(text) = fs::read_to_string("/proc/net/route") else { return false };
+    text.lines().skip(1).any(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        fields.len() >= 8
+            && fields[0] == ifname
+            && fields[1] == "00000000"
+            && fields[7] == "00000000"
+    })
+}
+
 /// Give the direct QMI helper up to `within` to report its data path up for
 /// the chosen SIM.  Requiring the SIM keeps an old helper's connected
 /// status from standing in for a replacement helper that is still starting.
@@ -1651,6 +1665,24 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
                             Ok(()) => note("ril: switching the direct QMI helper to signal-only; RIL/DSI now carries data"),
                             Err(e) => note(&format!("ril: could not restart signal-only helper after RIL data: {e:#}")),
                         }
+                    }
+                    std::thread::sleep(RIL_DATA_SETTLE);
+                    let route_after = default_route_on(&result.ifname);
+                    note(&format!("ril: default IPv4 route on {} after settle: {route_after}", result.ifname));
+                    if !route_after {
+                        note(&format!(
+                            "ril: default route on {} vanished after setup; the RIL/DSI call was torn down, so restoring direct QMI data",
+                            result.ifname
+                        ));
+                        if fallback_direct(outcome, data_sim, "the RIL/DSI data call was torn down immediately after setup") {
+                            if wait_for_qmi_data(outcome, data_sim, QMI_DATA_WAIT) {
+                                note("ril: direct QMI data restored after the RIL/DSI call dropped");
+                                outcome.report.push_str(&format!("; RIL slot {data_sim} dropped, direct QMI data restored"));
+                                return true;
+                            }
+                            note("ril: direct QMI data did not come up after the RIL/DSI call dropped");
+                        }
+                        return false;
                     }
                     outcome.report.push_str(&format!("; RIL slot {data_sim}: {}", result.ifname));
                     return true;
