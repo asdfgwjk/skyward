@@ -348,8 +348,8 @@ impl Settings {
                 })
                 .collect(),
             home_title: state.home_title.clone(),
-            web_bookmarks: state.web.bookmarks.clone(),
-            web_history: state.web.history.clone(),
+            web_bookmarks: state.browser_bookmarks.clone(),
+            web_history: state.browser_history.clone(),
             browser: Browser {
                 zoom_percent: state.browser_zoom_percent,
                 pinch: state.browser_pinch,
@@ -422,7 +422,7 @@ impl Settings {
                 }
             }
         }
-        state.web.bookmarks = bookmarks;
+        state.browser_bookmarks = bookmarks;
         let mut history: Vec<String> = Vec::new();
         for url in self.web_history.iter().filter(|url| web_address(url)) {
             if !history.contains(url) {
@@ -432,7 +432,7 @@ impl Settings {
                 }
             }
         }
-        state.web.history = history;
+        state.browser_history = history;
         if (50..=200).contains(&self.browser.zoom_percent) {
             state.browser_zoom_percent = self.browser.zoom_percent;
         }

@@ -324,6 +324,13 @@ impl App {
         self.compose_record_pill(out, f);
     }
 
+    /// Whether a point is on the recording pill drawn over the panel. The
+    /// WPE browser leaves these touches to the pages, so its own gestures
+    /// and page never see them.
+    pub fn record_pill_at(&self, x: f32, y: f32) -> bool {
+        self.state.record.on && self.record_hits.is_some_and(|(body, _, _)| body.contains(x, y))
+    }
+
     /// The recording pill over whatever is drawn: a red dot that pauses or
     /// carries on, the take's length, and a square that stops it. A finger
     /// drags it anywhere on the panel; the keys and the pages below never

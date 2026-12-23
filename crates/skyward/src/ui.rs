@@ -1582,6 +1582,10 @@ struct Pages<'a> {
     /// paired single-finger Touch events (finger 0) must be swallowed until
     /// its Touch::Up, or the control-center page would see them duplicated.
     sheet_from_finger: bool,
+    /// Finger 0 went down on the recording pill while the WPE browser stands:
+    /// its Touch stream goes to the pages' pill, and its Finger stream must
+    /// not also reach the page or window.
+    browser_record_finger: bool,
     /// The frames the screen is being written out as, while it records.
     /// The password typed on the unlock page, to be kept once it opens what
     /// it was typed for, where the user asked it to be.
@@ -1956,6 +1960,7 @@ impl<'a> Pages<'a> {
             last_tap: None,
             sheet: None,
             sheet_from_finger: false,
+            browser_record_finger: false,
             pending_code: None,
             remember_tried: false,
             fastboot,
@@ -2252,7 +2257,7 @@ impl<'a> Pages<'a> {
         self.web_told();
         self.web_network_retry();
         self.wpe_told(now)?;
-        self.browser_told(now);
+        self.browser_told(now)?;
         if self.app.screen() == Screen::Web {
             self.web_poll();
         }
@@ -2453,6 +2458,14 @@ impl<'a> Pages<'a> {
                     let bar = self.app.bar(&self.shown_clock, &self.info);
                     if let Some(browser) = &mut self.wpe_browser {
                         browser.draw(&mut self.screen, &theme, &self.fonts, &bar, toast.as_deref(), now);
+                    }
+                    if self.recorder.is_some() {
+                        // The take holds the browser page without the pill;
+                        // the panel gets the pill over that same frame.
+                        if let Some(rec) = &self.recorder {
+                            rec.push(&self.screen);
+                        }
+                        self.app.paint_record_pill(&mut self.screen, &self.fonts);
                     }
                 } else if self.recorder.is_some() {
                     // The take gets the page without the pill; the panel gets
@@ -4219,22 +4232,41 @@ impl Pages<'_> {
                 Incoming::Input(Event::Finger(t, at)) => {
                     // The browser takes every finger while it stands and no
                     // overlay covers it; the keys stay the phone's, except
-                    // back, which is the browser's own.
+                    // back, which is the browser's own. The recording pill
+                    // over it is the pages', so its finger is kept from the
+                    // page and its paired Touch stream does the pill's work.
                     if self.wpe_browser.is_some() && self.app.display_on() && !self.app.overlay_open(now) {
                         self.app.browser_activity(now);
-                        match self.wpe_browser.as_mut().map(|b| b.touch(t, at)) {
-                            Some(true) => vec![Effect::Haptic],
-                            _ => Vec::new(),
+                        if let FingerTouch::Down(0, x, y) = &t {
+                            self.browser_record_finger = self.app.record_pill_at(*x, *y);
+                        }
+                        if self.browser_record_finger {
+                            Vec::new()
+                        } else {
+                            match self.wpe_browser.as_mut().map(|b| b.touch(t, at)) {
+                                Some(true) => vec![Effect::Haptic],
+                                _ => Vec::new(),
+                            }
                         }
                     } else {
+                        self.browser_record_finger = false;
                         Vec::new()
                     }
                 }
                 Incoming::Input(Event::Touch(t, at)) => {
                     if self.wpe_browser.is_some() && self.app.display_on() && !self.app.overlay_open(now) {
                         self.app.browser_activity(now);
-                        Vec::new()
+                        if self.browser_record_finger {
+                            let effects = self.app.touch(t, &self.fonts, at);
+                            if matches!(t, Touch::Up) {
+                                self.browser_record_finger = false;
+                            }
+                            effects
+                        } else {
+                            Vec::new()
+                        }
                     } else {
+                        self.browser_record_finger = false;
                         match self.double_tap(t, now) {
                             Some(effects) => effects,
                             None => self.app.touch(t, &self.fonts, at),

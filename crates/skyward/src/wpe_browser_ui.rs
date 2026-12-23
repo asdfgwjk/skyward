@@ -77,6 +77,12 @@ const PRESENT_EVERY_US: u64 = 16_667;
 const PRESENT_GRID: bool = false;
 /// Presents between `browser present-skyward` timing lines.
 const LOG_EVERY_PRESENTS: u64 = 60;
+/// How many saved addresses the browser keeps, newest first.
+const BOOKMARKS_MAX: usize = 100;
+/// How many visited addresses the browser keeps, newest first.
+const HISTORY_MAX: usize = 200;
+/// How many entries a saved-list page holds.
+const LIST_ROWS: usize = 6;
 
 /// What the keyboard is typing into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +117,22 @@ enum Finger {
 }
 
 /// What one poll found, for the loop to act on.
+/// What the browser keeps between sessions: saved and visited addresses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BrowserLibrary {
+    pub bookmarks: Vec<String>,
+    pub history: Vec<String>,
+}
+
+/// Which sheet stands over the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sheet {
+    Menu,
+    Settings,
+    Bookmarks,
+    History,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     /// The browser stands.
@@ -229,7 +251,22 @@ pub struct Browser {
     /// those from its environment at spawn).
     restart_pending: bool,
     restart: bool,
-    sheet_open: bool,
+    sheet: Option<Sheet>,
+    /// Which page of the bookmarks or history sheet is shown.
+    list_page: usize,
+    /// Saved and visited addresses, and whether they changed since the
+    /// pages last took them to keep.
+    bookmarks: Vec<String>,
+    history: Vec<String>,
+    library_dirty: bool,
+    /// The generated start page's file URL, for the menu's Home entry.
+    home_url: String,
+    /// The recording the pages' recorder is running, as the menu shows it.
+    recording: bool,
+    recording_paused: bool,
+    recording_elapsed: String,
+    /// A start/stop request from the menu, taken once by the loop.
+    record_toggle: Option<bool>,
     /// The visual (pinch) zoom over the standing frame:
     /// viewport point = frame point * view_scale + (ox, oy).
     /// 1.0/0/0 is the page as rendered; the default zoom
@@ -288,7 +325,7 @@ enum Candidate {
 impl Browser {
     /// Launch the browser on the verified bundle at `root`,
     /// over a panel of `w`×`h` at `px_per_dp`.
-    pub fn launch(root: &Path, w: u32, h: u32, px_per_dp: f32, lang: Lang, prefs: BrowserPrefs, start_url: Option<&str>) -> anyhow::Result<Browser> {
+    pub fn launch(root: &Path, w: u32, h: u32, px_per_dp: f32, lang: Lang, prefs: BrowserPrefs, library: BrowserLibrary, start_url: Option<&str>) -> anyhow::Result<Browser> {
         let layout = Layout::new(w, h, px_per_dp);
         let session = Session::spawn(root, w, layout.viewport_h, prefs, start_url)?;
         Ok(Browser {
@@ -354,7 +391,16 @@ impl Browser {
             prefs_dirty: false,
             restart_pending: false,
             restart: false,
-            sheet_open: false,
+            sheet: None,
+            list_page: 0,
+            bookmarks: library.bookmarks,
+            history: library.history,
+            library_dirty: false,
+            home_url: format!("file://{}", root.join(crate::wpe_browser::START_PAGE).display()),
+            recording: false,
+            recording_paused: false,
+            recording_elapsed: String::new(),
+            record_toggle: None,
             view_scale: 1.0,
             view_ox: 0.0,
             view_oy: 0.0,
@@ -374,6 +420,34 @@ impl Browser {
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
         self.chrome_stale = true;
+    }
+
+    /// Saved and visited addresses changed, for the pages to keep.
+    pub fn take_library(&mut self) -> Option<BrowserLibrary> {
+        if !self.library_dirty {
+            return None;
+        }
+        self.library_dirty = false;
+        Some(BrowserLibrary {
+            bookmarks: self.bookmarks.clone(),
+            history: self.history.clone(),
+        })
+    }
+
+    /// A menu request to start or stop screen recording, taken once.
+    pub fn take_record_toggle(&mut self) -> Option<bool> {
+        self.record_toggle.take()
+    }
+
+    /// Say what the pages' recorder is doing, for the menu's record row.
+    pub fn set_recording(&mut self, on: bool, paused: bool, elapsed: &str) {
+        if self.recording != on || self.recording_paused != paused || self.recording_elapsed != elapsed {
+            self.recording = on;
+            self.recording_paused = paused;
+            self.recording_elapsed = elapsed.to_string();
+            self.dirty = true;
+            self.chrome_stale = true;
+        }
     }
 
     /// Choices changed in the sheet, for the pages to keep
@@ -520,7 +594,9 @@ impl Browser {
     /// The back key: keyboard away first, then the page back,
     /// then out of the browser.
     pub fn hardware_back(&mut self, now: u64) {
-        if self.keyboard.is_some() {
+        if self.sheet.is_some() {
+            self.close_sheet();
+        } else if self.keyboard.is_some() {
             self.url_edit = None;
             self.set_keyboard(None);
         } else if self.session.state.can_back {
@@ -583,6 +659,7 @@ impl Browser {
                     // default zoom is the launcher's page zoom.
                     if self.session.state.uri != self.last_uri {
                         self.last_uri = self.session.state.uri.clone();
+                        self.remember_visit(&self.last_uri.clone());
                         self.view_scale = 1.0;
                         self.view_ox = 0.0;
                         self.view_oy = 0.0;
@@ -695,7 +772,7 @@ impl Browser {
         match touch {
             Touch::Down(id, x, y) => {
                 // The sheet takes every finger while it stands.
-                if self.sheet_open {
+                if self.sheet.is_some() {
                     self.finger = Finger::Sheet { x, y };
                     return false;
                 }
@@ -1074,10 +1151,10 @@ impl Browser {
                 self.close(at);
             }
             4 => {
-                self.sheet_open = !self.sheet_open;
-                if !self.sheet_open && self.restart_pending {
-                    self.restart_pending = false;
-                    self.restart = true;
+                if self.sheet.is_some() {
+                    self.close_sheet();
+                } else {
+                    self.open_sheet(Sheet::Menu);
                 }
             }
             _ => return false,
@@ -1086,15 +1163,30 @@ impl Browser {
         true
     }
 
-    /// The settings sheet's rectangle: four rows at the
-    /// panel's foot.
+    /// The sheet's rectangle: a menu, the settings, or a saved list,
+    /// anchored at the panel's foot.
     fn sheet_rect(&self) -> (f32, f32, f32, f32) {
-        let h = self.layout.dp(64.0 * 4.0 + 16.0);
+        let row_h = self.layout.dp(64.0);
+        let h = match self.sheet.unwrap_or(Sheet::Settings) {
+            Sheet::Menu => row_h * 6.0 + self.layout.dp(16.0),
+            Sheet::Settings => row_h * 4.0 + self.layout.dp(16.0),
+            Sheet::Bookmarks | Sheet::History => self.layout.dp(52.0) + row_h * LIST_ROWS as f32 + self.layout.dp(48.0),
+        };
         (0.0, self.layout.h as f32 - h, self.layout.w as f32, h)
     }
 
+    fn open_sheet(&mut self, sheet: Sheet) {
+        self.sheet = Some(sheet);
+        self.list_page = 0;
+        self.url_edit = None;
+        self.set_keyboard(None);
+        self.dirty = true;
+        self.chrome_stale = true;
+    }
+
     fn close_sheet(&mut self) {
-        self.sheet_open = false;
+        self.sheet = None;
+        self.list_page = 0;
         if self.restart_pending {
             self.restart_pending = false;
             self.restart = true;
@@ -1103,51 +1195,148 @@ impl Browser {
         self.chrome_stale = true;
     }
 
+    fn list_pages(&self, len: usize) -> usize {
+        len.div_ceil(LIST_ROWS).max(1)
+    }
+
     /// A tap on the sheet (or outside it, which closes it).
-    /// Zoom and desktop choices stand in the sheet until it
-    /// closes, then the session relaunches on the same page
-    /// with them; pinch applies at once.
+    /// Zoom and desktop choices stand in the settings sheet until it
+    /// closes, then the session relaunches on the same page; pinch applies
+    /// at once. The other sheets open a page, a saved list, or recording.
     fn sheet_tap(&mut self, x: f32, y: f32) -> bool {
-        let (sx, sy, sw, _sh) = self.sheet_rect();
+        let (sx, sy, sw, sh) = self.sheet_rect();
+        let _ = (sx, sh);
         self.dirty = true;
         self.chrome_stale = true;
         if y < sy {
             self.close_sheet();
             return false;
         }
-        let row = ((y - sy - self.layout.dp(8.0)) / self.layout.dp(64.0)) as usize;
-        let _ = sx;
-        match row {
-            0 => {
-                // Default zoom: − value + at the row's right.
-                let at = ZOOM_STEPS.iter().position(|&z| z == self.prefs.zoom_percent).unwrap_or(2);
-                let next = if x > sw * 0.85 {
-                    ZOOM_STEPS[(at + 1).min(ZOOM_STEPS.len() - 1)]
-                } else if x > sw * 0.55 && x <= sw * 0.70 {
-                    ZOOM_STEPS[at.saturating_sub(1)]
-                } else {
-                    return false;
-                };
-                if next != self.prefs.zoom_percent {
-                    self.prefs.zoom_percent = next;
-                    self.prefs_dirty = true;
-                    self.restart_pending = true;
+        match self.sheet.unwrap_or(Sheet::Settings) {
+            Sheet::Menu => {
+                let row = ((y - sy - self.layout.dp(8.0)) / self.layout.dp(64.0)) as usize;
+                match row {
+                    0 => {
+                        let home = self.home_url.clone();
+                        self.load_url(&home);
+                        true
+                    }
+                    1 => {
+                        if !self.bookmarkable() {
+                            return false;
+                        }
+                        self.toggle_bookmark();
+                        self.close_sheet();
+                        true
+                    }
+                    2 => {
+                        self.sheet = Some(Sheet::Bookmarks);
+                        self.list_page = 0;
+                        true
+                    }
+                    3 => {
+                        self.sheet = Some(Sheet::History);
+                        self.list_page = 0;
+                        true
+                    }
+                    4 => {
+                        self.record_toggle = Some(!self.recording);
+                        self.close_sheet();
+                        true
+                    }
+                    5 => {
+                        self.sheet = Some(Sheet::Settings);
+                        self.list_page = 0;
+                        true
+                    }
+                    _ => false,
                 }
-                true
             }
-            1 => {
-                self.prefs.pinch = !self.prefs.pinch;
-                self.prefs_dirty = true;
-                true
+            Sheet::Settings => {
+                let row = ((y - sy - self.layout.dp(8.0)) / self.layout.dp(64.0)) as usize;
+                match row {
+                    0 => {
+                        // Default zoom: − value + at the row's right.
+                        let at = ZOOM_STEPS.iter().position(|&z| z == self.prefs.zoom_percent).unwrap_or(2);
+                        let next = if x > sw * 0.85 {
+                            ZOOM_STEPS[(at + 1).min(ZOOM_STEPS.len() - 1)]
+                        } else if x > sw * 0.55 && x <= sw * 0.70 {
+                            ZOOM_STEPS[at.saturating_sub(1)]
+                        } else {
+                            return false;
+                        };
+                        if next != self.prefs.zoom_percent {
+                            self.prefs.zoom_percent = next;
+                            self.prefs_dirty = true;
+                            self.restart_pending = true;
+                        }
+                        true
+                    }
+                    1 => {
+                        self.prefs.pinch = !self.prefs.pinch;
+                        self.prefs_dirty = true;
+                        true
+                    }
+                    2 => {
+                        self.prefs.desktop = !self.prefs.desktop;
+                        self.prefs_dirty = true;
+                        self.restart_pending = true;
+                        true
+                    }
+                    _ => {
+                        self.close_sheet();
+                        false
+                    }
+                }
             }
-            2 => {
-                self.prefs.desktop = !self.prefs.desktop;
-                self.prefs_dirty = true;
-                self.restart_pending = true;
-                true
-            }
-            _ => {
-                self.close_sheet();
+            Sheet::Bookmarks | Sheet::History => {
+                let bookmarks = self.sheet == Some(Sheet::Bookmarks);
+                let len = if bookmarks { self.bookmarks.len() } else { self.history.len() };
+                let header_h = self.layout.dp(52.0);
+                let row_h = self.layout.dp(64.0);
+                let list_top = sy + header_h;
+                if !bookmarks && !self.history.is_empty() {
+                    let clear = Rect::new(sw - self.layout.dp(100.0), sy + self.layout.dp(6.0), self.layout.dp(92.0), self.layout.dp(40.0));
+                    if clear.contains(x, y) {
+                        self.history.clear();
+                        self.library_dirty = true;
+                        self.list_page = 0;
+                        return true;
+                    }
+                }
+                let rows_end = list_top + row_h * LIST_ROWS as f32;
+                if y >= list_top && y < rows_end {
+                    let row = ((y - list_top) / row_h) as usize;
+                    let pages = self.list_pages(len);
+                    let page = self.list_page.min(pages - 1);
+                    let at = page * LIST_ROWS + row;
+                    if at >= len {
+                        return false;
+                    }
+                    if bookmarks && x >= sw - self.layout.dp(48.0) {
+                        self.bookmarks.remove(at);
+                        let pages = self.list_pages(self.bookmarks.len());
+                        self.list_page = self.list_page.min(pages - 1);
+                        self.library_dirty = true;
+                        return true;
+                    }
+                    let url = if bookmarks { self.bookmarks[at].clone() } else { self.history[at].clone() };
+                    self.load_url(&url);
+                    return true;
+                }
+                let pager_y = rows_end;
+                if y >= pager_y && y <= pager_y + self.layout.dp(48.0) {
+                    let pages = self.list_pages(len);
+                    let page = self.list_page.min(pages - 1);
+                    if x < self.layout.dp(130.0) && page > 0 {
+                        self.list_page = page - 1;
+                        return true;
+                    }
+                    if x > sw - self.layout.dp(130.0) && page + 1 < pages {
+                        self.list_page = page + 1;
+                        return true;
+                    }
+                }
                 false
             }
         }
@@ -1236,6 +1425,59 @@ impl Browser {
             None => {}
         }
         self.dirty = true;
+    }
+
+    fn load_url(&mut self, url: &str) {
+        let target = mobile_url(url, self.prefs.desktop);
+        self.sheet = None;
+        self.list_page = 0;
+        self.url_edit = None;
+        self.set_keyboard(None);
+        self.session.state.loading = true;
+        self.session.state.progress_permille = 0;
+        self.session.send(Cmd::Load(target));
+        self.dirty = true;
+        self.chrome_stale = true;
+    }
+
+    fn bookmarkable(&self) -> bool {
+        let uri = self.session.state.uri.as_str();
+        uri.starts_with("http://") || uri.starts_with("https://")
+    }
+
+    fn bookmarked(&self) -> bool {
+        self.bookmarks.iter().any(|url| url == &self.session.state.uri)
+    }
+
+    fn toggle_bookmark(&mut self) {
+        let uri = self.session.state.uri.clone();
+        if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+            return;
+        }
+        if let Some(at) = self.bookmarks.iter().position(|url| url == &uri) {
+            self.bookmarks.remove(at);
+        } else {
+            self.bookmarks.insert(0, uri);
+            self.bookmarks.truncate(BOOKMARKS_MAX);
+        }
+        self.library_dirty = true;
+        self.dirty = true;
+        self.chrome_stale = true;
+    }
+
+    fn remember_visit(&mut self, uri: &str) {
+        if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+            return;
+        }
+        if self.history.first().map(String::as_str) == Some(uri) {
+            return;
+        }
+        if let Some(at) = self.history.iter().position(|url| url == uri) {
+            self.history.remove(at);
+        }
+        self.history.insert(0, uri.to_string());
+        self.history.truncate(HISTORY_MAX);
+        self.library_dirty = true;
     }
 
     fn enter(&mut self) {
@@ -1413,7 +1655,7 @@ impl Browser {
         // whole chrome is drawn again below.
         if self.session.frame.is_some()
             && !self.chrome_stale
-            && !self.sheet_open
+            && self.sheet.is_none()
             && toast.is_none()
             && self.keyboard.is_none()
             && self.url_edit.is_none()
@@ -1491,7 +1733,7 @@ impl Browser {
         if self.keyboard.is_some() {
             self.draw_keyboard(canvas, theme, fonts);
         }
-        if self.sheet_open {
+        if self.sheet.is_some() {
             self.draw_sheet(canvas, theme, fonts);
         }
         if let Some(text) = toast {
@@ -1687,27 +1929,117 @@ impl Browser {
         canvas.fill_rect(sx, sy, sw, sh, theme.pal.card);
         canvas.fill_rect(sx, sy, sw, layout.dp(0.5), theme.pal.track);
         let row_h = layout.dp(64.0);
-        let label = |canvas: &mut Canvas, row: usize, text: &str| {
-            canvas.text_vc(&fonts.body, text, layout.dp(20.0), sy + layout.dp(8.0) + row_h * row as f32 + row_h / 2.0, layout.dp(18.0), theme.pal.text, None);
-        };
-        let toggle = |canvas: &mut Canvas, row: usize, on: bool| {
-            let (tw, th) = (layout.dp(60.0), layout.dp(36.0));
-            let x = sw - layout.dp(20.0) - tw;
-            let y = sy + layout.dp(8.0) + row_h * row as f32 + (row_h - th) / 2.0;
-            canvas.fill_round_rect(x, y, tw, th, th / 2.0, if on { theme.pal.accent } else { theme.pal.search });
-            let knob_x = if on { x + tw - th / 2.0 } else { x + th / 2.0 };
-            canvas.fill_circle(knob_x, y + th / 2.0, th / 2.0 - layout.dp(3.0), Rgba::rgb(255, 255, 255));
-        };
-        label(canvas, 0, self.lang.pick(tri("默认缩放", "預設縮放", "Default zoom")));
-        let cy = sy + layout.dp(8.0) + row_h / 2.0;
-        canvas.text_center(&fonts.heading, "−", sw * 0.625, cy, layout.dp(26.0), theme.pal.text);
-        canvas.text_center(&fonts.body, &format!("{}%", self.prefs.zoom_percent), sw * 0.775, cy, layout.dp(18.0), theme.pal.text);
-        canvas.text_center(&fonts.heading, "+", sw * 0.925, cy, layout.dp(26.0), theme.pal.text);
-        label(canvas, 1, self.lang.pick(tri("双指缩放", "雙指縮放", "Pinch to zoom")));
-        toggle(canvas, 1, self.prefs.pinch);
-        label(canvas, 2, self.lang.pick(tri("桌面版网页", "桌面版網頁", "Desktop site")));
-        toggle(canvas, 2, self.prefs.desktop);
-        label(canvas, 3, self.lang.pick(tri("关闭", "關閉", "Close")));
+        match self.sheet.unwrap_or(Sheet::Settings) {
+            Sheet::Settings => {
+                let label = |canvas: &mut Canvas, row: usize, text: &str| {
+                    canvas.text_vc(&fonts.body, text, layout.dp(20.0), sy + layout.dp(8.0) + row_h * row as f32 + row_h / 2.0, layout.dp(18.0), theme.pal.text, None);
+                };
+                let toggle = |canvas: &mut Canvas, row: usize, on: bool| {
+                    let (tw, th) = (layout.dp(60.0), layout.dp(36.0));
+                    let x = sw - layout.dp(20.0) - tw;
+                    let y = sy + layout.dp(8.0) + row_h * row as f32 + (row_h - th) / 2.0;
+                    canvas.fill_round_rect(x, y, tw, th, th / 2.0, if on { theme.pal.accent } else { theme.pal.search });
+                    let knob_x = if on { x + tw - th / 2.0 } else { x + th / 2.0 };
+                    canvas.fill_circle(knob_x, y + th / 2.0, th / 2.0 - layout.dp(3.0), Rgba::rgb(255, 255, 255));
+                };
+                label(canvas, 0, self.lang.pick(tri("默认缩放", "預設縮放", "Default zoom")));
+                let cy = sy + layout.dp(8.0) + row_h / 2.0;
+                canvas.text_center(&fonts.heading, "−", sw * 0.625, cy, layout.dp(26.0), theme.pal.text);
+                canvas.text_center(&fonts.body, &format!("{}%", self.prefs.zoom_percent), sw * 0.775, cy, layout.dp(18.0), theme.pal.text);
+                canvas.text_center(&fonts.heading, "+", sw * 0.925, cy, layout.dp(26.0), theme.pal.text);
+                label(canvas, 1, self.lang.pick(tri("双指缩放", "雙指縮放", "Pinch to zoom")));
+                toggle(canvas, 1, self.prefs.pinch);
+                label(canvas, 2, self.lang.pick(tri("桌面版网页", "桌面版網頁", "Desktop site")));
+                toggle(canvas, 2, self.prefs.desktop);
+                label(canvas, 3, self.lang.pick(tri("关闭", "關閉", "Close")));
+            }
+            Sheet::Menu => {
+                let label = |canvas: &mut Canvas, row: usize, text: &str, ink: Rgba| {
+                    canvas.text_vc(&fonts.body, text, layout.dp(20.0), sy + layout.dp(8.0) + row_h * row as f32 + row_h / 2.0, layout.dp(18.0), ink, None);
+                };
+                label(canvas, 0, self.lang.pick(tri("主页", "主頁", "Home")), theme.pal.text);
+                let bookmark = if self.bookmarked() {
+                    self.lang.pick(tri("移除书签", "移除書籤", "Remove bookmark"))
+                } else {
+                    self.lang.pick(tri("添加书签", "新增書籤", "Add bookmark"))
+                };
+                label(canvas, 1, bookmark, if self.bookmarkable() { theme.pal.text } else { theme.pal.placeholder });
+                label(canvas, 2, self.lang.pick(tri("书签", "書籤", "Bookmarks")), theme.pal.text);
+                label(canvas, 3, self.lang.pick(tri("历史", "歷史", "History")), theme.pal.text);
+                label(canvas, 4, self.lang.pick(tri("录屏", "錄屏", "Screen recording")), theme.pal.text);
+                let record_text = if self.recording {
+                    let state = if self.recording_paused {
+                        self.lang.pick(tri("已暂停", "已暫停", "Paused"))
+                    } else {
+                        self.lang.pick(tri("停止录屏", "停止錄屏", "Stop"))
+                    };
+                    format!("{} {}", state, self.recording_elapsed)
+                } else {
+                    self.lang.pick(tri("开始录屏", "開始錄屏", "Start recording")).to_string()
+                };
+                let record_w = canvas.text_width(&fonts.body, &record_text, layout.dp(16.0));
+                let record_x = sw - layout.dp(20.0) - record_w;
+                let record_y = sy + layout.dp(8.0) + row_h * 4.0 + row_h / 2.0;
+                if self.recording {
+                    canvas.fill_circle(record_x - layout.dp(14.0), record_y, layout.dp(5.0), Rgba::rgb(0xfa, 0x38, 0x2e));
+                }
+                canvas.text_vc(&fonts.body, &record_text, record_x, record_y, layout.dp(16.0), theme.pal.text, None);
+                label(canvas, 5, self.lang.pick(tri("设置", "設定", "Settings")), theme.pal.text);
+            }
+            Sheet::Bookmarks | Sheet::History => {
+                let bookmarks = self.sheet == Some(Sheet::Bookmarks);
+                let list = if bookmarks { &self.bookmarks } else { &self.history };
+                let header_h = layout.dp(52.0);
+                let pager_h = layout.dp(48.0);
+                let list_top = sy + header_h;
+                let pager_y = list_top + row_h * LIST_ROWS as f32;
+                let title = if bookmarks {
+                    self.lang.pick(tri("书签", "書籤", "Bookmarks"))
+                } else {
+                    self.lang.pick(tri("历史", "歷史", "History"))
+                };
+                canvas.text_vc(&fonts.heading, title, layout.dp(20.0), sy + header_h / 2.0, layout.dp(20.0), theme.pal.text, None);
+                if !bookmarks && !self.history.is_empty() {
+                    let clear = self.lang.pick(tri("清除", "清除", "Clear"));
+                    canvas.text_center(&fonts.body, clear, sw - layout.dp(54.0), sy + layout.dp(26.0), layout.dp(16.0), theme.pal.accent);
+                }
+                let total = list.len();
+                let pages = self.list_pages(total);
+                let page = self.list_page.min(pages - 1);
+                let first = page * LIST_ROWS;
+                let last = (first + LIST_ROWS).min(total);
+                if total == 0 {
+                    let empty = if bookmarks {
+                        self.lang.pick(tri("还没有书签", "還沒有書籤", "No bookmarks"))
+                    } else {
+                        self.lang.pick(tri("还没有历史记录", "還沒有歷史記錄", "No history"))
+                    };
+                    canvas.text_center(&fonts.body, empty, sw / 2.0, list_top + row_h * 2.0, layout.dp(17.0), theme.pal.subtitle);
+                }
+                for (seq, at) in (first..last).enumerate() {
+                    let y = list_top + row_h * seq as f32;
+                    let url = &list[at];
+                    let site = site_of(url);
+                    let room = sw - layout.dp(36.0) - if bookmarks { layout.dp(44.0) } else { 0.0 };
+                    canvas.text_vc(&fonts.body, &site, layout.dp(18.0), y + row_h * 0.34, layout.dp(18.0), theme.pal.text, Some(room));
+                    canvas.text_vc(&fonts.body, url, layout.dp(18.0), y + row_h * 0.68, layout.dp(14.0), theme.pal.subtitle, Some(room));
+                    if bookmarks {
+                        let (cx, cy) = (sw - layout.dp(28.0), y + row_h / 2.0);
+                        let s = layout.dp(6.0);
+                        canvas.line(cx - s, cy - s, cx + s, cy + s, layout.dp(2.0), theme.pal.subtitle);
+                        canvas.line(cx + s, cy - s, cx - s, cy + s, layout.dp(2.0), theme.pal.subtitle);
+                    }
+                }
+                if pages > 1 {
+                    let prev = self.lang.pick(tri("上一页", "上一頁", "Previous"));
+                    let next = self.lang.pick(tri("下一页", "下一頁", "Next"));
+                    let ink = |enabled: bool| if enabled { theme.pal.text } else { theme.pal.placeholder };
+                    canvas.text_center(&fonts.body, prev, layout.dp(65.0), pager_y + pager_h / 2.0, layout.dp(16.0), ink(page > 0));
+                    canvas.text_center(&fonts.body, &format!("{} / {}", page + 1, pages), sw / 2.0, pager_y + pager_h / 2.0, layout.dp(15.0), theme.pal.subtitle);
+                    canvas.text_center(&fonts.body, next, sw - layout.dp(65.0), pager_y + pager_h / 2.0, layout.dp(16.0), ink(page + 1 < pages));
+                }
+            }
+        }
     }
 
     fn draw_keyboard(&mut self, canvas: &mut Canvas, theme: &Theme, fonts: &Fonts) {
@@ -1781,6 +2113,12 @@ impl Browser {
         let pressed: Vec<Cap> = self.pressed.into_iter().collect();
         self.key_rects = widgets::keyboard_full(canvas, theme, fonts, self.lang, kb_top, self.layer, &pressed, enter, Some(self.pinyin.enabled));
     }
+}
+
+fn site_of(uri: &str) -> String {
+    let rest = uri.split_once("://").map_or(uri, |(_, rest)| rest);
+    let host = rest.split('/').next().unwrap_or(rest);
+    host.trim().to_string()
 }
 
 fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {

@@ -229,6 +229,10 @@ pub struct State {
     /// The browser page: its address, what the engine draws, and how far it
     /// has come.
     pub web: Web,
+    /// The WPE browser's saved addresses, newest first.
+    pub browser_bookmarks: Vec<String>,
+    /// The WPE browser's visited addresses, newest first.
+    pub browser_history: Vec<String>,
     /// The WPE browser's default page zoom, in percent of the mobile
     /// layout's own zoom (100 is the layout as designed).
     pub browser_zoom_percent: u32,
@@ -546,6 +550,8 @@ impl Default for State {
             magisk: None,
             magisk_job: None,
             web: Web::default(),
+            browser_bookmarks: Vec::new(),
+            browser_history: Vec::new(),
             browser_zoom_percent: 100,
             browser_pinch: true,
             browser_desktop: false,

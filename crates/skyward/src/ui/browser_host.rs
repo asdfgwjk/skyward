@@ -158,7 +158,11 @@ impl Pages<'_> {
             desktop: self.app.state.browser_desktop,
         };
         self.wpe_root = root.clone();
-        match crate::wpe_browser_ui::Browser::launch(&root, w, h, px_per_dp, self.app.state.lang, prefs, start_url) {
+        let library = crate::wpe_browser_ui::BrowserLibrary {
+            bookmarks: self.app.state.browser_bookmarks.clone(),
+            history: self.app.state.browser_history.clone(),
+        };
+        match crate::wpe_browser_ui::Browser::launch(&root, w, h, px_per_dp, self.app.state.lang, prefs, library, start_url) {
             Ok(browser) => {
                 let _ = skyward_sys::kmsg("the WPE browser session is open");
                 self.wpe_browser = Some(browser);
@@ -179,11 +183,30 @@ impl Pages<'_> {
         }
     }
 
-    /// Take what the WPE browser told: choices it changed, a relaunch it
-    /// asked for, its end, and a crash it has to report.
-    pub(super) fn browser_told(&mut self, now: u64) {
+    /// Take what the WPE browser told: choices and saved addresses it
+    /// changed, a relaunch it asked for, its end, and a crash it has to
+    /// report.
+    pub(super) fn browser_told(&mut self, now: u64) -> Result<()> {
         use crate::wpe_browser_ui::Outcome;
         use skyward_ui::lang::{Text, tri};
+        // Saved and visited addresses go into the pages' state, where the
+        // settings keeper writes them out.
+        if let Some(library) = self.wpe_browser.as_mut().and_then(|b| b.take_library()) {
+            self.app.state.browser_bookmarks = library.bookmarks;
+            self.app.state.browser_history = library.history;
+        }
+        // The menu's recording row asks the pages to start or stop.
+        if let Some(on) = self.wpe_browser.as_mut().and_then(|b| b.take_record_toggle()) {
+            let fx = if on { Effect::RecordStart } else { Effect::RecordStop };
+            let _ = self.effect(fx, now)?;
+        }
+        // Tell the menu what the pages' recorder is doing (it may have been
+        // started, paused or stopped from its own controls too).
+        let (recording, paused, elapsed) =
+            (self.recorder.is_some(), self.app.state.record.paused, self.app.state.record.elapsed.clone());
+        if let Some(browser) = &mut self.wpe_browser {
+            browser.set_recording(recording, paused, &elapsed);
+        }
         // Choices changed in the browser's settings sheet go into the
         // pages' state, where the settings keeper writes them out.
         if let Some(prefs) = self.wpe_browser.as_mut().and_then(|b| b.take_prefs()) {
@@ -200,12 +223,19 @@ impl Pages<'_> {
             let _ = skyward_sys::kmsg("the WPE browser relaunches for new zoom/desktop choices");
             let root = self.wpe_root.clone();
             self.launch_browser(now, Some(&url), root);
-            return;
+            return Ok(());
         }
-        let Some(browser) = &mut self.wpe_browser else {
-            return;
+        let outcome = match self.wpe_browser.as_mut() {
+            Some(browser) => browser.poll(now),
+            None => return Ok(()),
         };
-        match browser.poll(now) {
+        // History can have taken the page this tick: keep it before the
+        // session is dropped on close or a crash.
+        if let Some(library) = self.wpe_browser.as_mut().and_then(|b| b.take_library()) {
+            self.app.state.browser_bookmarks = library.bookmarks;
+            self.app.state.browser_history = library.history;
+        }
+        match outcome {
             Outcome::Standing => {}
             Outcome::Closed => {
                 self.wpe_browser = None;
@@ -225,6 +255,7 @@ impl Pages<'_> {
                 self.app.show_browser_prompt(title, why, rows, now);
             }
         }
+        Ok(())
     }
 
     /// The WPE prompt's body, from the progress the work last reported.
