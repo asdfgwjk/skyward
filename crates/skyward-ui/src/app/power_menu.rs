@@ -116,6 +116,17 @@ impl App {
         self.power_menu.is_some()
     }
 
+    /// Whether the power menu is the only pages' overlay standing, so the
+    /// browser can put its own frame under it instead of the page (and the
+    /// pop-up) the browser was opened from.
+    pub fn power_menu_alone(&self) -> bool {
+        self.power_menu.is_some()
+            && self.browser_prompt.is_none()
+            && self.charging.is_none()
+            && self.screen() != Screen::Lock
+            && !(self.screen() == Screen::Control && self.control_under.is_some())
+    }
+
     /// A key while the menu is up: the volume keys move the light, the
     /// power key takes what it is on, and Back goes back to the menu or
     /// puts it away.
@@ -202,6 +213,19 @@ impl App {
             self.dirty = true;
         }
         target.map_or_else(Vec::new, |target| vec![Effect::Reboot(target)])
+    }
+
+    /// Draw only the power menu and its screen dim over a frame already
+    /// composed by the browser. The browser's own frame is its ground, so
+    /// the page the browser was opened from — and its still-open pop-up —
+    /// does not show behind the card. The pages use `compose_power_menu`
+    /// instead when their own page is the ground.
+    pub fn compose_power_over(&mut self, out: &mut Canvas, f: &Fonts, now: u64) {
+        self.state.anim = now;
+        self.settle_theme();
+        let power_t = self.full_theme();
+        self.compose_power_menu(out, &power_t, f, now);
+        out.dim(self.curtain.level(now));
     }
 
     /// The menu's card and keys over the softened page, and the controls a
@@ -319,6 +343,31 @@ fn soft_ground(picture: &Canvas, w: u32, h: u32) -> Canvas {
 mod tests {
     use super::*;
     use crate::app::testing::*;
+
+    #[test]
+    fn the_power_menu_is_alone_until_another_overlay_joins_it() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        assert!(!app.power_menu_alone());
+        app.act(Action::HomeGroup(HomeGroupId::Section(1)), 0);
+        app.show_power_menu(0);
+        assert!(app.power_menu_alone(), "a home pop-up is not another overlay");
+        app.show_browser_prompt(crate::lang::same("WPE"), "Downloading.".into(), vec![vec![]], 0);
+        assert!(!app.power_menu_alone(), "the browser prompt stands with the power menu");
+        app.close_browser_prompt(0);
+        assert!(app.power_menu_alone());
+    }
+
+    #[test]
+    fn the_power_menu_can_use_the_browser_frame_as_its_ground() {
+        let f = fonts();
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(1)), 0);
+        app.show_power_menu(0);
+        let mut base = Canvas::new(W, H);
+        base.data.fill(7);
+        app.compose_power_over(&mut base, &f, 1000);
+        assert_eq!(&base.data[..4], &[7, 7, 7, 7], "the home page and its pop-up are not drawn under the menu");
+    }
 
     #[test]
     fn holding_the_power_key_opens_the_menu_and_its_ways_out() {

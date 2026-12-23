@@ -2416,6 +2416,11 @@ impl<'a> Pages<'a> {
             }
         }
         let browser_visible = self.wpe_browser.is_some() && !overlay;
+        // A power menu that is the only overlay keeps the browser as its
+        // ground. Without this the menu is composed over the pages' own
+        // home page, so the home group pop-up the browser was opened from
+        // reappears behind the card.
+        let power_under_browser = overlay && self.wpe_browser.is_some() && self.app.power_menu_alone();
         let toast = self.app.toast(now).map(str::to_string);
         if toast.is_some() != self.wpe_toast {
             self.wpe_toast = toast.is_some();
@@ -2442,6 +2447,21 @@ impl<'a> Pages<'a> {
                     if self.recorder.is_some() {
                         // The take holds the browser page without the pill;
                         // the panel gets the pill over that same frame.
+                        if let Some(rec) = &self.recorder {
+                            rec.push(&self.screen);
+                        }
+                        self.app.paint_record_pill(&mut self.screen, &self.fonts);
+                    }
+                } else if power_under_browser {
+                    let theme = self.app.theme();
+                    let bar = self.app.bar(&self.shown_clock, &self.info);
+                    if let Some(browser) = &mut self.wpe_browser {
+                        browser.draw(&mut self.screen, &theme, &self.fonts, &bar, toast.as_deref(), now);
+                    }
+                    self.app.compose_power_over(&mut self.screen, &self.fonts, now);
+                    if self.recorder.is_some() {
+                        // The take holds the browser and the power menu; the
+                        // panel gets the pill over that same frame.
                         if let Some(rec) = &self.recorder {
                             rec.push(&self.screen);
                         }
