@@ -737,24 +737,21 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::seconds(1));
     }
 
+    // The data SIM switch deactivates the old call and the modem can report
+    // LTE for a few seconds before the new call is up.  Taking the access from
+    // that transient registration made the new SIM's setupDataCall ask for
+    // EUTRAN, so it stayed on LTE even where 5G was available.  Request the
+    // caller's access (ngran for the recovery data path) and let the EUTRAN
+    // candidates below be the fallback if the network rejects it.
     AccessNetwork access = AccessNetwork::NGRAN;
-    bool have_rat = false;
     int32_t rat = 0;
     {
         std::lock_guard<std::mutex> guard(state->lock);
-        have_rat = state->regSeen;
-        rat = state->rat;
+        if (state->regSeen) rat = state->rat;
     }
-    if (have_rat) {
-        if (rat == (int32_t)RadioTechnology::NR) access = AccessNetwork::NGRAN;
-        else if (rat == (int32_t)RadioTechnology::LTE) access = AccessNetwork::EUTRAN;
-        else if (rat == (int32_t)RadioTechnology::UMTS || rat == (int32_t)RadioTechnology::HSDPA || rat == (int32_t)RadioTechnology::HSUPA || rat == (int32_t)RadioTechnology::HSPA || rat == (int32_t)RadioTechnology::HSPAP) access = AccessNetwork::UTRAN;
-        else if (rat == (int32_t)RadioTechnology::GSM || rat == (int32_t)RadioTechnology::GPRS || rat == (int32_t)RadioTechnology::EDGE) access = AccessNetwork::GERAN;
-    } else {
-        if (fallback == "eutran") access = AccessNetwork::EUTRAN;
-        else if (fallback == "utran") access = AccessNetwork::UTRAN;
-        else if (fallback == "geran") access = AccessNetwork::GERAN;
-    }
+    if (fallback == "eutran") access = AccessNetwork::EUTRAN;
+    else if (fallback == "utran") access = AccessNetwork::UTRAN;
+    else if (fallback == "geran") access = AccessNetwork::GERAN;
     emit("[radio] data registration ready=%d access=%d rat=%d", ready ? 1 : 0, (int)access, rat);
 
     auto wait_seen = [&](bool SharedState::*flag, int seconds) {
