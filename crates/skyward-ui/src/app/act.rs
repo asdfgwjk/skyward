@@ -7,10 +7,6 @@ impl App {
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
         match action {
-            Action::AboutWarranty => {
-                self.say(l.among("官方保修信息需要在原系统中查看。", "官方保固資訊需要在原系統中查看。", "Official warranty information is available in the installed system."), now);
-                return Vec::new();
-            }
             Action::Browser => return vec![Effect::Browser],
             Action::BrowserCancel => return vec![Effect::BrowserCancel],
             Action::BrowserRetry => return vec![Effect::BrowserRetry],
@@ -41,6 +37,24 @@ impl App {
                 return vec![Effect::CellularData];
             }
             Action::CellularDataToggle(_) => {}
+            Action::CellularChooseData => {
+                self.state.cellular_choosing = true;
+                self.row_press = None;
+                self.row_art = None;
+                self.refresh();
+            }
+            Action::CellularPickData(sim) if (1..=2).contains(&sim) => {
+                self.state.cellular_choosing = false;
+                let index = (sim - 1) as usize;
+                if !self.state.cellular_data[index] {
+                    self.state.cellular_data = [false, false];
+                    self.state.cellular_data[index] = true;
+                    self.refresh();
+                    return vec![Effect::CellularData];
+                }
+                self.refresh();
+            }
+            Action::CellularPickData(_) => {}
             Action::PowerMenu => {
                 if self.screen() == Screen::Control {
                     self.stack.pop();
@@ -1277,7 +1291,10 @@ impl App {
                 self.refresh();
             }
             Action::CloseChoices => {
-                self.state.adding.as_mut().expect("the protections open on the page that adds a network").choosing = false;
+                if let Some(a) = self.state.adding.as_mut().filter(|a| a.choosing) {
+                    a.choosing = false;
+                }
+                self.state.cellular_choosing = false;
                 self.refresh();
             }
             // Asking takes a network, which the WLAN page joins.

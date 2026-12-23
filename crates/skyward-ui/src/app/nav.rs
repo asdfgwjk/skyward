@@ -306,6 +306,14 @@ impl App {
                 self.state.adding = None;
                 self.state.password.clear();
             }
+            // The default-data chooser closes before the page is left.
+            Screen::Cellular => {
+                if climb && self.state.cellular_choosing {
+                    self.state.cellular_choosing = false;
+                    self.refresh();
+                    return false;
+                }
+            }
             // The work carries on in its own page, which the tasks page
             // leads back to: leaving it does not stop it.
             Screen::FileJob => {
@@ -654,8 +662,8 @@ mod tests {
             (Screen::Settings, Screen::Language),
             (Screen::Settings, Screen::TimeZone),
             (Screen::About, Screen::Specs),
-            (Screen::Specs, Screen::License),
-            (Screen::Specs, Screen::FontLicense),
+            (Screen::About, Screen::License),
+            (Screen::Settings, Screen::FontLicense),
         ];
         for (from, to) in routes {
             let mut app = App::new(from, W, H, PPD);

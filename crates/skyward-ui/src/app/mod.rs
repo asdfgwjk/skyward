@@ -427,9 +427,6 @@ pub enum Cellular {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Open(Screen),
-    /// The About page's official-warranty row: the recovery cannot read the
-    /// installed system's warranty, so it says where it can be seen.
-    AboutWarranty,
     /// Leave the decrypt page for the page it was opened from; the page
     /// the recovery started on, for the home page without keeping it
     /// behind.
@@ -448,6 +445,10 @@ pub enum Action {
     CellularToggle,
     /// One SIM's data switch is turned; 1 for SIM 1, 2 for SIM 2.
     CellularDataToggle(u8),
+    /// Open or close the default-data SIM chooser.
+    CellularChooseData,
+    /// Choose one SIM as the default data SIM.
+    CellularPickData(u8),
     /// Choose or leave out what the wipe page erases.
     WipeItem(Wipe),
     /// Choose what a factory reset leaves of internal storage.

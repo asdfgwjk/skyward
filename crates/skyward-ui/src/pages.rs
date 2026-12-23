@@ -3056,6 +3056,7 @@ pub fn settings(cx: &Ctx) -> Frame {
                 .icon(PURPLE, Icon::Layers)
                 .trail(Trail::Value(wallpaper_value)),
             Row::new(l.pick(texts::settings::HOME_LAYOUT)).icon(BLUE, Icon::Backup),
+            Row::new(l.pick(texts::page::FONTS)).icon(ORANGE, Icon::Log).trail(Trail::Value("MiSans")),
         ],
     );
     out.extend(hits(
@@ -3064,6 +3065,7 @@ pub fn settings(cx: &Ctx) -> Frame {
             Action::Open(Screen::Theme),
             Action::OpenWallpaper,
             Action::Open(Screen::Layout),
+            Action::Open(Screen::FontLicense),
         ],
     ));
     y = widgets::section(&mut c, t, f, look.bottom, "USB");
@@ -3190,11 +3192,10 @@ pub fn about(cx: &Ctx) -> Frame {
     let title = about_phone_name(l, &i.model);
     y = widgets::about_specs_card(&mut c, t, f, y + m.card_gap, &title, i.build.as_deref(), &items);
     let links = widgets::list(&mut c, t, f, y + m.card_gap, &[
-        Row::new(l.among("官方保修", "官方保固", "Official warranty")),
         Row::new(l.among("版本信息", "版本資訊", "Version info")),
         Row::new(l.among("法律信息", "法律資訊", "Legal information")),
     ]);
-    out.extend(hits(&links.rows, &[Action::AboutWarranty, Action::Open(Screen::Specs), Action::Open(Screen::License)]));
+    out.extend(hits(&links.rows, &[Action::Open(Screen::Specs), Action::Open(Screen::License)]));
     y = links.bottom;
     let footer = format!("Skyward {VERSION} · {AUTHOR}");
     y = widgets::footnote(&mut c, t, f, y + m.card_gap, &footer);
@@ -3453,12 +3454,7 @@ pub fn specs(cx: &Ctx) -> Frame {
         None => texts::specs::total_unmounted(l, total),
     };
     y = widgets::info_card(&mut c, t, f, y + gap, &[(l.pick(texts::specs::INTERNAL_STORAGE), storage)]);
-    let links = widgets::list(&mut c, t, f, y + gap, &[
-        Row::new(l.pick(texts::page::LICENSE)).trail(Trail::Value("GPL-3.0")),
-        Row::new(l.pick(texts::page::FONTS)).trail(Trail::Value("MiSans")),
-    ]);
-    out.extend(hits(&links.rows, &[Action::Open(Screen::License), Action::Open(Screen::FontLicense)]));
-    Frame::new(t, fit(c, t, links.bottom), out, l.pick(texts::page::SPECS), top)
+    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::SPECS), top)
 }
 
 /// The data partition and its users' own files. The page opens the
@@ -5172,11 +5168,11 @@ pub fn cellular(cx: &Ctx) -> Frame {
     } else {
         l.among("未选择", "未選擇", "Not selected").to_string()
     };
-    let target: u8 = if selected == 0 { 2 } else { 1 };
     let default = widgets::list(&mut c, t, f, y + m.card_gap, &[
         Row::new(l.among("默认上网", "預設上網", "Default data")).trail(Trail::Choice(&current)),
     ]);
-    out.extend(hits(&default.rows, &[Action::CellularDataToggle(target)]));
+    let data_row = default.rows[0];
+    out.extend(hits(&default.rows, &[Action::CellularChooseData]));
     y = default.bottom;
 
     let switch = widgets::list(&mut c, t, f, y + m.card_gap, &[
@@ -5224,6 +5220,21 @@ pub fn cellular(cx: &Ctx) -> Frame {
                 "The data partition is not open: the modem can still be tested, but the feature map, MCFG and baseband files need /data.",
             ),
         );
+    }
+    if s.cellular_choosing {
+        // The default-data chooser opens over the row, as the stock page's
+        // does, with the two SIM badges and the chosen one ticked.
+        out.clear();
+        out.push(Hit { rect: Rect::new(0.0, 0.0, m.w as f32, m.h as f32), action: Action::CloseChoices });
+        let names = [sim_name(0), sim_name(1)];
+        let chosen = if s.cellular_data[0] { Some(0) } else if s.cellular_data[1] { Some(1) } else { None };
+        let held = match s.held {
+            Some(Action::CellularPickData(1)) => Some(0),
+            Some(Action::CellularPickData(2)) => Some(1),
+            _ => None,
+        };
+        let choices = widgets::sim_choices(&mut c, t, f, data_row, &names, chosen, held);
+        out.extend(hits(&choices, &[Action::CellularPickData(1), Action::CellularPickData(2)]));
     }
     let title = l.among("移动数据", "移動數據", "Mobile data");
     Frame::new(t, fit(c, t, y), out, title, top)

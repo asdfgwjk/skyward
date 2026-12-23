@@ -659,7 +659,7 @@ impl App {
         // A key of the on-screen keyboard, or a choice of a list open over
         // the page, shows held down while the finger rests on it.
         let held = match self.drag {
-            Drag::Press { action: Some(a @ (Action::Type(_) | Action::PickSecurity(_) | Action::Edit(_) | Action::NewFolder | Action::NewFile)), .. } => Some(a),
+            Drag::Press { action: Some(a @ (Action::Type(_) | Action::PickSecurity(_) | Action::CellularPickData(_) | Action::Edit(_) | Action::NewFolder | Action::NewFile)), .. } => Some(a),
             Drag::Thumb { .. } => Some(Action::Edit(EditPart::Thumb)),
             _ => None,
         };

@@ -2048,6 +2048,50 @@ pub fn choices(c: &mut Canvas, t: &Theme, f: &Fonts, row: Rect, names: &[&str], 
     rects
 }
 
+/// The default-data SIM chooser open under its row, as the stock mobile
+/// network page shows it: a floating card with the two SIM badges, their
+/// names and a tick beside the chosen one. Returns each choice's rect.
+pub fn sim_choices(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    row: Rect,
+    names: &[String],
+    chosen: Option<usize>,
+    held: Option<usize>,
+) -> Vec<Rect> {
+    let m = &t.m;
+    let measure = Canvas::new(0, 0);
+    let widest = names.iter().map(|name| measure.text_width(&f.heading, name, m.dp(16.0))).fold(0.0, f32::max);
+    let w = (widest + m.dp(92.0)).clamp(m.dp(180.0), m.dp(286.0)).min(row.w - m.dp(8.0));
+    let (item, pad, radius) = (m.dp(48.0), m.dp(8.0), m.dp(20.0));
+    let (x, y) = (row.x + m.dp(2.0), row.y + m.dp(15.0));
+    let h = pad * 2.0 + item * names.len() as f32;
+    let rects: Vec<Rect> = (0..names.len()).map(|i| Rect::new(x, y + pad + item * i as f32, w, item)).collect();
+    c.shadow_round_rect(x, y, w, h, radius, m.dp(10.7), t.pal.shadow);
+    let (popup, darker) = (t.pal.popup, over(t.pal.row_press, t.pal.popup));
+    let held = held.map(|i| rects[i]);
+    c.fill_round_rect_graded(x, y, w, h, radius, &|fy| match held {
+        Some(b) if fy >= b.y && fy < b.y + b.h => darker,
+        _ => popup,
+    });
+    let colors = [Rgba::rgb(0x1d, 0xcd, 0x3a), Rgba::rgb(0x34, 0x82, 0xff)];
+    for (i, at) in rects.iter().enumerate() {
+        let cy = at.y + at.h / 2.0;
+        let badge = m.dp(27.0);
+        let bx = x + m.dp(14.0);
+        c.fill_round_rect(bx, cy - badge / 2.0, badge, badge, m.dp(8.0), colors[i.min(1)]);
+        c.text_center(&f.badge, &(i + 1).to_string(), bx + badge / 2.0, cy, m.dp(15.0), Rgba::rgb(255, 255, 255));
+        let name_x = bx + badge + m.dp(10.0);
+        let room = x + w - m.dp(38.0) - name_x;
+        c.text_vc(&f.heading, &names[i], name_x, cy, m.dp(16.0), t.pal.text, Some(room.max(1.0)));
+        if chosen == Some(i) {
+            tick(c, t, x + w - m.dp(22.0), cy, t.pal.text);
+        }
+    }
+    rects
+}
+
 /// The tick beside the choice taken, its ink centred on (`cx`, `cy`).
 fn tick(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, color: Rgba) {
     let m = &t.m;

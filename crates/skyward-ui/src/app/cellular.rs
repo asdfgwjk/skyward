@@ -219,20 +219,36 @@ mod tests {
         let mut app = App::new(Screen::Cellular, W, H, PPD);
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularToggle));
-        let choices: Vec<_> = frame.hits.iter().filter_map(|hit| match hit.action {
-            Action::CellularDataToggle(sim) => Some(sim),
-            _ => None,
-        }).collect();
-        assert_eq!(choices, vec![2], "the default-data row chooses the other SIM");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularChooseData));
+        assert!(!frame.hits.iter().any(|hit| matches!(hit.action, Action::CellularDataToggle(_))));
         assert!(!frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::Logs)), "the cellular page no longer carries the report/logs block");
+    }
 
-        let _ = app.act(Action::CellularDataToggle(2), 0);
+    #[test]
+    fn the_default_data_chooser_opens_as_a_list_and_closes() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Cellular, &f, &i);
+        app.cellular_done(Ok("modem running".into()), 0);
         let frame = app.frame(&f, &i);
-        let choices: Vec<_> = frame.hits.iter().filter_map(|hit| match hit.action {
-            Action::CellularDataToggle(sim) => Some(sim),
-            _ => None,
-        }).collect();
-        assert_eq!(choices, vec![1]);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularChooseData));
+
+        let _ = app.act(Action::CellularChooseData, 0);
+        assert!(app.state.cellular_choosing);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CloseChoices));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularPickData(1)));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularPickData(2)));
+
+        // Back closes the chooser without leaving the page.
+        let _ = app.act(Action::Back, 0);
+        assert!(!app.state.cellular_choosing);
+        assert_eq!(app.screen(), Screen::Cellular);
+
+        let _ = app.act(Action::CellularChooseData, 0);
+        let fx = app.act(Action::CellularPickData(2), 0);
+        assert!(matches!(fx.as_slice(), [Effect::CellularData]));
+        assert_eq!(app.state.cellular_data, [false, true]);
+        assert!(!app.state.cellular_choosing);
     }
 
     #[test]

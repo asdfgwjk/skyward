@@ -179,6 +179,8 @@ pub struct State {
     /// Which SIM's data switch is on. The two are mutually exclusive, as
     /// stock Android's default-data SIM is; both off means no data call.
     pub cellular_data: [bool; 2],
+    /// The default-data SIM chooser is open over the mobile-data page.
+    pub cellular_choosing: bool,
     /// Whether the WLAN was on at the last start, and is turned on again.
     pub wlan_on: bool,
     /// Whether the WLAN joins the saved networks it finds in reach.
@@ -523,6 +525,7 @@ impl Default for State {
             cellular: Cellular::Off,
             cellular_link: CellularLink::default(),
             cellular_data: [true, false],
+            cellular_choosing: false,
             wlan_on: false,
             wlan_auto: true,
             wlan_remember: true,
