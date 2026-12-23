@@ -40,9 +40,9 @@ impl App {
         }
     }
 
-    /// The SIM signal bars the status bar shows while the direct QMI data
-    /// link is up. The cellular page's own switch is the source of truth;
-    /// the link arrives from the helper's status file.
+    /// The SIM signal bars the status bar shows from the QMI signal helper.
+    /// The cellular page's own switch is the source of truth; the link
+    /// arrives from the helper's status file and the RIL overlay.
     fn cellular_mark(&self) -> Option<CellMark> {
         if !matches!(self.state.cellular, Cellular::Starting | Cellular::On(_) | Cellular::Stopping) {
             return None;

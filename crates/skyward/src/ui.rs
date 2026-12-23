@@ -1758,8 +1758,8 @@ fn merge_ril_link(link: &mut CellularLink, text: &str) {
             link.technology[index] = (*value).to_string();
         }
     }
-    // Keep a 5G label from the QMI data path even if qcrild's registration
-    // RAT reports only LTE after the handover.
+    // Keep a 5G label from the QMI signal helper even if qcrild's
+    // registration RAT reports only LTE after the handover.
     for (key, index) in [("qmi_technology1", 0usize), ("qmi_technology2", 1usize)] {
         if let Some(value) = overlay.get(key).filter(|value| !value.is_empty())
             && radio_rank(value) > radio_rank(&link.technology[index])
@@ -3085,8 +3085,8 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         Ok(())
     }
 
-    /// A data switch changed. Turning data on starts the direct QMI data path
-    /// first and hands over to RIL/DSI once its call is up; turning it off
+    /// A data switch changed. Turning data on starts the RIL/DSI data call
+    /// while the signal-only QMI helper stays beside it; turning it off
     /// deactivates the RIL call while keeping the modem, qcrild/DSI and the
     /// signal helper. The work runs in workers so the page stays responsive.
     /// If the baseband is still starting, the outcome handler applies the
@@ -3140,7 +3140,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 match cellular::Worker::start_data(outcome, sim) {
                     Ok(worker) => {
                         self.cellular_worker = Some(worker);
-                        skyward_sys::kmsg(&format!("cellular: turning data on for slot {sim}; QMI first, then RIL/DSI"))?;
+                        skyward_sys::kmsg(&format!("cellular: turning data on for slot {sim}; RIL/DSI carries data"))?;
                     }
                     Err(e) => {
                         self.cellular_outcome = Some(backup);
@@ -3353,7 +3353,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                             self.cellular_worker = Some(worker);
                             self.cellular_outcome = None;
                             self.cellular_status_at = None;
-                            skyward_sys::kmsg(&format!("cellular: pending data on for slot {sim}; starting QMI data first"))?;
+                            skyward_sys::kmsg(&format!("cellular: pending data on for slot {sim}; starting the RIL/DSI data call"))?;
                             return Ok(());
                         }
                         Err(e) => {
@@ -5270,7 +5270,7 @@ mod tests {
             &mut qmi_five,
             "active=1\ndata_sim=1\ntechnology1=4G\nqmi_technology1=5G\nqmi_technology2=4G\n",
         );
-        assert_eq!(qmi_five.technology[0], "5G", "the QMI data path keeps its 5G label over the RIL 4G reading");
+        assert_eq!(qmi_five.technology[0], "5G", "the QMI signal helper keeps its 5G label over the RIL 4G reading");
         let mut ril_five = CellularLink { technology: ["4G".into(), "4G".into()], ..Default::default() };
         merge_ril_link(
             &mut ril_five,
