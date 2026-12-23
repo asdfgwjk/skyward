@@ -113,7 +113,7 @@ enum Finger {
     Keyboard,
     Candidate { start_x: f32, start_scroll: i32, moved: bool, last_x: f32, last_at: u64, vel: f32 },
     EdgeBottom { start_y: f32 },
-    EdgeSide { left: bool, start_x: f32, x: f32, y: f32 },
+    EdgeSide { left: bool, start_x: f32, start_y: f32 },
     Ignored,
 }
 
@@ -136,6 +136,42 @@ fn back_target(sheet: bool, keyboard: bool, can_back: bool) -> BackTarget {
         BackTarget::Page
     } else {
         BackTarget::Exit
+    }
+}
+
+/// Where a touch that began on the side edge wants to go: a page scroll if
+/// it is mostly vertical, a back gesture once its horizontal travel reaches
+/// the threshold, or still undecided.  A slow back swipe must not be handed
+/// to the page merely because it has moved a few pixels; the earlier code
+/// did that after 8 dp, so an ordinary edge swipe never reached the 64 dp
+/// back threshold and the page got the touch instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EdgeSideMove {
+    Back,
+    Page,
+    Undecided,
+}
+
+fn side_edge_move(
+    left: bool,
+    start_x: f32,
+    start_y: f32,
+    x: f32,
+    y: f32,
+    swipe: f32,
+    slop: f32,
+    sheet: bool,
+) -> EdgeSideMove {
+    let horizontal = (x - start_x).abs();
+    let vertical = (y - start_y).abs();
+    if !sheet && vertical > horizontal && vertical > slop {
+        return EdgeSideMove::Page;
+    }
+    let travel = if left { x - start_x } else { start_x - x };
+    if travel >= swipe {
+        EdgeSideMove::Back
+    } else {
+        EdgeSideMove::Undecided
     }
 }
 
@@ -940,7 +976,7 @@ impl Browser {
                 if self.sheet.is_some() {
                     let edge = self.layout.dp(SIDE_EDGE_DP);
                     if x < edge || x > self.layout.w as f32 - edge {
-                        self.finger = Finger::EdgeSide { left: x < edge, start_x: x, x, y };
+                        self.finger = Finger::EdgeSide { left: x < edge, start_x: x, start_y: y };
                     } else {
                         self.finger = Finger::Sheet { x, y };
                     }
@@ -1093,7 +1129,7 @@ impl Browser {
                 // without travelling.
                 let edge = layout.dp(SIDE_EDGE_DP);
                 if x < edge || x > layout.w as f32 - edge {
-                    self.finger = Finger::EdgeSide { left: x < edge, start_x: x, x, y };
+                    self.finger = Finger::EdgeSide { left: x < edge, start_x: x, start_y: y };
                     return false;
                 }
                 if self.view_scale > 1.01 {
@@ -1145,35 +1181,43 @@ impl Browser {
                     self.close(at);
                 }
             }
-            Finger::EdgeSide { left, start_x, x: down_x, y: down_y } => {
-                let travel = if left { x - start_x } else { start_x - x };
-                if travel >= self.layout.dp(SWIPE_DP) {
-                    self.finger = Finger::Ignored;
-                    // Back where a page can go back, out of the browser where
-                    // it cannot: the pages' edge swipe, one level further,
-                    // closing a sheet or the keys first as the back key does.
-                    match back_target(self.sheet.is_some(), self.keyboard.is_some(), self.session.state.can_back) {
-                        BackTarget::Sheet => self.close_sheet(),
-                        BackTarget::Keyboard => {
-                            self.url_edit = None;
-                            self.set_keyboard(None);
+            Finger::EdgeSide { left, start_x, start_y } => {
+                match side_edge_move(
+                    left,
+                    start_x,
+                    start_y,
+                    x,
+                    y,
+                    self.layout.dp(SWIPE_DP),
+                    self.layout.dp(8.0),
+                    self.sheet.is_some(),
+                ) {
+                    EdgeSideMove::Back => {
+                        self.finger = Finger::Ignored;
+                        // Back where a page can go back, out of the browser where
+                        // it cannot: the pages' edge swipe, one level further,
+                        // closing a sheet or the keys first as the back key does.
+                        match back_target(self.sheet.is_some(), self.keyboard.is_some(), self.session.state.can_back) {
+                            BackTarget::Sheet => self.close_sheet(),
+                            BackTarget::Keyboard => {
+                                self.url_edit = None;
+                                self.set_keyboard(None);
+                            }
+                            BackTarget::Page => {
+                                self.session.send(Cmd::Back);
+                                self.dirty = true;
+                            }
+                            BackTarget::Exit => self.close(at),
                         }
-                        BackTarget::Page => {
-                            self.session.send(Cmd::Back);
-                            self.dirty = true;
-                        }
-                        BackTarget::Exit => self.close(at),
                     }
-                } else if travel.abs() > self.layout.dp(8.0)
-                    && self.finger != Finger::Viewport
-                    && self.sheet.is_none()
-                {
-                    // Travelling, but not as a swipe back: it
-                    // was the page's after all — a scroll
-                    // starting at the edge. Hand it over whole.
-                    self.finger = Finger::Viewport;
-                    self.viewport_touch(TouchPhase::Down, down_x, down_y, at);
-                    self.viewport_touch(TouchPhase::Move, x, y, at);
+                    EdgeSideMove::Page => {
+                        // A vertical drag from the edge was a page scroll after
+                        // all. Hand it over whole, from where the finger began.
+                        self.finger = Finger::Viewport;
+                        self.viewport_touch(TouchPhase::Down, start_x, start_y, at);
+                        self.viewport_touch(TouchPhase::Move, x, y, at);
+                    }
+                    EdgeSideMove::Undecided => {}
                 }
             }
             Finger::Candidate { start_x, start_scroll, last_x, last_at, vel, .. } => {
@@ -1238,14 +1282,19 @@ impl Browser {
             }
             Finger::Sheet { x: down_x, y: down_y } => self.sheet_tap(down_x, down_y),
             Finger::Pinch => false,
-            Finger::EdgeSide { x: down_x, y: down_y, .. } => {
+            Finger::EdgeSide { start_x, start_y, .. } => {
                 // A tap at the edge is the sheet's when one stands, the
-                // page's otherwise.
-                if self.sheet.is_some() {
-                    self.sheet_tap(down_x, down_y)
+                // page's otherwise. A short drag that did not reach the back
+                // threshold is neither a back gesture nor a tap.
+                if dist((start_x, start_y), (x, y)) <= self.layout.dp(8.0) {
+                    if self.sheet.is_some() {
+                        self.sheet_tap(start_x, start_y)
+                    } else {
+                        self.viewport_touch(TouchPhase::Down, start_x, start_y, at);
+                        self.viewport_touch(TouchPhase::Up, start_x, start_y, at);
+                        false
+                    }
                 } else {
-                    self.viewport_touch(TouchPhase::Down, down_x, down_y, at);
-                    self.viewport_touch(TouchPhase::Up, down_x, down_y, at);
                     false
                 }
             }
@@ -2555,6 +2604,23 @@ mod tests {
         assert_eq!(back_target(false, true, true), BackTarget::Keyboard);
         assert_eq!(back_target(false, false, true), BackTarget::Page);
         assert_eq!(back_target(false, false, false), BackTarget::Exit);
+    }
+
+    #[test]
+    fn a_slow_horizontal_edge_swipe_stays_a_back_gesture() {
+        // The reported gesture started at x=7 and had only travelled to
+        // x=52 when the old code handed it to the page.  A 64 dp swipe
+        // threshold must let the same finger keep going to the threshold.
+        assert_eq!(side_edge_move(true, 7.0, 481.0, 52.0, 488.0, 64.0, 8.0, false), EdgeSideMove::Undecided);
+        assert_eq!(side_edge_move(true, 7.0, 481.0, 75.0, 491.0, 64.0, 8.0, false), EdgeSideMove::Back);
+    }
+
+    #[test]
+    fn a_vertical_drag_from_the_edge_still_scrolls_the_page() {
+        assert_eq!(side_edge_move(true, 7.0, 481.0, 11.0, 620.0, 64.0, 8.0, false), EdgeSideMove::Page);
+        assert_eq!(side_edge_move(true, 7.0, 481.0, 11.0, 620.0, 64.0, 8.0, true), EdgeSideMove::Undecided);
+        // The horizontal threshold is measured toward the centre, not back in.
+        assert_eq!(side_edge_move(false, 1265.0, 481.0, 1195.0, 488.0, 64.0, 8.0, false), EdgeSideMove::Back);
     }
 
     #[test]
