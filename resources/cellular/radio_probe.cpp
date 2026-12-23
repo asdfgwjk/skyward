@@ -22,6 +22,7 @@
 #include <aidl/android/hardware/radio/modem/IRadioModemIndication.h>
 #include <aidl/android/hardware/radio/modem/IRadioModemResponse.h>
 #include <aidl/android/hardware/radio/modem/RadioState.h>
+#include <aidl/android/hardware/radio/network/AccessTechnologySpecificInfo.h>
 #include <aidl/android/hardware/radio/network/BnRadioNetworkIndication.h>
 #include <aidl/android/hardware/radio/network/BnRadioNetworkResponse.h>
 #include <aidl/android/hardware/radio/network/IRadioNetwork.h>
@@ -89,6 +90,7 @@ struct SharedState {
     std::string iccid;
     int32_t appState = -1;
     bool regSeen = false;
+    bool nrIndicator = false;
     int32_t regState = -1;
     int32_t rat = -1;
     std::string plmn;
@@ -312,12 +314,21 @@ public:
     explicit NetworkResponse(std::shared_ptr<SharedState> s) : state(std::move(s)) {}
     std::shared_ptr<SharedState> state;
     ::ndk::ScopedAStatus getDataRegistrationStateResponse(const RadioResponseInfo& info, const RegStateResult& reg) override {
-        emit("[radio] getDataRegistrationStateResponse serial=%d error=%d regState=%d rat=%d plmn=%s denial=%d",
-             info.serial, (int)info.error, (int)reg.regState, (int)reg.rat, reg.registeredPlmn.c_str(), (int)reg.reasonForDenial);
+        bool nr = false;
+        if (reg.accessTechnologySpecificInfo.getTag() == AccessTechnologySpecificInfo::Tag::eutranInfo) {
+            const auto &eutran = reg.accessTechnologySpecificInfo.get<AccessTechnologySpecificInfo::Tag::eutranInfo>();
+            nr = eutran.nrIndicators.isEndcAvailable || eutran.nrIndicators.isNrAvailable;
+            emit("[radio] getDataRegistrationStateResponse nr endc=%d nr=%d restricted=%d",
+                 eutran.nrIndicators.isEndcAvailable ? 1 : 0, eutran.nrIndicators.isNrAvailable ? 1 : 0,
+                 eutran.nrIndicators.isDcNrRestricted ? 1 : 0);
+        }
+        emit("[radio] getDataRegistrationStateResponse serial=%d error=%d regState=%d rat=%d plmn=%s denial=%d nr=%d",
+             info.serial, (int)info.error, (int)reg.regState, (int)reg.rat, reg.registeredPlmn.c_str(), (int)reg.reasonForDenial, nr ? 1 : 0);
         {
             std::lock_guard<std::mutex> guard(state->lock);
             state->regSeen = true;
             state->regState = (int32_t)reg.regState;
+            state->nrIndicator = nr;
             state->rat = (int32_t)reg.rat;
             state->plmn = reg.registeredPlmn;
         }
@@ -469,9 +480,9 @@ static void write_result(const std::string& out, int slot, const std::string& ap
     std::lock_guard<std::mutex> guard(st->lock);
     std::fprintf(f, "slot=%d\napn=%s\naccess=%s\n", slot, apn.c_str(), access.c_str());
     if (!early.empty()) std::fprintf(f, "early=%s\n", early.c_str());
-    std::fprintf(f, "modem_enabled=%d\nradio_state=%d\ncard_state=%d\nsim_ready=%d\nreg_state=%d\ndata_registered=%d\nrat=%d\nregistered_plmn=%s\n",
+    std::fprintf(f, "modem_enabled=%d\nradio_state=%d\ncard_state=%d\nsim_ready=%d\nreg_state=%d\ndata_registered=%d\nrat=%d\nnr_indicator=%d\nregistered_plmn=%s\n",
                  st->modemEnabled ? 1 : 0, st->radioState, st->cardState, st->simReady ? 1 : 0,
-                 st->regState, registered(st->regState) ? 1 : 0, st->rat, st->plmn.c_str());
+                 st->regState, registered(st->regState) ? 1 : 0, st->rat, st->nrIndicator ? 1 : 0, st->plmn.c_str());
     std::fprintf(f, "responded=%d\nerror=%d\ncause=%d\ncid=%d\nactive=%d\nifname=%s\ntype=%d\nmtu4=%d\nmtu6=%d\n",
                  st->setupSeen ? 1 : 0, (int)st->setupInfo.error, (int)st->setupResult.cause,
                  st->setupResult.cid, st->setupResult.active, st->setupResult.ifname.c_str(),

@@ -134,6 +134,9 @@ pub struct RilResult {
     pub reg_state: i32,
     pub data_registered: bool,
     pub rat: i32,
+    /// The LTE registration says NR is available (5G NSA): the RIL data RAT
+    /// stays LTE (the anchor) while Android's own icon is 5G.
+    pub nr_indicator: bool,
     pub deactivated: bool,
 }
 
@@ -1146,6 +1149,7 @@ fn parse_ril_result(text: &str) -> RilResult {
             "reg_state" => out.reg_state = value.parse().unwrap_or(0),
             "data_registered" => out.data_registered = value == "1",
             "rat" => out.rat = value.parse().unwrap_or(0),
+            "nr_indicator" => out.nr_indicator = value == "1",
             "deactivated" => out.deactivated = value == "1",
             "mtu4" => out.mtu = value.parse().unwrap_or(1500),
             "address" => out.addresses.push(value.to_string()),
@@ -1171,6 +1175,10 @@ fn ipv4_with_prefix(value: &str) -> Option<(String, u8)> {
 /// The AIDL radio technology of the call that carried the RIL/DSI data
 /// setup. qcrild reports 5G here even when its preferred data transport is
 /// LTE (5G NSA), which is what the stock status bar shows.
+fn ril_technology_for(result: &RilResult) -> Option<&'static str> {
+    if result.nr_indicator { Some("5G") } else { rat_technology(result.rat) }
+}
+
 fn rat_technology(rat: i32) -> Option<&'static str> {
     match rat {
         20 => Some("5G"),
@@ -1200,8 +1208,8 @@ fn ril_technology(slot: u8, apn: &str) -> Option<&'static str> {
         }
     }
     let result = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
-    note(&format!("ril: technology probe slot {slot} rat={} sim_ready={} reg={}", result.rat, result.sim_ready, result.reg_state));
-    rat_technology(result.rat)
+    note(&format!("ril: technology probe slot {slot} rat={} nr={} sim_ready={} reg={}", result.rat, result.nr_indicator, result.sim_ready, result.reg_state));
+    ril_technology_for(&result)
 }
 
 /// Apply a successful RIL SetupDataCallResult to the kernel: link up, IPv4
@@ -1232,7 +1240,9 @@ fn configure_ril_interface(result: &RilResult, data_sim: u8) -> Result<()> {
         "RIL interface configured: {} {address}/{prefix} via {gateway} dns {dns1},{dns2} mtu {}",
         result.ifname, result.mtu
     ));
-    let technology = rat_technology(result.rat);
+    // The RIL registration RAT is LTE for a 5G NSA data call; the LTE
+    // registration's NR indicator is what Android uses for the 5G icon.
+    let technology = ril_technology_for(result);
     let data_tech = technology.unwrap_or("");
     // The QMI signal helper's reading is kept in the overlay so the
     // upper-left label can keep a 5G QMI reading when qcrild's registration
@@ -2599,6 +2609,10 @@ mod tests {
     fn ril_registration_technology_maps_to_the_status_label() {
         assert_eq!(rat_technology(20), Some("5G"));
         assert_eq!(rat_technology(14), Some("4G"));
+        let mut nsa = RilResult { rat: 14, ..Default::default() };
+        assert_eq!(ril_technology_for(&nsa), Some("4G"));
+        nsa.nr_indicator = true;
+        assert_eq!(ril_technology_for(&nsa), Some("5G"));
         assert_eq!(rat_technology(3), Some("3G"));
         assert_eq!(rat_technology(1), Some("2G"));
         assert_eq!(rat_technology(0), None);
