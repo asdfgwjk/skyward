@@ -164,8 +164,10 @@ impl Worker {
     /// Turn mobile data on for a baseband that is already running: the direct
     /// QMI helper carries the session first. The modem then refuses to start
     /// the RIL/DSI cmnet call while QMI data is active, so the helper becomes
-    /// signal-only (its last signal/5G status is kept) for that call. Neither
-    /// the modem nor qcrild is restarted.
+    /// signal-only (its last signal/5G status is kept) for that call. A QMI
+    /// data SIM switch stays on QMI: the RIL/DSI call cannot stay up on this
+    /// modem and would leave the page showing data off. Neither the modem nor
+    /// qcrild is restarted.
     pub fn start_data(outcome: Outcome, data_sim: u8) -> Result<Worker> {
         let worker = skyward_sys::worker::Worker::start("cellular-data", move |tell| {
             let outcome = bring_data(outcome, data_sim);
@@ -353,13 +355,20 @@ pub fn switch_data(outcome: &mut Outcome, data_sim: u8, data_on: bool) -> Result
 /// comes up first; the RIL/DSI stack, which has been running since the
 /// baseband started, then tries its own data call after the QMI helper drops
 /// to signal-only (the modem refuses both cmnet calls at once).  A failure
-/// leaves the direct QMI data path in place.
+/// leaves the direct QMI data path in place.  A switch between QMI data SIMs
+/// keeps the QMI path and skips the RIL attempt, so data stays on.
 fn bring_data(mut outcome: Outcome, data_sim: u8) -> Outcome {
     let known = accounts();
     if active_ril_sim().is_some() {
         note("cellular: data is already on the RIL/DSI path");
         return outcome;
     }
+    // A QMI data SIM switch must stay on the direct QMI path.  Handing the
+    // just-started QMI call to RIL/DSI makes the UI show "data off" while
+    // qcrild retries a call it later tears down (or rejects immediately, as
+    // with slot 2's 4097).  The RIL/DSI stack remains up for signal only.
+    let switching_qmi_data = outcome.qmi.is_some_and(alive)
+        && fs::read_to_string(QMI_STATUS).is_ok_and(|text| qmi_status_data_for_other_sim(&text, data_sim));
     if !(outcome.qmi.is_some_and(alive) && qmi_data_connected(data_sim))
         && let Err(e) = switch_data(&mut outcome, data_sim, true)
     {
@@ -368,7 +377,13 @@ fn bring_data(mut outcome: Outcome, data_sim: u8) -> Outcome {
         outcome.report.push_str(&format!("; {why}"));
         return outcome;
     }
-    if wait_for_qmi_data(&outcome, data_sim, QMI_DATA_WAIT) {
+    let qmi_up = wait_for_qmi_data(&outcome, data_sim, QMI_DATA_WAIT);
+    if qmi_up {
+        if switching_qmi_data {
+            note("cellular: direct QMI data switched to the new SIM; keeping the QMI data path");
+            outcome.report.push_str(&format!("; QMI data switched to slot {data_sim}"));
+            return outcome;
+        }
         note("cellular: direct QMI data is up; handing the data call to RIL/DSI");
     } else {
         note("cellular: direct QMI data did not come up; trying the RIL/DSI data call");
@@ -1452,6 +1467,12 @@ fn qmi_status_signal_only(text: &str) -> bool {
     qmi_status_field(text, "state") == Some("up") && qmi_status_field(text, "data_on") == Some("0")
 }
 
+fn qmi_status_data_for_other_sim(text: &str, data_sim: u8) -> bool {
+    qmi_status_field(text, "state") == Some("up")
+        && qmi_status_field(text, "data_on") == Some("1")
+        && qmi_status_data_sim(text).is_some_and(|sim| sim != data_sim)
+}
+
 fn qmi_data_connected(data_sim: u8) -> bool {
     fs::read_to_string(QMI_STATUS)
         .is_ok_and(|text| qmi_status_connected(&text) && qmi_status_data_sim(&text) == Some(data_sim))
@@ -2529,6 +2550,14 @@ mod tests {
         assert!(qmi_status_signal_only("state=up\ndata_on=0\nconnected=0\n"));
         assert!(!qmi_status_signal_only("state=up\ndata_on=1\nconnected=1\n"));
         assert!(!qmi_status_signal_only("state=off\n"));
+    }
+
+    #[test]
+    fn a_qmi_data_switch_is_recognized_by_its_old_sim() {
+        let status = "state=up\ndata_on=1\ndata_sim=1\n";
+        assert!(qmi_status_data_for_other_sim(status, 2));
+        assert!(!qmi_status_data_for_other_sim(status, 1));
+        assert!(!qmi_status_data_for_other_sim("state=up\ndata_on=0\ndata_sim=1\n", 2));
     }
 
     #[test]
