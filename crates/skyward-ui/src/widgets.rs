@@ -2049,8 +2049,10 @@ pub fn choices(c: &mut Canvas, t: &Theme, f: &Fonts, row: Rect, names: &[&str], 
 }
 
 /// The default-data SIM chooser open under its row, as the stock mobile
-/// network page shows it: a floating card with the two SIM badges, their
-/// names and a tick beside the chosen one. Returns each choice's rect.
+/// network page shows it: a floating card right-aligned under the row, with
+/// the two SIM badges and names.  The chosen row carries a tick; while an
+/// unchosen row is held, an empty radio ring stands where the tick would be,
+/// like the stock pressed state. Returns each choice's rect.
 pub fn sim_choices(
     c: &mut Canvas,
     t: &Theme,
@@ -2065,13 +2067,17 @@ pub fn sim_choices(
     let widest = names.iter().map(|name| measure.text_width(&f.heading, name, m.dp(16.0))).fold(0.0, f32::max);
     let w = (widest + m.dp(92.0)).clamp(m.dp(180.0), m.dp(286.0)).min(row.w - m.dp(8.0));
     let (item, pad, radius) = (m.dp(48.0), m.dp(8.0), m.dp(20.0));
-    let (x, y) = (row.x + m.dp(2.0), row.y + m.dp(15.0));
+    // Stock anchors the dropdown at the row's right foot, not its left top:
+    // the current value stays visible above it and the card covers the next
+    // row on the right.
+    let (x, y) = (row.x + row.w - w - m.dp(2.0), row.y + row.h + m.dp(2.0));
     let h = pad * 2.0 + item * names.len() as f32;
     let rects: Vec<Rect> = (0..names.len()).map(|i| Rect::new(x, y + pad + item * i as f32, w, item)).collect();
     c.shadow_round_rect(x, y, w, h, radius, m.dp(10.7), t.pal.shadow);
     let (popup, darker) = (t.pal.popup, over(t.pal.row_press, t.pal.popup));
-    let held = held.map(|i| rects[i]);
-    c.fill_round_rect_graded(x, y, w, h, radius, &|fy| match held {
+    let held_index = held;
+    let held_rect = held.map(|i| rects[i]);
+    c.fill_round_rect_graded(x, y, w, h, radius, &|fy| match held_rect {
         Some(b) if fy >= b.y && fy < b.y + b.h => darker,
         _ => popup,
     });
@@ -2079,14 +2085,29 @@ pub fn sim_choices(
     for (i, at) in rects.iter().enumerate() {
         let cy = at.y + at.h / 2.0;
         let badge = m.dp(27.0);
+        let by = cy - badge / 2.0;
         let bx = x + m.dp(14.0);
-        c.fill_round_rect(bx, cy - badge / 2.0, badge, badge, m.dp(8.0), colors[i.min(1)]);
+        let badge_bg = if held_index == Some(i) { darker } else { popup };
+        c.fill_round_rect(bx, by, badge, badge, m.dp(8.0), colors[i.min(1)]);
+        // The stock SIM badge has its top-left corner cut away.  On the
+        // pressed row the cut must show that row's background, not white.
+        let cut = m.dp(7.0);
+        c.fill_convex(&[(bx - 1.0, by - 1.0), (bx + cut, by - 1.0), (bx - 1.0, by + cut)], badge_bg);
         c.text_center(&f.badge, &(i + 1).to_string(), bx + badge / 2.0, cy, m.dp(15.0), Rgba::rgb(255, 255, 255));
         let name_x = bx + badge + m.dp(10.0);
         let room = x + w - m.dp(38.0) - name_x;
         c.text_vc(&f.heading, &names[i], name_x, cy, m.dp(16.0), t.pal.text, Some(room.max(1.0)));
         if chosen == Some(i) {
             tick(c, t, x + w - m.dp(22.0), cy, t.pal.text);
+        } else if held_index == Some(i) {
+            // Empty radio ring in the pressed unchosen row, as in the stock
+            // network page.  It sits in the same right-hand marker column as
+            // the chosen row's tick.
+            let radius = m.dp(9.5);
+            let blue = colors[1];
+            let cx = x + w - m.dp(24.0);
+            c.fill_circle(cx, cy, radius, blue.with_alpha(28));
+            c.stroke_circle(cx, cy, radius, m.dp(1.6), blue.with_alpha(150));
         }
     }
     rects
