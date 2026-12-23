@@ -1713,6 +1713,47 @@ struct Pages<'a> {
     drive_at: Instant,
 }
 
+/// Fold the RIL/DSI data overlay into the direct QMI signal reading. Bars,
+/// presence, roaming and the SIM numbers stay the direct helper's; the live
+/// RIL interface supplies the data call, its address, and the technology
+/// label, so the icon keeps the QMI signal while its upper-left mark turns
+/// to the RIL call's 5G as soon as the handover lands.
+fn merge_ril_link(link: &mut CellularLink, text: &str) {
+    let mut overlay = std::collections::HashMap::new();
+    for line in text.lines() {
+        if let Some((name, value)) = line.split_once('=') {
+            overlay.insert(name.trim(), value.trim());
+        }
+    }
+    if overlay.get("active") != Some(&"1") {
+        return;
+    }
+    if let Some(sim) = overlay.get("data_sim").and_then(|v| v.parse::<u8>().ok()).filter(|s| (1..=2).contains(s)) {
+        link.data_sim = sim;
+    }
+    link.connected = true;
+    link.data_on = true;
+    link.ril = true;
+    if let Some(value) = overlay.get("address") {
+        link.address = (*value).to_string();
+    }
+    if let Some(value) = overlay.get("gateway") {
+        link.gateway = (*value).to_string();
+    }
+    for (key, index) in [("technology1", 0usize), ("technology2", 1usize)] {
+        if let Some(value) = overlay.get(key).filter(|value| !value.is_empty()) {
+            link.technology[index] = (*value).to_string();
+        }
+    }
+    let dns1 = overlay.get("dns1").copied().unwrap_or("");
+    let dns2 = overlay.get("dns2").copied().unwrap_or("");
+    link.dns = match (dns1, dns2) {
+        (a, b) if !a.is_empty() && !b.is_empty() && a != b => format!("{a}, {b}"),
+        (a, _) if !a.is_empty() => a.to_string(),
+        _ => String::new(),
+    };
+}
+
 impl<'a> Pages<'a> {
     /// Bring up the panel, the touchscreen and the pages, as the settings
     /// `kept` from the starts before leave them, with none of the work the
@@ -3022,10 +3063,12 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         Ok(())
     }
 
-    /// A SIM data switch changed. A live RIL/DSI call is handed to the
-    /// other slot without restarting the modem and qcrild; that work runs in
-    /// a worker so the page stays responsive. If the baseband is still
-    /// starting, the outcome handler applies the choice when it arrives.
+    /// A data switch changed. Turning data on starts the direct QMI data path
+    /// first and hands over to RIL/DSI once its call is up; turning it off
+    /// deactivates the RIL call while keeping the modem, qcrild/DSI and the
+    /// signal helper. The work runs in workers so the page stays responsive.
+    /// If the baseband is still starting, the outcome handler applies the
+    /// choice when it arrives.
     fn cellular_data(&mut self, _now: u64) -> Result<()> {
         let (sim, on) = self.cellular_settings();
         if fs::metadata(cellular::RIL_DATA_STATUS).is_ok() {
@@ -3048,24 +3091,48 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                         }
                     }
                 } else {
-                    // Turning data off still tears down the RIL call with
-                    // the baseband; the fast helper swap is for a live call
-                    // moving to the other SIM.
-                    cellular::stop(&outcome);
-                    self.start_cellular_worker()?;
+                    let backup = outcome.clone();
+                    self.cellular_restart = false;
+                    self.cellular_status_at = None;
+                    match cellular::Worker::start_stop_data(outcome, sim) {
+                        Ok(worker) => {
+                            self.cellular_worker = Some(worker);
+                            skyward_sys::kmsg(&format!("cellular: turning data off for slot {sim}; keeping QMI and RIL/DSI running"))?;
+                        }
+                        Err(e) => {
+                            self.cellular_outcome = Some(backup);
+                            skyward_sys::kmsg(&format!("cellular: data-off worker could not start: {e:#}"))?;
+                        }
+                    }
                 }
             } else if self.cellular_worker.is_some() {
                 self.cellular_restart = true;
             }
             return Ok(());
         }
-        if let Some(outcome) = self.cellular_outcome.as_mut() {
-            let _ = fs::remove_file(cellular::QMI_STATUS);
-            match cellular::switch_data(outcome, sim, on) {
+        if on {
+            if let Some(outcome) = self.cellular_outcome.take() {
+                let backup = outcome.clone();
+                self.cellular_restart = false;
+                self.cellular_status_at = None;
+                match cellular::Worker::start_data(outcome, sim) {
+                    Ok(worker) => {
+                        self.cellular_worker = Some(worker);
+                        skyward_sys::kmsg(&format!("cellular: turning data on for slot {sim}; QMI first, then RIL/DSI"))?;
+                    }
+                    Err(e) => {
+                        self.cellular_outcome = Some(backup);
+                        skyward_sys::kmsg(&format!("cellular: data worker could not start: {e:#}"))?;
+                    }
+                }
+            } else if self.cellular_worker.is_some() {
+                self.cellular_restart = true;
+            }
+        } else if let Some(outcome) = self.cellular_outcome.as_mut() {
+            match cellular::switch_data(outcome, sim, false) {
                 Ok(()) => {
                     self.cellular_status_at = None;
-                    self.app.cellular_link(None);
-                    skyward_sys::kmsg(&format!("cellular: data switch -> slot {sim} data={on}"))?;
+                    skyward_sys::kmsg(&format!("cellular: data switch -> slot {sim} data=off"))?;
                 }
                 Err(e) => skyward_sys::kmsg(&format!("cellular: data switch failed: {e:#}"))?,
             }
@@ -3075,8 +3142,9 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         Ok(())
     }
 
-    /// Read the direct QMI helper's status file. The helper writes it after
-    /// the data call and refreshes it every three seconds.
+    /// Read the direct QMI helper's status file and fold in the RIL/DSI data
+    /// call overlay. The helper writes it after the data call and refreshes
+    /// it every three seconds.
     fn read_cellular_link() -> Option<CellularLink> {
         static SEEN_CONTENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         static SEEN_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -3162,34 +3230,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         // fields. The helper still supplies the two SIMs' signal, while this
         // overlay carries the RIL interface's address, gateway and DNS.
         if let Ok(text) = fs::read_to_string(cellular::RIL_DATA_STATUS) {
-            let mut overlay = std::collections::HashMap::new();
-            for line in text.lines() {
-                if let Some((name, value)) = line.split_once('=') {
-                    overlay.insert(name.trim(), value.trim());
-                }
-            }
-            if overlay.get("active") == Some(&"1") {
-                if let Some(sim) = overlay.get("data_sim").and_then(|v| v.parse::<u8>().ok()).filter(|s| (1..=2).contains(s)) {
-                    link.data_sim = sim;
-                }
-                link.connected = true;
-                link.data_on = true;
-                link.ril = true;
-                if let Some(value) = overlay.get("address") { link.address = (*value).to_string(); }
-                if let Some(value) = overlay.get("gateway") { link.gateway = (*value).to_string(); }
-                for (key, index) in [("technology1", 0usize), ("technology2", 1usize)] {
-                    if let Some(value) = overlay.get(key).filter(|value| !value.is_empty()) {
-                        link.technology[index] = (*value).to_string();
-                    }
-                }
-                let dns1 = overlay.get("dns1").copied().unwrap_or("");
-                let dns2 = overlay.get("dns2").copied().unwrap_or("");
-                link.dns = match (dns1, dns2) {
-                    (a, b) if !a.is_empty() && !b.is_empty() && a != b => format!("{a}, {b}"),
-                    (a, _) if !a.is_empty() => a.to_string(),
-                    _ => String::new(),
-                };
-            }
+            merge_ril_link(&mut link, &text);
         }
         if link.number.iter().any(String::is_empty)
             && let Ok(text) = fs::read_to_string(cellular::SIM_NUMBERS_STATUS)
@@ -3246,7 +3287,6 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         if let Some(mut outcome) = done {
             self.cellular_worker = None;
             skyward_sys::kmsg(&format!("cellular outcome: ok={}", outcome.ok))?;
-            let mut helper_switched = false;
             if self.cellular_restart && outcome.ok {
                 // A data switch changed while the baseband was starting.
                 self.cellular_restart = false;
@@ -3258,9 +3298,24 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                         // the RIL call already uses this slot. Do not replace
                         // the signal helper with a second data helper.
                         skyward_sys::kmsg(&format!("cellular: pending data switch already on RIL slot {ril_slot}"))?;
+                    } else if !on {
+                        let backup = outcome.clone();
+                        match cellular::Worker::start_stop_data(outcome, sim) {
+                            Ok(worker) => {
+                                self.cellular_worker = Some(worker);
+                                self.cellular_outcome = None;
+                                self.cellular_status_at = None;
+                                skyward_sys::kmsg(&format!("cellular: pending data off for slot {sim}; keeping QMI and RIL/DSI running"))?;
+                                return Ok(());
+                            }
+                            Err(e) => {
+                                outcome = backup;
+                                skyward_sys::kmsg(&format!("cellular: pending data-off worker could not start: {e:#}"))?;
+                            }
+                        }
                     } else {
-                        // qcrild's DSI call belongs to the old slot (or data
-                        // is now off): a helper swap cannot change it.
+                        // qcrild's DSI call belongs to the old slot: a helper
+                        // swap cannot change it, so start the baseband again.
                         skyward_sys::kmsg(&format!("cellular: pending RIL data switch -> restarting baseband for slot {sim} data={on}"))?;
                         cellular::stop(&outcome);
                         self.cellular_outcome = None;
@@ -3269,19 +3324,30 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                         self.start_cellular_worker()?;
                         return Ok(());
                     }
-                } else if let Err(e) = cellular::switch_data(&mut outcome, sim, on) {
+                } else if on {
+                    let backup = outcome.clone();
+                    match cellular::Worker::start_data(outcome, sim) {
+                        Ok(worker) => {
+                            self.cellular_worker = Some(worker);
+                            self.cellular_outcome = None;
+                            self.cellular_status_at = None;
+                            skyward_sys::kmsg(&format!("cellular: pending data on for slot {sim}; starting QMI data first"))?;
+                            return Ok(());
+                        }
+                        Err(e) => {
+                            outcome = backup;
+                            skyward_sys::kmsg(&format!("cellular: pending data worker could not start: {e:#}"))?;
+                        }
+                    }
+                } else if let Err(e) = cellular::switch_data(&mut outcome, sim, false) {
                     skyward_sys::kmsg(&format!("cellular: pending data switch failed: {e:#}"))?;
                 } else {
-                    helper_switched = true;
+                    self.cellular_status_at = None;
                 }
             }
             if outcome.ok {
                 self.cellular_outcome = Some(outcome.clone());
                 self.app.cellular_done(Ok(outcome.report), now);
-                if helper_switched {
-                    self.cellular_status_at = None;
-                    self.app.cellular_link(None);
-                }
             } else {
                 // Nothing useful is running; kill what was partly started
                 // and let the page report the reason.
@@ -5148,5 +5214,33 @@ impl Pages<'_> {
             self.app.report(&format!("{e:#}"), now);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ril_overlay_keeps_the_qmi_signal_and_shows_the_ril_5g_label() {
+        let mut link = CellularLink {
+            connected: false,
+            data_on: false,
+            data_sim: 1,
+            present: [true, true],
+            bars: [Some(4), Some(3)],
+            technology: ["4G".into(), "4G".into()],
+            ..Default::default()
+        };
+        merge_ril_link(
+            &mut link,
+            "active=1\ndata_sim=1\nifname=rmnet_data0\naddress=10.0.0.2/28\ngateway=10.0.0.1\ndns1=1.1.1.1\ndns2=8.8.8.8\nmtu=1500\ncid=1\ntechnology1=5G\n",
+        );
+        assert_eq!(link.bars, [Some(4), Some(3)], "the QMI bars stay");
+        assert_eq!(link.technology[0], "5G", "the label follows the RIL/DSI call");
+        assert!(link.connected && link.data_on && link.ril);
+        let mut unchanged = link.clone();
+        merge_ril_link(&mut unchanged, "active=0\ntechnology1=4G\n");
+        assert_eq!(unchanged.technology[0], "5G");
     }
 }

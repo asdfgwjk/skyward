@@ -49,14 +49,17 @@ impl App {
     /// The baseband experiment finished starting, or why it could not.
     pub fn cellular_done(&mut self, result: Result<String, String>, now: u64) {
         let l = self.state.lang;
-        self.state.cellular_link = keep_sim_identity(&self.state.cellular_link);
         match result {
             Ok(report) => {
+                // The status files were read while the baseband started. Keep
+                // the last signal mark: finishing a switch or a data-path
+                // handover must not blink the bars out of the status bar.
                 self.state.cellular = Cellular::On(report);
                 self.say(l.among("基带已启动", "基帶已啟動", "Baseband started"), now);
             }
             Err(why) => {
                 self.state.cellular = Cellular::Failed(why);
+                self.state.cellular_link = keep_sim_identity(&self.state.cellular_link);
                 self.say(l.among("基带启动失败", "基帶啟動失敗", "The baseband did not start"), now);
             }
         }
@@ -216,6 +219,28 @@ mod tests {
         let bar = app.bar("12:00", &info);
         assert_eq!(bar.cell_speed, None);
         assert!(bar.wlan.is_some());
+    }
+
+    #[test]
+    fn finishing_a_switch_keeps_the_signal_mark_already_read() {
+        let (_, info) = (fonts(), info());
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_done(Ok("modem running".into()), 0);
+        app.cellular_link(Some(CellularLink {
+            connected: true,
+            data_sim: 1,
+            data_on: true,
+            present: [true, true],
+            bars: [Some(4), Some(3)],
+            technology: ["5G".into(), "4G".into()],
+            ..Default::default()
+        }));
+        app.cellular_done(Ok("modem running".into()), 0);
+        assert_eq!(
+            app.bar("12:00", &info).cell,
+            Some(crate::widgets::CellMark { bars: 4, second: Some(3), label: Some("5G") }),
+            "the handover finished with the mark that was already in the bar"
+        );
     }
 
     #[test]
