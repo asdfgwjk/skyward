@@ -225,14 +225,7 @@ fn switch_ril(mut outcome: Outcome, data_sim: u8) -> Outcome {
     }
     note(&format!("ril: fast data switch {old_sim}->{data_sim}, cid={cid}"));
     let known = accounts();
-    let mut deactivated = deactivate_ril_data(old_sim, cid);
-    if !deactivated && cid == 0 {
-        // qcrild sometimes reports the modem call id as 0 while its own
-        // call map uses 1-based ids. Try the first map id before falling
-        // back to a full baseband restart.
-        note("ril: deactivate with cid 0 rejected; trying cid 1");
-        deactivated = deactivate_ril_data(old_sim, 1);
-    }
+    let deactivated = deactivate_ril_data(old_sim, cid);
     if deactivated {
         let _ = fs::remove_file(RIL_DATA_STATUS);
         let _ = fs::remove_file(RIL_STATUS);
@@ -240,9 +233,26 @@ fn switch_ril(mut outcome: Outcome, data_sim: u8) -> Outcome {
             note(&format!("ril: fast data switch to slot {data_sim} finished"));
             return outcome;
         }
-        note("ril: fast data switch setup failed; starting the baseband again");
+        note("ril: fast data switch setup failed; trying a qcrild restart");
     } else {
-        note("ril: fast data switch deactivate failed; starting the baseband again");
+        note("ril: fast data switch deactivate failed; trying a qcrild restart");
+    }
+    // The old qcrild owns the live DSI call but its call map may no longer
+    // contain it. Restarting both qcrild instances keeps the modem and the
+    // loaded modules up and lets the target qcrild build the new RIL call.
+    let installed = installed_sdk();
+    let _ = fs::remove_file(RIL_DATA_STATUS);
+    let _ = fs::remove_file(RIL_STATUS);
+    if restart_qcrild(&known, &mut outcome, installed, data_sim) {
+        let _ = fs::remove_file(RIL_DATA_STATUS);
+        let _ = fs::remove_file(RIL_STATUS);
+        if try_ril_data(&known, &mut outcome, data_sim) {
+            note(&format!("ril: qcrild-restart data switch to slot {data_sim} finished"));
+            return outcome;
+        }
+        note("ril: qcrild-restart data switch setup failed; starting the baseband again");
+    } else {
+        note("ril: qcrild restart produced no target radio service; starting the baseband again");
     }
     stop(&outcome);
     run(data_sim, true)
