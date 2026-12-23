@@ -2,13 +2,46 @@
 
 use super::*;
 
+/// The operator name and number of each SIM are stable while the user
+/// switches which SIM carries data. Keep them while the baseband restarts;
+/// the live link will replace them when it reports a different SIM.
+fn keep_sim_identity(link: &CellularLink) -> CellularLink {
+    CellularLink {
+        present: link.present,
+        operator: link.operator.clone(),
+        number: link.number.clone(),
+        ..CellularLink::default()
+    }
+}
+
+/// Fill a fresh link's not-yet-read SIM fields from the previous one. A
+/// different operator starts a new identity, so an old number is not put
+/// under a new carrier.
+fn merge_sim_identity(mut link: CellularLink, previous: &CellularLink) -> CellularLink {
+    for i in 0..2 {
+        if !link.present[i] {
+            continue;
+        }
+        let same_operator = link.operator[i].trim().is_empty()
+            || previous.operator[i].trim().is_empty()
+            || link.operator[i].trim() == previous.operator[i].trim();
+        if link.operator[i].trim().is_empty() {
+            link.operator[i] = previous.operator[i].clone();
+        }
+        if link.number[i].is_empty() && same_operator {
+            link.number[i] = previous.number[i].clone();
+        }
+    }
+    link
+}
+
 impl App {
     /// The runtime is starting (or restarting) the baseband after a SIM
     /// data switch changed, without showing the switch as stopped.
     pub fn cellular_starting(&mut self) {
         if !matches!(self.state.cellular, Cellular::Starting) {
             self.state.cellular = Cellular::Starting;
-            self.state.cellular_link = CellularLink::default();
+            self.state.cellular_link = keep_sim_identity(&self.state.cellular_link);
             self.refresh();
         }
     }
@@ -16,7 +49,7 @@ impl App {
     /// The baseband experiment finished starting, or why it could not.
     pub fn cellular_done(&mut self, result: Result<String, String>, now: u64) {
         let l = self.state.lang;
-        self.state.cellular_link = CellularLink::default();
+        self.state.cellular_link = keep_sim_identity(&self.state.cellular_link);
         match result {
             Ok(report) => {
                 self.state.cellular = Cellular::On(report);
@@ -40,8 +73,12 @@ impl App {
 
     /// Take the direct QMI helper's latest link and signal reading.
     pub fn cellular_link(&mut self, link: Option<CellularLink>) {
-        let link = link.unwrap_or_default();
-        if self.state.cellular_link != link {
+        let previous = self.state.cellular_link.clone();
+        let link = match link {
+            Some(link) => merge_sim_identity(link, &previous),
+            None => keep_sim_identity(&previous),
+        };
+        if previous != link {
             self.state.cellular_link = link;
             self.refresh();
         }
@@ -82,6 +119,55 @@ mod tests {
         assert_eq!(app.state.cellular, Cellular::Stopping);
         app.cellular_stopped(0);
         assert_eq!(app.state.cellular, Cellular::Off);
+    }
+
+    #[test]
+    fn a_data_switch_keeps_the_known_sim_names_and_numbers() {
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_done(Ok("modem running".into()), 0);
+        app.cellular_link(Some(CellularLink {
+            connected: true,
+            data_sim: 1,
+            data_on: true,
+            present: [true, true],
+            operator: ["中国移动".into(), "中国移动".into()],
+            number: ["18897347078".into(), "18775848270".into()],
+            ..Default::default()
+        }));
+        app.cellular_starting();
+        let link = &app.state.cellular_link;
+        assert_eq!(link.operator, ["中国移动", "中国移动"]);
+        assert_eq!(link.number, ["18897347078", "18775848270"]);
+        assert!(link.present[0] && link.present[1]);
+        assert!(!link.connected, "the old connection is not shown while restarting");
+
+        // No status file while the baseband is restarting: the names stay.
+        app.cellular_link(None);
+        assert_eq!(app.state.cellular_link.operator, ["中国移动", "中国移动"]);
+        assert_eq!(app.state.cellular_link.number, ["18897347078", "18775848270"]);
+
+        // A fresh link that has read the operator but not yet its number
+        // inherits the number for the same carrier.
+        app.cellular_done(Ok("modem running".into()), 0);
+        app.cellular_link(Some(CellularLink {
+            present: [true, true],
+            operator: ["中国移动".into(), "中国移动".into()],
+            ..Default::default()
+        }));
+        assert_eq!(app.state.cellular_link.number, ["18897347078", "18775848270"]);
+
+        // A different carrier replaces the identity instead of showing the
+        // old SIM's number under the new name.
+        app.cellular_link(Some(CellularLink {
+            present: [true, true],
+            operator: ["中国联通".into(), "中国移动".into()],
+            ..Default::default()
+        }));
+        assert_eq!(app.state.cellular_link.operator, ["中国联通", "中国移动"]);
+        assert_eq!(app.state.cellular_link.number, ["", "18775848270"]);
+
+        app.cellular_stopped(0);
+        assert_eq!(app.state.cellular_link, CellularLink::default());
     }
 
     #[test]
