@@ -119,7 +119,7 @@ impl Tone {
     }
 }
 
-fn chevron(c: &mut Canvas, t: &Theme, right: f32, cy: f32, color: Rgba) {
+pub(crate) fn chevron(c: &mut Canvas, t: &Theme, right: f32, cy: f32, color: Rgba) {
     let m = &t.m;
     let (w, h, sw) = (m.chevron_w, m.chevron_h, m.chevron_stroke);
     let x0 = right - w + sw / 2.0;
@@ -2974,6 +2974,83 @@ pub fn spec_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, title: &str, it
         let base = first + pitch * i as f32;
         c.text(&f.heading, value, x, base, m.dp(14.1), tone.text, Some(room));
         c.text(&f.body, caption, x, base + drop, m.dp(11.0), tone.caption, None);
+    }
+    bottom
+}
+
+/// The ColorOS-style About card: the model and its build, then each
+/// specification with its caption above the value. Returns the card's
+/// bottom.
+pub fn about_specs_card(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    top: f32,
+    title: &str,
+    subtitle: Option<&str>,
+    items: &[(String, String)],
+) -> f32 {
+    let m = &t.m;
+    let (card_x, right) = (m.margin, m.w as f32 - m.margin);
+    let x = card_x + m.inner;
+    let width = right - m.inner - x;
+    let (title_px, value_px, label_px) = (m.dp(20.0), m.dp(18.0), m.sub_px);
+    let (title_pitch, value_pitch, item_gap, bottom_pad) = (m.dp(26.0), m.dp(24.0), m.dp(18.0), m.dp(20.0));
+    let title_lines = if title.is_empty() { Vec::new() } else { wrap(c, &f.heading, title, title_px, width) };
+    let subtitle_lines = match subtitle.filter(|s| !s.is_empty()) {
+        Some(text) => wrap(c, &f.body, text, m.sub_px, width),
+        None => Vec::new(),
+    };
+    let rows: Vec<(Vec<String>, Vec<String>)> = items
+        .iter()
+        .map(|(label, value)| {
+            let labels = wrap(c, &f.body, label, label_px, width);
+            let values: Vec<String> = value
+                .lines()
+                .flat_map(|line| wrap(c, &f.heading, line, value_px, width))
+                .collect();
+            (labels, values)
+        })
+        .collect();
+    let mut height = m.dp(22.0) + title_pitch * title_lines.len() as f32;
+    if !subtitle_lines.is_empty() {
+        height += m.dp(2.0) + m.sub_pitch * subtitle_lines.len() as f32;
+    }
+    height += m.dp(20.0);
+    for (labels, values) in &rows {
+        height += m.sub_pitch * labels.len() as f32 + m.dp(1.0) + value_pitch * values.len() as f32 + item_gap;
+    }
+    if rows.is_empty() {
+        height += bottom_pad;
+    } else {
+        height = height - item_gap + bottom_pad;
+    }
+    let bottom = top + height;
+    c.fill_round_rect(card_x, top, right - card_x, bottom - top, m.card_radius, t.pal.card);
+    let mut y = top + m.dp(22.0);
+    for line in &title_lines {
+        c.text_top(&f.heading, line, x, y, title_px, t.pal.text, Some(width));
+        y += title_pitch;
+    }
+    if !subtitle_lines.is_empty() {
+        y += m.dp(2.0);
+        for line in &subtitle_lines {
+            c.text_top(&f.body, line, x, y, m.sub_px, t.pal.subtitle, Some(width));
+            y += m.sub_pitch;
+        }
+    }
+    y += m.dp(20.0);
+    for (labels, values) in &rows {
+        for line in labels {
+            c.text_top(&f.body, line, x, y, label_px, t.pal.subtitle, Some(width));
+            y += m.sub_pitch;
+        }
+        y += m.dp(1.0);
+        for line in values {
+            c.text_top(&f.heading, line, x, y, value_px, t.pal.text, Some(width));
+            y += value_pitch;
+        }
+        y += item_gap;
     }
     bottom
 }

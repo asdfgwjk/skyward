@@ -46,7 +46,7 @@ mtp = false
 # keeps the recovery domain from the tee and dma-heap nodes it opens; the
 # port's own recoveries run permissive.
 selinux_permissive = true
-soc = { hans = "骁龙®8至尊版移动平台", hant = "驍龍®8至尊版行動平台", en = "Snapdragon® 8 Elite Mobile Platform" }
+soc = { hans = "骁龙®8 至尊版移动平台", hant = "驍龍®8 至尊版行動平台", en = "Snapdragon® 8 Elite Mobile Platform" }
 # What the About page calls the version is read from the installed system's
 # own build.prop, not from the recovery's property file: the recovery's file
 # carries the AOSP build id (AP3A.240617.008 dev-keys) and none of the OPLUS

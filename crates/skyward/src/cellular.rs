@@ -239,7 +239,6 @@ struct BasebandStart {
     started: Vec<(&'static str, u32)>,
     parts: Vec<String>,
     modem_path: PathBuf,
-    modem_name: String,
     modem_started: bool,
 }
 
@@ -340,7 +339,7 @@ fn start_baseband(
             }
         }
     }
-    BasebandStart { started, parts, modem_path, modem_name, modem_started: modem_was_offline }
+    BasebandStart { started, parts, modem_path, modem_started: modem_was_offline }
 }
 
 fn clean_telephony_number(raw: &str) -> String {
@@ -438,7 +437,7 @@ fn run_direct_qmi(
     data_sim: u8,
     start_ril: bool,
 ) -> Outcome {
-    let BasebandStart { mut started, mut parts, modem_path, modem_name: _, modem_started } = baseband;
+    let BasebandStart { mut started, mut parts, modem_path, modem_started } = baseband;
     let apn = cellular_apn();
     let sim = data_sim.clamp(1, 2).to_string();
     let libraries = libraries();
@@ -1641,7 +1640,6 @@ fn load_oem_modem_features() {
 
 fn prepare_vendor(known: &HashMap<String, u32>) -> Result<()> {
     let radio = id(known, "radio", 1001);
-    let system = id(known, "system", 1000);
     adopt_radio_properties();
     // libdsi (loaded into qcrild) needs the installed system's
     // /system/vendor view (dsi_config.xml and the vendor libraries its

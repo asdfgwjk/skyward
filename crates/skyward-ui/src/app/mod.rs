@@ -427,6 +427,9 @@ pub enum Cellular {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Open(Screen),
+    /// The About page's official-warranty row: the recovery cannot read the
+    /// installed system's warranty, so it says where it can be seen.
+    AboutWarranty,
     /// Leave the decrypt page for the page it was opened from; the page
     /// the recovery started on, for the home page without keeping it
     /// behind.
@@ -1928,7 +1931,7 @@ impl App {
         } else {
             vec![(start, 0.0, Focus::Unset)]
         };
-        let hero = stack.last().expect("stack non-empty").0 == Screen::About;
+        let hero = false;
         App {
             state: State::default(),
             theme_now: None,
@@ -2535,7 +2538,7 @@ impl App {
                 self.cue = None;
             }
         }
-        if self.screen() == Screen::About {
+        if self.frame.as_ref().is_some_and(|frame| frame.hero.is_some()) {
             let look = self.theme().hero.glow;
             match &mut self.glow {
                 Some(g) if std::ptr::eq(g.look(), look) => g.advance(now),

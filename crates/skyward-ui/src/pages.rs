@@ -5,7 +5,7 @@ use crate::app::{
     Data, Dock, DownloadEnd, Entry, EraseStop,
     FASTBOOT_CHOICES, Fetch, Field, FileKind, FileOp,
     FileTask, Folder, Frame, FsAction, FsChoice,
-    FsRow, Have, HeroArt, Hit, HomeGroupId,
+    FsRow, Have, Hit, HomeGroupId,
     Install, ItemState, JobEnd, Keep, KernelSuEnd,
     Keys, LOGS, LeftOutWhy, Log, MEDIA_PART,
     Menu, Pick, Place, RecordSetting, Region,
@@ -18,7 +18,7 @@ use crate::app::{
     starting, Missing, Part,
 };
 use crate::canvas::Canvas;
-use crate::color::Rgba;
+use crate::color::{Rgba, mix};
 use crate::editor::{self, EditAct, EditPart, Under};
 use crate::files;
 use crate::fmt::{self, Verb};
@@ -31,7 +31,7 @@ use crate::term::{self, Term};
 use crate::texts;
 use crate::theme::{Theme, ThemeKind};
 use crate::widgets::{
-    self, Caption, Detail, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail,
+    self, Caption, Detail, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail,
 };
 use skyward_info::{build_number, DeviceInfo, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
@@ -3170,83 +3170,206 @@ pub fn mount(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, bottom), out, l.pick(texts::page::MOUNT), top)
 }
 
-/// Who made the recovery, as the About page names them under its version.
+/// Who made the recovery, as the footer under About names them.
 const AUTHOR: &str = "© 2026 Kirk Lin";
 
-/// About this device, modelled on the stock「我的设备」: the wordmark, the
-/// version and its author over a moving colour field, and the summary,
-/// hardware and link cards scrolling over it. Only the cards are drawn
-/// here; the canvas is clear wherever the field shows.
+/// About this device, modelled on the stock ColorOS「关于本机」: a large
+/// ColorOS card at the top, the phone name and storage, the specification
+/// card and the information links.
 pub fn about(cx: &Ctx) -> Frame {
-    let (t, f) = (cx.t, cx.f);
+    let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
     let m = &t.m;
-    // The page is drawn whole, under the field: laid out first to learn
-    // how tall it comes to, then drawn that tall.
-    let (_, _, bottom) = about_cards(cx, &mut Canvas::band(m.w, m.h * 3, 0..0, 0..0, Rgba { r: 0, g: 0, b: 0, a: 0 }));
-    let mut c = Canvas::new(m.w, fitted(t, bottom));
-    let (out, summary_top, bottom) = about_cards(cx, &mut c);
-    let canvas = fit(c, t, bottom);
-    let art = HeroArt {
-        wordmark: widgets::wordmark(t, f, "Skyward", m.dp(233.7), m.dp(37.8)),
-        version: widgets::version_line(t, f, VERSION),
-        author: widgets::author_line(t, f, AUTHOR),
-        runs: canvas.runs(),
+    let top = m.content_top;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let mut y = about_hero(&mut c, t, f, i, l, top);
+    let (device_bottom, device_hits) = about_device_card(&mut c, t, f, i, l, y + m.card_gap);
+    out.extend(device_hits);
+    y = device_bottom;
+    let items = about_specs(i, l);
+    let title = about_phone_name(l, &i.model);
+    y = widgets::about_specs_card(&mut c, t, f, y + m.card_gap, &title, i.build.as_deref(), &items);
+    let links = widgets::list(&mut c, t, f, y + m.card_gap, &[
+        Row::new(l.among("官方保修", "官方保固", "Official warranty")),
+        Row::new(l.among("版本信息", "版本資訊", "Version info")),
+        Row::new(l.among("法律信息", "法律資訊", "Legal information")),
+    ]);
+    out.extend(hits(&links.rows, &[Action::AboutWarranty, Action::Open(Screen::Specs), Action::Open(Screen::License)]));
+    y = links.bottom;
+    let footer = format!("Skyward {VERSION} · {AUTHOR}");
+    y = widgets::footnote(&mut c, t, f, y + m.card_gap, &footer);
+    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::ABOUT), top)
+}
+
+/// The phone's name as the stock settings page writes it.
+fn about_phone_name(l: Lang, model: &str) -> String {
+    match l {
+        Lang::Hans | Lang::Hant => model.replacen("OnePlus", "一加", 1),
+        _ => model.to_string(),
+    }
+}
+
+fn about_coloros_version(i: &DeviceInfo) -> String {
+    let raw = i.os_version.as_deref().unwrap_or("").trim();
+    let raw = raw.strip_prefix("ColorOS").map(str::trim).unwrap_or(raw);
+    raw.strip_prefix('V').unwrap_or(raw).to_string()
+}
+
+fn about_storage_value(i: &DeviceInfo) -> String {
+    let Some(storage) = i.storage.as_ref() else {
+        return String::new();
     };
-    Frame { header: false, hero: Some(art), ..Frame::new(t, canvas, out, cx.state.lang.pick(texts::page::ABOUT), summary_top) }
+    let total = fmt::capacity_gb(storage.total);
+    match storage.free {
+        Some(free) => {
+            let used = total as f64 - free as f64 / 1e9;
+            format!("{used:.0} GB / {total} GB")
+        }
+        None => format!("{total} GB"),
+    }
+}
+
+/// The large ColorOS card: gradient field, two soft colour blobs, the
+/// wordmark, the installed version and its state.
+fn about_hero(c: &mut Canvas, t: &Theme, f: &Fonts, i: &DeviceInfo, l: Lang, top: f32) -> f32 {
+    let m = &t.m;
+    let x = m.margin;
+    let w = m.w as f32 - m.margin * 2.0;
+    let h = (w * 0.95).clamp(m.dp(250.0), m.dp(430.0));
+    let (start, end) = (Rgba::rgb(0x1d, 0x15, 0x58), Rgba::rgb(0x6f, 0x3b, 0xbc));
+    c.fill_round_rect_graded(x, top, w, h, m.card_radius, &|py| mix(start, end, ((py - top) / h).clamp(0.0, 1.0)));
+    c.fill_circle(x + w * 0.76, top + h * 0.47, h * 0.23, Rgba::rgb(0xd4, 0x6f, 0xd5).with_alpha(155));
+    c.fill_circle(x + w * 0.22, top + h * 0.74, h * 0.22, Rgba::rgb(0xff, 0x8b, 0x4a).with_alpha(160));
+    c.fill_circle(x + w * 0.46, top + h * 0.18, h * 0.18, Rgba::rgb(0x3b, 0x2d, 0xa4).with_alpha(170));
+    let white = Rgba::rgb(255, 255, 255);
+    let coloros = i.codename == "PLQ110";
+    let (mark, version, status) = if coloros {
+        ("ColorOS", about_coloros_version(i), l.among("已安装", "已安裝", "Installed"))
+    } else {
+        ("Skyward", VERSION.to_string(), l.among("恢复模式", "復原模式", "Recovery"))
+    };
+    c.text_center(&f.display, mark, x + w / 2.0, top + h * 0.34, m.dp(54.0), white);
+    if !version.is_empty() {
+        c.text_center(&f.heading, &version, x + w / 2.0, top + h * 0.46, m.dp(20.0), white);
+    }
+    c.text_center(&f.body, status, x + w / 2.0, top + h * 0.82, m.sub_px, white.with_alpha(205));
+    top + h
+}
+
+/// The phone name and storage card, with the storage bar under its rows.
+/// Both rows open the detailed device page; a recovery cannot rename the
+/// phone or move the installed system's storage page here.
+fn about_device_card(c: &mut Canvas, t: &Theme, f: &Fonts, i: &DeviceInfo, l: Lang, top: f32) -> (f32, Vec<Hit>) {
+    let m = &t.m;
+    let (card_x, right) = (m.margin, m.w as f32 - m.margin);
+    let w = right - card_x;
+    let row_h = m.row_h;
+    let bottom = top + row_h * 2.0 + m.dp(26.0);
+    c.fill_round_rect(card_x, top, w, bottom - top, m.card_radius, t.pal.card);
+    let labels = [
+        l.among("手机名称", "手機名稱", "Phone name").to_string(),
+        l.pick(texts::specs::STORAGE).to_string(),
+    ];
+    let values = [about_phone_name(l, &i.model), about_storage_value(i)];
+    for index in 0..2 {
+        let cy = top + row_h * (index as f32 + 0.5);
+        let left = card_x + m.inner;
+        c.text_vc(&f.heading, &labels[index], left, cy, m.row_title_px, t.pal.text, None);
+        let chevron_right = right - m.chevron_inset;
+        let value_right = chevron_right - m.chevron_w - m.value_gap;
+        let room = (value_right - left - m.dp(20.0)).max(1.0);
+        let value_w = c.text_width(&f.value, &values[index], m.sub_px).min(room);
+        c.text_vc(&f.value, &values[index], value_right - value_w, cy, m.sub_px, t.pal.subtitle, Some(room));
+        widgets::chevron(c, t, chevron_right, cy, t.pal.chevron);
+    }
+    if let Some(storage) = &i.storage
+        && let Some(free) = storage.free
+    {
+        let used = (1.0 - free as f32 / storage.total.max(1) as f32).clamp(0.0, 1.0);
+        widgets::progress_bar(c, t, card_x + m.inner, top + row_h * 2.0 + m.dp(2.0), w - m.inner * 2.0, used);
+    }
+    let hits = vec![
+        Hit { rect: Rect::new(card_x, top, w, row_h), action: Action::Open(Screen::Specs) },
+        Hit { rect: Rect::new(card_x, top + row_h, w, row_h), action: Action::Open(Screen::Specs) },
+    ];
+    (bottom, hits)
+}
+
+/// The specifications of the ColorOS About card. The Ace 6 profile is
+/// shown when the phone is the PLQ110; other devices get what the runtime
+/// and configuration read.
+fn about_specs(i: &DeviceInfo, l: Lang) -> Vec<(String, String)> {
+    let ace6 = i.codename == "PLQ110";
+    let mut items = Vec::new();
+    let processor = soc(l, i)
+        .map(str::to_string)
+        .or_else(|| i.cpu.as_ref().map(|c| fmt::cpu(l, c)))
+        .unwrap_or_default();
+    items.push((l.pick(texts::specs::PROCESSOR).to_string(), processor));
+    let mut ram = i.ram_kib.map(fmt::ram).unwrap_or_default();
+    if ace6 {
+        if ram.is_empty() {
+            ram = "16.0 GB".into();
+        }
+        ram.push_str(" + 12.0 GB");
+    }
+    items.push((l.pick(texts::specs::RAM).to_string(), ram));
+    if ace6 {
+        items.push((
+            l.among("摄像头", "相機", "Camera").to_string(),
+            l.among(
+                "影像系统\n前置：1600万像素\n后置：5000万像素 + 800万像素",
+                "影像系統\n前置：1600萬像素\n後置：5000萬像素 + 800萬像素",
+                "Camera system\nFront: 16 MP\nRear: 50 MP + 8 MP",
+            )
+            .to_string(),
+        ));
+        let mah = i
+            .battery
+            .as_ref()
+            .and_then(|b| b.design)
+            .map(|design| format!("{} mAh", design / 1000))
+            .unwrap_or_else(|| "7800 mAh".to_string());
+        items.push((
+            l.among("电池", "電池", "Battery").to_string(),
+            l.among(
+                format!("{mah} 冰川电池（典型值）\n120 W 超级闪充"),
+                format!("{mah} 冰川電池（典型值）\n120 W 超級閃充"),
+                format!("{mah} Glacier Battery (typical)\n120 W Super Flash Charge"),
+            ),
+        ));
+    } else if let Some(design) = i.battery.as_ref().and_then(|b| b.design) {
+        items.push((l.pick(texts::specs::BATTERY_CAPACITY).to_string(), fmt::mah(design)));
+    }
+    if let Some(d) = i.screen {
+        let mut value = l.among(format!("{d:.2} 英寸"), format!("{d:.2} 吋"), format!("{d:.2} inches"));
+        if ace6 {
+            value.push_str(l.among("\n165 Hz 高刷屏", "\n165 Hz 高刷屏", "\n165 Hz high-refresh display"));
+        }
+        items.push((l.among("屏幕", "螢幕", "Screen").to_string(), value));
+    }
+    if ace6 {
+        items.push((
+            l.among("游戏架构", "遊戲架構", "Gaming architecture").to_string(),
+            l.among(
+                "风驰游戏内核\n电竞三芯\n极速高刷",
+                "風馳遊戲內核\n電競三芯\n極速高刷",
+                "Trinity Game Engine\nEsports Triple Chip\nUltra-high refresh",
+            )
+            .to_string(),
+        ));
+        items.push((
+            l.among("性能平台", "效能平台", "Performance platform").to_string(),
+            l.among("潮汐引擎", "潮汐引擎", "Tidal Engine").to_string(),
+        ));
+    }
+    items
 }
 
 /// The phone's processor by its marketing name in `l`, from the phone's
 /// settings, or else by its cores.
 fn soc(l: Lang, i: &DeviceInfo) -> Option<&str> {
     i.soc.as_ref().map(|n| l.among(n.hans.as_str(), n.hant.as_str(), n.en.as_str()))
-}
-
-/// The About page's cards on `c`: what touching them does, where the
-/// first starts, and where the last ends.
-fn about_cards(cx: &Ctx, c: &mut Canvas) -> (Vec<Hit>, f32, f32) {
-    let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
-    let m = &t.m;
-    let tone = Tone::hero(t);
-    let mut out = Vec::new();
-
-    let storage = i
-        .storage
-        .as_ref()
-        .and_then(fmt::storage_used)
-        .or_else(|| i.storage.as_ref().map(|s| fmt::capacity(s.total)))
-        .unwrap_or_default();
-    let mut facts = vec![
-        Fact { title: l.pick(texts::specs::MODEL), value: i.model.clone(), link: false },
-        Fact { title: l.pick(texts::specs::STORAGE), value: storage, link: true },
-    ];
-    if let Some(v) = &i.os_version {
-        facts.push(Fact { title: l.pick(texts::specs::OS_VERSION), value: v.clone(), link: false });
-    }
-    if let Some(r) = &i.android {
-        facts.push(Fact { title: l.pick(texts::specs::ANDROID_VERSION), value: r.clone(), link: false });
-    }
-    let summary = widgets::facts(c, t, f, m.dp(490.7), &facts, &tone);
-    out.push(Hit { rect: summary.rows[1], action: Action::Open(Screen::Specs) });
-
-    let processor = soc(l, i)
-        .map(str::to_string)
-        .or_else(|| i.cpu.as_ref().map(|c| fmt::cpu(l, c)))
-        .unwrap_or_default();
-    let ram = i.ram_kib.map(fmt::ram).unwrap_or_default();
-    let mut specs = vec![(l.pick(texts::specs::PROCESSOR), processor), (l.pick(texts::specs::RAM), ram)];
-    if let Some(design) = i.battery.as_ref().and_then(|b| b.design) {
-        specs.push((l.pick(texts::specs::BATTERY_CAPACITY), fmt::mah(design)));
-    }
-    if let Some(d) = i.screen {
-        specs.push((l.pick(texts::specs::SCREEN_SIZE), fmt::inches(d)));
-    }
-    if let Some(p) = i.panel {
-        specs.push((l.pick(texts::specs::RESOLUTION), fmt::panel(p)));
-    }
-    let y = widgets::spec_card(c, t, f, summary.bottom + m.card_gap, &fmt::model_lines(&i.model), &specs, &tone);
-    let links = widgets::list_toned(c, t, f, y + m.card_gap, &[Row::new(l.pick(texts::page::SPECS)), Row::new(l.pick(texts::page::LOGS))], &tone);
-    out.extend(hits(&links.rows, &[Action::Open(Screen::Specs), Action::Open(Screen::Logs)]));
-    (out, summary.rows[0].y, links.bottom)
 }
 
 /// Every reading the recovery has, modelled on the stock「全部参数与信息」.

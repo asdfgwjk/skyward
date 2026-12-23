@@ -7,6 +7,10 @@ impl App {
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
         match action {
+            Action::AboutWarranty => {
+                self.say(l.among("官方保修信息需要在原系统中查看。", "官方保固資訊需要在原系統中查看。", "Official warranty information is available in the installed system."), now);
+                return Vec::new();
+            }
             Action::Browser => return vec![Effect::Browser],
             Action::BrowserCancel => return vec![Effect::BrowserCancel],
             Action::BrowserRetry => return vec![Effect::BrowserRetry],

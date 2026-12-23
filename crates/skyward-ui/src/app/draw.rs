@@ -983,7 +983,7 @@ impl App {
         self.glow = None;
         self.row_press = None;
         self.row_art = None;
-        let hero = self.screen() == Screen::About;
+        let hero = false;
         self.title = title_fade(hero);
         self.bar = bar_fade(hero);
         self.snap = true;
