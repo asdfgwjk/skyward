@@ -1332,6 +1332,35 @@ fn default_ipv4_routes() -> String {
     if routes.is_empty() { "none".to_string() } else { routes.join(", ") }
 }
 
+/// The DNS servers to hand to the WPE resolver. The network's own servers
+/// come first (the cellular netcfg writes them to /etc/resolv.conf); the
+/// domestic fallbacks remain behind them.
+fn parse_resolver_servers(text: &str) -> Vec<String> {
+    let mut servers = Vec::new();
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        if fields.next() != Some("nameserver") {
+            continue;
+        }
+        let Some(address) = fields.next() else { continue };
+        if address.parse::<std::net::Ipv4Addr>().is_ok() && !servers.iter().any(|s| s == address) {
+            servers.push(address.to_string());
+        }
+    }
+    servers
+}
+
+fn browser_dns_servers() -> String {
+    let text = fs::read_to_string("/etc/resolv.conf").unwrap_or_default();
+    let mut servers = parse_resolver_servers(&text);
+    for fallback in ["114.114.114.114", "223.5.5.5", "223.6.6.6"] {
+        if !servers.iter().any(|s| s == fallback) {
+            servers.push(fallback.to_string());
+        }
+    }
+    servers.join(",")
+}
+
 /// Load the download bridge beside the launcher's own shim. The bridge is
 /// part of the recovery image; a future bundle carrying its own copy takes
 /// precedence.
@@ -1484,6 +1513,7 @@ impl Session {
             ("WPE_ZOOM".to_string(), format!("{:.3}", prefs.launcher_zoom_for(w))),
         ]);
         env.extend(browser_feature_env());
+        env.push(("WPE_DNS_SERVERS".to_string(), browser_dns_servers()));
         add_download_preload(root, &mut env);
         if egl_mode == "vendor" {
             // The bundle's forwarding shim is for the PD2031's Mali driver;
@@ -1865,6 +1895,12 @@ mod tests {
         assert!(off.contains("ForceCompositingMode"));
         assert!(!env.contains_key("WPE_FEATURES_ON"));
         assert_eq!(env["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"], "1");
+    }
+
+    #[test]
+    fn the_browser_puts_the_network_dns_before_public_fallbacks() {
+        let servers = parse_resolver_servers("nameserver 211.143.147.120\nnameserver 112.5.230.54\nsearch local\n");
+        assert_eq!(servers, vec!["211.143.147.120".to_string(), "112.5.230.54".to_string()]);
     }
 
     #[test]
