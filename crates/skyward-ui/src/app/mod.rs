@@ -441,8 +441,9 @@ pub enum Action {
     RebootTarget(usize),
     /// Start or stop the experimental cellular baseband.
     CellularToggle,
-    /// One SIM's data switch is turned; 1 for SIM 1, 2 for SIM 2.
-    CellularDataToggle(u8),
+    /// Turn mobile data on or off, independently of the SIM cards and of
+    /// which SIM is the default-data SIM.
+    CellularDataSwitch,
     /// Open or close the default-data SIM chooser.
     CellularChooseData,
     /// Choose one SIM as the default data SIM.

@@ -3070,11 +3070,11 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         Ok(())
     }
 
-    /// Which data SIM the switches choose and whether data is enabled.
+    /// Which SIM is the default data SIM and whether mobile data is on.
     fn cellular_settings(&self) -> (u8, bool) {
         let data = self.app.state.cellular_data;
         let sim = if data[1] { 2 } else { 1 };
-        (sim, data[0] || data[1])
+        (sim, self.app.state.cellular_data_on)
     }
 
     /// Start the baseband worker with the SIM data switches' current state.
@@ -3101,15 +3101,26 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                     let backup = outcome.clone();
                     self.cellular_restart = false;
                     self.cellular_status_at = None;
-                    self.app.cellular_starting();
-                    self.app.cellular_link(None);
-                    match cellular::Worker::start_switch(outcome, sim) {
+                    // A live RIL call can move to the other SIM in place.  When
+                    // data is off (RIL status exists but no active call), bring
+                    // a fresh data call up on the already-running baseband
+                    // instead: start_switch would find no call and restart the
+                    // whole modem, turning both SIMs off.
+                    let switching = cellular::active_ril_sim().is_some();
+                    let worker = if switching {
+                        cellular::Worker::start_switch(outcome, sim)
+                    } else {
+                        cellular::Worker::start_data(outcome, sim)
+                    };
+                    match worker {
                         Ok(worker) => {
                             self.cellular_worker = Some(worker);
-                            skyward_sys::kmsg(&format!("cellular: starting fast RIL data switch to slot {sim}"))?;
+                            let what = if switching { "starting fast RIL data switch to slot" } else { "turning data on for slot" };
+                            skyward_sys::kmsg(&format!("cellular: {what} {sim}; keeping the SIMs and baseband up"))?;
                         }
                         Err(e) => {
-                            skyward_sys::kmsg(&format!("cellular: fast switch worker could not start: {e:#}"))?;
+                            skyward_sys::kmsg(&format!("cellular: data worker could not start: {e:#}"))?;
+                            self.app.cellular_data_done();
                             cellular::stop(&backup);
                             self.start_cellular_worker()?;
                         }
@@ -3125,6 +3136,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                         }
                         Err(e) => {
                             self.cellular_outcome = Some(backup);
+                            self.app.cellular_data_done();
                             skyward_sys::kmsg(&format!("cellular: data-off worker could not start: {e:#}"))?;
                         }
                     }
@@ -3146,6 +3158,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                     }
                     Err(e) => {
                         self.cellular_outcome = Some(backup);
+                        self.app.cellular_data_done();
                         skyward_sys::kmsg(&format!("cellular: data worker could not start: {e:#}"))?;
                     }
                 }
@@ -3153,7 +3166,9 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 self.cellular_restart = true;
             }
         } else if let Some(outcome) = self.cellular_outcome.as_mut() {
-            match cellular::switch_data(outcome, sim, false) {
+            let result = cellular::switch_data(outcome, sim, false);
+            self.app.cellular_data_done();
+            match result {
                 Ok(()) => {
                     self.cellular_status_at = None;
                     skyward_sys::kmsg(&format!("cellular: data switch -> slot {sim} data=off"))?;
@@ -3344,7 +3359,6 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                         cellular::stop(&outcome);
                         self.cellular_outcome = None;
                         self.cellular_status_at = None;
-                        self.app.cellular_link(None);
                         self.start_cellular_worker()?;
                         return Ok(());
                     }

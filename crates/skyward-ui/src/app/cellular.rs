@@ -36,12 +36,21 @@ fn merge_sim_identity(mut link: CellularLink, previous: &CellularLink) -> Cellul
 }
 
 impl App {
-    /// The runtime is starting (or restarting) the baseband after a SIM
-    /// data switch changed, without showing the switch as stopped.
+    /// The runtime is starting (or restarting) the baseband, without showing
+    /// the switch as stopped.  The signal reading stays standing: a baseband
+    /// start or fallback must not blink the bars out of the status bar.
     pub fn cellular_starting(&mut self) {
         if !matches!(self.state.cellular, Cellular::Starting) {
             self.state.cellular = Cellular::Starting;
-            self.state.cellular_link = keep_sim_identity(&self.state.cellular_link);
+            self.refresh();
+        }
+    }
+
+    /// A data-only operation (data on/off or moving the data SIM) finished;
+    /// the SIM/baseband stayed on, so only the switching mark goes away.
+    pub fn cellular_data_done(&mut self) {
+        if self.state.cellular_data_switching {
+            self.state.cellular_data_switching = false;
             self.refresh();
         }
     }
@@ -49,13 +58,17 @@ impl App {
     /// The baseband experiment finished starting, or why it could not.
     pub fn cellular_done(&mut self, result: Result<String, String>, now: u64) {
         let l = self.state.lang;
+        let data_switch = self.state.cellular_data_switching;
+        self.state.cellular_data_switching = false;
         match result {
             Ok(report) => {
                 // The status files were read while the baseband started. Keep
                 // the last signal mark: finishing a switch or a data-path
                 // handover must not blink the bars out of the status bar.
                 self.state.cellular = Cellular::On(report);
-                self.say(l.among("基带已启动", "基帶已啟動", "Baseband started"), now);
+                if !data_switch {
+                    self.say(l.among("基带已启动", "基帶已啟動", "Baseband started"), now);
+                }
             }
             Err(why) => {
                 self.state.cellular = Cellular::Failed(why);
@@ -90,6 +103,7 @@ impl App {
     /// The baseband experiment was stopped.
     pub fn cellular_stopped(&mut self, now: u64) {
         self.state.cellular = Cellular::Off;
+        self.state.cellular_data_switching = false;
         self.state.cellular_link = CellularLink::default();
         let l = self.state.lang;
         self.say(l.among("基带已停止", "基帶已停止", "Baseband stopped"), now);
@@ -142,7 +156,7 @@ mod tests {
         assert_eq!(link.operator, ["中国移动", "中国移动"]);
         assert_eq!(link.number, ["18897347078", "18775848270"]);
         assert!(link.present[0] && link.present[1]);
-        assert!(!link.connected, "the old connection is not shown while restarting");
+        assert!(link.connected, "the signal mark stays standing while the baseband restarts");
 
         // No status file while the baseband is restarting: the names stay.
         app.cellular_link(None);
@@ -300,8 +314,8 @@ mod tests {
             app.bar("12:00", &info).cell,
             Some(crate::widgets::CellMark { bars: 3, second: Some(4), label: None })
         );
-        // Choosing SIM 2 for data swaps which SIM gets the large bars.
-        let _ = app.act(Action::CellularDataToggle(2), 0);
+        // Choosing SIM 2 for the default data swaps which SIM gets the large bars.
+        let _ = app.act(Action::CellularPickData(2), 0);
         assert_eq!(
             app.bar("12:00", &info).cell,
             Some(crate::widgets::CellMark { bars: 4, second: Some(3), label: None })
@@ -309,19 +323,64 @@ mod tests {
     }
 
     #[test]
-    fn one_data_switch_is_chosen_at_a_time() {
+    fn sim_enable_data_enable_and_the_default_data_sim_are_separate() {
         let mut app = App::new(Screen::Cellular, W, H, PPD);
         app.cellular_done(Ok("modem running".into()), 0);
+        assert_eq!(app.state.cellular, Cellular::On("modem running".into()));
         assert_eq!(app.state.cellular_data, [true, false]);
-        let fx = app.act(Action::CellularDataToggle(2), 0);
+        assert!(app.state.cellular_data_on);
+
+        // Turning mobile data off leaves the baseband/SIM state on and keeps
+        // the default-data choice.
+        let fx = app.act(Action::CellularDataSwitch, 0);
         assert!(matches!(fx.as_slice(), [Effect::CellularData]));
-        assert_eq!(app.state.cellular_data, [false, true]);
-        // Turning the active one off leaves both off.
-        let _ = app.act(Action::CellularDataToggle(2), 0);
-        assert_eq!(app.state.cellular_data, [false, false]);
-        // Turning SIM 1 on chooses it and turns the other off.
-        let _ = app.act(Action::CellularDataToggle(1), 0);
+        assert!(!app.state.cellular_data_on);
         assert_eq!(app.state.cellular_data, [true, false]);
+        assert_eq!(app.state.cellular, Cellular::On("modem running".into()));
+        assert!(app.state.cellular_data_switching);
+        app.cellular_data_done();
+        assert!(!app.state.cellular_data_switching);
+
+        // Choosing SIM 2 while data is off only records the choice; it does
+        // not start data or touch the SIM enable.
+        let fx = app.act(Action::CellularPickData(2), 0);
+        assert!(fx.is_empty());
+        assert_eq!(app.state.cellular_data, [false, true]);
+        assert!(!app.state.cellular_data_on);
+        assert!(!app.state.cellular_data_switching);
+        assert_eq!(app.state.cellular, Cellular::On("modem running".into()));
+
+        // Turning data on now uses the remembered SIM 2, and choosing SIM 1
+        // while data is on asks for a data-only switch.
+        let fx = app.act(Action::CellularDataSwitch, 0);
+        assert!(matches!(fx.as_slice(), [Effect::CellularData]));
+        assert!(app.state.cellular_data_on);
+        app.cellular_data_done();
+        let fx = app.act(Action::CellularPickData(1), 0);
+        assert!(matches!(fx.as_slice(), [Effect::CellularData]));
+        assert_eq!(app.state.cellular_data, [true, false]);
+        assert_eq!(app.state.cellular, Cellular::On("modem running".into()));
+
+        // The SIM-card switch turns the baseband off/on, not mobile data.
+        let fx = app.act(Action::CellularToggle, 0);
+        assert!(matches!(fx.as_slice(), [Effect::Cellular(false)]));
+        assert!(app.state.cellular_data_on);
+        app.cellular_stopped(0);
+        let fx = app.act(Action::CellularToggle, 0);
+        assert!(matches!(fx.as_slice(), [Effect::Cellular(true)]));
+        assert_eq!(app.state.cellular, Cellular::Starting);
+        assert!(app.state.cellular_data_on);
+    }
+
+    #[test]
+    fn mobile_data_can_be_set_while_the_sim_cards_are_off() {
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        assert_eq!(app.state.cellular, Cellular::Off);
+        let fx = app.act(Action::CellularDataSwitch, 0);
+        assert!(fx.is_empty(), "there is no baseband to change yet");
+        assert!(!app.state.cellular_data_on);
+        assert!(!app.state.cellular_data_switching);
+        assert_eq!(app.state.cellular, Cellular::Off);
     }
 
     #[test]
@@ -330,8 +389,8 @@ mod tests {
         let mut app = App::new(Screen::Cellular, W, H, PPD);
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularToggle));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularDataSwitch));
         assert!(frame.hits.iter().any(|hit| hit.action == Action::CellularChooseData));
-        assert!(!frame.hits.iter().any(|hit| matches!(hit.action, Action::CellularDataToggle(_))));
         assert!(!frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::Logs)), "the cellular page no longer carries the report/logs block");
     }
 

@@ -176,9 +176,15 @@ pub struct State {
     pub cellular_link: CellularLink,
     /// How fast cellular data is moving, sampled from the rmnet interfaces.
     pub cellular_traffic: Traffic,
-    /// Which SIM's data switch is on. The two are mutually exclusive, as
-    /// stock Android's default-data SIM is; both off means no data call.
+    /// Which SIM is the default-data SIM. Exactly one entry is true, even
+    /// while mobile data is off, so choosing a SIM and turning data on/off
+    /// stay independent.
     pub cellular_data: [bool; 2],
+    /// Whether mobile data is on, independently of the SIM-card enable.
+    pub cellular_data_on: bool,
+    /// A data-SIM switch or data on/off is in progress; the default-data row
+    /// says "Switching…" while it is.
+    pub cellular_data_switching: bool,
     /// The default-data SIM chooser is open over the mobile-data page.
     pub cellular_choosing: bool,
     /// Whether the WLAN was on at the last start, and is turned on again.
@@ -526,6 +532,8 @@ impl Default for State {
             cellular: Cellular::Off,
             cellular_link: CellularLink::default(),
             cellular_data: [true, false],
+            cellular_data_on: true,
+            cellular_data_switching: false,
             cellular_choosing: false,
             wlan_on: false,
             wlan_auto: true,

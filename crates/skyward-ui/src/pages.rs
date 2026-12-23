@@ -5109,7 +5109,8 @@ pub fn cellular(cx: &Ctx) -> Frame {
     let mut c = long_page(cx);
     let m = &t.m;
     let top = m.content_top;
-    let on = matches!(s.cellular, Cellular::On(_) | Cellular::Starting | Cellular::Stopping);
+    let sim_on = matches!(s.cellular, Cellular::On(_) | Cellular::Starting | Cellular::Stopping);
+    let data_on = s.cellular_data_on;
     let mut out = Vec::new();
     let link = &s.cellular_link;
     let sim_name = |i: usize| -> String {
@@ -5148,12 +5149,21 @@ pub fn cellular(cx: &Ctx) -> Frame {
     }
     let mut y = top + card_h;
 
+    // SIM-card enable and mobile data are separate: turning data off keeps
+    // the baseband and both SIMs running, and moving the data SIM never
+    // touches this switch.
+    let sims = widgets::list(&mut c, t, f, y + m.card_gap, &[
+        Row::new(l.among("SIM 卡启用", "SIM 卡啟用", "SIM cards")).trail(Trail::Switch(sim_on)),
+    ]);
+    out.extend(hits(&sims.rows, &[Action::CellularToggle]));
+    y = sims.bottom;
+
     // The reference's default-data row: a choice, not two independent
     // data switches. Tapping it moves the one default data SIM to the other.
     let selected = if s.cellular_data[1] { 1 } else if s.cellular_data[0] { 0 } else { usize::MAX };
-    let current = if matches!(s.cellular, Cellular::Starting) {
-        // The stock page keeps the new SIM's name off the row while the modem
-        // is being switched and shows this state instead.
+    let current = if s.cellular_data_switching {
+        // The stock page keeps the new SIM's name off the row while the data
+        // path is being switched and shows this state instead.
         l.among("正在切换…", "正在切換…", "Switching…").to_string()
     } else if selected < 2 {
         sim_name(selected)
@@ -5168,34 +5178,39 @@ pub fn cellular(cx: &Ctx) -> Frame {
     y = default.bottom;
 
     let switch = widgets::list(&mut c, t, f, y + m.card_gap, &[
-        Row::new(l.among("移动数据", "移動數據", "Mobile data")).trail(Trail::Switch(on)),
+        Row::new(l.among("移动数据", "移動數據", "Mobile data")).trail(Trail::Switch(data_on)),
     ]);
-    out.extend(hits(&switch.rows, &[Action::CellularToggle]));
+    out.extend(hits(&switch.rows, &[Action::CellularDataSwitch]));
     y = switch.bottom;
 
-    let status = match &s.cellular {
-        Cellular::Off => l.among("未启动。打开后才会启动 modem。", "未啟動。開啟後才會啟動 modem。", "Off. The modem is started only when this is turned on.").to_string(),
-        Cellular::Starting => l.among("正在启动 modem 和数据连接…", "正在啟動 modem 和資料連線…", "Starting the modem and the data connection…").to_string(),
-        Cellular::On(_report) if s.cellular_link.connected => {
-            let link = &s.cellular_link;
-            let i = (link.data_sim.saturating_sub(1) as usize).min(1);
-            let route = if link.address.is_empty() { String::new() } else { format!(" · {}", link.address) };
-            let source = if link.ril { "RIL/DSI" } else { "QMI" };
-            l.among(
-                format!("已连接（{source}）：{} {} {}{}", link.technology[i], link.operator[i], route, ""),
-                format!("已連線（{source}）：{} {} {}{}", link.technology[i], link.operator[i], route, ""),
-                format!("Connected ({source}): {} {}{}", link.technology[i], link.operator[i], route),
-            )
+    let status = if s.cellular_data_switching {
+        l.among("正在切换数据…", "正在切換資料…", "Switching data…").to_string()
+    } else {
+        match &s.cellular {
+            Cellular::Off => l.among("SIM 卡已关闭。打开后才会启动 modem。", "SIM 卡已關閉。開啟後才會啟動 modem。", "SIM cards are off. The modem starts only when they are turned on.").to_string(),
+            Cellular::Starting if data_on => l.among("正在启动 modem 和数据连接…", "正在啟動 modem 和資料連線…", "Starting the modem and the data connection…").to_string(),
+            Cellular::Starting => l.among("正在启动 modem…", "正在啟動 modem…", "Starting the modem…").to_string(),
+            Cellular::On(_report) if s.cellular_link.connected => {
+                let link = &s.cellular_link;
+                let i = (link.data_sim.saturating_sub(1) as usize).min(1);
+                let route = if link.address.is_empty() { String::new() } else { format!(" · {}", link.address) };
+                let source = if link.ril { "RIL/DSI" } else { "QMI" };
+                l.among(
+                    format!("已连接（{source}）：{} {} {}{}", link.technology[i], link.operator[i], route, ""),
+                    format!("已連線（{source}）：{} {} {}{}", link.technology[i], link.operator[i], route, ""),
+                    format!("Connected ({source}): {} {}{}", link.technology[i], link.operator[i], route),
+                )
+            }
+            Cellular::On(_report) if s.cellular_link.data_on && !s.cellular_link.connected => {
+                l.among("数据未连接，信号仍可用。", "資料未連線，訊號仍可用。", "Data is not connected; signal remains.").to_string()
+            }
+            Cellular::On(_report) if !s.cellular_link.data_on && s.cellular_link.present[0] => {
+                l.among("数据已关闭，两张 SIM 的信号仍显示。", "資料已關閉，兩張 SIM 的訊號仍顯示。", "Data is off; both SIMs' signal continues.").to_string()
+            }
+            Cellular::On(_report) => String::new(),
+            Cellular::Stopping => l.among("正在停止…", "正在停止…", "Stopping…").to_string(),
+            Cellular::Failed(why) => l.among(format!("启动失败：{why}"), format!("啟動失敗：{why}"), format!("Could not start: {why}")),
         }
-        Cellular::On(_report) if s.cellular_link.data_on && !s.cellular_link.connected => {
-            l.among("数据未连接，信号仍可用。", "資料未連線，訊號仍可用。", "Data is not connected; signal remains.").to_string()
-        }
-        Cellular::On(_report) if !s.cellular_link.data_on && s.cellular_link.present[0] => {
-            l.among("数据已关闭，两张 SIM 的信号仍显示。", "資料已關閉，兩張 SIM 的訊號仍顯示。", "Data is off; both SIMs' signal continues.").to_string()
-        }
-        Cellular::On(_report) => String::new(),
-        Cellular::Stopping => l.among("正在停止…", "正在停止…", "Stopping…").to_string(),
-        Cellular::Failed(why) => l.among(format!("启动失败：{why}"), format!("啟動失敗：{why}"), format!("Could not start: {why}")),
     };
     if !status.is_empty() {
         y = widgets::footnote(&mut c, t, f, y, &status);

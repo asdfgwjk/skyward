@@ -16,27 +16,29 @@ impl App {
             Action::CellularToggle => match &self.state.cellular {
                 Cellular::Off | Cellular::Failed(_) => {
                     self.state.cellular = Cellular::Starting;
+                    self.state.cellular_data_switching = false;
                     self.refresh();
                     return vec![Effect::Cellular(true)];
                 }
                 Cellular::On(_) => {
                     self.state.cellular = Cellular::Stopping;
+                    self.state.cellular_data_switching = false;
                     self.refresh();
                     return vec![Effect::Cellular(false)];
                 }
                 Cellular::Starting | Cellular::Stopping => {}
             },
-            Action::CellularDataToggle(sim) if (1..=2).contains(&sim) => {
-                let index = (sim - 1) as usize;
-                let now_on = !self.state.cellular_data[index];
-                // Stock Android has one default-data SIM. Turning one on is
-                // choosing it; turning the chosen one off leaves both off.
-                self.state.cellular_data = [false, false];
-                self.state.cellular_data[index] = now_on;
+            Action::CellularDataSwitch => {
+                self.state.cellular_data_on = !self.state.cellular_data_on;
+                let live = matches!(self.state.cellular, Cellular::On(_) | Cellular::Starting | Cellular::Stopping);
+                if live {
+                    self.state.cellular_data_switching = true;
+                }
                 self.refresh();
-                return vec![Effect::CellularData];
+                if live {
+                    return vec![Effect::CellularData];
+                }
             }
-            Action::CellularDataToggle(_) => {}
             Action::CellularChooseData => {
                 self.state.cellular_choosing = true;
                 self.row_press = None;
@@ -49,8 +51,15 @@ impl App {
                 if !self.state.cellular_data[index] {
                     self.state.cellular_data = [false, false];
                     self.state.cellular_data[index] = true;
-                    self.refresh();
-                    return vec![Effect::CellularData];
+                    // Choosing the default-data SIM is not turning mobile data
+                    // on.  With data already on, move the live call; with data
+                    // off, only remember the choice for the next turn-on.
+                    let live = matches!(self.state.cellular, Cellular::On(_) | Cellular::Starting | Cellular::Stopping);
+                    if self.state.cellular_data_on && live {
+                        self.state.cellular_data_switching = true;
+                        self.refresh();
+                        return vec![Effect::CellularData];
+                    }
                 }
                 self.refresh();
             }
