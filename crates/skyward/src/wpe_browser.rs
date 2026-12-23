@@ -1296,6 +1296,42 @@ fn browser_download_dir(root: &Path) -> std::path::PathBuf {
     }
 }
 
+/// Feature and sandbox switches the browser adds to every session. The
+/// recovery has no user session or bubblewrap helper, and WebKit's
+/// cross-site process swap creates a fresh WebProcess whose compositor can
+/// crash on this runtime. Keep navigation in one WebProcess and let the
+/// helper processes keep the recovery's network namespace.
+fn browser_feature_env() -> Vec<(String, String)> {
+    vec![
+        ("WPE_FEATURES_ON".to_string(), "ForceCompositingMode".to_string()),
+        (
+            "WPE_FEATURES_OFF".to_string(),
+            "ProcessSwapOnCrossSiteNavigationEnabled;SiteIsolationEnabled".to_string(),
+        ),
+        ("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS".to_string(), "1".to_string()),
+    ]
+}
+
+/// The IPv4 default routes as `/proc/net/route` lists them. The browser
+/// log keeps this beside each session so a failed DNS lookup can be told
+/// apart from a missing data route.
+fn default_ipv4_routes() -> String {
+    let Ok(text) = fs::read_to_string("/proc/net/route") else { return "unreadable".to_string() };
+    let mut routes = Vec::new();
+    for line in text.lines().skip(1) {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() >= 8 && fields[1] == "00000000" && fields[7] == "00000000" {
+            let gateway = u32::from_str_radix(fields[2], 16).map(|value| {
+                let octets = value.to_ne_bytes();
+                format!("{}.{}.{}.{}", octets[0], octets[1], octets[2], octets[3])
+            });
+            let gateway = gateway.unwrap_or_else(|_| fields[2].to_string());
+            routes.push(format!("{} via {} metric {}", fields[0], gateway, fields[6]));
+        }
+    }
+    if routes.is_empty() { "none".to_string() } else { routes.join(", ") }
+}
+
 /// Load the download bridge beside the launcher's own shim. The bridge is
 /// part of the recovery image; a future bundle carrying its own copy takes
 /// precedence.
@@ -1424,7 +1460,6 @@ impl Session {
             ("WPE_SCALE".to_string(), "1".to_string()),
             ("WPE_REASSERT_STATE".to_string(), "1".to_string()),
             ("WPE_TOPLEVEL_STATE".to_string(), "all".to_string()),
-            ("WPE_FEATURES_ON".to_string(), "ForceCompositingMode".to_string()),
             ("WEBKIT_SKIA_ENABLE_CPU_RENDERING".to_string(), "1".to_string()),
             ("WPE_EXPLICIT_SYNC".to_string(), "1".to_string()),
             // media6: engine's own fence gate + Skia font root.
@@ -1448,6 +1483,7 @@ impl Session {
             ("WPE_UA".to_string(), prefs.user_agent().to_string()),
             ("WPE_ZOOM".to_string(), format!("{:.3}", prefs.launcher_zoom_for(w))),
         ]);
+        env.extend(browser_feature_env());
         add_download_preload(root, &mut env);
         if egl_mode == "vendor" {
             // The bundle's forwarding shim is for the PD2031's Mali driver;
@@ -1489,6 +1525,7 @@ impl Session {
         let mut log = fs::OpenOptions::new().create(true).append(true).open(&log_path).with_context(|| format!("open {}", log_path.display()))?;
         let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let _ = writeln!(log, "=== wpe browser session start (unix {started}) viewport {w}x{h} stream {} url {start_url} zoom_percent={} pinch={} desktop={} launcher_zoom={:.3} ua={} ===", stream.display(), prefs.zoom_percent, prefs.pinch, prefs.desktop, prefs.launcher_zoom_for(w), prefs.user_agent());
+        let _ = writeln!(log, "[skyward] IPv4 default routes: {}", default_ipv4_routes());
         let _ = log.sync_all();
         prepare_wpe_runtime(root, &mut log);
 
@@ -1818,6 +1855,16 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_browser_keeps_cross_site_navigation_in_one_process() {
+        let env: std::collections::HashMap<String, String> = browser_feature_env().into_iter().collect();
+        assert_eq!(env["WPE_FEATURES_ON"], "ForceCompositingMode");
+        let off = &env["WPE_FEATURES_OFF"];
+        assert!(off.contains("ProcessSwapOnCrossSiteNavigationEnabled"));
+        assert!(off.contains("SiteIsolationEnabled"));
+        assert_eq!(env["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"], "1");
+    }
 
     #[test]
     fn percent_encoding_round_trips_and_keeps_urls_readable() {
