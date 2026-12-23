@@ -5151,7 +5151,11 @@ pub fn cellular(cx: &Ctx) -> Frame {
     // The reference's default-data row: a choice, not two independent
     // data switches. Tapping it moves the one default data SIM to the other.
     let selected = if s.cellular_data[1] { 1 } else if s.cellular_data[0] { 0 } else { usize::MAX };
-    let current = if selected < 2 {
+    let current = if matches!(s.cellular, Cellular::Starting) {
+        // The stock page keeps the new SIM's name off the row while the modem
+        // is being switched and shows this state instead.
+        l.among("正在切换…", "正在切換…", "Switching…").to_string()
+    } else if selected < 2 {
         sim_name(selected)
     } else {
         l.among("未选择", "未選擇", "Not selected").to_string()
