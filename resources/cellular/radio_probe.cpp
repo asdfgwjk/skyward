@@ -795,16 +795,16 @@ int main(int argc, char** argv) {
         p.bearerBitmap = bearer;
         candidates.push_back({p, candidate_access, name});
     };
-    // Ask for IPv4 first.  The modem/qcrild takes the IPv4v6 profile and
-    // shortly afterwards ends the IPv6 family; qcrild then tears down the
-    // whole DSI call.  IPv4-only keeps the data call, and is all the recovery
-    // browser and IPv4 resolver need.  The IPv4v6 profile remains as the
-    // next candidate if the network rejects IPv4-only.  The rest probe the
-    // narrow variants that qcrild/DSI can reject with the generic OEM cause
-    // 4100: IPv4-only PDP, LTE access for a 5G-NSA data call, persistent
-    // default/tethering profile IDs, TYPE_COMMON, and bearer=all.
-    add("inline-ip-3gpp", access, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IP, DataProfileInfo::TYPE_3GPP, 0);
+    // Prefer IPv4v6.  The QMI helper found that IPv4-only calls fall back to
+    // LTE on this phone, so a data SIM switch that asked for IPv4-only stayed
+    // on 4G where 5G was available.  The RIL data call's client is now held
+    // alive, so the IPv6 family changing no longer tears down the call.
+    // IPv4-only remains the next candidate, followed by the narrow variants
+    // that qcrild/DSI can reject with the generic OEM cause 4100: LTE access
+    // for a 5G-NSA data call, persistent default/tethering profile IDs,
+    // TYPE_COMMON, and bearer=all.
     add("inline-ipv4v6-3gpp", access, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IPV4V6, DataProfileInfo::TYPE_3GPP, 0);
+    add("inline-ip-3gpp", access, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IP, DataProfileInfo::TYPE_3GPP, 0);
     add("inline-ipv4v6-eutran", AccessNetwork::EUTRAN, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IPV4V6, DataProfileInfo::TYPE_3GPP, 0);
     add("inline-ip-eutran", AccessNetwork::EUTRAN, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IP, DataProfileInfo::TYPE_3GPP, 0);
     add("inline-ipv4v6-common", access, false, DataProfileInfo::ID_INVALID, PdpProtocolType::IPV4V6, DataProfileInfo::TYPE_COMMON, 0);

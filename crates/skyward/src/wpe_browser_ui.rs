@@ -124,16 +124,19 @@ enum BackTarget {
     Sheet,
     Keyboard,
     Page,
+    Home,
     Exit,
 }
 
-fn back_target(sheet: bool, keyboard: bool, can_back: bool) -> BackTarget {
+fn back_target(sheet: bool, keyboard: bool, can_back: bool, at_home: bool) -> BackTarget {
     if sheet {
         BackTarget::Sheet
     } else if keyboard {
         BackTarget::Keyboard
     } else if can_back {
         BackTarget::Page
+    } else if !at_home {
+        BackTarget::Home
     } else {
         BackTarget::Exit
     }
@@ -789,20 +792,54 @@ impl Browser {
         self.pressed = None;
     }
 
-    /// The back key: keyboard away first, then the page back,
+    /// The back key: keyboard away first, then the page back, then the
+    /// browser's home page if the typed URL left no web history, and only
     /// then out of the browser.
     pub fn hardware_back(&mut self, now: u64) {
-        match back_target(self.sheet.is_some(), self.keyboard.is_some(), self.session.state.can_back) {
-            BackTarget::Sheet => self.close_sheet(),
+        self.back(now, true);
+    }
+
+    fn at_home(&self) -> bool {
+        let uri = self.session.state.uri.as_str();
+        uri.is_empty() || uri.ends_with("/start.html")
+    }
+
+    /// Back one level. `exit_at_home` is false for the toolbar button, which
+    /// has never closed the browser by itself.
+    fn back(&mut self, at: u64, exit_at_home: bool) -> bool {
+        match back_target(
+            self.sheet.is_some(),
+            self.keyboard.is_some(),
+            self.session.state.can_back,
+            self.at_home(),
+        ) {
+            BackTarget::Sheet => {
+                self.close_sheet();
+                true
+            }
             BackTarget::Keyboard => {
                 self.url_edit = None;
                 self.set_keyboard(None);
+                true
             }
             BackTarget::Page => {
                 self.session.send(Cmd::Back);
                 self.dirty = true;
+                true
             }
-            BackTarget::Exit => self.close(now),
+            BackTarget::Home => {
+                let home = self.home_url.clone();
+                self.load_url(&home);
+                true
+            }
+            BackTarget::Exit => {
+                if exit_at_home {
+                    self.close(at);
+                    true
+                } else {
+                    false
+                }
+            }
         }
     }
 
@@ -1194,21 +1231,10 @@ impl Browser {
                 ) {
                     EdgeSideMove::Back => {
                         self.finger = Finger::Ignored;
-                        // Back where a page can go back, out of the browser where
-                        // it cannot: the pages' edge swipe, one level further,
-                        // closing a sheet or the keys first as the back key does.
-                        match back_target(self.sheet.is_some(), self.keyboard.is_some(), self.session.state.can_back) {
-                            BackTarget::Sheet => self.close_sheet(),
-                            BackTarget::Keyboard => {
-                                self.url_edit = None;
-                                self.set_keyboard(None);
-                            }
-                            BackTarget::Page => {
-                                self.session.send(Cmd::Back);
-                                self.dirty = true;
-                            }
-                            BackTarget::Exit => self.close(at),
-                        }
+                        // Same levels as the back key: close the sheet or
+                        // the keys first, go back a page, fall back to the
+                        // browser home page, and only then leave the browser.
+                        self.back(at, true);
                     }
                     EdgeSideMove::Page => {
                         // A vertical drag from the edge was a page scroll after
@@ -1362,11 +1388,11 @@ impl Browser {
     }
 
     fn button(&mut self, which: usize, at: u64) -> bool {
+        if which == 0 {
+            return self.back(at, false);
+        }
         let state = &self.session.state;
         match which {
-            0 if state.can_back => {
-                self.session.send(Cmd::Back);
-            }
             1 if state.can_forward => {
                 self.session.send(Cmd::Forward);
             }
@@ -2600,10 +2626,11 @@ mod tests {
 
     #[test]
     fn a_back_gesture_closes_what_stands_in_front_then_goes_back() {
-        assert_eq!(back_target(true, true, true), BackTarget::Sheet);
-        assert_eq!(back_target(false, true, true), BackTarget::Keyboard);
-        assert_eq!(back_target(false, false, true), BackTarget::Page);
-        assert_eq!(back_target(false, false, false), BackTarget::Exit);
+        assert_eq!(back_target(true, true, true, false), BackTarget::Sheet);
+        assert_eq!(back_target(false, true, true, false), BackTarget::Keyboard);
+        assert_eq!(back_target(false, false, true, false), BackTarget::Page);
+        assert_eq!(back_target(false, false, false, false), BackTarget::Home);
+        assert_eq!(back_target(false, false, false, true), BackTarget::Exit);
     }
 
     #[test]

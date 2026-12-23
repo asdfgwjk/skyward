@@ -1728,9 +1728,9 @@ fn radio_rank(value: &str) -> u8 {
 
 /// Fold the RIL/DSI data overlay into the direct QMI signal reading. Bars,
 /// presence, roaming and the SIM numbers stay the direct helper's; the live
-/// RIL interface supplies the data call, its address, and the technology
-/// label, so the icon keeps the QMI signal while its upper-left mark turns
-/// to the RIL call's 5G as soon as the handover lands.
+/// RIL interface supplies the data call and address, and the upper-left
+/// technology label takes the higher of the live QMI signal reading and the
+/// RIL call's RAT, so a 5G QMI mark survives an LTE data call.
 fn merge_ril_link(link: &mut CellularLink, text: &str) {
     let mut overlay = std::collections::HashMap::new();
     for line in text.lines() {
@@ -1754,7 +1754,9 @@ fn merge_ril_link(link: &mut CellularLink, text: &str) {
         link.gateway = (*value).to_string();
     }
     for (key, index) in [("technology1", 0usize), ("technology2", 1usize)] {
-        if let Some(value) = overlay.get(key).filter(|value| !value.is_empty()) {
+        if let Some(value) = overlay.get(key).filter(|value| !value.is_empty())
+            && radio_rank(value) >= radio_rank(&link.technology[index])
+        {
             link.technology[index] = (*value).to_string();
         }
     }
@@ -5271,6 +5273,12 @@ mod tests {
             "active=1\ndata_sim=1\ntechnology1=4G\nqmi_technology1=5G\nqmi_technology2=4G\n",
         );
         assert_eq!(qmi_five.technology[0], "5G", "the QMI signal helper keeps its 5G label over the RIL 4G reading");
+        let mut live_qmi_five = CellularLink { technology: ["5G".into(), "5G".into()], ..Default::default() };
+        merge_ril_link(
+            &mut live_qmi_five,
+            "active=1\ndata_sim=1\ntechnology1=4G\n",
+        );
+        assert_eq!(live_qmi_five.technology[0], "5G", "the live QMI 5G reading survives an LTE RIL overlay");
         let mut ril_five = CellularLink { technology: ["4G".into(), "4G".into()], ..Default::default() };
         merge_ril_link(
             &mut ril_five,
