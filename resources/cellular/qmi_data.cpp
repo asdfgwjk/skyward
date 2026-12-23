@@ -356,23 +356,29 @@ std::string DecodeOperatorName(const std::vector<uint8_t> &bytes) {
 SignalInfo QuerySignal(QmiClient &nas) {
   SignalInfo out;
   Values serving;
+  bool serving_ok = false;
   try {
     serving = nas.Call(0x24, {}, 3);
+    serving_ok = true;
   } catch (const QmiError &error) {
-    if (error.code == 74) return out;
-    throw;
+    // QMI_ERR_NO_SERVICE/NO_EFFECT (74) arrives for the data subscription
+    // while qcrild/DSI has an LTE data call up.  Keep going: the signal
+    // info below can still carry the LTE/NR5G measurement.
+    if (error.code != 74) throw;
   }
-  const auto &system = Field(serving, 1);
   std::string rat;
-  if (system.size() >= 5 && system[4] <= system.size() - 5) {
-    out.registered = system[0] == 1 && system[2] == 1;
-    for (size_t i = 5; i < 5u + system[4]; ++i) {
-      switch (system[i]) {
-        case 4: rat = "2G"; break;
-        case 5: case 9: if (rat != "4G" && rat != "5G") rat = "3G"; break;
-        case 8: if (rat != "5G") rat = "4G"; break;
-        case 12: rat = "5G"; break;
-        default: break;
+  if (serving_ok) {
+    const auto &system = Field(serving, 1);
+    if (system.size() >= 5 && system[4] <= system.size() - 5) {
+      out.registered = system[0] == 1 && system[2] == 1;
+      for (size_t i = 5; i < 5u + system[4]; ++i) {
+        switch (system[i]) {
+          case 4: rat = "2G"; break;
+          case 5: case 9: if (rat != "4G" && rat != "5G") rat = "3G"; break;
+          case 8: if (rat != "5G") rat = "4G"; break;
+          case 12: rat = "5G"; break;
+          default: break;
+        }
       }
     }
   }
@@ -385,18 +391,30 @@ SignalInfo QuerySignal(QmiClient &nas) {
     if (nr.size() >= 3 && nr[0] == 2 && nr[2]) rat = "5G";
   } catch (const std::exception &) {}
   int dbm = 0;
+  bool nr5g_valid = false;
+  bool lte_valid = false;
   try {
     const auto info = nas.Call(0x4f, {}, 3);
     const auto &nr5g = Field(info, 0x17);
+    const auto &lte = Field(info, 0x14);
+    nr5g_valid = nr5g.size() >= 2;
+    lte_valid = lte.size() >= 4;
     // 5G NSA reports LTE as the serving RAT while NR5G is the active data
     // leg. A valid NR5G RSRP beside the LTE serving system is the NSA
     // indication; without this the phone stays on the 4G label after a data
     // SIM switch even though the modem has NR5G registered.
-    if (rat == "4G" && nr5g.size() >= 2) rat = "5G";
-    if (rat == "5G" && nr5g.size() >= 2)
+    if ((rat == "4G" || rat.empty()) && nr5g_valid) rat = "5G";
+    // The serving-system query can fail for the data subscription while the
+    // LTE call is up.  Infer the label from the signal measurements so the
+    // bars and network type do not disappear after a SIM data switch.
+    if (rat.empty() && nr5g_valid) rat = "5G";
+    if (rat.empty() && lte_valid) rat = "4G";
+    if (rat == "5G" && nr5g_valid)
       dbm = static_cast<int16_t>(U16(nr5g.data()));
-    else if (rat == "4G" && Field(info, 0x14).size() >= 4)
-      dbm = static_cast<int16_t>(U16(&Field(info, 0x14)[2]));
+    // A 5G NSA label can come from the NR5G service status without an NR5G
+    // RSRP TLV.  Fall back to LTE RSRP rather than leaving the bars invalid.
+    else if (lte_valid)
+      dbm = static_cast<int16_t>(U16(&lte[2]));
     else if (rat == "3G" && Field(info, 0x13).size() >= 1)
       dbm = static_cast<int8_t>(Field(info, 0x13)[0]);
     else if (rat == "2G" && Field(info, 0x12).size() >= 1)
@@ -404,9 +422,13 @@ SignalInfo QuerySignal(QmiClient &nas) {
   } catch (const std::exception &) {}
   // NAS Get Serving System TLV 0x10: 0 = roaming, 1 = home.
   const auto &roaming = Field(serving, 0x10);
-  out.roaming = !roaming.empty() && roaming[0] == 0;
-  out.technology = out.registered ? rat : "";
-  out.valid = out.registered && dbm >= -160 && dbm <= -20;
+  out.roaming = serving_ok && !roaming.empty() && roaming[0] == 0;
+  out.technology = rat;
+  // The serving-system registered flag is not what the bars depend on: after
+  // a SIM data switch the QMI NAS query can report no service while the
+  // signal measurement is still valid.  A received measurement is the
+  // evidence that the SIM has signal.
+  out.valid = dbm >= -160 && dbm <= -20;
   if (out.valid) {
     const bool rsrp = rat == "4G" || rat == "5G";
     out.bars = rsrp ? (dbm >= -95 ? 4 : dbm >= -105 ? 3 : dbm >= -115 ? 2 : dbm >= -125 ? 1 : 0)
@@ -414,7 +436,7 @@ SignalInfo QuerySignal(QmiClient &nas) {
     out.dbm = dbm;
   }
   const auto &operator_info = Field(serving, 0x12);
-  if (operator_info.size() >= 5 && operator_info[4] <= operator_info.size() - 5) {
+  if (serving_ok && operator_info.size() >= 5 && operator_info[4] <= operator_info.size() - 5) {
     const std::vector<uint8_t> name(operator_info.begin() + 5, operator_info.begin() + 5 + operator_info[4]);
     out.operator_name = DecodeOperatorName(name);
   }
