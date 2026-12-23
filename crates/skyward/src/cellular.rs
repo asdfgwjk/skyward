@@ -242,17 +242,7 @@ fn switch_ril(mut outcome: Outcome, data_sim: u8) -> Outcome {
         }
         note("ril: fast data switch setup failed; starting the baseband again");
     } else {
-        note("ril: fast data switch deactivate failed; using direct QMI data");
-        if fallback_direct(&mut outcome, data_sim, "RIL data-call deactivate failed") {
-            for _ in 0..16 {
-                std::thread::sleep(Duration::from_millis(500));
-                if direct_data_ready() {
-                    note(&format!("ril: direct QMI data on slot {data_sim} is connected"));
-                    return outcome;
-                }
-            }
-            note("ril: direct QMI data did not connect; starting the baseband again");
-        }
+        note("ril: fast data switch deactivate failed; starting the baseband again");
     }
     stop(&outcome);
     run(data_sim, true)
@@ -1244,22 +1234,6 @@ pub fn rmnet_traffic() -> Option<(u64, u64)> {
         }
     }
     found.then_some((rx_total, tx_total))
-}
-
-/// Whether the direct helper has a connected IPv4 call in its status file.
-fn direct_data_ready() -> bool {
-    let Ok(text) = fs::read_to_string(QMI_STATUS) else { return false };
-    let (mut up, mut connected, mut data_on) = (false, false, false);
-    for line in text.lines() {
-        let Some((name, value)) = line.split_once('=') else { continue };
-        match name.trim() {
-            "state" => up = value.trim() == "up",
-            "connected" => connected = value.trim() == "1",
-            "data_on" => data_on = value.trim() == "1",
-            _ => {}
-        }
-    }
-    up && connected && data_on
 }
 
 fn cleanup_stale_rmnet() {

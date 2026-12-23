@@ -595,10 +595,50 @@ int main(int argc, char** argv) {
     status();
     report("network.getAllowedNetworkTypesBitmap", network->getAllowedNetworkTypesBitmap(serial++));
     if (mode.rfind("stop:", 0) == 0) {
-        const int cid = std::atoi(mode.c_str() + 5);
+        int cid = std::atoi(mode.c_str() + 5);
         if (cid < 0) {
             emit("[radio] stop mode needs a call id");
             return 2;
+        }
+        // The setup response and the call list should agree, but this
+        // qcrild reports cid 0 while its call map can use another id.
+        // Ask the data service for the live calls before giving up.
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->callsSeen = false;
+            state->callsInfo = RadioResponseInfo{};
+            state->calls.clear();
+        }
+        report("data.getDataCallList", data->getDataCallList(serial++));
+        {
+            auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            for (;;) {
+                bool seen;
+                {
+                    std::lock_guard<std::mutex> guard(state->lock);
+                    seen = state->callsSeen;
+                }
+                if (seen || std::chrono::steady_clock::now() >= until) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        }
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            std::vector<int> active;
+            for (const auto& call : state->calls) {
+                emit("[radio] stop call candidate cid=%d active=%d ifname=%s", call.cid, call.active, call.ifname.c_str());
+                if (call.active && call.cid >= 0) active.push_back(call.cid);
+            }
+            emit("[radio] stop call list seen=%d error=%d count=%zu active=%zu", state->callsSeen ? 1 : 0,
+                 (int)state->callsInfo.error, state->calls.size(), active.size());
+            bool has_requested = false;
+            for (int current : active) {
+                if (current == cid) has_requested = true;
+            }
+            if (!has_requested && active.size() == 1) {
+                emit("[radio] stop switching cid %d to active cid %d", cid, active[0]);
+                cid = active[0];
+            }
         }
         report("data.deactivateDataCall", data->deactivateDataCall(serial++, cid, DataRequestReason::NORMAL));
         {
