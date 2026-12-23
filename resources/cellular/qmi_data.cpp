@@ -40,6 +40,10 @@ namespace {
 std::string g_interface = "rmnet_aera";
 constexpr const char *kParent = "rmnet_ipa0";
 constexpr uint32_t kIpaIoctl = 0x89fd;
+// qcrild/DSI's live calls use the low rmnet mux IDs (rmnet_data0/1).  The
+// direct helper needs its own mux ID; sharing mux 1 made creating its rmnet
+// link fail with EBUSY while qcrild's DSI call was up.
+constexpr uint32_t kMuxId = 10;
 
 void Log(const std::string &line) {
   std::fprintf(stderr, "qmi-data: %s\n", line.c_str());
@@ -132,7 +136,7 @@ class Netlink {
     // A previous stop may have left the named link behind. Replace it so a
     // second start of the switch does not fail with "already in use".
     RemoveLink();
-    Bytes data = NlAttribute(1, Bytes{1, 0});
+    Bytes data = NlAttribute(1, Bytes{static_cast<uint8_t>(kMuxId), static_cast<uint8_t>(kMuxId >> 8)});
     NlAppend(data, NlAttribute(2, Words({0xbc000071, 0xffffffff})));
     Bytes info = NlAttribute(1, NlString("rmnet"));
     NlAppend(info, NlAttribute(2 | NLA_F_NESTED, data));
@@ -780,7 +784,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   if (!handle) Fail("modem refused both IPv4v6 and IPv4 data calls: " + last_error);
   DataCallGuard call_guard{wds, handle};
   Netlink netlink;
-  Log("netlink setup: creating " + g_interface);
+  Log("netlink setup: creating " + g_interface + " on rmnet mux " + std::to_string(kMuxId));
   netlink.CreateLink();
   Log("netlink setup: link up");
   netlink.SetLinkUp(mtu);
@@ -802,7 +806,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   try {
     IpaData channel{};
     channel[0] = 5;
-    channel[1] = 1;
+    channel[1] = kMuxId;
     strncpy(reinterpret_cast<char *>(&channel[2]), g_interface.c_str(), sizeof(channel) - 8);
     Ipa(channel);
   } catch (const std::exception &error) {

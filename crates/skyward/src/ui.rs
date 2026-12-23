@@ -1713,6 +1713,19 @@ struct Pages<'a> {
     drive_at: Instant,
 }
 
+/// How strong a compact radio technology is, for choosing between the QMI
+/// data path's label and the RIL/DSI call's label.
+fn radio_rank(value: &str) -> u8 {
+    match value.trim() {
+        "5G" | "5GA" | "5G+" | "NR" => 5,
+        "4G+" | "LTE+" => 4,
+        "4G" | "LTE" => 3,
+        "3G+" | "HSPA+" => 2,
+        "3G" | "UMTS" | "HSPA" => 1,
+        _ => 0,
+    }
+}
+
 /// Fold the RIL/DSI data overlay into the direct QMI signal reading. Bars,
 /// presence, roaming and the SIM numbers stay the direct helper's; the live
 /// RIL interface supplies the data call, its address, and the technology
@@ -1742,6 +1755,15 @@ fn merge_ril_link(link: &mut CellularLink, text: &str) {
     }
     for (key, index) in [("technology1", 0usize), ("technology2", 1usize)] {
         if let Some(value) = overlay.get(key).filter(|value| !value.is_empty()) {
+            link.technology[index] = (*value).to_string();
+        }
+    }
+    // Keep a 5G label from the QMI data path even if qcrild's registration
+    // RAT reports only LTE after the handover.
+    for (key, index) in [("qmi_technology1", 0usize), ("qmi_technology2", 1usize)] {
+        if let Some(value) = overlay.get(key).filter(|value| !value.is_empty())
+            && radio_rank(value) > radio_rank(&link.technology[index])
+        {
             link.technology[index] = (*value).to_string();
         }
     }
@@ -5242,5 +5264,18 @@ mod tests {
         let mut unchanged = link.clone();
         merge_ril_link(&mut unchanged, "active=0\ntechnology1=4G\n");
         assert_eq!(unchanged.technology[0], "5G");
+
+        let mut qmi_five = CellularLink { technology: ["4G".into(), "4G".into()], ..Default::default() };
+        merge_ril_link(
+            &mut qmi_five,
+            "active=1\ndata_sim=1\ntechnology1=4G\nqmi_technology1=5G\nqmi_technology2=4G\n",
+        );
+        assert_eq!(qmi_five.technology[0], "5G", "the QMI data path keeps its 5G label over the RIL 4G reading");
+        let mut ril_five = CellularLink { technology: ["4G".into(), "4G".into()], ..Default::default() };
+        merge_ril_link(
+            &mut ril_five,
+            "active=1\ndata_sim=1\ntechnology1=5G\nqmi_technology1=4G\n",
+        );
+        assert_eq!(ril_five.technology[0], "5G", "a 5G RIL reading is not lost to a 4G QMI label");
     }
 }

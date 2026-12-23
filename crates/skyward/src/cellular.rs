@@ -1175,8 +1175,14 @@ fn configure_ril_interface(result: &RilResult, data_sim: u8) -> Result<()> {
     ));
     let technology = rat_technology(result.rat);
     let data_tech = technology.unwrap_or("");
+    // The signal icon was the direct QMI data path's before this handover.
+    // Carry its technology into the overlay so the upper-left label can keep
+    // a 5G QMI reading when qcrild's registration RAT says only 4G.
+    let qmi = fs::read_to_string(QMI_STATUS).unwrap_or_default();
+    let qmi1 = qmi_status_field(&qmi, "technology1").unwrap_or("");
+    let qmi2 = qmi_status_field(&qmi, "technology2").unwrap_or("");
     let overlay = format!(
-        "active=1\ndata_sim={data_sim}\napn={}\nifname={}\naddress={address}/{prefix}\ngateway={gateway}\ndns1={dns1}\ndns2={dns2}\nmtu={}\ncid={}\ntechnology{data_sim}={data_tech}\n",
+        "active=1\ndata_sim={data_sim}\napn={}\nifname={}\naddress={address}/{prefix}\ngateway={gateway}\ndns1={dns1}\ndns2={dns2}\nmtu={}\ncid={}\ntechnology{data_sim}={data_tech}\nqmi_technology1={qmi1}\nqmi_technology2={qmi2}\n",
         result.apn, result.ifname, result.mtu, result.cid
     );
     fs::write(RIL_DATA_STATUS, &overlay).with_context(|| format!("write {RIL_DATA_STATUS}"))?;
@@ -1395,14 +1401,18 @@ fn qmi_status_connected(text: &str) -> bool {
     up && data_on && connected
 }
 
-fn qmi_status_data_sim(text: &str) -> Option<u8> {
+fn qmi_status_field<'a>(text: &'a str, wanted: &str) -> Option<&'a str> {
     for line in text.lines() {
         let Some((name, value)) = line.split_once('=') else { continue };
-        if name.trim() == "data_sim" {
-            return value.trim().parse::<u8>().ok();
+        if name.trim() == wanted {
+            return Some(value.trim());
         }
     }
     None
+}
+
+fn qmi_status_data_sim(text: &str) -> Option<u8> {
+    qmi_status_field(text, "data_sim")?.parse::<u8>().ok()
 }
 
 fn qmi_data_connected(data_sim: u8) -> bool {
@@ -1416,7 +1426,12 @@ fn qmi_data_connected(data_sim: u8) -> bool {
 fn wait_for_qmi_data(outcome: &Outcome, data_sim: u8, within: Duration) -> bool {
     let until = Instant::now() + within;
     loop {
-        if outcome.qmi.is_some_and(alive) && qmi_data_connected(data_sim) {
+        // Do not sit out the whole timeout after the helper has already
+        // failed and exited: RIL/DSI should be tried at once.
+        if !outcome.qmi.is_some_and(alive) {
+            return false;
+        }
+        if qmi_data_connected(data_sim) {
             return true;
         }
         if Instant::now() >= until {
@@ -2419,6 +2434,22 @@ mod tests {
         assert!(!qmi_status_connected("state=off\n"));
         assert_eq!(qmi_status_data_sim("state=up\ndata_sim=2\n"), Some(2));
         assert_eq!(qmi_status_data_sim("state=up\n"), None);
+    }
+
+    #[test]
+    fn a_dead_qmi_helper_ends_the_qmi_wait_at_once() {
+        let outcome = Outcome {
+            ok: false,
+            report: String::new(),
+            pids: Vec::new(),
+            qmi: Some(i32::MAX as u32),
+            qcrild: [None, None],
+            modem: None,
+            modem_started: false,
+        };
+        let began = Instant::now();
+        assert!(!wait_for_qmi_data(&outcome, 1, Duration::from_secs(5)));
+        assert!(began.elapsed() < Duration::from_secs(1), "the wait follows the helper's exit, not the timeout");
     }
 
     #[test]
