@@ -97,6 +97,10 @@ pub struct Outcome {
     /// The signal-only direct QMI helper's pid, replaced on its own for a
     /// signal read after a SIM data switch; the modem stays running.
     pub qmi: Option<u32>,
+    /// The radio_probe client that made the successful RIL setupDataCall.
+    /// qcrild cleans its data calls when this client dies, so it is kept
+    /// alive for as long as RIL/DSI carries data.
+    pub ril_holder: Option<u32>,
     /// qcrild processes for slots 1 and 2, retained so a dead one can be
     /// revived while the radio services are awaited.
     pub qcrild: [Option<u32>; 2],
@@ -375,6 +379,7 @@ fn stop_data(mut outcome: Outcome, data_sim: u8) -> Outcome {
     let _ = fs::remove_file(RIL_DATA_STATUS);
     let _ = fs::remove_file(RIL_STATUS);
     let _ = fs::remove_file(QMI_DATA_HOLD);
+    release_ril_holder(&mut outcome, "data off");
     // With RIL/DSI carrying data the helper is already signal-only. If a
     // direct data helper is somehow still the one up, reduce it without
     // removing its status first.
@@ -676,6 +681,7 @@ fn run_direct_qmi(
         report,
         pids: started.iter().map(|(_, pid)| *pid).collect(),
         qmi,
+        ril_holder: None,
         qcrild,
         modem: Some(modem_path),
         modem_started,
@@ -717,7 +723,7 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
     }
 
     if modem_disabled() {
-        return Outcome { ok: false, report: "the phone reports its modem disabled".into(), pids: Vec::new(), qmi: None, qcrild: [None, None], modem: None, modem_started: false };
+        return Outcome { ok: false, report: "the phone reports its modem disabled".into(), pids: Vec::new(), qmi: None, ril_holder: None, qcrild: [None, None], modem: None, modem_started: false };
     }
 
     // Vendor links, /persist, the modem feature record and the NICM tools
@@ -731,7 +737,7 @@ fn run(data_sim: u8, data_on: bool) -> Outcome {
         Err(e) => {
             let why = format!("modem: {e:#}");
             note(&why);
-            return Outcome { ok: false, report: why, pids: Vec::new(), qmi: None, qcrild: [None, None], modem: None, modem_started: false };
+            return Outcome { ok: false, report: why, pids: Vec::new(), qmi: None, ril_holder: None, qcrild: [None, None], modem: None, modem_started: false };
         }
     };
     note(&format!("modem {modem_name} state {:?}; using the signal-only QMI helper and the RIL/DSI stack", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));
@@ -1386,6 +1392,15 @@ fn restore_qmi_signal(outcome: &mut Outcome, data_sim: u8, reason: &str) -> bool
     restart_qmi_signal(outcome, data_sim)
 }
 
+/// Stop the radio_probe client that owns the current RIL setupDataCall.
+/// qcrild cleans its data calls when this client exits.
+fn release_ril_holder(outcome: &mut Outcome, why: &str) {
+    let Some(pid) = outcome.ril_holder.take() else { return };
+    terminate(pid);
+    outcome.pids.retain(|p| *p != pid);
+    note(&format!("ril: released the setupDataCall client holder ({why})"));
+}
+
 /// Whether a `QMI_STATUS` text reports an established direct QMI data call.
 fn qmi_status_connected(text: &str) -> bool {
     let (mut up, mut data_on, mut connected) = (false, false, false);
@@ -1451,12 +1466,59 @@ fn wait_for_ril_service(data_sim: u8) -> bool {
     false
 }
 
+/// Run one `radio_probe` setupDataCall mode. On success the probe process is
+/// left alive holding its IRadioData client; qcrild cleans all calls when that
+/// client exits. The probe writes `done=1` after its result, then sleeps.
+fn run_data_probe(
+    slot: &str,
+    apn: &str,
+    out: &str,
+    mode: &str,
+    libraries: &str,
+) -> Result<(Option<u32>, RilResult)> {
+    let _ = fs::remove_file(out);
+    let mut cmd = Command::new(RADIO_PROBE);
+    cmd.args([slot, apn, out, "ngran", mode, "hold"]);
+    environment(&mut cmd, libraries);
+    let mut child = cmd.spawn().with_context(|| format!("start the {mode} radio probe"))?;
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Ok(text) = fs::read_to_string(out)
+            && text.lines().any(|line| line.trim() == "done=1")
+        {
+            let result = parse_ril_result(&text);
+            if let Some(status) = child.try_wait().context("wait for the radio probe")? {
+                note(&format!("ril: {mode} probe finished {status}"));
+                return Ok((None, result));
+            }
+            let pid = child.id();
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            note(&format!("ril: {mode} probe is holding its setupDataCall client (pid {pid})"));
+            return Ok((Some(pid), result));
+        }
+        if let Some(status) = child.try_wait().context("wait for the radio probe")? {
+            let text = fs::read_to_string(out).unwrap_or_default();
+            note(&format!("ril: {mode} probe finished {status}"));
+            return Ok((None, parse_ril_result(&text)));
+        }
+        if Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("the {mode} radio probe did not write a result in 30s");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Bring up the RIL/DSI data call. qcrild/DSI owns the WAN IPA endpoint;
 /// the direct QMI helper is paused while qcrild builds its call and is
 /// restored signal-only afterwards for the status bar. On success RIL/DSI
 /// carries data; on failure the baseband and signal helper stay running
 /// instead of trying a QMI data call that has no IPA endpoint.
 fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u8) -> bool {
+    release_ril_holder(outcome, "new RIL data setup");
     if !pause_qmi_helper(outcome) {
         note("ril: signal-only QMI helper was not running while qcrild/DSI sets up the data call");
     }
@@ -1546,22 +1608,14 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
         &["full"]
     };
     for mode in modes {
-        let _ = fs::remove_file(out);
-        let mut cmd = Command::new(RADIO_PROBE);
-        cmd.args([&slot, &apn, out, "ngran", mode]);
-        environment(&mut cmd, &libraries);
-        let probe_ok = match cmd.status() {
-            Ok(status) => {
-                note(&format!("ril: {mode} probe finished {status}"));
-                status.success()
-            }
+        let (mut holder, result) = match run_data_probe(&slot, &apn, out, mode, &libraries) {
+            Ok(value) => value,
             Err(e) => {
-                note(&format!("ril: {mode} probe could not start: {e}"));
-                false
+                note(&format!("ril: {mode} probe failed: {e:#}"));
+                continue;
             }
         };
-        let result = fs::read_to_string(out).map(|text| parse_ril_result(&text)).unwrap_or_default();
-        let call_ok = probe_ok
+        let call_ok = holder.is_some()
             && result.responded
             && result.active
             && result.error == 0
@@ -1575,6 +1629,11 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
             result.data_registered, result.rat, result.addresses, result.gateways
         ));
         if call_ok {
+            outcome.ril_holder = holder.take();
+            if let Some(pid) = outcome.ril_holder {
+                outcome.pids.push(pid);
+                note(&format!("ril: keeping the setupDataCall client pid {pid} alive while RIL/DSI carries data"));
+            }
             match configure_ril_interface(&result, data_sim) {
                 Ok(()) => {
                     note(&format!(
@@ -1595,6 +1654,7 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
                         "ril: default route on {} vanished after setup; the RIL/DSI call did not stay up",
                         result.ifname
                     ));
+                    release_ril_holder(outcome, "route vanished");
                     restore_qmi_signal(outcome, data_sim, "the RIL/DSI data call was torn down");
                     return false;
                 }
@@ -1603,6 +1663,7 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
                     if result.active {
                         deactivate_ril_data(data_sim, result.cid);
                     }
+                    release_ril_holder(outcome, "netcfg failed");
                     break;
                 }
             }
@@ -1611,14 +1672,25 @@ fn try_ril_data(known: &HashMap<String, u32>, outcome: &mut Outcome, data_sim: u
             note(&format!("ril: {mode} left an active call without usable IPv4 settings; tearing it down"));
             let stopped = deactivate_ril_data(data_sim, result.cid);
             if !stopped {
+                if let Some(pid) = holder.take() {
+                    terminate(pid);
+                }
                 note("ril: could not tear down the active RIL call");
                 break;
+            }
+            if let Some(pid) = holder.take() {
+                terminate(pid);
+                note(&format!("ril: released the {mode} probe client pid {pid}"));
             }
             if *mode == "direct" && result.responded {
                 note("ril: direct setup answered; not asking qcrild to re-power the radio");
                 break;
             }
             continue;
+        }
+        if let Some(pid) = holder.take() {
+            terminate(pid);
+            note(&format!("ril: released the {mode} probe client pid {pid}"));
         }
         if *mode == "direct" && result.responded {
             // A real setupDataCall response means qcrild was already usable.

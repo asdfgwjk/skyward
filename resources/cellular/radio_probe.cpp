@@ -466,6 +466,7 @@ static void write_result(const std::string& out, int slot, const std::string& ap
     for (const auto& a : st->setupResult.addresses) std::fprintf(f, "address=%s\n", a.address.c_str());
     for (const auto& d : st->setupResult.dnses) std::fprintf(f, "dns=%s\n", d.c_str());
     for (const auto& g : st->setupResult.gateways) std::fprintf(f, "gateway=%s\n", g.c_str());
+    std::fprintf(f, "done=1\n");
     std::fclose(f);
 }
 
@@ -491,6 +492,7 @@ int main(int argc, char** argv) {
     std::string out = argc > 3 ? argv[3] : "";
     std::string fallback = argc > 4 ? argv[4] : "ngran";
     std::string mode = argc > 5 ? argv[5] : "full";
+    bool hold = argc > 6 && std::string(argv[6]) == "hold";
     std::string slot_s = std::to_string(slot);
     const std::string modem_name = "android.hardware.radio.modem.IRadioModem/slot" + slot_s;
     const std::string network_name = "android.hardware.radio.network.IRadioNetwork/slot" + slot_s;
@@ -919,5 +921,12 @@ int main(int argc, char** argv) {
     else if (access == AccessNetwork::UTRAN) access_name = "utran";
     else if (access == AccessNetwork::GERAN) access_name = "geran";
     write_result(out, slot, apn, access_name, state, "");
+    if (hold && state->setupResult.active != 0 && !state->setupResult.ifname.empty()) {
+        // qcrild's DataModule calls cleanAllCalls when its IRadioData client
+        // process dies. Keep this setupDataCall client alive for as long as
+        // the recovery wants the data call, so the call is not torn down.
+        emit("[radio] holding the setupDataCall client alive for the recovery");
+        for (;;) std::this_thread::sleep_for(std::chrono::seconds(60));
+    }
     return 0;
 }
