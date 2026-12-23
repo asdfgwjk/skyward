@@ -655,6 +655,8 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
     number2 = QueryMsisdn(dms_endpoint, 2);
     Log("MSISDN read: sim1=" + std::string(number1.empty() ? "no" : "yes") +
         " sim2=" + std::string(number2.empty() ? "no" : "yes"));
+    Log("MSISDN distinct: " +
+        (number1.empty() || number2.empty() ? std::string("unknown") : (number1 == number2 ? std::string("no") : std::string("yes"))));
     for (;;) {
       if (!WaitForStop(3)) return;
       ReadBothSignals(nas, other_bound ? &nas_other : nullptr, subscription, sim1, sim2);
@@ -823,6 +825,8 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   number2 = QueryMsisdn(dms_endpoint, 2);
   Log("MSISDN read: sim1=" + std::string(number1.empty() ? "no" : "yes") +
       " sim2=" + std::string(number2.empty() ? "no" : "yes"));
+  Log("MSISDN distinct: " +
+      (number1.empty() || number2.empty() ? std::string("unknown") : (number1 == number2 ? std::string("no") : std::string("yes"))));
   for (;;) {
     if (!WaitForStop(3)) {
       call_guard.active = false;
