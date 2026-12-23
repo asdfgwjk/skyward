@@ -168,10 +168,29 @@ pub fn stop(outcome: &Outcome) {
     }
 }
 
+/// The data SIM of an active RIL/DSI call, when the overlay says one is up.
+pub fn active_ril_sim() -> Option<u8> {
+    let text = fs::read_to_string(RIL_DATA_STATUS).ok()?;
+    let mut active = false;
+    let mut sim = None;
+    for line in text.lines() {
+        let Some((name, value)) = line.split_once('=') else { continue };
+        match name.trim() {
+            "active" => active = value.trim() == "1",
+            "data_sim" => sim = value.trim().parse::<u8>().ok().filter(|sim| (1..=2).contains(sim)),
+            _ => {}
+        }
+    }
+    active.then_some(sim).flatten()
+}
+
 /// Replace only the direct QMI helper, leaving pd-mapper, rmt_storage,
 /// tftp-server and the modem running. A SIM data switch then takes the
 /// helper's bring-up time instead of a full modem restart.
 pub fn switch_data(outcome: &mut Outcome, data_sim: u8, data_on: bool) -> Result<()> {
+    if data_on && Path::new(RIL_DATA_STATUS).is_file() {
+        anyhow::bail!("a RIL data call already owns the data path; restart the radio instead of starting a second data helper");
+    }
     if let Some(pid) = outcome.qmi.take() {
         terminate(pid);
         outcome.pids.retain(|p| *p != pid);

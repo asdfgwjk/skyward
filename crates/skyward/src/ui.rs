@@ -3363,26 +3363,45 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             let cellular::Event::Done(outcome) = event;
             done = Some(outcome);
         }
-        if let Some(outcome) = done {
+        if let Some(mut outcome) = done {
             self.cellular_worker = None;
             skyward_sys::kmsg(&format!("cellular outcome: ok={}", outcome.ok))?;
+            let mut helper_switched = false;
             if self.cellular_restart && outcome.ok {
                 // A data switch changed while the baseband was starting.
-                // Keep the baseband, and replace only the helper so it binds
-                // the subscription the switches now ask for.
                 self.cellular_restart = false;
                 let (sim, on) = self.cellular_settings();
-                let mut outcome = outcome;
-                if let Err(e) = cellular::switch_data(&mut outcome, sim, on) {
+                let ril_sim = cellular::active_ril_sim();
+                if let Some(ril_slot) = ril_sim {
+                    if on && ril_slot == sim {
+                        // The pending knob was pressed during startup but
+                        // the RIL call already uses this slot. Do not replace
+                        // the signal helper with a second data helper.
+                        skyward_sys::kmsg(&format!("cellular: pending data switch already on RIL slot {ril_slot}"))?;
+                    } else {
+                        // qcrild's DSI call belongs to the old slot (or data
+                        // is now off): a helper swap cannot change it.
+                        skyward_sys::kmsg(&format!("cellular: pending RIL data switch -> restarting baseband for slot {sim} data={on}"))?;
+                        cellular::stop(&outcome);
+                        self.cellular_outcome = None;
+                        self.cellular_status_at = None;
+                        self.app.cellular_link(None);
+                        self.start_cellular_worker()?;
+                        return Ok(());
+                    }
+                } else if let Err(e) = cellular::switch_data(&mut outcome, sim, on) {
                     skyward_sys::kmsg(&format!("cellular: pending data switch failed: {e:#}"))?;
+                } else {
+                    helper_switched = true;
                 }
+            }
+            if outcome.ok {
                 self.cellular_outcome = Some(outcome.clone());
                 self.app.cellular_done(Ok(outcome.report), now);
-                self.cellular_status_at = None;
-                self.app.cellular_link(None);
-            } else if outcome.ok {
-                self.cellular_outcome = Some(outcome.clone());
-                self.app.cellular_done(Ok(outcome.report), now);
+                if helper_switched {
+                    self.cellular_status_at = None;
+                    self.app.cellular_link(None);
+                }
             } else {
                 // Nothing useful is running; kill what was partly started
                 // and let the page report the reason.
