@@ -242,7 +242,17 @@ fn switch_ril(mut outcome: Outcome, data_sim: u8) -> Outcome {
         }
         note("ril: fast data switch setup failed; starting the baseband again");
     } else {
-        note("ril: fast data switch deactivate failed; starting the baseband again");
+        note("ril: fast data switch deactivate failed; using direct QMI data");
+        if fallback_direct(&mut outcome, data_sim, "RIL data-call deactivate failed") {
+            for _ in 0..16 {
+                std::thread::sleep(Duration::from_millis(500));
+                if direct_data_ready() {
+                    note(&format!("ril: direct QMI data on slot {data_sim} is connected"));
+                    return outcome;
+                }
+            }
+            note("ril: direct QMI data did not connect; starting the baseband again");
+        }
     }
     stop(&outcome);
     run(data_sim, true)
@@ -1236,6 +1246,22 @@ pub fn rmnet_traffic() -> Option<(u64, u64)> {
     found.then_some((rx_total, tx_total))
 }
 
+/// Whether the direct helper has a connected IPv4 call in its status file.
+fn direct_data_ready() -> bool {
+    let Ok(text) = fs::read_to_string(QMI_STATUS) else { return false };
+    let (mut up, mut connected, mut data_on) = (false, false, false);
+    for line in text.lines() {
+        let Some((name, value)) = line.split_once('=') else { continue };
+        match name.trim() {
+            "state" => up = value.trim() == "up",
+            "connected" => connected = value.trim() == "1",
+            "data_on" => data_on = value.trim() == "1",
+            _ => {}
+        }
+    }
+    up && connected && data_on
+}
+
 fn cleanup_stale_rmnet() {
     let mut cmd = Command::new(QMI_DATA);
     cmd.arg("--cleanup-rmnet");
@@ -1250,15 +1276,22 @@ fn cleanup_stale_rmnet() {
 /// Kill qcrild, then let the direct helper take data. qcrild may have an
 /// initial-attach DSI call that owns rmnet data; that call must be gone before
 /// the direct helper creates its own rmnet link, or the kernel rejects it.
-fn fallback_direct(outcome: &mut Outcome, data_sim: u8, reason: &str) {
+fn fallback_direct(outcome: &mut Outcome, data_sim: u8, reason: &str) -> bool {
     note(&format!("ril: {reason}; stopping qcrild and starting direct QMI data"));
     stop_qcrild(outcome);
     std::thread::sleep(Duration::from_secs(1));
     cleanup_stale_rmnet();
     let _ = fs::remove_file(RIL_DATA_STATUS);
+    let _ = fs::remove_file(RIL_STATUS);
     match switch_data(outcome, data_sim, true) {
-        Ok(()) => note("ril: direct QMI data helper started after qcrild stop"),
-        Err(e) => note(&format!("ril: direct QMI fallback failed: {e:#}")),
+        Ok(()) => {
+            note("ril: direct QMI data helper started after qcrild stop");
+            true
+        }
+        Err(e) => {
+            note(&format!("ril: direct QMI fallback failed: {e:#}"));
+            false
+        }
     }
 }
 
