@@ -251,6 +251,7 @@ impl App {
                     Switch::Compress => &mut self.state.compress,
                     Switch::Verify => &mut self.state.verify,
                     Switch::Signature => &mut self.state.check_signature,
+                    Switch::MergeAfter => &mut self.state.merge_after,
                     Switch::KeepRecovery => &mut self.state.keep_recovery,
                     Switch::ShowPassword => &mut self.state.show_password,
                     Switch::DoubleTap => &mut self.state.double_tap,
@@ -661,6 +662,13 @@ impl App {
                     return vec![Effect::StopFetch];
                 }
             }
+            Action::HomeWallpaper(which) => {
+                let which = which.min(3);
+                if self.state.wallpaper != which {
+                    self.state.wallpaper = which;
+                    self.refresh();
+                }
+            }
             Action::HomePick(entry) => {
                 self.state.home_pick = if self.state.home_pick == Some(entry) { None } else { Some(entry) };
                 self.refresh();
@@ -689,7 +697,7 @@ impl App {
             }
             Action::HomeGroup(group) => {
                 if match group {
-                    HomeGroupId::Fixed => true,
+                    HomeGroupId::Fixed | HomeGroupId::More => true,
                     HomeGroupId::Section(at) => self.state.home_sections.get(at).is_some(),
                 } {
                     self.forget_home_return();
@@ -1930,7 +1938,13 @@ impl App {
                 fx.push(Effect::DeleteBackup { place: entry.place, name: entry.name.clone() });
             }
             Confirm::Slot => match (&self.state.boot_slots, self.state.next_slot) {
-                (Some(Ok(slots)), Some(pick)) if pick != slots.active => fx.push(Effect::SetSlot(pick)),
+                (Some(Ok(slots)), Some(pick)) if pick != slots.active => {
+                    if slots.bootable[pick.number() as usize] {
+                        fx.push(Effect::SetSlot(pick));
+                    } else {
+                        self.say(&texts::toast::slot_unbootable(l, pick.letter()), now);
+                    }
+                }
                 (Some(Ok(slots)), _) => self.say(&texts::toast::slot_already_next(l, slots.active.letter()), now),
                 _ => self.say(l.pick(texts::slot::UNREADABLE), now),
             },

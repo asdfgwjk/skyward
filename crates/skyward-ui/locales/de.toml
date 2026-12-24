@@ -631,6 +631,9 @@ reset_keeping_backups = "Zum Reset schieben, Sicherungen bleiben"
 reset_all = "Zum Löschen aller Daten schieben"
 
 [page]
+tools = "Werkzeuge"
+more_tools = "Weitere Werkzeuge"
+home_wallpaper = "Hintergrund (Startseite)"
 home = "Startseite"
 control_center = "Kontrollzentrum"
 choose_tiles = "Kacheln wählen"
@@ -676,6 +679,10 @@ relabel = "SELinux-Kontexte reparieren"
 filesystems = "Dateisysteme"
 
 [home]
+tile_install = "Flash a zip package"
+tile_backup = "Partitions and data"
+tile_restore = "Restore from a backup"
+tile_reboot = "System / recovery"
 tap_to_see_why = "Für Details tippen"
 no_second_system = "Kein Zweitsystem"
 
@@ -794,6 +801,10 @@ try_later = "Versuch es später noch einmal"
 one = "Versuch es in {n} Sekunde noch einmal"
 other = "Versuch es in {n} Sekunden noch einmal"
 [install]
+formats = "Package formats"
+target_slot = "Target slot"
+backup_hint = "Back up the current system before installing"
+backup_hint_note = "Save its partitions and data on the Backup page so you can restore them if something goes wrong."
 current_system = "Aktuelles System"
 security_patch = "Sicherheitspatch"
 slot_detail = "{slot}, ein Systemupdate wird in Slot {other} installiert"
@@ -1403,6 +1414,7 @@ unreadable = "Dieser USB-Stick ist nicht lesbar"
 wanted = "USB-Stick über OTG anschließen"
 
 [toast]
+slot_unbootable = "Slot {slot} ist als nicht startfähig markiert und wurde nicht gewählt"
 slide_right = "Runden Knopf halten und nach rechts schieben"
 hold_power = "Ein-/Aus-Taste gedrückt halten"
 decrypt_first = "Zuerst entschlüsseln"
@@ -1617,6 +1629,8 @@ none = "Aus"
 other_root = "Stelle zuerst das Boot-Image des anderen Root-Managers wieder her; beide können nicht zusammen bestehen."
 
 [local]
+merge_after = "Nach der Installation zusammenführen"
+merge_after_note = "Führen Sie das Update direkt nach dem Schreiben in die Wiederherstellung ein und nicht erst nach dem ersten Systemstart."
 avb_on = "An"
 avb_off = "Aus"
 
@@ -1742,3 +1756,15 @@ lock_sub = "Wie bisher. Das System fragt nach dem Start einmal danach"
 system = "Das System und installierte Updates"
 same_key = "Dieser Reset ändert den Verschlüsselungsschlüssel nicht. Wähle „Nichts behalten“, bevor du das Telefon verkaufst oder weitergibst."
 after_keeping = "Das System richtet sich ein wie beim ersten Start. Die Displaysperre ist dieselbe wie zuvor, und das System fragt nach dem Start einmal danach."
+
+[about]
+system = "System"
+battery = "Battery"
+battery_storage = "Battery and storage"
+
+[home_wallpaper]
+none = "None"
+ridge = "Ridge"
+orbit = "Orbit"
+dots = "Dots"
+note = "The wallpaper sits behind the home page. Cards stay dark so text stays readable."

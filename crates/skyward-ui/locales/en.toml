@@ -715,6 +715,9 @@ reset_keeping_storage = "Slide to reset, keeping storage"
 reset_keeping_backups = "Slide to reset, keeping backups"
 reset_all = "Slide to wipe all data"
 [page]
+tools = "Tools"
+more_tools = "More tools"
+home_wallpaper = "Home wallpaper"
 home = "Home"
 control_center = "Control center"
 choose_tiles = "Choose tiles"
@@ -760,6 +763,10 @@ relabel = "Fix SELinux contexts"
 filesystems = "Filesystems"
 
 [home]
+tile_install = "Flash a zip package"
+tile_backup = "Partitions and data"
+tile_restore = "Restore from a backup"
+tile_reboot = "System / recovery"
 # Under the word that the second system did not start.
 tap_to_see_why = "Tap to see why"
 no_second_system = "No second system"
@@ -892,6 +899,10 @@ try_later = "Try again later"
 one = "Try again in {n} second"
 other = "Try again in {n} seconds"
 [install]
+formats = "Package formats"
+target_slot = "Target slot"
+backup_hint = "Back up the current system before installing"
+backup_hint_note = "Save its partitions and data on the Backup page so you can restore them if something goes wrong."
 current_system = "Current system"
 security_patch = "Security patch"
 slot_detail = "{slot}, and a system update installs to slot {other}"
@@ -1565,6 +1576,7 @@ wanted = "Connect a USB drive through OTG"
 # What the pages say for a moment at the bottom of the screen, of a touch
 # that did nothing or of work that just ended.
 [toast]
+slot_unbootable = "Slot {slot} is marked unbootable, so it was not chosen"
 slide_right = "Hold the round button and slide it right"
 hold_power = "Hold the power key"
 decrypt_first = "Decrypt first"
@@ -1795,6 +1807,8 @@ none = "Off"
 other_root = "Restore the other root manager's boot image first; both cannot stay installed."
 
 [local]
+merge_after = "Merge after install"
+merge_after_note = "Merge the update in recovery right after it is written, rather than after the system's first start."
 avb_on = "On"
 avb_off = "Off"
 
@@ -1920,3 +1934,15 @@ lock_sub = "Same as now. The system asks for it once after it starts"
 system = "The system and installed updates"
 same_key = "This reset doesn't change the encryption key. Before selling or giving the phone away, choose Keep nothing."
 after_keeping = "The system sets itself up as on its first start. The screen lock is the same as before, and the system asks for it once after it starts."
+
+[about]
+system = "System"
+battery = "Battery"
+battery_storage = "Battery and storage"
+
+[home_wallpaper]
+none = "None"
+ridge = "Ridge"
+orbit = "Orbit"
+dots = "Dots"
+note = "The wallpaper sits behind the home page. Cards stay dark so text stays readable."

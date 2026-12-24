@@ -153,7 +153,16 @@ mod tests {
         app.set_boot_slots(Ok(held));
         assert!(swipe(&mut app, &f, &i, Confirm::Slot).is_empty());
         assert_eq!(app.deadline(0), Some(TOAST_MS), "B starts next already");
+        // A is marked unbootable: the pick is refused, and the phone stays
+        // where it can start.
         tap(&mut app, &f, &i, Action::PickSlot(Slot::A));
+        assert!(swipe(&mut app, &f, &i, Confirm::Slot).is_empty());
+        assert!(
+            app.toast.as_ref().is_some_and(|(text, _)| text.contains("无法启动")),
+            "the refusal says why on screen: {:?}",
+            app.toast
+        );
+        app.set_boot_slots(Ok(BootSlots { active: Slot::B, bootable: [true, true], successful: [true, true] }));
         assert_eq!(swipe(&mut app, &f, &i, Confirm::Slot), vec![Effect::SetSlot(Slot::A)]);
         let switched = BootSlots { active: Slot::A, bootable: [true, true], ..held };
         app.slot_switched(Ok(switched), 0);

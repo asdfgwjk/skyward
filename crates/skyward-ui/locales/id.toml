@@ -621,6 +621,9 @@ reset_keeping_backups = "Geser untuk reset, cadangan tetap"
 reset_all = "Geser untuk hapus semua data"
 
 [page]
+tools = "Alat"
+more_tools = "Alat lainnya"
+home_wallpaper = "Wallpaper beranda"
 home = "Beranda"
 control_center = "Pusat kontrol"
 choose_tiles = "Pilih ubin"
@@ -666,6 +669,10 @@ relabel = "Perbaiki konteks SELinux"
 filesystems = "Sistem file"
 
 [home]
+tile_install = "Flash a zip package"
+tile_backup = "Partitions and data"
+tile_restore = "Restore from a backup"
+tile_reboot = "System / recovery"
 tap_to_see_why = "Ketuk untuk lihat sebabnya"
 no_second_system = "Tidak ada sistem kedua"
 
@@ -783,6 +790,10 @@ try_later = "Coba lagi nanti"
 [decrypt.retry_in]
 other = "Coba lagi dalam {n} detik"
 [install]
+formats = "Package formats"
+target_slot = "Target slot"
+backup_hint = "Back up the current system before installing"
+backup_hint_note = "Save its partitions and data on the Backup page so you can restore them if something goes wrong."
 current_system = "Sistem saat ini"
 security_patch = "Patch keamanan"
 slot_detail = "{slot}, dan update sistem diinstal ke slot {other}"
@@ -1390,6 +1401,7 @@ unreadable = "Drive USB ini tidak dapat dibaca"
 wanted = "Hubungkan drive USB melalui OTG"
 
 [toast]
+slot_unbootable = "Slot {slot} ditandai tidak dapat di-boot, jadi tidak dipilih"
 slide_right = "Tahan tombol bulat lalu geser ke kanan"
 hold_power = "Tahan tombol daya"
 decrypt_first = "Dekripsi dulu"
@@ -1604,6 +1616,8 @@ none = "Mati"
 other_root = "Pulihkan dulu image boot pengelola root lainnya; keduanya tidak bisa berdampingan."
 
 [local]
+merge_after = "Gabungkan setelah instalasi"
+merge_after_note = "Gabungkan pembaruan dalam pemulihan tepat setelah pembaruan ditulis, bukan setelah sistem pertama kali dimulai."
 avb_on = "Aktif"
 avb_off = "Nonaktif"
 
@@ -1728,3 +1742,15 @@ lock_sub = "Sama seperti sekarang. Sistem memintanya sekali setelah dimulai"
 system = "Sistem dan update yang terinstal"
 same_key = "Reset ini tidak mengganti kunci enkripsi. Sebelum menjual atau memberikan ponsel kepada orang lain, pilih “Jangan pertahankan apa pun”."
 after_keeping = "Sistem menyiapkan dirinya seperti saat pertama kali dimulai. Kunci layar sama seperti sebelumnya, dan sistem memintanya sekali setelah dimulai."
+
+[about]
+system = "System"
+battery = "Battery"
+battery_storage = "Battery and storage"
+
+[home_wallpaper]
+none = "None"
+ridge = "Ridge"
+orbit = "Orbit"
+dots = "Dots"
+note = "The wallpaper sits behind the home page. Cards stay dark so text stays readable."

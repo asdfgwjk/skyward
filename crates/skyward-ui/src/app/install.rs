@@ -710,4 +710,17 @@ mod tests {
         assert_eq!(app.key(Key::Back, 12000), vec![Effect::Cancel], "leaving ends rescue");
         assert_eq!(app.state.install, Install::Ending);
     }
+    #[test]
+    fn the_install_page_offers_to_merge_the_update_right_after() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Install, &f, &i);
+        assert!(
+            app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Toggle(Switch::MergeAfter)),
+            "the install options hold the switch"
+        );
+        assert!(app.state.merge_after, "on until turned off");
+        tap(&mut app, &f, &i, Action::Toggle(Switch::MergeAfter));
+        assert!(!app.state.merge_after);
+    }
+
 }

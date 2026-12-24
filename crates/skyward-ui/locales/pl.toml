@@ -651,6 +651,9 @@ reset_keeping_backups = "Przesuń: zresetuj, zachowaj kopie"
 reset_all = "Przesuń: wyczyść wszystkie dane"
 
 [page]
+tools = "Narzędzia"
+more_tools = "Więcej narzędzi"
+home_wallpaper = "Tapeta ekranu głównego"
 home = "Ekran główny"
 control_center = "Centrum sterowania"
 choose_tiles = "Wybierz kafelki"
@@ -696,6 +699,10 @@ relabel = "Konteksty SELinux"
 filesystems = "Systemy plików"
 
 [home]
+tile_install = "Flash a zip package"
+tile_backup = "Partitions and data"
+tile_restore = "Restore from a backup"
+tile_reboot = "System / recovery"
 tap_to_see_why = "Kliknij, aby poznać powód"
 no_second_system = "Brak drugiego systemu"
 
@@ -816,6 +823,10 @@ few = "Spróbuj ponownie za {n} sekundy"
 many = "Spróbuj ponownie za {n} sekund"
 other = "Spróbuj ponownie za {n} sekundy"
 [install]
+formats = "Package formats"
+target_slot = "Target slot"
+backup_hint = "Back up the current system before installing"
+backup_hint_note = "Save its partitions and data on the Backup page so you can restore them if something goes wrong."
 current_system = "Bieżący system"
 security_patch = "Poprawka zabezpieczeń"
 slot_detail = "{slot}, a aktualizacja systemu instaluje się w slocie {other}"
@@ -1429,6 +1440,7 @@ unreadable = "Nie można odczytać tego dysku USB"
 wanted = "Podłącz dysk USB przez OTG"
 
 [toast]
+slot_unbootable = "Slot {slot} jest oznaczony jako nieuruchamialny, więc nie został wybrany"
 slide_right = "Przytrzymaj okrągły przycisk i przesuń go w prawo"
 hold_power = "Przytrzymaj przycisk zasilania"
 decrypt_first = "Najpierw odszyfruj"
@@ -1643,6 +1655,8 @@ none = "Wyłączone"
 other_root = "Najpierw przywróć obraz boot drugiego menedżera root; oba nie mogą współistnieć."
 
 [local]
+merge_after = "Połącz po instalacji"
+merge_after_note = "Scal aktualizację w procesie odzyskiwania zaraz po jej zapisaniu, a nie po pierwszym uruchomieniu systemu."
 avb_on = "Włączone"
 avb_off = "Wyłączone"
 
@@ -1770,3 +1784,15 @@ lock_sub = "Taka sama jak teraz. System poprosi o nią raz po uruchomieniu"
 system = "System i zainstalowane aktualizacje"
 same_key = "Ten reset nie zmienia klucza szyfrowania. Przed sprzedażą lub oddaniem telefonu wybierz „Nie zachowuj niczego”."
 after_keeping = "System konfiguruje się jak przy pierwszym uruchomieniu. Blokada ekranu jest taka sama jak wcześniej, a system poprosi o nią raz po uruchomieniu."
+
+[about]
+system = "System"
+battery = "Battery"
+battery_storage = "Battery and storage"
+
+[home_wallpaper]
+none = "None"
+ridge = "Ridge"
+orbit = "Orbit"
+dots = "Dots"
+note = "The wallpaper sits behind the home page. Cards stay dark so text stays readable."

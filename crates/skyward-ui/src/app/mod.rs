@@ -124,6 +124,8 @@ pub enum Screen {
     Settings,
     /// The lock screen's wallpaper: a folder of pictures and the one taken.
     Wallpaper,
+    /// The wallpaper behind the home page: none or one of the built-in ones.
+    HomeWallpaper,
     /// The home layout, written to a file and read back.
     Layout,
     /// The home page's sections and the entries in them, to arrange.
@@ -473,6 +475,8 @@ pub enum Action {
     TileColor(usize),
     /// Open the wallpaper page, reading its folder.
     OpenWallpaper,
+    /// The wallpaper behind the home page: 0 none, 1 ridge, 2 orbit, 3 dots.
+    HomeWallpaper(u8),
     /// Take the installed system's wallpaper again, dropping the chosen one.
     WallpaperSystem,
     /// Take the wallpaper at that place in the folder's list.

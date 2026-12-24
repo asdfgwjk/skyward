@@ -71,6 +71,8 @@ pub struct State {
     pub follow_system_theme: bool,
     /// Dawn through the day and Obsidian at night, by the clock's zone.
     pub night_theme: bool,
+    /// Wallpaper behind the home page: 0 none, 1 ridge, 2 orbit, 3 dots.
+    pub wallpaper: u8,
     /// The installed system's dark mode, once the data partition is open
     /// and the setting was read; none until then.
     pub system_dark: Option<bool>,
@@ -302,6 +304,8 @@ pub struct State {
     /// A zip's install script runs only if the zip was signed with one of
     /// the phone's update keys.
     pub check_signature: bool,
+    /// An update applied from the install page is merged there and then.
+    pub merge_after: bool,
     /// The phone keeps its recovery in a partition of each slot, which the
     /// install page then offers to keep Skyward in.
     pub recovery_partitions: bool,
@@ -484,6 +488,7 @@ impl Default for State {
             theme: crate::theme::ThemeKind::Dawn,
             follow_system_theme: false,
             night_theme: false,
+            wallpaper: 0,
             system_dark: None,
             serve: Serving::Off,
             serve_dir: "/data/media/0".into(),
@@ -589,6 +594,7 @@ impl Default for State {
             package_name: None,
             script_output: Vec::new(),
             check_signature: false,
+            merge_after: true,
             recovery_partitions: false,
             keep_recovery: true,
             reflash: None,

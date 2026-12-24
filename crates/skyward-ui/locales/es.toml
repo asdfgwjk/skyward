@@ -641,6 +641,9 @@ reset_keeping_backups = "Desliza para borrar, salvo las copias"
 reset_all = "Desliza para borrar todos los datos"
 
 [page]
+tools = "Herramientas"
+more_tools = "Más herramientas"
+home_wallpaper = "Fondo de inicio"
 home = "Inicio"
 control_center = "Centro de control"
 choose_tiles = "Elegir mosaicos"
@@ -686,6 +689,10 @@ relabel = "Corregir contextos SELinux"
 filesystems = "Sistemas de archivos"
 
 [home]
+tile_install = "Flash a zip package"
+tile_backup = "Partitions and data"
+tile_restore = "Restore from a backup"
+tile_reboot = "System / recovery"
 tap_to_see_why = "Toca para ver el motivo"
 no_second_system = "Sin segundo sistema"
 
@@ -805,6 +812,10 @@ one = "Inténtalo de nuevo en {n} segundo"
 many = "Inténtalo de nuevo en {n} segundos"
 other = "Inténtalo de nuevo en {n} segundos"
 [install]
+formats = "Package formats"
+target_slot = "Target slot"
+backup_hint = "Back up the current system before installing"
+backup_hint_note = "Save its partitions and data on the Backup page so you can restore them if something goes wrong."
 current_system = "Sistema actual"
 security_patch = "Parche de seguridad"
 slot_detail = "{slot}, y una actualización del sistema se instala en la ranura {other}"
@@ -1416,6 +1427,7 @@ unreadable = "Esta unidad USB no se puede leer"
 wanted = "Conecta una unidad USB por OTG"
 
 [toast]
+slot_unbootable = "La ranura {slot} está marcada como no arrancable, así que no se eligió"
 slide_right = "Arrastra el botón redondo a la derecha"
 hold_power = "Mantén presionado el botón de encendido"
 decrypt_first = "Primero descifra"
@@ -1630,6 +1642,8 @@ none = "Desactivado"
 other_root = "Restaura primero la imagen boot del otro gestor de root; ambos no pueden coexistir."
 
 [local]
+merge_after = "Fusionar después de la instalación"
+merge_after_note = "Combine la actualización en recuperación inmediatamente después de escribirla, en lugar de después del primer inicio del sistema."
 avb_on = "Activado"
 avb_off = "Desactivado"
 
@@ -1756,3 +1770,15 @@ lock_sub = "El mismo de ahora. El sistema lo pide una vez después de arrancar"
 system = "El sistema y las actualizaciones instaladas"
 same_key = "Este restablecimiento no cambia la clave de cifrado. Antes de vender o regalar el teléfono, elige “No conservar nada”."
 after_keeping = "El sistema se configura como en su primer arranque. El bloqueo de pantalla es el mismo de antes, y el sistema lo pide una vez después de arrancar."
+
+[about]
+system = "System"
+battery = "Battery"
+battery_storage = "Battery and storage"
+
+[home_wallpaper]
+none = "None"
+ridge = "Ridge"
+orbit = "Orbit"
+dots = "Dots"
+note = "The wallpaper sits behind the home page. Cards stay dark so text stays readable."

@@ -243,6 +243,8 @@ impl Section {
 pub enum HomeGroupId {
     Fixed,
     Section(usize),
+    /// Every tool the home page does not draw itself.
+    More,
 }
 
 /// The fixed quick actions that sit below the four tiles on the home page.
@@ -354,11 +356,11 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().all(|h| h.action != Action::Open(Screen::Root)), "a home group starts closed");
-        assert!(frame.hits.iter().any(|h| h.action == Action::HomeGroup(HomeGroupId::Section(2))), "the system group's heading is on the page");
-        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        assert!(frame.hits.iter().any(|h| h.action == Action::HomeGroup(HomeGroupId::More)), "the more-tools tile is on the page");
+        app.act(Action::HomeGroup(HomeGroupId::More), 0);
         let frame = app.frame(&f, &i);
         let menu = frame.menu.as_ref().expect("the group opens as a pop-up");
-        assert!(menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(Entry::Root)), "the pop-up lists the group's entries");
+        assert!(menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(Entry::Root)), "the pop-up lists the entries the home page does not draw itself");
         let mut out = crate::canvas::Canvas::new(W, H);
         app.compose(&mut out, &f, &i, "12:00", 0);
         tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
@@ -533,18 +535,23 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         let frame = app.frame(&f, &i);
-        assert!(frame.hits.iter().all(|h| h.action != Action::Open(Screen::Mount)), "the fixed rows are not inline");
+        for screen in [Screen::Mount, Screen::Decrypt, Screen::Advanced, Screen::Settings, Screen::Wipe] {
+            assert!(
+                frame.hits.iter().any(|h| h.action == Action::Open(screen)),
+                "the quick action is on the page itself"
+            );
+        }
         assert!(
-            frame.hits.iter().any(|h| h.action == Action::HomeGroup(HomeGroupId::Fixed)),
-            "the fixed quick actions have a group heading"
+            frame.hits.iter().any(|h| h.action == Action::HomeGroup(HomeGroupId::More)),
+            "the rest opens from the more-tools tile"
         );
-        app.act(Action::HomeGroup(HomeGroupId::Fixed), 0);
+        app.act(Action::HomeGroup(HomeGroupId::More), 0);
         let frame = app.frame(&f, &i);
-        let menu = frame.menu.as_ref().expect("the fixed group opens as a pop-up");
-        for entry in [Entry::Mount, Entry::Decrypt, Entry::Advanced, Entry::Settings, Entry::Wipe] {
+        let menu = frame.menu.as_ref().expect("the more-tools tile opens as a pop-up");
+        for entry in [Entry::Root, Entry::Files, Entry::Browser, Entry::Modules] {
             assert!(
                 menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(entry)),
-                "the fixed pop-up lists its entry"
+                "the pop-up lists {entry:?}"
             );
         }
     }
@@ -553,6 +560,27 @@ mod tests {
     fn system_apps_is_not_a_home_entry() {
         assert!(Entry::from_id("system_apps").is_none(), "system apps are reached from the app page");
         assert!(default_sections().iter().flat_map(|s| &s.entries).all(|e| e.id() != "system_apps"));
+    }
+
+    #[test]
+    fn the_home_wallpaper_is_chosen_and_kept() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Theme, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::HomeWallpaper));
+        assert_eq!(app.screen(), Screen::HomeWallpaper);
+        tap(&mut app, &f, &i, Action::HomeWallpaper(2));
+        assert_eq!(app.state.wallpaper, 2);
+        let kept = crate::settings::Settings::of(&app.state);
+        let mut back = crate::app::State::default();
+        kept.apply(&mut back);
+        assert_eq!(back.wallpaper, 2, "the choice is kept between starts");
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wallpaper = 1;
+        app.refresh();
+        assert!(
+            app.frame(&f, &i).hits.iter().any(|h| h.action == Action::HomeGroup(HomeGroupId::More)),
+            "the home page is the one the wallpaper sits behind"
+        );
     }
 
 }

@@ -631,6 +631,9 @@ reset_keeping_backups = "Trượt để đặt lại, giữ bản sao lưu"
 reset_all = "Trượt để xóa toàn bộ dữ liệu"
 
 [page]
+tools = "Công cụ"
+more_tools = "Công cụ khác"
+home_wallpaper = "Hình nền trang chính"
 home = "Trang chủ"
 control_center = "Trung tâm điều khiển"
 choose_tiles = "Chọn thẻ"
@@ -676,6 +679,10 @@ relabel = "Sửa ngữ cảnh SELinux"
 filesystems = "Hệ thống tệp"
 
 [home]
+tile_install = "Flash a zip package"
+tile_backup = "Partitions and data"
+tile_restore = "Restore from a backup"
+tile_reboot = "System / recovery"
 tap_to_see_why = "Nhấn để xem lý do"
 no_second_system = "Chưa có hệ thống thứ hai"
 
@@ -794,6 +801,10 @@ try_later = "Hãy thử lại sau"
 one = "Hãy thử lại sau {n} giây"
 other = "Hãy thử lại sau {n} giây"
 [install]
+formats = "Package formats"
+target_slot = "Target slot"
+backup_hint = "Back up the current system before installing"
+backup_hint_note = "Save its partitions and data on the Backup page so you can restore them if something goes wrong."
 current_system = "Hệ thống hiện tại"
 security_patch = "Bản vá bảo mật"
 slot_detail = "{slot}, bản cập nhật hệ thống sẽ cài vào khe {other}"
@@ -1403,6 +1414,7 @@ unreadable = "Không đọc được ổ USB này"
 wanted = "Hãy kết nối ổ USB qua OTG"
 
 [toast]
+slot_unbootable = "Khe {slot} được đánh dấu là không thể khởi động nên không được chọn"
 slide_right = "Giữ nút tròn và trượt sang phải"
 hold_power = "Nhấn giữ nút nguồn"
 decrypt_first = "Hãy giải mã trước"
@@ -1617,6 +1629,8 @@ none = "Tắt"
 other_root = "Hãy khôi phục image boot của trình quản lý root kia trước; cả hai không thể cùng tồn tại."
 
 [local]
+merge_after = "Hợp nhất sau khi cài đặt"
+merge_after_note = "Hợp nhất bản cập nhật trong recovery ngay sau khi nó được ghi, thay vì sau lần khởi động đầu tiên của hệ thống."
 avb_on = "Bật"
 avb_off = "Tắt"
 
@@ -1742,3 +1756,15 @@ lock_sub = "Giống như hiện tại. Hệ thống sẽ hỏi một lần sau k
 system = "Hệ thống và các bản cập nhật đã cài"
 same_key = "Lần đặt lại này không đổi khóa mã hóa. Trước khi bán hoặc cho điện thoại, hãy chọn “Không giữ gì”."
 after_keeping = "Hệ thống sẽ tự thiết lập như ở lần khởi động đầu tiên. Khóa màn hình vẫn như trước, và hệ thống sẽ hỏi một lần sau khi khởi động."
+
+[about]
+system = "System"
+battery = "Battery"
+battery_storage = "Battery and storage"
+
+[home_wallpaper]
+none = "None"
+ridge = "Ridge"
+orbit = "Orbit"
+dots = "Dots"
+note = "The wallpaper sits behind the home page. Cards stay dark so text stays readable."

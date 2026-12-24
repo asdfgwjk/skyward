@@ -631,6 +631,9 @@ reset_keeping_backups = "Sıfırlamak için kaydırın, yedekler kalır"
 reset_all = "Tüm verileri temizlemek için kaydırın"
 
 [page]
+tools = "Araçlar"
+more_tools = "Daha fazla araç"
+home_wallpaper = "Ana ekran duvar kağıdı"
 home = "Ana sayfa"
 control_center = "Kontrol merkezi"
 choose_tiles = "Kutucukları seç"
@@ -676,6 +679,10 @@ relabel = "SELinux bağlamlarını düzelt"
 filesystems = "Dosya sistemleri"
 
 [home]
+tile_install = "Flash a zip package"
+tile_backup = "Partitions and data"
+tile_restore = "Restore from a backup"
+tile_reboot = "System / recovery"
 tap_to_see_why = "Nedenini görmek için dokunun"
 no_second_system = "İkinci sistem yok"
 
@@ -794,6 +801,10 @@ try_later = "Daha sonra tekrar deneyin"
 one = "{n} saniye sonra tekrar deneyin"
 other = "{n} saniye sonra tekrar deneyin"
 [install]
+formats = "Package formats"
+target_slot = "Target slot"
+backup_hint = "Back up the current system before installing"
+backup_hint_note = "Save its partitions and data on the Backup page so you can restore them if something goes wrong."
 current_system = "Geçerli sistem"
 security_patch = "Güvenlik yaması"
 slot_detail = "{slot}, sistem güncellemesi {other} slotuna yüklenir"
@@ -1403,6 +1414,7 @@ unreadable = "Bu USB bellek okunamıyor"
 wanted = "OTG ile bir USB bellek bağlayın"
 
 [toast]
+slot_unbootable = "Slot {slot} başlatılamaz olarak işaretli olduğundan seçilmedi"
 slide_right = "Yuvarlak düğmeyi basılı tutup sağa kaydırın"
 hold_power = "Güç düğmesini basılı tutun"
 decrypt_first = "Önce şifreyi çözün"
@@ -1617,6 +1629,8 @@ none = "Kapalı"
 other_root = "Önce diğer root yöneticisinin önyükleme imajını geri yükleyin; ikisi birlikte kalamaz."
 
 [local]
+merge_after = "Kurulumdan sonra birleştir"
+merge_after_note = "Güncellemeyi, sistemin ilk başlatılmasından sonra değil, yazıldıktan hemen sonra kurtarma işleminde birleştirin."
 avb_on = "Açık"
 avb_off = "Kapalı"
 
@@ -1742,3 +1756,15 @@ lock_sub = "Şimdikiyle aynı. Sistem açıldıktan sonra bir kez sorar"
 system = "Sistem ve yüklü güncellemeler"
 same_key = "Bu sıfırlama şifreleme anahtarını değiştirmez. Telefonu satmadan veya başkasına vermeden önce “Hiçbir şeyi koruma” seçeneğini seçin."
 after_keeping = "Sistem ilk açılıştaki gibi kendini kurar. Ekran kilidi öncekiyle aynıdır ve sistem açıldıktan sonra onu bir kez sorar."
+
+[about]
+system = "System"
+battery = "Battery"
+battery_storage = "Battery and storage"
+
+[home_wallpaper]
+none = "None"
+ridge = "Ridge"
+orbit = "Orbit"
+dots = "Dots"
+note = "The wallpaper sits behind the home page. Cards stay dark so text stays readable."

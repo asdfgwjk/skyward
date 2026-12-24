@@ -651,6 +651,9 @@ reset_keeping_backups = "Свайп для сброса, копии остают
 reset_all = "Свайп для очистки всех данных"
 
 [page]
+tools = "Инструменты"
+more_tools = "Ещё инструменты"
+home_wallpaper = "Обои главного экрана"
 home = "Главная"
 control_center = "Центр управления"
 choose_tiles = "Выбрать плитки"
@@ -696,6 +699,10 @@ relabel = "Исправить контексты SELinux"
 filesystems = "Файловые системы"
 
 [home]
+tile_install = "Flash a zip package"
+tile_backup = "Partitions and data"
+tile_restore = "Restore from a backup"
+tile_reboot = "System / recovery"
 tap_to_see_why = "Нажмите, чтобы узнать причину"
 no_second_system = "Второй системы нет"
 
@@ -816,6 +823,10 @@ few = "Повторите попытку через {n} секунды"
 many = "Повторите попытку через {n} секунд"
 other = "Повторите попытку через {n} секунды"
 [install]
+formats = "Package formats"
+target_slot = "Target slot"
+backup_hint = "Back up the current system before installing"
+backup_hint_note = "Save its partitions and data on the Backup page so you can restore them if something goes wrong."
 current_system = "Текущая система"
 security_patch = "Патч безопасности"
 slot_detail = "{slot}, обновление системы устанавливается в слот {other}"
@@ -1429,6 +1440,7 @@ unreadable = "Не удалось прочитать этот USB-накопит
 wanted = "Подключите USB-накопитель через OTG"
 
 [toast]
+slot_unbootable = "Слот {slot} помечен как незагружаемый, поэтому он не выбран"
 slide_right = "Удерживая круглую кнопку, проведите вправо"
 hold_power = "Удерживайте кнопку питания"
 decrypt_first = "Сначала расшифруйте данные"
@@ -1643,6 +1655,8 @@ none = "Выключено"
 other_root = "Сначала восстановите загрузочный образ другого root-менеджера; они не могут сосуществовать."
 
 [local]
+merge_after = "Объединить после установки"
+merge_after_note = "Сливайте обновление в рекавери сразу после его записи, а не после первого запуска системы."
 avb_on = "Вкл."
 avb_off = "Выкл."
 
@@ -1770,3 +1784,15 @@ lock_sub = "Та же, что сейчас. Система запросит её
 system = "Система и установленные обновления"
 same_key = "Этот сброс не меняет ключ шифрования. Перед продажей или передачей телефона выберите «Ничего не оставлять»."
 after_keeping = "Система настраивается как при первом запуске. Блокировка экрана остаётся прежней, и система запросит её один раз после запуска."
+
+[about]
+system = "System"
+battery = "Battery"
+battery_storage = "Battery and storage"
+
+[home_wallpaper]
+none = "None"
+ridge = "Ridge"
+orbit = "Orbit"
+dots = "Dots"
+note = "The wallpaper sits behind the home page. Cards stay dark so text stays readable."

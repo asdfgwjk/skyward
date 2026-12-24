@@ -641,6 +641,9 @@ reset_keeping_backups = "Deslize para limpar, exceto os backups"
 reset_all = "Deslize para limpar todos os dados"
 
 [page]
+tools = "Ferramentas"
+more_tools = "Mais ferramentas"
+home_wallpaper = "Papel de parede da tela inicial"
 home = "Início"
 control_center = "Central de controle"
 choose_tiles = "Escolher blocos"
@@ -686,6 +689,10 @@ relabel = "Corrigir contextos SELinux"
 filesystems = "Sistemas de arquivos"
 
 [home]
+tile_install = "Flash a zip package"
+tile_backup = "Partitions and data"
+tile_restore = "Restore from a backup"
+tile_reboot = "System / recovery"
 tap_to_see_why = "Toque para ver o motivo"
 no_second_system = "Nenhum segundo sistema"
 
@@ -805,6 +812,10 @@ one = "Tente novamente em {n} segundo"
 many = "Tente novamente em {n} segundos"
 other = "Tente novamente em {n} segundos"
 [install]
+formats = "Package formats"
+target_slot = "Target slot"
+backup_hint = "Back up the current system before installing"
+backup_hint_note = "Save its partitions and data on the Backup page so you can restore them if something goes wrong."
 current_system = "Sistema atual"
 security_patch = "Patch de segurança"
 slot_detail = "{slot}, e uma atualização do sistema é instalada no slot {other}"
@@ -1416,6 +1427,7 @@ unreadable = "Este drive USB não pode ser lido"
 wanted = "Conecte um drive USB por OTG"
 
 [toast]
+slot_unbootable = "O slot {slot} está marcado como não inicializável, então não foi escolhido"
 slide_right = "Segure o botão redondo e deslize para a direita"
 hold_power = "Segure o botão liga/desliga"
 decrypt_first = "Descriptografe primeiro"
@@ -1630,6 +1642,8 @@ none = "Desativado"
 other_root = "Restaure primeiro a imagem boot do outro gerenciador de root; os dois não podem coexistir."
 
 [local]
+merge_after = "Mesclar após instalar"
+merge_after_note = "Mescle a atualização na recuperação logo após ela ser gravada, e não após a primeira inicialização do sistema."
 avb_on = "Ativado"
 avb_off = "Desativado"
 
@@ -1756,3 +1770,15 @@ lock_sub = "Igual ao de agora. O sistema pede uma vez depois de iniciar"
 system = "O sistema e as atualizações instaladas"
 same_key = "Esta redefinição não troca a chave de criptografia. Antes de vender ou doar o telefone, escolha “Não manter nada”."
 after_keeping = "O sistema se configura como na primeira inicialização. O bloqueio de tela é o mesmo de antes, e o sistema pede por ele uma vez depois de iniciar."
+
+[about]
+system = "System"
+battery = "Battery"
+battery_storage = "Battery and storage"
+
+[home_wallpaper]
+none = "None"
+ridge = "Ridge"
+orbit = "Orbit"
+dots = "Dots"
+note = "The wallpaper sits behind the home page. Cards stay dark so text stays readable."

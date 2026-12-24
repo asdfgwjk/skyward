@@ -621,6 +621,9 @@ reset_keeping_backups = "スライドして消去、バックアップは残す"
 reset_all = "スライドしてすべてのデータを消去"
 
 [page]
+tools = "ツール"
+more_tools = "その他のツール"
+home_wallpaper = "ホームの壁紙"
 home = "ホーム"
 control_center = "コントロールセンター"
 choose_tiles = "タイルを選択"
@@ -666,6 +669,10 @@ relabel = "SELinux コンテキストを修復"
 filesystems = "ファイルシステム"
 
 [home]
+tile_install = "Flash a zip package"
+tile_backup = "Partitions and data"
+tile_restore = "Restore from a backup"
+tile_reboot = "System / recovery"
 tap_to_see_why = "タップして原因を表示"
 no_second_system = "セカンドシステムなし"
 
@@ -783,6 +790,10 @@ try_later = "しばらくしてからもう一度お試しください"
 [decrypt.retry_in]
 other = "{n} 秒後にもう一度お試しください"
 [install]
+formats = "Package formats"
+target_slot = "Target slot"
+backup_hint = "Back up the current system before installing"
+backup_hint_note = "Save its partitions and data on the Backup page so you can restore them if something goes wrong."
 current_system = "現在のシステム"
 security_patch = "セキュリティパッチ"
 slot_detail = "{slot}、システムアップデートはスロット {other} にインストール"
@@ -1390,6 +1401,7 @@ unreadable = "この USB ドライブは読み取れません"
 wanted = "OTG で USB ドライブを接続してください"
 
 [toast]
+slot_unbootable = "スロット {slot} は起動不可としてマークされているため、選択されませんでした"
 slide_right = "丸いボタンを押したまま右へスライドしてください"
 hold_power = "電源ボタンを長押ししてください"
 decrypt_first = "先に復号してください"
@@ -1604,6 +1616,8 @@ none = "オフ"
 other_root = "先にもう一方の root マネージャーの boot イメージを復元してください。両方は共存できません。"
 
 [local]
+merge_after = "インストール後にマージする"
+merge_after_note = "システムの最初の起動後ではなく、更新が書き込まれた直後に、更新をリカバリにマージします。"
 avb_on = "オン"
 avb_off = "オフ"
 
@@ -1728,3 +1742,15 @@ lock_sub = "現在と同じです。システムの起動後に一度入力を�
 system = "システムとインストール済みのアップデート"
 same_key = "このリセットでは暗号鍵は変更されません。デバイスを売却または譲渡する前には、「何も残さない」を選択してください。"
 after_keeping = "システムは初回起動時と同じように初期設定されます。画面ロックは以前と同じで、システムの起動後に一度入力を求められます。"
+
+[about]
+system = "System"
+battery = "Battery"
+battery_storage = "Battery and storage"
+
+[home_wallpaper]
+none = "なし"
+ridge = "山稜"
+orbit = "軌道"
+dots = "ドット"
+note = "壁紙はホーム画面の背景に表示されます。カードは暗いままなので文字は読みやすいです。"

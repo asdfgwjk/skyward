@@ -641,6 +641,9 @@ reset_keeping_backups = "Scorri per cancellare, backup esclusi"
 reset_all = "Scorri per cancellare tutti i dati"
 
 [page]
+tools = "Strumenti"
+more_tools = "Altri strumenti"
+home_wallpaper = "Sfondo della home"
 home = "Home"
 control_center = "Centro di controllo"
 choose_tiles = "Scegli riquadri"
@@ -686,6 +689,10 @@ relabel = "Correggi contesti SELinux"
 filesystems = "File system"
 
 [home]
+tile_install = "Flash a zip package"
+tile_backup = "Partitions and data"
+tile_restore = "Restore from a backup"
+tile_reboot = "System / recovery"
 tap_to_see_why = "Tocca per vedere il motivo"
 no_second_system = "Nessun secondo sistema"
 
@@ -805,6 +812,10 @@ one = "Riprova tra {n} secondo"
 many = "Riprova tra {n} secondi"
 other = "Riprova tra {n} secondi"
 [install]
+formats = "Package formats"
+target_slot = "Target slot"
+backup_hint = "Back up the current system before installing"
+backup_hint_note = "Save its partitions and data on the Backup page so you can restore them if something goes wrong."
 current_system = "Sistema attuale"
 security_patch = "Patch di sicurezza"
 slot_detail = "{slot}, e un aggiornamento di sistema viene installato nello slot {other}"
@@ -1416,6 +1427,7 @@ unreadable = "Impossibile leggere questa unità USB"
 wanted = "Collega un'unità USB tramite OTG"
 
 [toast]
+slot_unbootable = "Lo slot {slot} è contrassegnato come non avviabile, quindi non è stato scelto"
 slide_right = "Tieni premuto il pulsante rotondo e scorri verso destra"
 hold_power = "Tieni premuto il tasto di accensione"
 decrypt_first = "Prima decripta"
@@ -1630,6 +1642,8 @@ none = "Disattivato"
 other_root = "Ripristina prima l'immagine boot dell'altro gestore root; i due non possono coesistere."
 
 [local]
+merge_after = "Unisci dopo l'installazione"
+merge_after_note = "Unisci l'aggiornamento in ripristino subito dopo la scrittura, anziché dopo il primo avvio del sistema."
 avb_on = "Attivo"
 avb_off = "Disattivato"
 
@@ -1756,3 +1770,15 @@ lock_sub = "Uguale a quello attuale. Il sistema lo chiede una volta dopo l'avvio
 system = "Il sistema e gli aggiornamenti installati"
 same_key = "Questo ripristino non cambia la chiave di crittografia. Prima di vendere o cedere il telefono, scegli “Non conservare nulla”."
 after_keeping = "Il sistema si configura come al primo avvio. Il blocco schermo è lo stesso di prima e il sistema lo chiede una volta dopo l'avvio."
+
+[about]
+system = "System"
+battery = "Battery"
+battery_storage = "Battery and storage"
+
+[home_wallpaper]
+none = "None"
+ridge = "Ridge"
+orbit = "Orbit"
+dots = "Dots"
+note = "The wallpaper sits behind the home page. Cards stay dark so text stays readable."

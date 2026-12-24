@@ -202,6 +202,8 @@ fn main() -> Result<()> {
             ("03-home-dark", Screen::Home, true),
             ("05-theme-light", Screen::Theme, false),
             ("05-theme-dark", Screen::Theme, true),
+            ("04-wallpaper-light", Screen::HomeWallpaper, false),
+            ("04-wallpaper-dark", Screen::HomeWallpaper, true),
         ] {
             let mut app = opened(screen, w, h, ppd);
             preview_theme(&mut app, dark);
@@ -209,6 +211,20 @@ fn main() -> Result<()> {
                 app.state.dual_boot = true;
                 app.state.wlan = Some(Wlan::default());
             }
+            let path = out.join(format!("{name}.png"));
+            write_png(&path, &whole_page(&mut app, &fonts, &info))?;
+            println!("wrote {}", path.display());
+        }
+        for (name, which, dark) in [
+            ("02-home-ridge-dark", 1u8, true),
+            ("02-home-orbit-light", 2, false),
+            ("02-home-dots-dark", 3, true),
+        ] {
+            let mut app = opened(Screen::Home, w, h, ppd);
+            preview_theme(&mut app, dark);
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
+            app.state.wallpaper = which;
             let path = out.join(format!("{name}.png"));
             write_png(&path, &whole_page(&mut app, &fonts, &info))?;
             println!("wrote {}", path.display());
@@ -1446,7 +1462,8 @@ fn main() -> Result<()> {
         // round button to save comes up, and the cursor stands after it.
         ("126-editor-changed-light", Screen::Files, false, &|app, f| {
             app.text_opened(f, "/data/adb/service.d/tune.sh".into(), Ok(Some(EDITOR_SAMPLE.into())), 0);
-            let l = editor::layout(&app.theme(), f);
+            let t = app.theme();
+            let l = editor::layout(&t, editor::cell(&t, f), editor::Under::Nothing);
             app.touch(Touch::Down(l.x0 + 30.0 * l.cell, l.y0 + l.pitch / 2.0), f, 100);
             app.touch(Touch::Up, f, 150);
             let keys = [Cap::Space, Cap::Show(Layer::Digits), Cap::Char('-'), Cap::Show(Layer::Letters), Cap::Char('x')];
@@ -1882,7 +1899,7 @@ fn whole_page(app: &mut App, f: &Fonts, info: &DeviceInfo) -> Canvas {
         fold.draw(&mut c, &t, &widgets::search_words(&t, f, fold.bar, fold.hint), 0.0);
     }
     if let Some(rows) = &frame.rows {
-        let cx = Ctx { t: &t, f, info, state: &state, term: None, band: None, web: None };
+        let cx = Ctx { t: &t, f, info, state: &state, term: None, band: None };
         for k in 0..rows.count() {
             let mut row = Canvas::new(c.w, (rows.edges[k + 1] - rows.edges[k]) as u32);
             pages::row(screen, &cx, k, &mut row);
@@ -2104,7 +2121,7 @@ fn render_tablet(out: &Path, cfg: &DeviceConfig, fonts: &Fonts, lang: Lang, pane
     let open_sidebar = |app: &mut App, target: Screen, dark: bool, now: &mut u64| -> Result<Canvas> {
         let mut canvas = Canvas::new(tw, th);
         let side_t = if dark { Theme::dark(sidebar_w, th, ppd) } else { Theme::light(sidebar_w, th, ppd) };
-        let cx = Ctx { t: &side_t, f: fonts, info: &info, state: &app.state, term: None, band: None, web: None };
+        let cx = Ctx { t: &side_t, f: fonts, info: &info, state: &app.state, term: None, band: None };
         let side_frame = pages::render(Screen::Home, &cx);
         let hit = side_frame
             .hits

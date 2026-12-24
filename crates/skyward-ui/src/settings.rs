@@ -48,6 +48,9 @@ pub struct Settings {
     /// Dawn through the day and Obsidian at night.
     #[serde(default)]
     pub night_theme: bool,
+    /// Wallpaper behind the home page: 0 none, 1 ridge, 2 orbit, 3 dots.
+    #[serde(default)]
+    pub wallpaper: u8,
     pub dark: bool,
     /// The brightness slider's place, from 0 at its left end to 1.
     pub brightness: f32,
@@ -221,6 +224,8 @@ pub struct Install {
     /// A zip's install script runs only if the zip was signed with one of
     /// the phone's update keys.
     pub check_signature: bool,
+    /// An update applied from the install page is merged there and then.
+    pub merge_after: bool,
     /// Skyward goes back into the recovery partitions an install writes
     /// over.
     pub keep_recovery: bool,
@@ -293,6 +298,7 @@ impl Settings {
             theme: Some(state.theme.id().to_string()),
             follow_system: state.follow_system_theme,
             night_theme: state.night_theme,
+            wallpaper: state.wallpaper,
             dark: state.dark,
             brightness: state.brightness,
             screen_off: SCREEN_OFF[state.screen_off].map_or(0, |ms| ms / 1000),
@@ -313,7 +319,11 @@ impl Settings {
             file_transfer: state.file_transfer,
             fast_charge: state.fast_charge,
             adb: state.adb,
-            install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
+            install: Install {
+                check_signature: state.check_signature,
+                merge_after: state.merge_after,
+                keep_recovery: state.keep_recovery,
+            },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
                 to: match state.backup_to {
@@ -398,6 +408,7 @@ impl Settings {
         state.theme = theme;
         state.follow_system_theme = self.follow_system;
         state.night_theme = self.night_theme;
+        state.wallpaper = self.wallpaper.min(3);
         state.dark = theme.dark();
         if (0.0..=1.0).contains(&self.brightness) {
             state.brightness = self.brightness;
@@ -533,6 +544,7 @@ impl Settings {
         }
         state.tiles = tiles;
         state.check_signature = self.install.check_signature;
+        state.merge_after = self.install.merge_after;
         state.keep_recovery = self.install.keep_recovery;
         state.backup = picked(&self.backup.parts, &PARTS);
         match self.backup.to.as_str() {

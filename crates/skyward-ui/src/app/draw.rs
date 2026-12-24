@@ -1162,42 +1162,37 @@ mod tests {
     #[test]
     fn the_home_card_tells_of_a_battery_too_low_to_install_on() {
         let f = fonts();
-        // Where the first row under the card starts: the card is that much
-        // taller with a notice in it.
-        let under = |i: &DeviceInfo| {
+        // The notice sits under the install card and the actions, as the
+        // madrid home draws it: it makes the page taller rather than
+        // moving the install card down.
+        let height = |i: &DeviceInfo| {
             let mut app = App::new(Screen::Home, W, H, PPD);
-            app.frame(&f, i)
-                .hits
-                .iter()
-                .find(|h| h.action == Action::Open(Screen::Install))
-                .expect("an install row")
-                .rect
-                .y
+            app.frame(&f, i).canvas.h
         };
-        let plain = under(&info());
+        let plain = height(&info());
         assert!(
-            under(&DeviceInfo {
+            height(&DeviceInfo {
                 battery: Some(battery_at(19, Charge::Discharging)),
                 ..info()
             }) > plain,
             "short of 20% unplugged"
         );
         assert_eq!(
-            under(&DeviceInfo {
+            height(&DeviceInfo {
                 battery: Some(battery_at(20, Charge::Discharging)),
                 ..info()
             }),
             plain
         );
         assert!(
-            under(&DeviceInfo {
+            height(&DeviceInfo {
                 battery: Some(battery_at(14, Charge::Charging)),
                 ..info()
             }) > plain,
             "short of 15% charging"
         );
         assert_eq!(
-            under(&DeviceInfo {
+            height(&DeviceInfo {
                 battery: Some(battery_at(16, Charge::Charging)),
                 ..info()
             }),
@@ -1230,8 +1225,8 @@ mod tests {
                 .iter()
                 .filter(|h| h.action == Action::Open(Screen::Slot))
                 .count(),
-            1,
-            "only the slot tag, not the next-boot notice"
+            0,
+            "the slot it runs from needs no notice"
         );
         app.set_boot_slots(Ok(slots(Slot::A)));
         assert_eq!(
@@ -1240,8 +1235,8 @@ mod tests {
                 .iter()
                 .filter(|h| h.action == Action::Open(Screen::Slot))
                 .count(),
-            2,
-            "the slot tag and the next-boot notice"
+            1,
+            "the next-boot notice opens the slot page"
         );
         assert_eq!(
             tap(&mut app, &f, &i, Action::Open(Screen::Slot)),

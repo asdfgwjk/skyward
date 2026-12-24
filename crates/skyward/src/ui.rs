@@ -1335,6 +1335,11 @@ fn set_slot(slot: skyward_vab::Slot) -> Result<skyward_vab::BootSlots, String> {
         skyward_systems::install::ensure_installed()?;
         let (binder, hardware) = (skyward_binder::driver::Binder::open()?, skyward_binder::driver::Binder::hardware()?);
         let control = skyward_vab::boot::BootControl::open(&binder, &hardware)?;
+        // Never leave the bootloader choosing a slot its boot control has
+        // marked unbootable: the next start would not find a system there.
+        let before = control.slots()?;
+        ensure!(before.active != slot, "slot {} already starts next", slot.letter());
+        ensure!(before.bootable[slot.number() as usize], "slot {} is marked unbootable, so it was not set active", slot.letter());
         control.set_active(slot)?;
         skyward_sys::kmsg(&format!("slot {} starts next", slot.letter()))?;
         control.slots()
@@ -1708,6 +1713,9 @@ struct Pages<'a> {
     /// Slots after the first that the same install wrote and the patch is
     /// still to write root into.
     auto_root_slots: Vec<skyward_vab::Slot>,
+    /// The root patches and erasures of an install are done, but a merge it
+    /// asked for is still writing: the phone leaves once that is done.
+    merge_leaves: bool,
     /// The terminal page's shell, from when the page first asks for one.
     shell: Option<pty::Shell>,
     /// The USB drive plugged in, looked for each second.
@@ -2077,6 +2085,7 @@ impl<'a> Pages<'a> {
             wpe_temp_confirms: 0,
             auto_root_leaves: false,
             auto_root_slots: Vec::new(),
+            merge_leaves: false,
             shell: None,
             plugged: None,
             seen: None,
@@ -2766,6 +2775,10 @@ impl Pages<'_> {
             let installed = matches!(ev, Told::Finished(Outcome::Installed { .. } | Outcome::Ran { .. }));
             let wipe_after = matches!(ev, Told::Finished(Outcome::Installed { wipe: true, .. }));
             let script_cache = matches!(ev, Told::Finished(Outcome::Ran { wipe_cache: true, .. }));
+            let merge_slot = match &ev {
+                Told::Finished(Outcome::Installed { slot, .. }) => Some(*slot),
+                _ => None,
+            };
             let auto_slots = match &ev {
                 Told::Finished(Outcome::Installed { slot, wipe: false, .. }) => vec![*slot],
                 Told::Finished(Outcome::Flashed { partition, slots }) if matches!(partition.as_str(), "boot" | "init_boot") => {
@@ -2812,6 +2825,7 @@ impl Pages<'_> {
                     Work::Update(update) => (installed, script_cache || (installed && update.wipe_cache)),
                     _ => (false, script_cache),
                 };
+                let leave_wanted = leaves;
                 let auto_root = match auto_slots.split_first() {
                     Some((first, rest)) => {
                         let started = self.start_auto_root(*first, now)?;
@@ -2834,6 +2848,33 @@ impl Pages<'_> {
                 }
                 if cache_after && !self.app.state.cache_partition {
                     skyward_sys::kmsg("the install asked for the cache partition to be erased, and the phone has none")?;
+                }
+                // An update whose snapshots are not merged cannot start:
+                // merge it here and now when the install page asks, before
+                // the phone is let go, whether the request would have left
+                // at once or not.
+                if let Some(slot) = merge_slot
+                    && self.app.state.merge_after
+                    && !wipe_after
+                    && self.merger.is_none()
+                {
+                    skyward_sys::kmsg(&format!("merging the update in slot {} after the install", slot.letter()))?;
+                    match merge::Merger::start(slot, true) {
+                        Ok(merger) => {
+                            self.merger = Some(merger);
+                            self.app.set_update(Standing::Merging(0.0));
+                            self.merge_leaves = leave_wanted;
+                            leaves = false;
+                        }
+                        Err(e) => {
+                            // Leaving now would leave the new slot
+                            // unmerged, which is a phone that cannot start.
+                            self.app.report(&skyward_ui::fmt::merge_failed(self.app.state.lang, &format!("{e:#}")), now);
+                            self.auto_root_leaves = false;
+                            self.erase_leaves = false;
+                            leaves = false;
+                        }
+                    }
                 }
                 if wipe_after {
                     ensure!(self.eraser.is_none(), "erasing is under way already");
@@ -2918,6 +2959,7 @@ impl Pages<'_> {
         }
         if !succeeded {
             self.auto_root_slots.clear();
+            self.merge_leaves = false;
             if let Some(why) = failure {
                 self.app.root_failed(&why, now);
             }
@@ -2941,6 +2983,8 @@ impl Pages<'_> {
     fn leave_when_ready(&mut self, now: u64) {
         if self.root_worker.is_some() || self.magisk_worker.is_some() {
             self.auto_root_leaves = true;
+        } else if self.merger.is_some() {
+            self.merge_leaves = true;
         } else if self.eraser.is_some() {
             self.erase_leaves = true;
         } else {
@@ -3729,10 +3773,14 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
     fn merge_told(&mut self, now: u64) -> Result<()> {
         let Some(m) = &self.merger else { return Ok(()) };
         let slot = self.info.slot.context("only an A/B phone merges an update")?;
+        let mut merged = false;
         for ev in m.events() {
             match ev {
                 merge::Event::Looked(look) => {
                     eprintln!("merge {look:?}");
+                    if matches!(look, Merge::Done | Merge::NeedsReboot) {
+                        merged = true;
+                    }
                     self.app.set_update(match look {
                         Merge::Going(done) => Standing::Merging(done),
                         Merge::Done | Merge::NeedsReboot => Standing::Merged,
@@ -3754,6 +3802,19 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             self.read_at = Instant::now();
             read_details(self.cfg, &mut self.info, &mut self.unread.details, &mut self.app)?;
             self.app.refresh();
+            if std::mem::take(&mut self.merge_leaves) {
+                // A merge that did not finish leaves the new slot unable to
+                // start; the phone stays here rather than restart into it,
+                // even where a root write of the same install is still to
+                // end.
+                if merged {
+                    self.leave_when_ready(now);
+                } else {
+                    self.auto_root_leaves = false;
+                    self.erase_leaves = false;
+                    skyward_sys::kmsg("the update is not merged, so the phone stays in the recovery")?;
+                }
+            }
         }
         Ok(())
     }

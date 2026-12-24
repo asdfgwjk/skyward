@@ -621,6 +621,9 @@ reset_keeping_backups = "滑动以清除，保留备份"
 reset_all = "滑动以清除全部数据"
 
 [page]
+tools = "快捷工具"
+more_tools = "更多工具"
+home_wallpaper = "首页壁纸"
 home = "主页"
 control_center = "控制中心"
 choose_tiles = "选择磁贴"
@@ -666,6 +669,10 @@ relabel = "修复 SELinux 上下文"
 filesystems = "文件系统"
 
 [home]
+tile_install = "刷入 zip 包"
+tile_backup = "分区与数据"
+tile_restore = "从备份还原"
+tile_reboot = "系统 / recovery"
 tap_to_see_why = "点按查看原因"
 no_second_system = "未安装第二系统"
 
@@ -783,6 +790,10 @@ try_later = "请稍后重试"
 [decrypt.retry_in]
 other = "请在 {n} 秒后重试"
 [install]
+formats = "安装包格式"
+target_slot = "目标槽位"
+backup_hint = "安装前建议先备份当前系统"
+backup_hint_note = "回到备份页保存分区与数据，出问题时可以恢复。"
 current_system = "当前系统"
 security_patch = "安全补丁"
 slot_detail = "{slot}，系统更新将安装到槽位 {other}"
@@ -1390,6 +1401,7 @@ unreadable = "无法读取该 U 盘"
 wanted = "请通过 OTG 连接 U 盘"
 
 [toast]
+slot_unbootable = "槽位 {slot} 已被标记为无法启动，未切换"
 slide_right = "请按住圆形按钮向右滑动"
 hold_power = "请按住电源键"
 decrypt_first = "请先完成「解密」"
@@ -1604,6 +1616,8 @@ none = "关闭"
 other_root = "请先恢复另一个 Root 的原厂 boot，两者不能共存。"
 
 [local]
+merge_after = "安装后合并"
+merge_after_note = "更新写入后立即在 recovery 中合并，不等系统启动；会多花一些时间。"
 avb_on = "开启"
 avb_off = "关闭"
 
@@ -1728,3 +1742,15 @@ lock_sub = "与现在相同，系统启动后需要输入一次"
 system = "系统和已安装的更新"
 same_key = "这种清除不更换加密密钥。转让或出售手机前，请选择「不保留」。"
 after_keeping = "系统将像首次开机一样重新设置。锁屏密码与清除前相同，系统启动后需要输入一次。"
+
+[about]
+system = "系统"
+battery = "电量"
+battery_storage = "电池与存储"
+
+[home_wallpaper]
+none = "无"
+ridge = "山脊"
+orbit = "轨道"
+dots = "点阵"
+note = "壁纸显示在首页背景，卡片仍保持深色，文字清晰易读。"

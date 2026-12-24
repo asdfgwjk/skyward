@@ -38,6 +38,8 @@ pub enum Switch {
     /// Run a zip's install script only if the zip was signed with one of
     /// the phone's update keys.
     Signature,
+    /// Merge an update right after the install writes it.
+    MergeAfter,
     /// Write Skyward back into the recovery partitions an install writes
     /// over.
     KeepRecovery,

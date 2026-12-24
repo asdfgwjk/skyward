@@ -71,6 +71,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::TimeZones(_)
         | Screen::SkywardUpdate
         | Screen::Wallpaper
+        | Screen::HomeWallpaper
         | Screen::Layout
         | Screen::HomeOrder
         | Screen::HomeTitle
@@ -342,7 +343,7 @@ impl App {
                     term,
                     band: None,
                 };
-                let frame = pages::home_with_active(&cx, desired_active);
+                let frame = pages::home_split(&cx, desired_active);
                 sp.height = frame.height(&t);
                 sp.frame = Some(frame);
                 sp.clamp_scroll(h);
@@ -379,7 +380,7 @@ impl App {
             let pressed = t.pressed();
             let band = Band { rows: (y, y + rh), cols: (x, x + rw) };
             let cx = Ctx { t: &pressed, f, info, state, term, band: Some(band) };
-            let down = pages::home_with_active(&cx, desired_active).canvas;
+            let down = pages::home_split(&cx, desired_active).canvas;
             assert_eq!((down.w, down.h), (page.w, page.h), "a sidebar row held down lays out identically");
             sp.row_art = Some((page.crop(x, y, rw, rh), down.crop(x, y, rw, rh)));
         }

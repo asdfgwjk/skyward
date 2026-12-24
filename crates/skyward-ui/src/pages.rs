@@ -216,6 +216,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Control => control(cx),
         Screen::Tiles => tiles(cx),
         Screen::Wallpaper => wallpaper(cx),
+        Screen::HomeWallpaper => home_wallpaper(cx),
         Screen::Layout => layout(cx),
         Screen::HomeOrder => home_order(cx),
         Screen::HomeTitle => home_title(cx),
@@ -953,15 +954,9 @@ fn home_alerts(cx: &Ctx, c: &mut Canvas, y: f32) -> Option<(f32, Vec<Hit>)> {
     ))
 }
 
-/// Recovery home, now the dashboard the madrid build draws: the device and
-/// its state, the quick actions, the tools that are used most, and the
-/// sections the user arranged below them.
-pub fn home(cx: &Ctx) -> Frame {
-    home_with_active(cx, None)
-}
-
-/// [`home`] with `active` screen highlighted for split-pane navigation sidebars.
-pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
+/// The home page the split-pane sidebar draws: every section and entry,
+/// the way a tablet navigates its sidebar.
+pub(crate) fn home_split(cx: &Ctx, active: Option<Screen>) -> Frame {
     let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
     let m = &t.m;
     // A light home keeps the glass baseline's lavender field; a dark theme
@@ -1247,6 +1242,9 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
                 };
                 Some(home_group_menu(t, f, l, heading, &entries, group, data_text))
             }
+            // The split sidebar lists every entry itself; it has no
+            // more-tools pop-up.
+            HomeGroupId::More => None,
         })
     } else {
         None
@@ -1257,6 +1255,457 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     frame.fold = None;
     frame.menu = menu;
     frame
+}
+
+/// The recovery home page, the dashboard the madrid build draws.
+pub fn home(cx: &Ctx) -> Frame {
+    home_with_active(cx, None)
+}
+
+/// [`home`] with `active` screen highlighted for split-pane navigation sidebars.
+pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
+    if active.is_some() {
+        return home_split(cx, active);
+    }
+    let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
+    let mut c = long_page(cx);
+    paint_wallpaper(&mut c, &t, cx.state.wallpaper);
+    let mut out = Vec::new();
+    // The home layout page can give this page a title; without one the
+    // cards start right under the status bar.
+    let head = !cx.state.home_title.is_empty();
+    let title = if head { cx.state.home_title.clone() } else { HOME_TITLE.to_string() };
+    let top = if head { t.m.content_top } else { t.m.dp(84.0) };
+    let cards_top = top;
+
+    let sub = match &i.os_version {
+        Some(v) => format!("{} · {v}", i.codename),
+        None => i.codename.clone(),
+    };
+    // Under the phone's name the card holds only what asks for something to
+    // be done: a battery too low to install on, an update waiting to merge,
+    // and a restart into the slot the system does not run from now.
+    let low = match i.battery.as_ref().and_then(skyward_install::battery_refusal) {
+        Some(Refusal::Battery { level, charging }) => Some(fmt::battery_low(l, level, charging)),
+        _ => None,
+    };
+    let next = match (i.slot, &cx.state.boot_slots) {
+        (Some(now), Some(Ok(slots))) if slots.active != now => Some(fmt::next_boot(l, slots.active, now)),
+        _ => None,
+    };
+    let mut rows = Vec::new();
+    let mut opens = Vec::new();
+    if let Some((title, note)) = &low {
+        rows.push(Row::new(title).icon(RED, Icon::Battery).subtitle(note).trail(Trail::None));
+        opens.push(None);
+    }
+    if let Some(note) = fmt::snapshot_note(l, &i.snapshot) {
+        rows.push(Row::new(fmt::snapshot(l, &i.snapshot)).icon(ORANGE, Icon::Layers).subtitle(note).trail(Trail::Arrow));
+        opens.push(Some(Action::Open(Screen::Update)));
+    }
+    if let Some((title, note)) = &next {
+        rows.push(Row::new(title).icon(ORANGE, Icon::Power).subtitle(note).trail(Trail::Arrow));
+        opens.push(Some(Action::Open(Screen::Slot)));
+    }
+    if cx.state.system_notice.is_some() {
+        let why = l.pick(texts::home::TAP_TO_SEE_WHY);
+        rows.push(Row::new(l.pick(texts::systems::SECOND_FAILED)).icon(RED, Icon::Systems).subtitle(why).trail(Trail::Arrow));
+        opens.push(Some(Action::Open(Screen::Systems)));
+    }
+    // What the recovery started without, each with the way to the log
+    // that says why.
+    for missing in &cx.state.missing {
+        use texts::home::missing as said;
+        let title = l.pick(match missing {
+            Missing::Vibration => said::VIBRATION,
+            Missing::Brightness => said::BRIGHTNESS,
+            Missing::Settings => said::SETTINGS,
+            Missing::Details => said::DETAILS,
+        });
+        rows.push(Row::new(title).icon(ORANGE, Icon::Log).subtitle(l.pick(said::WHY)).trail(Trail::Arrow));
+        opens.push(Some(Action::Open(Screen::Logs)));
+    }
+    // ---- Card-style home: neutral graphite cards on the theme's own ground.
+    // No decorative glow: hierarchy comes from the card sizes, the strong
+    // accent slab for Install, and the quiet hairline grid below it.
+    let m = &t.m;
+    let x = m.margin;
+    let w = m.w as f32 - x * 2.0;
+    let r_card = m.dp(16.0);
+    let hair = m.dp(0.67);
+    let accent = t.pal.accent;
+    let bright = 0.2126 * accent.r as f32 + 0.7152 * accent.g as f32 + 0.0722 * accent.b as f32;
+    let on_accent = if bright > 150.0 { Rgba::rgb(7, 14, 11) } else { Rgba::rgb(255, 255, 255) };
+    let edge = mix(t.pal.card, t.pal.text, if t.dark { 0.10 } else { 0.08 });
+    let hairline = mix(t.pal.card, t.pal.text, if t.dark { 0.12 } else { 0.10 });
+    let tile = mix(t.pal.card, t.pal.text, if t.dark { 0.025 } else { 0.02 });
+    let tile_edge = mix(tile, t.pal.text, if t.dark { 0.08 } else { 0.07 });
+    let pad = m.dp(16.67);
+
+    // ===== compact top row: device card + battery card =====
+    let top_gap = m.dp(6.67);
+    let th = m.dp(126.67);
+    let left_w = (w - top_gap) * 0.6197;
+    let right_x = x + left_w + top_gap;
+    let right_w = w - top_gap - left_w;
+    let left_pad = m.dp(14.67);
+    let lx = x + left_pad;
+    let inner_x = x + pad;
+
+    c.fill_round_rect(x, top, left_w, th, r_card, t.pal.card);
+    c.stroke_round_rect(x, top, left_w, th, r_card, hair, edge);
+    let version = format!("Skyward {VERSION}");
+    c.text_vc(&f.body, &version, lx, top + m.dp(12.0), m.dp(8.0), t.pal.subtitle, None);
+    c.text_vc(&f.strong, &i.model, lx, top + m.dp(30.67), m.dp(19.33), t.pal.text, Some(left_w - left_pad * 2.0));
+    c.text_vc(&f.body, &sub, lx, top + m.dp(47.67), m.dp(9.0), t.pal.subtitle, Some(left_w - left_pad * 2.0));
+    c.fill_rect(lx, top + m.dp(59.33), left_w - left_pad * 2.0, hair, hairline);
+
+    c.text_vc(&f.body, l.pick(texts::specs::STORAGE), lx, top + m.dp(68.33), m.dp(8.33), t.pal.subtitle, None);
+    let bar_w = left_w - left_pad * 2.0;
+    if let Some((free, total)) = i.storage.as_ref().and_then(|s| s.free.map(|free| (free, s.total.max(1)))) {
+        let text = format!("{} / {}", fmt::bytes(free), fmt::capacity(total));
+        let vw = c.text_width(&f.body, &text, m.dp(8.33));
+        c.text_vc(&f.body, &text, lx + bar_w - vw, top + m.dp(68.33), m.dp(8.33), t.pal.text, None);
+        let bar_y = top + m.dp(78.67);
+        let bar_h = m.dp(4.0);
+        c.fill_round_rect(lx, bar_y, bar_w, bar_h, bar_h / 2.0, t.pal.track);
+        let shown = (free as f32 / total as f32).clamp(0.0, 1.0);
+        c.fill_round_rect(lx, bar_y, bar_w * shown, bar_h, bar_h / 2.0, accent);
+    }
+
+    let pill_y = top + m.dp(92.67);
+    let pill_h = m.dp(15.33);
+    let pill_px = m.dp(8.0);
+    let mut pill_x = lx;
+    let slot_text = i.slot.map(|slot| crate::texts::slot::named(l, slot.letter()));
+    let data_text = fmt::data(l, &cx.state.data).to_string();
+    let root_text = kernel_su_value(cx)
+        .or_else(|| magisk_value(cx))
+        .unwrap_or_else(|| l.pick(crate::texts::kernel_su::NOT_INSTALLED).to_string());
+    for (text, dot) in [
+        (slot_text, accent),
+        (Some(data_text), t.pal.text),
+        (Some(root_text), accent),
+    ] {
+        if let Some(text) = text {
+            let tw = c.text_width(&f.body, &text, pill_px);
+            let pw = tw + m.dp(19.33);
+            c.fill_round_rect(pill_x, pill_y, pw, pill_h, pill_h / 2.0, mix(t.pal.card, t.pal.text, 0.05));
+            c.stroke_round_rect(pill_x, pill_y, pw, pill_h, pill_h / 2.0, hair, mix(t.pal.card, t.pal.text, 0.12));
+            c.fill_circle(pill_x + m.dp(6.67), pill_y + pill_h / 2.0, m.dp(2.0), dot);
+            c.text_vc(&f.body, &text, pill_x + m.dp(14.33), pill_y + pill_h / 2.0, pill_px, t.pal.text, None);
+            pill_x += pw + m.dp(4.0);
+        }
+    }
+
+    let na = "—".to_string();
+    let health = i.battery.as_ref().and_then(|b| match (b.full, b.design) {
+        (Some(full), Some(design)) if design > 0 => Some(format!("{}%", (full * 100 + design / 2) / design)),
+        _ => None,
+    }).unwrap_or_else(|| na.clone());
+    let cycles = i.battery.as_ref().and_then(|b| b.cycles.map(|n| texts::specs::cycles(l, n))).unwrap_or_else(|| na.clone());
+    let temp = i.battery.as_ref().and_then(|b| b.temp.map(fmt::celsius)).unwrap_or_else(|| na.clone());
+    let voltage = i.battery.as_ref().and_then(|b| b.voltage.map(fmt::volts)).unwrap_or_else(|| na.clone());
+
+    // the battery card: the ring, its two lines of health numbers
+    c.fill_round_rect(right_x, top, right_w, th, r_card, t.pal.card);
+    c.stroke_round_rect(right_x, top, right_w, th, r_card, hair, edge);
+    c.text_vc(&f.body, l.pick(texts::about::BATTERY), right_x + m.dp(10.67), top + m.dp(12.0), m.dp(8.0), t.pal.subtitle, None);
+    let ring_cx = right_x + right_w / 2.0;
+    let ring_cy = top + m.dp(48.67);
+    let ring_r = m.dp(20.67);
+    let ring_t = m.dp(3.67);
+    c.stroke_circle(ring_cx, ring_cy, ring_r, ring_t, t.pal.track);
+    if let Some(b) = &i.battery {
+        let level = b.level.min(100);
+        let sweep = std::f32::consts::TAU * level as f32 / 100.0;
+        if sweep > 0.0 {
+            c.stroke_arc(ring_cx, ring_cy, ring_r, -std::f32::consts::FRAC_PI_2, sweep, ring_t, accent);
+        }
+        c.text_center(&f.heading, &format!("{level}%"), ring_cx, ring_cy - m.dp(4.0), m.dp(13.33), t.pal.text);
+        c.text_center(&f.body, fmt::charge(l, b.charge), ring_cx, ring_cy + m.dp(9.0), m.dp(6.33), accent);
+    } else {
+        c.text_center(&f.heading, "--", ring_cx, ring_cy, m.dp(13.33), t.pal.subtitle);
+    }
+    let line1 = format!("{} {}  ·  {} {}", l.pick(texts::specs::HEALTH), health, l.pick(texts::specs::CHARGE_CYCLES), cycles);
+    c.text_center_in(&f.body, &line1, ring_cx, top + m.dp(95.0), m.dp(8.33), mix(t.pal.text, t.pal.subtitle, 0.15), right_w - m.dp(16.0));
+    let line2 = format!("{} {}  ·  {} {}", l.pick(texts::specs::TEMPERATURE), temp, l.pick(texts::specs::VOLTAGE), voltage);
+    c.text_center_in(&f.body, &line2, ring_cx, top + m.dp(108.67), m.dp(8.33), mix(t.pal.text, t.pal.subtitle, 0.15), right_w - m.dp(16.0));
+    let vw = c.text_width(&f.body, &version, m.dp(8.0));
+    out.push(Hit { rect: Rect::new(lx - m.dp(4.0), top, vw + m.dp(16.0), m.dp(22.0)), action: Action::Open(Screen::Search) });
+    out.push(Hit { rect: Rect::new(x, top + m.dp(20.0), w, th - m.dp(20.0)), action: Action::Open(Screen::About) });
+
+    // one slim note card for the hardware, system and security facts
+    let dy = top + th + m.dp(6.67);
+    let dh = m.dp(53.33);
+    let strip_bg = if t.dark { mix(t.pal.card, Rgba::rgb(0, 0, 0), 0.25) } else { t.pal.card };
+    c.fill_round_rect(x, dy, w, dh, m.dp(10.67), strip_bg);
+    c.stroke_round_rect(x, dy, w, dh, m.dp(10.67), hair, edge);
+    let strip_pad = m.dp(14.67);
+    let soc_text = soc(l, i).unwrap_or("—").to_string();
+    let mut facts: Vec<String> = Vec::new();
+    if let Some(ram) = i.ram_kib {
+        facts.push(format!("{} RAM", fmt::ram(ram).replace(' ', "")));
+    }
+    if let (Some(screen), Some(panel)) = (i.screen, i.panel) {
+        facts.push(format!("{screen:.1}″ {}×{}", panel.0, panel.1));
+    }
+    let hw_right = facts.join(" · ");
+    c.text_vc(&f.heading, &soc_text, x + strip_pad, dy + m.dp(14.0), m.dp(8.67), mix(t.pal.text, t.pal.subtitle, 0.15), None);
+    let hw_w = c.text_width(&f.body, &hw_right, m.dp(8.0));
+    c.text_vc(&f.body, &hw_right, x + w - strip_pad - hw_w, dy + m.dp(14.0), m.dp(8.0), t.pal.subtitle, None);
+    let mut sys_parts: Vec<String> = Vec::new();
+    if let Some(android) = &i.android {
+        sys_parts.push(format!("Android {android}"));
+    }
+    if let Some(p) = &i.security_patch {
+        sys_parts.push(format!("{} {:04}-{:02}-{:02}", l.pick(texts::install::SECURITY_PATCH), p.year, p.month, p.day));
+    }
+    if let Some(kernel) = &i.kernel {
+        sys_parts.push(format!("{} {}", l.pick(texts::specs::KERNEL_VERSION), kernel.split('-').next().unwrap_or(kernel)));
+    }
+    let sys_line = sys_parts.join(" · ");
+    c.text_vc(&f.body, &sys_line, x + strip_pad, dy + m.dp(27.67), m.dp(8.33), mix(t.pal.text, t.pal.subtitle, 0.10), Some(w - strip_pad * 2.0));
+    let mut sec_parts: Vec<String> = Vec::new();
+    if let Some(unlocked) = i.boot.unlocked {
+        sec_parts.push(format!("Bootloader {}", l.pick(if unlocked { texts::specs::UNLOCKED } else { texts::specs::LOCKED })));
+    }
+    if let Some(verified) = &i.boot.verified {
+        sec_parts.push(format!("{} {}", l.pick(texts::specs::VERIFIED_BOOT), fmt::verified(l, verified)));
+    }
+    let sec_line = sec_parts.join(" · ");
+    c.text_vc(&f.body, &sec_line, x + strip_pad, dy + m.dp(41.33), m.dp(8.33), accent, Some(w - strip_pad * 2.0));
+    let mut y = dy + dh;
+
+    // ===== install hero: big title, format chips, and a dark arrow button =====
+    let install_y = y + m.dp(8.0);
+    let install_h = m.dp(110.0);
+    c.fill_round_rect(x, install_y, w, install_h, r_card, accent);
+    c.stroke_round_rect(x + 1.0, install_y + 1.0, w - 2.0, install_h - 2.0, r_card - 1.0, hair, mix(accent, Rgba::rgb(255, 255, 255), 0.30));
+    c.text_vc(&f.strong, l.pick(texts::page::INSTALL), inner_x, install_y + m.dp(33.67), m.dp(28.0), on_accent, None);
+    c.text_vc(&f.body, l.pick(texts::home::TILE_INSTALL), inner_x, install_y + m.dp(61.0), m.dp(10.33), mix(on_accent, accent, 0.20), None);
+    let mut chip_x = inner_x;
+    let chip_y = install_y + m.dp(74.67);
+    let chip_h = m.dp(15.33);
+    for label in ["ZIP", "IMG", "OTA"] {
+        let chip_px = m.dp(8.0);
+        let tw = c.text_width(&f.body, label, chip_px);
+        let cw = tw + m.dp(14.0);
+        c.fill_round_rect(chip_x, chip_y, cw, chip_h, chip_h / 2.0, mix(accent, Rgba::rgb(0, 0, 0), 0.14));
+        c.stroke_round_rect(chip_x, chip_y, cw, chip_h, chip_h / 2.0, hair, mix(accent, Rgba::rgb(0, 0, 0), 0.30));
+        c.text_center(&f.body, label, chip_x + cw / 2.0, chip_y + chip_h / 2.0, chip_px, on_accent);
+        chip_x += cw + m.dp(4.0);
+    }
+    let bs = m.dp(64.0);
+    let bxx = x + w - m.dp(13.33) - bs;
+    let byy = install_y + (install_h - bs) / 2.0;
+    let icon_bg = mix(accent, Rgba::rgb(0, 0, 0), 0.82);
+    c.fill_round_rect(bxx, byy, bs, bs, m.dp(18.67), icon_bg);
+    c.stroke_round_rect(bxx, byy, bs, bs, m.dp(18.67), hair, mix(icon_bg, accent, 0.30));
+    icons::glyph(&mut c, Icon::Install, bxx + bs / 2.0, byy + bs / 2.0, m.dp(34.67), mix(accent, Rgba::rgb(255, 255, 255), 0.35));
+    out.push(Hit { rect: Rect::new(x, install_y, w, install_h), action: Action::Open(Screen::Install) });
+    y = install_y + install_h + m.dp(8.0);
+
+    // ===== three quiet action cards =====
+    let ay = y;
+    let ah = m.dp(104.0);
+    let action_gap = m.dp(6.67);
+    let cw = (w - action_gap * 2.0) / 3.0;
+    let blue = Rgba::rgb(0x5c, 0x9b, 0xff);
+    let green = Rgba::rgb(0x3d, 0xcd, 0x96);
+    let amber = Rgba::rgb(0xf0, 0xaa, 0x55);
+    let actions = [
+        (l.pick(texts::page::BACKUP), l.pick(texts::home::TILE_BACKUP), Icon::Backup, blue, Screen::Backup),
+        (l.pick(texts::page::RESTORE), l.pick(texts::home::TILE_RESTORE), Icon::Restore, green, Screen::Restore),
+        (l.pick(texts::page::REBOOT), l.pick(texts::home::TILE_REBOOT), Icon::Power, amber, Screen::Reboot),
+    ];
+    for (k, (title, detail, icon, color, screen)) in actions.iter().enumerate() {
+        let bx = x + (cw + action_gap) * k as f32;
+        c.fill_round_rect(bx, ay, cw, ah, m.dp(13.33), t.pal.card);
+        c.stroke_round_rect(bx, ay, cw, ah, m.dp(13.33), hair, edge);
+        let icx = bx + m.dp(27.33);
+        let icy = ay + m.dp(26.33);
+        c.fill_circle(icx, icy, m.dp(16.0), mix(t.pal.card, *color, if t.dark { 0.20 } else { 0.13 }));
+        icons::glyph(&mut c, *icon, icx, icy, m.dp(17.0), *color);
+        widgets::chevron(&mut c, t, bx + cw - m.dp(18.0), ay + m.dp(26.0), t.pal.chevron);
+        c.text_vc(&f.heading, title, bx + m.dp(11.33), ay + m.dp(68.67), m.dp(15.33), t.pal.text, None);
+        c.text_vc(&f.body, detail, bx + m.dp(11.33), ay + m.dp(87.33), m.dp(9.0), t.pal.subtitle, None);
+        out.push(Hit { rect: Rect::new(bx, ay, cw, ah), action: Action::Open(*screen) });
+    }
+    y = ay + ah + m.dp(20.0);
+
+    if !rows.is_empty() {
+        let alerts = widgets::list_active(&mut c, t, f, y, &rows, None);
+        for (&rect, open) in alerts.rows.iter().zip(&opens) {
+            if let Some(action) = open {
+                out.push(Hit { rect, action: *action });
+            }
+        }
+        y = alerts.bottom + m.card_gap;
+    }
+
+    // ===== tools, a quiet 2-column grid inside one card =====
+    let mut tools: Vec<(String, Icon, Option<String>, Action, Rgba)> = Vec::new();
+    if let Some(wl) = &cx.state.wlan {
+        tools.push((l.pick(texts::page::WLAN).to_string(), Icon::Wlan, Some(fmt::wlan_value(l, wl).to_string()), Action::Open(Screen::Wlan), accent));
+    }
+    let starts = systems_value(cx);
+    if cx.state.offers(Screen::Systems) {
+        tools.push((l.pick(texts::page::DUAL_BOOT).to_string(), Icon::Systems, starts.clone(), Action::Open(Screen::Systems), accent));
+    }
+    // Ace 6: the mobile-data page, with the SIM switches and the live
+    // signal, is a tool of its own here.
+    let cellular = match &cx.state.cellular {
+        Cellular::Off => l.among("已关闭", "已關閉", "Off"),
+        Cellular::Starting => l.among("启动中", "啟動中", "Starting"),
+        Cellular::On(_) if cx.state.cellular_link.connected => l.among("已连接", "已連線", "Connected"),
+        Cellular::On(_) => l.among("已打开", "已開啟", "On"),
+        Cellular::Stopping => l.among("停止中", "停止中", "Stopping"),
+        Cellular::Failed(_) => l.among("失败", "失敗", "Failed"),
+    };
+    tools.push((
+        l.among("移动数据", "移動數據", "Mobile data").to_string(),
+        Icon::Phone,
+        Some(cellular.to_string()),
+        Action::Open(Screen::Cellular),
+        GREEN,
+    ));
+    tools.push((l.pick(texts::page::MOUNT).to_string(), Icon::Mount, None, Action::Open(Screen::Mount), t.pal.subtitle));
+    tools.push((l.pick(texts::page::DECRYPT).to_string(), Icon::Lock, Some(fmt::data(l, &cx.state.data).to_string()), Action::Open(Screen::Decrypt), accent));
+    tools.push((l.pick(texts::page::ADVANCED).to_string(), Icon::More, None, Action::Open(Screen::Advanced), t.pal.subtitle));
+    tools.push((l.pick(texts::page::SETTINGS).to_string(), Icon::Gear, None, Action::Open(Screen::Settings), t.pal.subtitle));
+    tools.push((l.pick(texts::page::WIPE).to_string(), Icon::Wipe, None, Action::Open(Screen::Wipe), t.pal.danger));
+    // Everything else the Ace 6 tree can open, in the order the home
+    // layout page holds it: a pop-up, the way the older home page opened
+    // its sections.
+    tools.push((
+        l.pick(texts::page::MORE_TOOLS).to_string(),
+        Icon::More,
+        None,
+        Action::HomeGroup(HomeGroupId::More),
+        t.pal.subtitle,
+    ));
+
+    let tools_y = y;
+    let cell_x = x + m.dp(8.0);
+    let cell_gap = m.dp(6.0);
+    let cell_w = (w - m.dp(16.0) - cell_gap) / 2.0;
+    let cell_h = m.dp(78.67);
+    let grid_rows = (tools.len() + 1) / 2;
+    let tools_h = m.dp(32.0) + grid_rows as f32 * cell_h + grid_rows.saturating_sub(1) as f32 * cell_gap + m.dp(8.0);
+    let tools_bg = if t.dark { mix(t.pal.card, Rgba::rgb(0, 0, 0), 0.25) } else { t.pal.card };
+    c.fill_round_rect(x, tools_y, w, tools_h, r_card, tools_bg);
+    c.stroke_round_rect(x, tools_y, w, tools_h, r_card, hair, edge);
+    c.text_vc(&f.heading, l.pick(texts::page::TOOLS), x + pad, tools_y + m.dp(17.0), m.dp(10.0), mix(t.pal.text, t.pal.subtitle, 0.2), None);
+    let count_text = format!("{}", tools.len());
+    let count_w = c.text_width(&f.body, &count_text, m.dp(8.0));
+    c.text_vc(&f.body, &count_text, x + w - pad - count_w, tools_y + m.dp(17.0), m.dp(8.0), t.pal.value, None);
+
+    let cell_y0 = tools_y + m.dp(32.0);
+    for (k, (title, icon, value, action, tint)) in tools.iter().enumerate() {
+        let col = k % 2;
+        let row = k / 2;
+        let tx = cell_x + (cell_w + cell_gap) * col as f32;
+        let ty = cell_y0 + (cell_h + cell_gap) * row as f32;
+        let active_tile = active.is_some_and(|a| *action == Action::Open(a));
+        let tile_fill = if active_tile { mix(tile, accent, 0.10) } else { tile };
+        let tile_stroke = if active_tile { accent } else { tile_edge };
+        c.fill_round_rect(tx, ty, cell_w, cell_h, m.dp(10.0), tile_fill);
+        c.stroke_round_rect(tx, ty, cell_w, cell_h, m.dp(10.0), hair, tile_stroke);
+        let icx = tx + m.dp(21.0);
+        let icy = ty + cell_h / 2.0;
+        c.fill_circle(icx, icy, m.dp(14.0), mix(tile, *tint, if t.dark { 0.22 } else { 0.12 }));
+        let gsize = match icon {
+            Icon::Wlan => m.dp(18.67),
+            Icon::Gear => m.dp(13.33),
+            _ => m.dp(15.33),
+        };
+        icons::glyph(&mut c, *icon, icx, icy, gsize, *tint);
+        let ink = if *action == Action::Open(Screen::Wipe) { t.pal.danger } else { t.pal.text };
+        let value_px = m.dp(9.0);
+        let mut vw = 0.0;
+        if let Some(value) = value {
+            vw = c.text_width(&f.body, value, value_px);
+            c.text_vc(&f.body, value, tx + cell_w - m.dp(22.0) - vw, icy, value_px, t.pal.subtitle, None);
+        }
+        let title_max = (cell_w - m.dp(42.67) - m.dp(22.0) - vw - if vw > 0.0 { m.dp(4.0) } else { 0.0 }).max(m.dp(20.0));
+        c.text_vc(&f.heading, &title, tx + m.dp(42.67), icy, m.dp(14.33), ink, Some(title_max));
+        widgets::chevron(&mut c, t, tx + cell_w - m.dp(12.0), icy, t.pal.chevron);
+        out.push(Hit { rect: Rect::new(tx, ty, cell_w, cell_h), action: *action });
+    }
+
+    let footer_y = tools_y + tools_h + m.dp(8.0);
+    c.text_center(&f.body, &format!("Skyward Recovery {VERSION}"), x + w / 2.0, footer_y, m.dp(8.0), t.pal.value);
+    let bottom = footer_y + m.dp(10.0);
+    // A pop-up over the home page: the "More tools" list, or a group an
+    // older home page or a test opened. Its entries follow the arrangement
+    // the home layout page keeps.
+    let data_text = fmt::data(l, &cx.state.data).to_string();
+    let menu = cx.state.home_group.and_then(|group| {
+        let (heading, entries): (String, Vec<Entry>) = match group {
+            HomeGroupId::Fixed => (
+                home_fixed_group_label(l).to_string(),
+                crate::app::fixed_actions()
+                    .into_iter()
+                    .filter(|entry| cx.state.offers(entry.screen()))
+                    .collect(),
+            ),
+            HomeGroupId::Section(at) => {
+                let section = cx.state.home_sections.get(at)?;
+                let entries: Vec<Entry> = section
+                    .entries
+                    .iter()
+                    .copied()
+                    .filter(|entry| !home_fixed(*entry) && cx.state.offers(entry.screen()))
+                    .collect();
+                if entries.is_empty() {
+                    return None;
+                }
+                let heading = if section.name.is_empty() {
+                    l.among("更多", "更多", "More")
+                } else {
+                    crate::app::section_name(l, &section.name)
+                };
+                (heading.to_string(), entries)
+            }
+            HomeGroupId::More => (
+                l.pick(texts::page::MORE_TOOLS).to_string(),
+                crate::app::flattened(&cx.state.home_sections)
+                    .into_iter()
+                    .filter(|entry| !home_on_page(*entry) && cx.state.offers(entry.screen()))
+                    .collect(),
+            ),
+        };
+        if entries.is_empty() {
+            return None;
+        }
+        Some(home_group_menu(t, f, l, &heading, &entries, group, &data_text))
+    });
+    // However little it holds, the page scrolls far enough to fold its bar away.
+    let height = fitted(t, bottom);
+    let mut frame = Frame::new(t, c.crop_height(height), out, title, cards_top);
+    frame.header = head;
+    frame.back = false;
+    frame.fold = None;
+    frame.menu = menu;
+    frame
+}
+
+/// The entries the home page draws itself, so the "More tools" list keeps
+/// only the others.
+fn home_on_page(entry: Entry) -> bool {
+    matches!(
+        entry,
+        Entry::Install
+            | Entry::Backup
+            | Entry::Restore
+            | Entry::Reboot
+            | Entry::Mount
+            | Entry::Decrypt
+            | Entry::Advanced
+            | Entry::Settings
+            | Entry::Wipe
+    )
 }
 
 /// The wireless file transfer: the folder offered, whether the service
@@ -1837,7 +2286,14 @@ pub fn theme_page(cx: &Ctx) -> Frame {
     );
     y += m.card_gap;
 
+    let wall = match s.wallpaper {
+        1 => texts::home_wallpaper::RIDGE,
+        2 => texts::home_wallpaper::ORBIT,
+        3 => texts::home_wallpaper::DOTS,
+        _ => texts::home_wallpaper::NONE,
+    };
     let rows = [
+        Row::new(l.pick(texts::page::HOME_WALLPAPER)).trail(Trail::Value(l.pick(wall))),
         Row::new(l.among("跟随系统", "跟隨系統", "Follow system"))
             .subtitle(l.among(
                 "按安装系统的深色模式自动选择",
@@ -1857,6 +2313,7 @@ pub fn theme_page(cx: &Ctx) -> Frame {
     out.extend(hits(
         &list.rows,
         &[
+            Action::Open(Screen::HomeWallpaper),
             Action::Toggle(Switch::FollowSystemTheme),
             Action::Toggle(Switch::NightTheme),
         ],
@@ -3662,32 +4119,20 @@ pub fn reboot(cx: &Ctx) -> Frame {
 /// where a package can come from.
 pub fn install(cx: &Ctx) -> Frame {
     let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
+    let m = &t.m;
     let mut c = long_page(cx);
-    let top = t.m.content_top;
-    let mut facts = Vec::new();
-    if let Some(v) = &i.os_version {
-        facts.push((l.pick(texts::install::CURRENT_SYSTEM), v.clone()));
-    }
-    if let Some(p) = &i.security_patch {
-        facts.push((l.pick(texts::install::SECURITY_PATCH), fmt::patch(l, p)));
-    }
-    if let Some(s) = i.slot {
-        facts.push((l.pick(texts::slot::CURRENT), texts::install::slot_detail(l, s.letter(), s.other().letter())));
-    }
-    let ways = l.pick(texts::install::WAYS);
-    let y = if facts.is_empty() {
-        widgets::section_first(&mut c, t, f, top, ways)
-    } else {
-        let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::common::THIS_PHONE));
-        let y = widgets::info_card(&mut c, t, f, y, &facts);
-        widgets::section(&mut c, t, f, y, ways)
-    };
-    let mut rows = Vec::new();
-    if let Some(note) = fmt::snapshot_note(l, &i.snapshot) {
-        rows.push(Row::new(fmt::snapshot(l, &i.snapshot)).icon(ORANGE, Icon::Layers).subtitle(note).trail(Trail::None));
-    }
-    // Internal storage opens with the data partition, which the decrypt
-    // page opens or tells why it does not.
+    let top = m.content_top;
+    let x = m.margin;
+    let w = m.w as f32 - x * 2.0;
+    let mut out = Vec::new();
+    let accent = t.pal.accent;
+    let bright = 0.2126 * accent.r as f32 + 0.7152 * accent.g as f32 + 0.0722 * accent.b as f32;
+    let on_accent = if bright > 150.0 { Rgba::rgb(7, 14, 11) } else { Rgba::rgb(255, 255, 255) };
+    let hair = m.dp(0.67);
+    let edge = mix(t.pal.card, t.pal.text, if t.dark { 0.10 } else { 0.08 });
+    let hairline = mix(t.pal.card, t.pal.text, if t.dark { 0.12 } else { 0.10 });
+    let r_card = m.dp(16.0);
+
     let data = &cx.state.data;
     let (storage, from_storage) = if data.storage_open() {
         (texts::install::CHOOSE_IN_STORAGE, Action::Open(Screen::Choose(Place::Storage)))
@@ -3696,40 +4141,200 @@ pub fn install(cx: &Ctx) -> Frame {
     } else {
         (texts::decrypt::NEEDED, Action::Open(Screen::Decrypt))
     };
-    // The drive's page waits for one to be plugged in, and says why one
-    // that is cannot be read.
     let usb = match &cx.state.usb_drive {
         Some(UsbDrive::Shown) => texts::install::CHOOSE_ON_USB_DRIVE,
         Some(UsbDrive::Unreadable(_)) => texts::usb_drive::UNREADABLE,
         None => texts::usb_drive::WANTED,
     };
-    rows.push(Row::new(install_title(l, Source::File(Place::Storage))).icon(BLUE, Icon::Phone).subtitle(l.pick(storage)));
-    rows.push(Row::new(install_title(l, Source::File(Place::UsbDrive))).icon(PURPLE, Icon::UsbDrive).subtitle(l.pick(usb)));
     let sideload = l.pick(texts::install::SIDELOAD);
-    rows.push(Row::new(install_title(l, Source::Computer)).icon(GREEN, Icon::Usb).subtitle(sideload));
-    let methods = widgets::list(&mut c, t, f, y, &rows);
-    let from_usb = Action::Open(Screen::Choose(Place::UsbDrive));
-    let mut out = hits(&methods.rows[methods.rows.len() - 3..], &[from_storage, from_usb, Action::Sideload]);
-    // A phone that can hold a second system installs one from here too.
+
+    // ===== system + target-slot summary =====
+    let sy = top;
+    let sh = m.dp(110.0);
+    c.fill_round_rect(x, sy, w, sh, r_card, t.pal.card);
+    c.stroke_round_rect(x, sy, w, sh, r_card, hair, edge);
+    let lx = x + m.dp(13.33);
+    c.text_vc(&f.body, l.pick(texts::install::CURRENT_SYSTEM), lx, sy + m.dp(13.0), m.dp(8.67), t.pal.subtitle, None);
+    let os_text = i.os_version.clone().unwrap_or_else(|| "—".to_string());
+    c.text_vc(&f.strong, &os_text, lx, sy + m.dp(30.67), m.dp(14.67), t.pal.text, Some(w - m.dp(94.0)));
+    let mut subline = String::new();
+    if let Some(android) = &i.android {
+        subline.push_str(&format!("Android {android}"));
+    }
+    if let Some(p) = &i.security_patch {
+        if !subline.is_empty() {
+            subline.push_str(" · ");
+        }
+        subline.push_str(&format!("{} {:04}-{:02}-{:02}", l.pick(texts::install::SECURITY_PATCH), p.year, p.month, p.day));
+    }
+    c.text_vc(&f.body, &subline, lx, sy + m.dp(46.67), m.dp(8.33), t.pal.subtitle, Some(w - m.dp(94.0)));
+    c.fill_rect(lx, sy + m.dp(58.0), w - m.dp(26.67), hair, hairline);
+    if let Some(slot) = i.slot {
+        let detail = texts::install::slot_detail(l, slot.letter(), slot.other().letter());
+        c.text_vc(&f.body, &detail, lx, sy + m.dp(74.0), m.dp(8.67), accent, Some(w - m.dp(40.0)));
+        let bs = m.dp(29.33);
+        let box_gap = m.dp(13.33);
+        let right = x + w - m.dp(13.33);
+        let bx = right - bs * 2.0 - box_gap;
+        let by = sy + m.dp(14.0);
+        let label_y = sy + m.dp(7.33);
+        c.text_center_in(&f.body, l.pick(texts::slot::CURRENT), bx + bs / 2.0, label_y, m.dp(7.33), t.pal.subtitle, bs + m.dp(14.0));
+        c.text_center_in(&f.body, l.pick(texts::install::TARGET_SLOT), bx + bs + box_gap + bs / 2.0, label_y, m.dp(7.33), t.pal.subtitle, bs + m.dp(14.0));
+        c.fill_round_rect(bx, by, bs, bs, m.dp(10.0), accent);
+        c.text_center(&f.strong, &slot.letter().to_string(), bx + bs / 2.0, by + bs / 2.0, m.dp(14.67), on_accent);
+        let ax = bx + bs + box_gap;
+        c.fill_round_rect(ax, by, bs, bs, m.dp(10.0), mix(t.pal.card, accent, 0.12));
+        c.stroke_round_rect(ax, by, bs, bs, m.dp(10.0), m.dp(1.0), accent);
+        c.text_center(&f.strong, &slot.other().letter().to_string(), ax + bs / 2.0, by + bs / 2.0, m.dp(14.67), accent);
+        let mid_y = by + bs / 2.0;
+        let a0 = bx + bs + m.dp(2.67);
+        let a1 = ax - m.dp(2.0);
+        c.line(a0, mid_y, a1, mid_y, m.dp(1.33), t.pal.subtitle);
+        c.fill_convex(&[(a1 - m.dp(3.33), mid_y - m.dp(2.67)), (a1, mid_y), (a1 - m.dp(3.33), mid_y + m.dp(2.67))], t.pal.subtitle);
+    }
+    let mut y = sy + sh;
+
+    // ===== ways to install =====
+    let ways_y = y + m.dp(12.0);
+    c.text_vc(&f.heading, l.pick(texts::install::WAYS), x, ways_y, m.dp(9.33), mix(t.pal.text, t.pal.subtitle, 0.2), None);
+    y = ways_y + m.dp(12.67);
+
+    let primary_h = m.dp(72.0);
+    c.fill_round_rect(x, y, w, primary_h, m.dp(13.33), mix(t.pal.card, accent, 0.10));
+    c.stroke_round_rect(x, y, w, primary_h, m.dp(13.33), hair, mix(edge, accent, 0.32));
+    let icx = x + m.dp(30.0);
+    let icy = y + primary_h / 2.0;
+    c.fill_circle(icx, icy, m.dp(16.67), accent);
+    icons::glyph(&mut c, Icon::Phone, icx, icy, m.dp(18.67), on_accent);
+    let ptx = icx + m.dp(27.33);
+    c.text_vc(&f.strong, install_title(l, Source::File(Place::Storage)), ptx, y + m.dp(26.0), m.dp(12.0), t.pal.text, None);
+    c.text_vc(&f.body, l.pick(storage), ptx, y + m.dp(44.0), m.dp(8.67), t.pal.subtitle, Some(w - m.dp(62.0)));
+    widgets::chevron(&mut c, t, x + w - m.dp(22.0), icy, accent);
+    out.push(Hit { rect: Rect::new(x, y, w, primary_h), action: from_storage });
+    y += primary_h + m.dp(6.67);
+
+    let mgap = m.dp(6.67);
+    let mw = (w - mgap) / 2.0;
+    let mh = m.dp(68.0);
+    // internal storage is drawn above; here the other two ways
+    let bx1 = x;
+    let bx2 = x + mw + mgap;
+    c.fill_round_rect(bx1, y, mw, mh, m.dp(13.33), t.pal.card);
+    c.stroke_round_rect(bx1, y, mw, mh, m.dp(13.33), hair, edge);
+    c.fill_circle(bx1 + m.dp(21.33), y + m.dp(22.67), m.dp(14.0), mix(t.pal.card, PURPLE, if t.dark { 0.22 } else { 0.13 }));
+    icons::glyph(&mut c, Icon::UsbDrive, bx1 + m.dp(21.33), y + m.dp(22.67), m.dp(15.33), PURPLE);
+    widgets::chevron(&mut c, t, bx1 + mw - m.dp(14.67), y + m.dp(20.0), t.pal.chevron);
+    c.text_vc(&f.strong, install_title(l, Source::File(Place::UsbDrive)), bx1 + m.dp(10.67), y + m.dp(46.67), m.dp(11.33), t.pal.text, Some(mw - m.dp(21.33)));
+    c.text_vc(&f.body, l.pick(usb), bx1 + m.dp(10.67), y + m.dp(60.0), m.dp(8.33), t.pal.subtitle, Some(mw - m.dp(21.33)));
+
+    c.fill_round_rect(bx2, y, mw, mh, m.dp(13.33), t.pal.card);
+    c.stroke_round_rect(bx2, y, mw, mh, m.dp(13.33), hair, edge);
+    c.fill_circle(bx2 + m.dp(21.33), y + m.dp(22.67), m.dp(14.0), mix(t.pal.card, GREEN, if t.dark { 0.22 } else { 0.13 }));
+    icons::glyph(&mut c, Icon::Usb, bx2 + m.dp(21.33), y + m.dp(22.67), m.dp(15.33), GREEN);
+    widgets::chevron(&mut c, t, bx2 + mw - m.dp(14.67), y + m.dp(20.0), t.pal.chevron);
+    c.text_vc(&f.strong, install_title(l, Source::Computer), bx2 + m.dp(10.67), y + m.dp(46.67), m.dp(11.33), t.pal.text, Some(mw - m.dp(21.33)));
+    c.text_vc(&f.body, sideload, bx2 + m.dp(10.67), y + m.dp(60.0), m.dp(8.33), t.pal.subtitle, Some(mw - m.dp(21.33)));
+
+    out.push(Hit { rect: Rect::new(bx1, y, mw, mh), action: Action::Open(Screen::Choose(Place::UsbDrive)) });
+    out.push(Hit { rect: Rect::new(bx2, y, mw, mh), action: Action::Sideload });
+    y += mh + m.dp(9.33);
+
+    if let Some(note) = fmt::snapshot_note(l, &i.snapshot) {
+        let row = Row::new(fmt::snapshot(l, &i.snapshot)).icon(ORANGE, Icon::Layers).subtitle(note).trail(Trail::None);
+        let snap = widgets::list(&mut c, t, f, y, &[row]);
+        y = snap.bottom + m.card_gap;
+    }
+
+    // what may be installed: a card whose wrapped body is the page's own wording
     let what = l.pick(match cx.state.dual_boot {
         true => texts::install::WHAT_WITH_SECOND_SYSTEM,
         false => texts::install::WHAT,
     });
-    let y = widgets::footnote(&mut c, t, f, methods.bottom, what);
-    let y = widgets::section(&mut c, t, f, y, l.pick(texts::common::OPTIONS));
-    let check = Row::new(l.pick(texts::install::VERIFY_SIGNATURES)).trail(Trail::Switch(cx.state.check_signature));
-    let signature = widgets::list(&mut c, t, f, y, &[check]);
-    out.extend(hits(&signature.rows, &[Action::Toggle(Switch::Signature)]));
-    let mut y = widgets::footnote(&mut c, t, f, signature.bottom, l.pick(texts::install::VERIFY_SIGNATURES_NOTE));
+    let body_px = m.dp(8.0);
+    let text_x = x + m.dp(13.33);
+    let max_w = w - m.dp(26.67);
+    let lines = widgets::wrap(&c, &f.body, what, body_px, max_w);
+    let fmt_h = m.dp(37.0) + lines.len() as f32 * m.dp(13.0);
+    let fmt_bg = if t.dark { mix(t.pal.card, Rgba::rgb(0, 0, 0), 0.25) } else { t.pal.card };
+    c.fill_round_rect(x, y, w, fmt_h, m.dp(13.33), fmt_bg);
+    c.stroke_round_rect(x, y, w, fmt_h, m.dp(13.33), hair, edge);
+    c.text_vc(&f.heading, l.pick(texts::install::FORMATS), text_x, y + m.dp(15.33), m.dp(9.33), mix(t.pal.text, t.pal.subtitle, 0.2), None);
+    let chip_px = m.dp(6.67);
+    let chip_h = m.dp(14.0);
+    let mut chip_x = x + w - m.dp(13.33);
+    for label in ["SPARSE", "IMG", "ZIP"] {
+        let cw = c.text_width(&f.body, label, chip_px) + m.dp(10.0);
+        chip_x -= cw;
+        c.stroke_round_rect(chip_x, y + m.dp(12.0), cw, chip_h, chip_h / 2.0, hair, accent.with_alpha(170));
+        c.text_center(&f.body, label, chip_x + cw / 2.0, y + m.dp(12.0) + chip_h / 2.0, chip_px, accent);
+        chip_x -= m.dp(3.33);
+    }
+    let mut line_y = y + m.dp(34.0);
+    for line in &lines {
+        c.text_top(&f.body, line, text_x, line_y, body_px, if t.dark { t.pal.text } else { t.pal.info }, None);
+        line_y += m.dp(13.0);
+    }
+    y += fmt_h + m.dp(16.0);
+
+    // ===== options =====
+    let opt_label = y + m.dp(12.0);
+    c.text_vc(&f.heading, l.pick(texts::common::OPTIONS), x, opt_label, m.dp(9.33), mix(t.pal.text, t.pal.subtitle, 0.2), None);
+    y = opt_label + m.dp(12.67);
+    let oy = y;
+    let oh = m.dp(108.0);
+    c.fill_round_rect(x, oy, w, oh, r_card, t.pal.card);
+    c.stroke_round_rect(x, oy, w, oh, r_card, hair, edge);
+    let sw = m.dp(34.67);
+    let sx = x + w - m.dp(13.33) - sw;
+    install_switch(&mut c, t, sx, oy + m.dp(20.0), cx.state.check_signature);
+    install_switch(&mut c, t, sx, oy + m.dp(74.0), cx.state.merge_after);
+    c.fill_rect(x + m.dp(13.33), oy + m.dp(54.0), w - m.dp(26.67), hair, hairline);
+    c.text_vc(&f.heading, l.pick(texts::install::VERIFY_SIGNATURES), x + m.dp(13.33), oy + m.dp(16.0), m.dp(10.67), t.pal.text, None);
+    c.text_vc(&f.body, l.pick(texts::install::VERIFY_SIGNATURES_NOTE), x + m.dp(13.33), oy + m.dp(30.0), m.dp(8.0), t.pal.subtitle, Some(w - m.dp(62.0)));
+    c.text_vc(&f.heading, l.pick(texts::local::MERGE_AFTER), x + m.dp(13.33), oy + m.dp(70.0), m.dp(10.67), t.pal.text, None);
+    c.text_vc(&f.body, l.pick(texts::local::MERGE_AFTER_NOTE), x + m.dp(13.33), oy + m.dp(84.0), m.dp(8.0), t.pal.subtitle, Some(w - m.dp(62.0)));
+    out.push(Hit { rect: Rect::new(x, oy, w, m.dp(54.0)), action: Action::Toggle(Switch::Signature) });
+    out.push(Hit { rect: Rect::new(x, oy + m.dp(54.0), w, m.dp(54.0)), action: Action::Toggle(Switch::MergeAfter) });
+    y = oy + oh;
+
     if cx.state.recovery_partitions {
         let row = Row::new(l.pick(texts::install::FLASH_SKYWARD_AGAIN)).trail(Trail::Switch(cx.state.keep_recovery));
-        let options = widgets::list(&mut c, t, f, y + t.m.card_gap, &[row]);
-        out.extend(hits(&options.rows, &[Action::Toggle(Switch::KeepRecovery)]));
-        y = widgets::footnote(&mut c, t, f, options.bottom, l.pick(texts::install::FLASH_SKYWARD_AGAIN_NOTE));
+        let opts = widgets::list(&mut c, t, f, y + t.m.card_gap, &[row]);
+        out.extend(hits(&opts.rows, &[Action::Toggle(Switch::KeepRecovery)]));
+        y = widgets::footnote(&mut c, t, f, opts.bottom, l.pick(texts::install::FLASH_SKYWARD_AGAIN_NOTE));
     }
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::INSTALL), top)
+
+    // ===== a backup reminder; tapping it goes to the Backup page =====
+    let ry = y + m.dp(10.67);
+    let rh = m.dp(48.0);
+    c.fill_round_rect(x, ry, w, rh, m.dp(12.0), t.pal.card);
+    c.stroke_round_rect(x, ry, w, rh, m.dp(12.0), hair, edge);
+    let rcx = x + m.dp(23.33);
+    let rcy = ry + rh / 2.0;
+    c.fill_circle(rcx, rcy, m.dp(11.33), mix(t.pal.card, accent, 0.18));
+    c.text_center(&f.strong, "i", rcx, rcy, m.dp(13.33), accent);
+    let rtx = x + m.dp(42.0);
+    c.text_vc(&f.heading, l.pick(texts::install::BACKUP_HINT), rtx, ry + m.dp(18.0), m.dp(10.0), t.pal.text, Some(w - m.dp(60.0)));
+    c.text_vc(&f.body, l.pick(texts::install::BACKUP_HINT_NOTE), rtx, ry + m.dp(34.67), m.dp(8.0), t.pal.subtitle, Some(w - m.dp(60.0)));
+    widgets::chevron(&mut c, t, x + w - m.dp(16.67), rcy, t.pal.chevron);
+    out.push(Hit { rect: Rect::new(x, ry, w, rh), action: Action::Open(Screen::Backup) });
+
+    let footer_y = ry + rh + m.dp(42.0);
+    c.text_center(&f.body, &format!("Skyward Recovery {VERSION}"), x + w / 2.0, footer_y, m.dp(8.0), t.pal.value);
+    let bottom = footer_y + m.dp(10.0);
+    Frame::new(t, fit(c, t, bottom), out, l.pick(texts::page::INSTALL), top)
 }
 
+/// The switch drawn inside the install options card (whole row is the hit).
+fn install_switch(c: &mut Canvas, t: &Theme, x: f32, cy: f32, on: bool) {
+    let w = t.m.dp(34.67);
+    let h = t.m.dp(18.67);
+    let r = h / 2.0;
+    c.fill_round_rect(x, cy - r, w, h, r, if on { t.pal.accent } else { mix(t.pal.card, t.pal.text, 0.10) });
+    let kr = (h - t.m.dp(4.0)) / 2.0;
+    let kx = if on { x + w - r } else { x + r };
+    c.fill_circle(kx, cy, kr, Rgba::rgb(255, 255, 255));
+}
 /// How installing from `source` is named: on the install page, and as the
 /// title of the page that installs.
 fn install_title(l: Lang, source: Source) -> &'static str {
@@ -7615,4 +8220,151 @@ mod tests {
         assert!(app_row(&app, PURPLE).image.is_some(), "the app's own icon is drawn when it has one");
     }
 
+}
+
+/// Draw one layer of a mountain silhouette: trapezoids under each line segment.
+fn wallpaper_ridge_layer(c: &mut Canvas, x0: f32, y0: f32, w: f32, h: f32, pts: &[(f32, f32)], base: f32, fill: Rgba, edge: Rgba, thick: f32) {
+    for p in pts.windows(2) {
+        let (ax, ay) = (x0 + p[0].0 * w, y0 + p[0].1 * h);
+        let (bx, by) = (x0 + p[1].0 * w, y0 + p[1].1 * h);
+        c.fill_convex(&[(ax, ay), (bx, by), (bx, base), (ax, base)], fill);
+        c.line(ax, ay, bx, by, thick, edge);
+    }
+    if base < y0 + h {
+        c.fill_rect(x0, base, w, y0 + h - base, fill);
+    }
+}
+
+/// The wallpaper behind the home page. Drawn before the home cards; the cards
+/// stay opaque, so the pattern is visible around them and in the top margin.
+fn paint_wallpaper(c: &mut Canvas, t: &Theme, which: u8) {
+    if which == 0 {
+        return;
+    }
+    let w = t.m.w as f32;
+    let h = t.m.h as f32;
+    let accent = t.pal.accent;
+    let thick = t.m.dp(1.0);
+    match which {
+        1 => {
+            c.fill_rect(0.0, 0.0, w, h, Rgba::rgb(0x0b, 0x14, 0x20));
+            for i in 0..28u32 {
+                let sx = w * (((i * 37) % 97) as f32 + 0.5) / 97.0;
+                let sy = t.m.dp(4.0) + t.m.dp(62.0) * (((i * 53) % 89) as f32 / 89.0);
+                c.fill_circle(sx, sy, t.m.dp(0.5) + t.m.dp(0.4) * (i % 2) as f32, mix(Rgba::rgb(0x0b, 0x14, 0x20), Rgba::rgb(255, 255, 255), 0.32));
+            }
+            c.fill_circle(w * 0.80, h * 0.047, t.m.dp(22.0), mix(accent, Rgba::rgb(255, 255, 255), 0.08));
+            let far = Rgba::rgb(0x39, 0x50, 0x66);
+            let mid = Rgba::rgb(0x22, 0x32, 0x47);
+            let near = Rgba::rgb(0x0a, 0x10, 0x17);
+            wallpaper_ridge_layer(c, 0.0, 0.0, w, h, &[(0.0, 0.64), (0.10, 0.50), (0.20, 0.60), (0.33, 0.39), (0.43, 0.57), (0.55, 0.48), (0.68, 0.65), (0.79, 0.55), (0.90, 0.64), (1.0, 0.57)], h * 0.64, far, mix(far, accent, 0.42), thick);
+            wallpaper_ridge_layer(c, 0.0, 0.0, w, h, &[(0.0, 0.77), (0.15, 0.63), (0.27, 0.73), (0.39, 0.55), (0.51, 0.74), (0.63, 0.62), (0.78, 0.79), (0.92, 0.68), (1.0, 0.74)], h * 0.77, mid, mix(mid, accent, 0.32), thick);
+            wallpaper_ridge_layer(c, 0.0, 0.0, w, h, &[(0.0, 0.88), (0.14, 0.77), (0.28, 0.88), (0.42, 0.76), (0.58, 0.92), (0.72, 0.80), (0.87, 0.92), (1.0, 0.82)], h * 0.88, near, mix(near, accent, 0.43), thick);
+        }
+        2 => {
+            c.fill_rect(0.0, 0.0, w, h, Rgba::rgb(0x0b, 0x0d, 0x14));
+            let cx = w * 0.70;
+            let cy = h * 0.045;
+            for (i, k) in [0.17f32, 0.29, 0.42, 0.56, 0.71].iter().enumerate() {
+                let r = w * *k;
+                c.stroke_circle(cx, cy, r, t.m.dp(1.0), mix(Rgba::rgb(0x2b, 0x30, 0x40), accent, i as f32 * 0.12));
+            }
+            c.fill_circle(cx - w * 0.42, cy + w * 0.42, t.m.dp(4.0), accent);
+            c.fill_circle(cx + w * 0.56, cy + w * 0.56, t.m.dp(4.0), Rgba::rgb(0x6e, 0xa8, 0xff));
+            c.fill_circle(cx, cy, t.m.dp(7.0), mix(accent, Rgba::rgb(255, 255, 255), 0.12));
+        }
+        3 => {
+            let bg = Rgba::rgb(0x0b, 0x0b, 0x0d);
+            c.fill_rect(0.0, 0.0, w, h, bg);
+            let step = t.m.dp(20.0);
+            let mut j = 0i32;
+            let mut y = step * 0.5;
+            while y < h {
+                let mut i = 0i32;
+                let mut x = step * 0.5;
+                while x < w {
+                    let t01 = 0.25 + 0.55 * (i as f32 / (w / step)) * (j as f32 / (h / step));
+                    let r = t.m.dp(0.8) + t.m.dp(0.6) * t01;
+                    let col = if (i * 17 + j * 31) % 43 == 0 { accent } else { mix(bg, Rgba::rgb(0xd1, 0xd7, 0xe0), 0.10 + t01 * 0.16) };
+                    c.fill_circle(x, y, r, col);
+                    i += 1;
+                    x += step;
+                }
+                j += 1;
+                y += step;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Small sample of a wallpaper for its choice card, inside the given box.
+fn paint_wallpaper_sample(c: &mut Canvas, t: &Theme, x: f32, y: f32, w: f32, h: f32, which: u8) {
+    let thick = t.m.dp(0.67);
+    match which {
+        1 => {
+            c.fill_rect(x, y, w, h, Rgba::rgb(0x0b, 0x14, 0x20));
+            c.fill_circle(x + w * 0.78, y + h * 0.35, h * 0.15, t.pal.accent);
+            wallpaper_ridge_layer(c, x, y, w, h, &[(0.0, 0.62), (0.12, 0.42), (0.25, 0.62), (0.38, 0.34), (0.50, 0.60), (0.65, 0.48), (0.78, 0.68), (0.90, 0.55), (1.0, 0.68)], y + h * 0.75, Rgba::rgb(0x39, 0x50, 0x66), mix(Rgba::rgb(0x39, 0x50, 0x66), t.pal.accent, 0.42), thick);
+            wallpaper_ridge_layer(c, x, y, w, h, &[(0.0, 0.82), (0.16, 0.68), (0.30, 0.82), (0.46, 0.64), (0.62, 0.86), (0.78, 0.72), (0.92, 0.86), (1.0, 0.80)], y + h * 0.94, Rgba::rgb(0x1a, 0x28, 0x37), mix(Rgba::rgb(0x1a, 0x28, 0x37), t.pal.accent, 0.36), thick);
+        }
+        2 => {
+            c.fill_rect(x, y, w, h, Rgba::rgb(0x0b, 0x0d, 0x14));
+            let cx = x + w * 0.65;
+            let cy = y + h * 0.5;
+            for (i, k) in [0.17f32, 0.29, 0.42, 0.56].iter().enumerate() {
+                c.stroke_circle(cx, cy, h * *k, thick, mix(Rgba::rgb(0x2b, 0x30, 0x40), t.pal.accent, i as f32 * 0.14));
+            }
+            c.fill_circle(cx + h * 0.29 * 0.86, cy - h * 0.29 * 0.5, h * 0.035, t.pal.accent);
+            c.fill_circle(cx, cy, h * 0.04, mix(t.pal.accent, Rgba::rgb(255, 255, 255), 0.12));
+        }
+        3 => {
+            c.fill_rect(x, y, w, h, Rgba::rgb(0x0b, 0x0b, 0x0d));
+            let step = (h / 8.0).max(t.m.dp(3.0));
+            let mut yy = y + step * 0.5;
+            let mut j = 0;
+            while yy < y + h {
+                let mut xx = x + step * 0.5;
+                let mut i = 0;
+                while xx < x + w {
+                    let col = if (i + j * 3) % 23 == 0 { t.pal.accent } else { mix(Rgba::rgb(0x0b, 0x0b, 0x0d), Rgba::rgb(0xd1, 0xd7, 0xe0), 0.16 + ((i + j) % 5) as f32 * 0.03) };
+                    c.fill_circle(xx, yy, (h * 0.008).max(1.1), col);
+                    i += 1; xx += step;
+                }
+                j += 1; yy += step;
+            }
+        }
+        _ => {
+            c.fill_rect(x, y, w, h, Rgba::rgb(0, 0, 0));
+            c.line(x + w * 0.38, y + h * 0.4, x + w * 0.62, y + h * 0.6, thick * 2.0, Rgba::rgb(0x3a, 0x3d, 0x44));
+            c.line(x + w * 0.62, y + h * 0.4, x + w * 0.38, y + h * 0.6, thick * 2.0, Rgba::rgb(0x3a, 0x3d, 0x44));
+        }
+    }
+}
+
+/// The Wallpaper page: four presets, in the same graphite cards as the theme page.
+pub fn home_wallpaper(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let gap = m.dp(12.0);
+    let w = (m.w as f32 - m.margin * 2.0 - gap) / 2.0;
+    let h = m.dp(146.0);
+    let names = [texts::home_wallpaper::NONE, texts::home_wallpaper::RIDGE, texts::home_wallpaper::ORBIT, texts::home_wallpaper::DOTS];
+    for (i, name) in names.iter().enumerate() {
+        let x = m.margin + (i % 2) as f32 * (w + gap);
+        let y = top + (i / 2) as f32 * (h + gap);
+        c.fill_round_rect(x, y, w, h, m.dp(22.0), t.pal.card);
+        paint_wallpaper_sample(&mut c, t, x + m.dp(10.0), y + m.dp(10.0), w - m.dp(20.0), h - m.dp(56.0), i as u8);
+        c.text_top(&f.heading, l.pick(*name), x + m.dp(16.0), y + h - m.dp(37.0), m.row_title_px, t.pal.text, Some(w - m.dp(32.0)));
+        if s.wallpaper == i as u8 {
+            c.stroke_round_rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, m.dp(21.0), m.dp(2.0), t.pal.accent);
+        }
+        out.push(Hit { rect: Rect::new(x, y, w, h), action: Action::HomeWallpaper(i as u8) });
+    }
+    let bottom = top + 2.0 * (h + gap) - gap;
+    let note = widgets::footnote(&mut c, t, f, bottom + m.dp(6.0), l.pick(texts::home_wallpaper::NOTE));
+    Frame::new(t, c.crop_height(fitted(t, note)), out, l.pick(texts::page::HOME_WALLPAPER), top)
 }

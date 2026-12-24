@@ -85,6 +85,7 @@ pub(super) fn spot(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> 
     }
     if app.screen() == Screen::Home {
         let groups = std::iter::once(HomeGroupId::Fixed)
+            .chain(std::iter::once(HomeGroupId::More))
             .chain((0..app.state.home_sections.len()).map(HomeGroupId::Section));
         for group in groups {
             app.state.home_group = Some(group);
