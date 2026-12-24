@@ -3287,15 +3287,19 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                     fields.insert(name.trim(), value.trim());
                 }
             }
-            let slot = fields.get("slot").and_then(|v| v.parse::<u8>().ok());
-            let bars = fields.get("bars").and_then(|v| v.parse::<u8>().ok());
-            let valid = fields.get("valid") == Some(&"1");
-            if valid && slot == Some(link.data_sim) && let Some(bars) = bars.filter(|b| *b <= 4) {
-                let index = (link.data_sim.saturating_sub(1) as usize).min(1);
-                link.present[index] = true;
-                link.bars[index] = Some(bars);
-                if let Some(dbm) = fields.get("dbm").and_then(|v| v.parse::<i32>().ok()) {
-                    link.signal_dbm[index] = Some(dbm);
+            // The data holder queries both qcrild network slots, so the
+            // non-data SIM's stacked dots also have a signal source when the
+            // QMI helper cannot read that subscription.
+            for (index, slot) in [0usize, 1].into_iter().enumerate() {
+                let name = (slot + 1).to_string();
+                let valid = fields.get(format!("valid{name}").as_str()) == Some(&"1");
+                let bars = fields.get(format!("bars{name}").as_str()).and_then(|v| v.parse::<u8>().ok());
+                if valid && let Some(bars) = bars.filter(|b| *b <= 4) {
+                    link.present[index] = true;
+                    link.bars[index] = Some(bars);
+                    if let Some(dbm) = fields.get(format!("dbm{name}").as_str()).and_then(|v| v.parse::<i32>().ok()) {
+                        link.signal_dbm[index] = Some(dbm);
+                    }
                 }
             }
         }

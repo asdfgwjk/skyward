@@ -490,12 +490,47 @@ static int bars_from_rsrp(int dbm) {
     return 0;
 }
 
-static bool write_signal_status(int slot, int bars, int dbm, bool nr, bool valid) {
+static void decode_signal(bool seen, const RadioResponseInfo &info, const SignalStrength &signal,
+                          int &bars, int &dbm, bool &nr, bool &valid) {
+    bars = 0;
+    dbm = 0;
+    nr = false;
+    valid = false;
+    if (!seen || info.error != RadioError::NONE) return;
+    bool nr_valid = signal.nr.ssRsrp <= -40 && signal.nr.ssRsrp >= -160;
+    bool lte_valid = signal.lte.rsrp <= -40 && signal.lte.rsrp >= -160;
+    if (nr_valid) {
+        dbm = signal.nr.ssRsrp;
+        nr = true;
+        valid = true;
+    } else if (lte_valid) {
+        dbm = signal.lte.rsrp;
+        valid = true;
+    } else if (signal.lte.signalStrength > 0 && signal.lte.signalStrength <= 31) {
+        int level = signal.lte.signalStrength;
+        bars = level >= 25 ? 4 : level >= 20 ? 3 : level >= 15 ? 2 : level >= 10 ? 1 : 0;
+        valid = true;
+    }
+    if (valid && dbm != 0) bars = bars_from_rsrp(dbm);
+}
+
+static bool write_signal_status(int data_slot, int bars_data, int dbm_data, bool nr_data, bool valid_data,
+                                int bars_other, int dbm_other, bool nr_other, bool valid_other) {
     const std::string path = "/skyward/run/ril-signal.status";
     const std::string temp = path + ".new";
     FILE* f = std::fopen(temp.c_str(), "w");
     if (!f) return false;
-    std::fprintf(f, "slot=%d\nbars=%d\ndbm=%d\nnr=%d\nvalid=%d\ndone=1\n", slot, bars, dbm, nr ? 1 : 0, valid ? 1 : 0);
+    const bool data_first = data_slot == 1;
+    const int bars1 = data_first ? bars_data : bars_other;
+    const int bars2 = data_first ? bars_other : bars_data;
+    const int dbm1 = data_first ? dbm_data : dbm_other;
+    const int dbm2 = data_first ? dbm_other : dbm_data;
+    const bool nr1 = data_first ? nr_data : nr_other;
+    const bool nr2 = data_first ? nr_other : nr_data;
+    const bool valid1 = data_first ? valid_data : valid_other;
+    const bool valid2 = data_first ? valid_other : valid_data;
+    std::fprintf(f, "slot=%d\nbars1=%d\nbars2=%d\ndbm1=%d\ndbm2=%d\nnr1=%d\nnr2=%d\nvalid1=%d\nvalid2=%d\ndone=1\n",
+                 data_slot, bars1, bars2, dbm1, dbm2, nr1 ? 1 : 0, nr2 ? 1 : 0, valid1 ? 1 : 0, valid2 ? 1 : 0);
     std::fclose(f);
     return std::rename(temp.c_str(), path.c_str()) == 0;
 }
@@ -1033,60 +1068,89 @@ int main(int argc, char** argv) {
         // process dies. Keep this setupDataCall client alive for as long as
         // the recovery wants the data call, so the call is not torn down.
         emit("[radio] holding the setupDataCall client alive for the recovery");
-        int last_bars = -1;
-        int last_dbm = 0;
-        bool last_nr = false;
+        const int other_slot = slot == 1 ? 2 : 1;
+        const std::string other_name = "android.hardware.radio.network.IRadioNetwork/slot" + std::to_string(other_slot);
+        std::shared_ptr<IRadioNetwork> other_network;
+        std::shared_ptr<SharedState> other_state;
+        std::shared_ptr<IRadioNetworkResponseDelegator> other_response;
+        std::shared_ptr<IRadioNetworkIndicationDelegator> other_indication;
+        {
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (std::chrono::steady_clock::now() < deadline) {
+                if (!other_network) other_network = try_service<IRadioNetwork>(other_name.c_str(), "network-other");
+                if (other_network) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            }
+            if (other_network) {
+                other_state = std::make_shared<SharedState>();
+                auto response_impl = ndk::SharedRefBase::make<NetworkResponse>(other_state);
+                auto indication_impl = ndk::SharedRefBase::make<NetworkIndication>();
+                other_response = ndk::SharedRefBase::make<IRadioNetworkResponseDelegator>(response_impl);
+                other_indication = ndk::SharedRefBase::make<IRadioNetworkIndicationDelegator>(indication_impl);
+                auto st = other_network->setResponseFunctions(other_response, other_indication);
+                emit("[radio] RIL signal other network slot=%d setResponseFunctions ok=%d", other_slot, st.isOk() ? 1 : 0);
+            } else {
+                emit("[radio] RIL signal other network slot=%d missing", other_slot);
+            }
+        }
+        int other_serial = 1;
+        int last_bars1 = -1, last_bars2 = -1, last_dbm1 = 0, last_dbm2 = 0;
         for (;;) {
             {
                 std::lock_guard<std::mutex> guard(state->lock);
                 state->signalSeen = false;
                 state->signalInfo = RadioResponseInfo{};
             }
+            if (other_state) {
+                std::lock_guard<std::mutex> guard(other_state->lock);
+                other_state->signalSeen = false;
+                other_state->signalInfo = RadioResponseInfo{};
+            }
             auto sent = network->getSignalStrength(serial++);
-            bool seen = false;
-            SignalStrength signal{};
-            RadioResponseInfo info{};
+            auto sent_other = other_network ? other_network->getSignalStrength(other_serial++) : ::ndk::ScopedAStatus::ok();
+            bool seen = false, seen_other = false;
+            SignalStrength signal{}, signal_other{};
+            RadioResponseInfo info{}, info_other{};
             auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-            while (!seen && std::chrono::steady_clock::now() < until) {
+            while ((!seen || (other_state && !seen_other)) && std::chrono::steady_clock::now() < until) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
-                std::lock_guard<std::mutex> guard(state->lock);
-                seen = state->signalSeen;
-                signal = state->signal;
-                info = state->signalInfo;
-            }
-            bool valid = false;
-            bool nr = false;
-            int dbm = 0;
-            int bars = 0;
-            if (seen && info.error == RadioError::NONE) {
-                bool nr_valid = signal.nr.ssRsrp <= -40 && signal.nr.ssRsrp >= -160;
-                bool lte_valid = signal.lte.rsrp <= -40 && signal.lte.rsrp >= -160;
-                if (nr_valid) {
-                    dbm = signal.nr.ssRsrp;
-                    nr = true;
-                    valid = true;
-                } else if (lte_valid) {
-                    dbm = signal.lte.rsrp;
-                    valid = true;
-                } else if (signal.lte.signalStrength > 0 && signal.lte.signalStrength <= 31) {
-                    // Fall back to the 0..31 LTE level when this modem leaves
-                    // the dBm fields empty.
-                    int level = signal.lte.signalStrength;
-                    bars = level >= 25 ? 4 : level >= 20 ? 3 : level >= 15 ? 2 : level >= 10 ? 1 : 0;
-                    valid = true;
+                {
+                    std::lock_guard<std::mutex> guard(state->lock);
+                    seen = state->signalSeen;
+                    signal = state->signal;
+                    info = state->signalInfo;
                 }
-                if (valid && dbm != 0) bars = bars_from_rsrp(dbm);
-            }
-            if (seen && info.error == RadioError::NONE && valid) {
-                if (!write_signal_status(slot, bars, dbm, nr, true)) emit("[radio] could not write RIL signal status");
-                if (bars != last_bars || dbm != last_dbm || nr != last_nr) {
-                    emit("[radio] RIL signal slot=%d bars=%d dbm=%d nr=%d", slot, bars, dbm, nr ? 1 : 0);
-                    last_bars = bars;
-                    last_dbm = dbm;
-                    last_nr = nr;
+                if (other_state) {
+                    std::lock_guard<std::mutex> guard(other_state->lock);
+                    seen_other = other_state->signalSeen;
+                    signal_other = other_state->signal;
+                    info_other = other_state->signalInfo;
                 }
-            } else if (sent.isOk()) {
-                emit("[radio] RIL signal slot=%d no response yet", slot);
+            }
+            int bars_data = 0, dbm_data = 0, bars_other = 0, dbm_other = 0;
+            bool nr_data = false, nr_other = false, valid_data = false, valid_other = false;
+            decode_signal(seen, info, signal, bars_data, dbm_data, nr_data, valid_data);
+            if (other_state) decode_signal(seen_other, info_other, signal_other, bars_other, dbm_other, nr_other, valid_other);
+            if (valid_data || valid_other) {
+                if (!write_signal_status(slot, bars_data, dbm_data, nr_data, valid_data,
+                                         bars_other, dbm_other, nr_other, valid_other)) {
+                    emit("[radio] could not write RIL signal status");
+                }
+            }
+            if (valid_data || valid_other) {
+                const int b1 = slot == 1 ? bars_data : bars_other;
+                const int b2 = slot == 1 ? bars_other : bars_data;
+                const int d1 = slot == 1 ? dbm_data : dbm_other;
+                const int d2 = slot == 1 ? dbm_other : dbm_data;
+                if (b1 != last_bars1 || b2 != last_bars2 || d1 != last_dbm1 || d2 != last_dbm2) {
+                    emit("[radio] RIL signal bars1=%d bars2=%d dbm1=%d dbm2=%d", b1, b2, d1, d2);
+                    last_bars1 = b1;
+                    last_bars2 = b2;
+                    last_dbm1 = d1;
+                    last_dbm2 = d2;
+                }
+            } else if (sent.isOk() || sent_other.isOk()) {
+                emit("[radio] RIL signal no response yet");
             }
             std::this_thread::sleep_for(std::chrono::seconds(2));
         }
