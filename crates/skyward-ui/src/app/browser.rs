@@ -492,7 +492,7 @@ mod tests {
             vec![Effect::BrowserCommand(BrowserCmd::Key('a' as u32))]
         );
 
-        assert_eq!(tap(&mut app, &f, &i, Action::Back), vec![Effect::StopBrowser]);
+        assert_eq!(tap(&mut app, &f, &i, Action::BrowserExit), vec![Effect::StopBrowser]);
         assert_eq!(app.screen(), Screen::Home);
     }
 
@@ -722,5 +722,64 @@ mod tests {
             vec![Effect::BrowserCommand(BrowserCmd::Open(BROWSER_HOME_URL.into()))]
         );
         assert!(!app.state.browser.menu);
+    }
+
+    #[test]
+    fn a_sheet_page_keeps_the_page_under_it_for_its_top_band() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan::default());
+        let mut out = Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Settings)), Vec::<Effect>::new());
+        assert_eq!(app.screen(), Screen::Settings);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        assert!(app.sheet_under.is_some(), "the sheet has the page below it for its top band");
+    }
+
+    #[test]
+    fn a_sheet_page_rises_from_the_foot_over_the_page_below() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan::default());
+        let mut out = Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        let home = out.data.clone();
+        tap_at(&mut app, &f, &i, Action::Open(Screen::Settings), 1000);
+        assert_eq!(app.screen(), Screen::Settings);
+        app.compose(&mut out, &f, &i, "12:00", 1000);
+        app.compose(&mut out, &f, &i, "12:00", 1050);
+        let mid = out.data.clone();
+        let at = |data: &[u8], x: u32, y: u32| data[((y * W + x) * 4) as usize] as u32;
+        let (x, y) = (W / 2, H / 2);
+        let keep = (0.58f32 * 256.0).round() as u32;
+        assert_eq!(
+            at(&mid, x, y),
+            (at(&home, x, y) * keep) >> 8,
+            "halfway up, the sheet has not reached the middle of the screen"
+        );
+        app.compose(&mut out, &f, &i, "12:00", 3000);
+        assert!(app.turn.is_none(), "the sheet comes to rest");
+        // A tap in the band above the sheet puts it away, as a pop-up does.
+        let top = app.theme().m.dp(crate::app::SHEET_TOP_DP);
+        app.touch(Touch::Down(W as f32 / 2.0, top - app.theme().m.dp(10.0)), &f, 3000);
+        app.touch(Touch::Up, &f, 3000);
+        assert_eq!(app.screen(), Screen::Home);
+    }
+
+    #[test]
+    fn browser_back_gesture_goes_through_history_before_exiting() {
+        let (f, i) = (fonts(), info());
+        let mut app = ready_browser(&f, &i);
+        app.state.browser.can_back = true;
+        assert_eq!(app.act(Action::Back, 0), vec![Effect::BrowserCommand(BrowserCmd::Back)]);
+        assert_eq!(app.screen(), Screen::BrowserPage, "history back keeps the browser open");
+        app.state.browser.web_keyboard = true;
+        assert!(app.act(Action::Back, 0).is_empty());
+        assert!(!app.state.browser.web_keyboard, "back closes the page keyboard before history");
+        assert_eq!(app.screen(), Screen::BrowserPage);
+        app.state.browser.can_back = false;
+        assert_eq!(tap(&mut app, &f, &i, Action::BrowserExit), vec![Effect::StopBrowser]);
+        assert_eq!(app.screen(), Screen::Home, "the close button still stops the browser");
     }
 }

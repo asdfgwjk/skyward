@@ -18,6 +18,14 @@ fn compact_network(technology: &str) -> Option<&'static str> {
     }
 }
 
+/// What the current page transition is doing: a horizontal page slide or a
+/// vertical bottom sheet.
+#[derive(Clone, Copy)]
+enum Slide {
+    Horizontal { at: i32, shift: i32, dim: f32 },
+    Vertical { along: f32, back: bool },
+}
+
 impl App {
     /// What the status bar shows, its clock reading `clock`: the battery,
     /// the network joined, the data partition's lock, the slot the system
@@ -474,6 +482,8 @@ impl App {
             }
         }
         self.compose_detail(out, f, info, now);
+        self.update_sheet_under();
+        self.draw_sheet(out);
         let t = self.theme();
         self.draw_back_cue(out, &t, now);
         // The control center covers the whole panel, its own clock at the
@@ -553,6 +563,75 @@ impl App {
         self.shrink = Some(shrink);
     }
 
+    /// Whether this page is one of the popups over the page under it. The
+    /// browser, the power menu, the control shade, the search page, the lock
+    /// and the two startup pages stand whole; every other page above the root
+    /// is a sheet.
+    pub(super) fn is_sheet(&self) -> bool {
+        self.stack.len() > 1 && sheet_screen(self.screen())
+    }
+
+    /// Whether any page in the stack above the root is a sheet.
+    fn stack_has_sheet(&self) -> bool {
+        self.stack.iter().skip(1).any(|(screen, ..)| sheet_screen(*screen))
+    }
+
+    /// Keep the top strip of the page under the first sheet for the sheet's
+    /// rounded top and status-bar band. It comes from the page left before
+    /// the sheet opened; a sheet above a sheet keeps the same strip.
+    fn update_sheet_under(&mut self) {
+        if !self.stack_has_sheet() {
+            self.sheet_under = None;
+            return;
+        }
+        if self.sheet_under.is_some() || !self.is_sheet() {
+            return;
+        }
+        let t = self.theme();
+        let top = t.m.dp(crate::app::SHEET_TOP_DP);
+        let radius = t.m.dp(crate::app::SHEET_RADIUS_DP);
+        let h = (top + radius).ceil() as u32;
+        let w = self.pane_w();
+        let strip = {
+            let source = self
+                .turn
+                .as_ref()
+                .filter(|turn| !turn.back)
+                .map(|turn| &turn.left)
+                .or(self.backdrop.as_ref());
+            if let Some(source) = source.filter(|source| source.w == w && source.h >= h) {
+                source.crop(0, 0, w, h)
+            } else {
+                let mut fallback = Canvas::new(w, h);
+                fallback.clear(t.pal.bg);
+                fallback
+            }
+        };
+        self.sheet_under = Some(strip);
+    }
+
+    /// Cover the page's status-bar band with the page under it and round the
+    /// sheet's top corners. The page's own rows in the corner band stay inside
+    /// the rounded outline.
+    fn draw_sheet_to(&mut self, out: &mut Canvas) {
+        if !self.is_sheet() {
+            return;
+        }
+        let t = self.theme();
+        let top = t.m.dp(crate::app::SHEET_TOP_DP).round() as i32;
+        let radius = t.m.dp(crate::app::SHEET_RADIUS_DP);
+        if let Some(under) = &self.sheet_under {
+            out.round_sheet_top(top, radius, under, 0.58);
+        }
+    }
+
+    fn draw_sheet(&mut self, out: &mut Canvas) {
+        if self.turn.is_some() {
+            return;
+        }
+        self.draw_sheet_to(out);
+    }
+
     /// Compose the active content pane onto `out` (width `pane_w()`), including
     /// its scrolling/sliding transitions and edge-swipe back cue.
     fn compose_detail(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, now: u64) {
@@ -608,7 +687,7 @@ impl App {
             // quarter of the screen more each frame, so it is drawn across
             // early in the slide; all of it once a row of it is held.
             let wide = match (slide, &self.turn) {
-                (Some((at, _, _)), Some(turn)) if !turn.back && self.row_press.is_none() => {
+                (Some(Slide::Horizontal { at, .. }), Some(turn)) if !turn.back && self.row_press.is_none() => {
                     (w - at.clamp(0, w as i32) as u32).max(self.cols + w / 4)
                 }
                 _ => w,
@@ -648,7 +727,7 @@ impl App {
         };
         let slide_corners = if self.split_active() { 0.0 } else { self.corners };
         match slide {
-            Some((at, shift, dim)) => {
+            Some(Slide::Horizontal { at, shift, dim }) => {
                 // The page shown is drawn on its own canvas, once for as
                 // long as it shows the same, and slid from there with the
                 // page left.
@@ -676,6 +755,32 @@ impl App {
                     out.slide(front, behind, at, shift, dim, slide_corners);
                     self.layer = Some((view, page));
                 }
+            }
+            Some(Slide::Vertical { along, back }) => {
+                // The page shown is drawn whole on a canvas of its own, then
+                // either rises from the foot over the page left, or the page
+                // left goes down over it. The page's own status-bar band is
+                // dropped; the top 60 dp of the page is the sheet's top edge.
+                let mut page = Canvas::new(out.w, out.h);
+                self.paint_page(&mut page, &t, Some((f, info)), &view);
+                let top = t.m.dp(crate::app::SHEET_TOP_DP).round() as i32;
+                let radius = t.m.dp(crate::app::SHEET_RADIUS_DP);
+                let offset = (along * out.h as f32).round() as i32;
+                if back {
+                    self.update_sheet_under();
+                    self.draw_sheet_to(&mut page);
+                    out.put(&page, 0);
+                    if let Some(turn) = &self.turn {
+                        out.lay_cropped_rounded_top(&turn.left, top + offset, top, radius);
+                    }
+                } else if let Some(turn) = &self.turn {
+                    out.put(&turn.left, 0);
+                    out.dim(0.58);
+                    out.lay_cropped_rounded_top(&page, top + offset, top, radius);
+                } else {
+                    out.put(&page, 0);
+                }
+                self.layer = None;
             }
             None => {
                 self.layer = None;
@@ -872,7 +977,7 @@ impl App {
     /// page in front stands, how many left of where it rests the page
     /// behind, and how dark that is; nothing once the slide is over. See
     /// [`Turn`].
-    fn slid(&mut self, now: u64) -> Option<(i32, i32, f32)> {
+    fn slid(&mut self, now: u64) -> Option<Slide> {
         let turn = self.turn.as_mut()?;
         let spring = *turn.spring.get_or_insert_with(|| {
             if turn.back {
@@ -887,10 +992,17 @@ impl App {
             return None;
         }
         // Where the page in front stands, in screen widths from the left
-        // edge.
+        // edge; a sheet instead rises from the foot.
         let along = if turn.back { 1.0 + x / 1000.0 } else { x / 1000.0 };
+        if turn.vertical {
+            return Some(Slide::Vertical { along, back: turn.back });
+        }
         let w = self.pane_w() as f32;
-        Some(((along * w).round() as i32, (BEHIND_SHIFT * w * (1.0 - along)).round() as i32, BEHIND_DIM * (1.0 - along)))
+        Some(Slide::Horizontal {
+            at: (along * w).round() as i32,
+            shift: (BEHIND_SHIFT * w * (1.0 - along)).round() as i32,
+            dim: BEHIND_DIM * (1.0 - along),
+        })
     }
 
     /// Whether the cursor of the text field on `screen` shows at `now`: it

@@ -1472,6 +1472,18 @@ impl App {
                 self.open(target);
                 return self.arrive_at(target);
             }
+            Action::BrowserExit => {
+                if self.screen() == Screen::BrowserPage {
+                    self.state.browser.reset_session();
+                    if self.stack.len() > 1 {
+                        self.leave(true);
+                        self.stack.pop();
+                        self.settle_page();
+                        self.refresh();
+                    }
+                    return vec![Effect::StopBrowser];
+                }
+            }
             Action::BrowserMenu => {
                 let open = {
                     let b = &mut self.state.browser;

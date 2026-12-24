@@ -210,6 +210,14 @@ impl App {
         }
         let t = self.theme();
         let m = t.m;
+        if self.is_sheet()
+            && !split
+            && let Touch::Down(x, y) = ev
+            && y < m.dp(crate::app::SHEET_TOP_DP)
+        {
+            self.drag = Drag::Press { x, y, action: Some(Action::Back), edge: None, at: now };
+            return Vec::new();
+        }
         if self.screen() == Screen::BrowserPage
             && !self.state.browser.menu
             && !split

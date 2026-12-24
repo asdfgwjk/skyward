@@ -13,6 +13,12 @@ impl App {
         // typing into.
         self.state.typing = false;
         self.leave(false);
+        if !self.split_active()
+            && sheet_screen(screen)
+            && let Some(turn) = &mut self.turn
+        {
+            turn.vertical = true;
+        }
         self.push(screen);
     }
 
@@ -45,7 +51,7 @@ impl App {
         {
             left.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
         }
-        Some(Turn { back, left, spring: None })
+        Some(Turn { back, left, spring: None, vertical: back && !self.split_active() && sheet_screen(self.screen()) })
     }
 
     /// The page shown gives way to another, opened over it or, `back`, gone
@@ -127,6 +133,16 @@ impl App {
             self.state.browser.menu = false;
             self.refresh();
             return fx;
+        }
+        if self.screen() == Screen::BrowserPage && self.state.browser.keyboard_open() {
+            self.state.browser.editing_url = false;
+            self.state.browser.web_keyboard = false;
+            self.state.typing = false;
+            self.refresh();
+            return fx;
+        }
+        if self.screen() == Screen::BrowserPage && self.state.browser.can_back {
+            return vec![Effect::BrowserCommand(BrowserCmd::Back)];
         }
         if self.split_active() && self.stack.len() <= 2 {
             if self.screen() == Screen::Search {
@@ -591,8 +607,8 @@ mod tests {
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
         let home = shot(&c);
-        tap_at(&mut app, &f, &i, Action::Open(Screen::Reboot), 1000);
-        assert_eq!(app.screen(), Screen::Reboot);
+        app.open(Screen::BrowserBookmarks);
+        assert_eq!(app.screen(), Screen::BrowserBookmarks);
         assert_eq!(app.deadline(1000), Some(0), "it slides frame by frame");
         // The slide sets off with its first frame, the page opened still
         // past the right edge.
@@ -634,7 +650,7 @@ mod tests {
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
         let home = shot(&c);
-        tap_at(&mut app, &f, &i, Action::Open(Screen::Reboot), 1000);
+        app.open(Screen::BrowserBookmarks);
         app.compose(&mut c, &f, &i, "12:00", 1000);
         app.compose(&mut c, &f, &i, "12:00", 1050);
         let mid = shot(&c);

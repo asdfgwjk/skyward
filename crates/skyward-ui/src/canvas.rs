@@ -682,6 +682,136 @@ impl Canvas {
         }
     }
 
+    /// Lay the rows of `layer` from `crop_top` down at screen `y`, inside a
+    /// rounded top outline of `radius`. Everything outside the outline is
+    /// left as it was. Both canvases are as wide as this one.
+    pub fn lay_cropped_rounded_top(&mut self, layer: &Canvas, y: i32, crop_top: i32, radius: f32) {
+        assert_eq!(layer.w, self.w, "the page is as wide as the sheet");
+        let w = self.w as i32;
+        let start = crop_top.clamp(0, layer.h as i32);
+        let radius = radius
+            .max(0.0)
+            .min(w as f32 / 2.0)
+            .min((layer.h as i32 - start).max(0) as f32);
+        for row in 0..(layer.h as i32 - start) {
+            let dst_y = y + row;
+            if dst_y < 0 || dst_y >= self.h as i32 {
+                continue;
+            }
+            let yy = row as f32 + 0.5;
+            let inset = if yy < radius {
+                let d = radius - yy;
+                radius - (radius * radius - d * d).max(0.0).sqrt()
+            } else {
+                0.0
+            };
+            let src_row = (start + row) as usize * layer.w as usize * 4;
+            let dst_row = dst_y as usize * self.w as usize * 4;
+            let row_bytes = w as usize * 4;
+            if yy >= radius {
+                self.data[dst_row..dst_row + row_bytes]
+                    .copy_from_slice(&layer.data[src_row..src_row + row_bytes]);
+                continue;
+            }
+            let (xmin, xmax) = (inset, w as f32 - inset);
+            for x in 0..w {
+                let px = x as f32 + 0.5;
+                let cover =
+                    ((px - xmin).clamp(0.0, 1.0) * (xmax - px).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                if cover <= 0.0 {
+                    continue;
+                }
+                let src = src_row + x as usize * 4;
+                let dst = dst_row + x as usize * 4;
+                if cover >= 1.0 {
+                    self.data[dst..dst + 4].copy_from_slice(&layer.data[src..src + 4]);
+                } else {
+                    let a = (cover * 256.0).round() as u32;
+                    let over = &layer.data[src..src + 4];
+                    let under = &self.data[dst..dst + 4];
+                    let mix =
+                        |f: u8, b: u8| ((f as u32 * a + b as u32 * (256 - a) + 128) >> 8) as u8;
+                    let out = [
+                        mix(over[0], under[0]),
+                        mix(over[1], under[1]),
+                        mix(over[2], under[2]),
+                        mix(over[3], under[3]),
+                    ];
+                    self.data[dst..dst + 4].copy_from_slice(&out);
+                }
+            }
+        }
+    }
+
+    /// Lay the top of a bottom sheet over this page. The strip `under` is the
+    /// page below, at least `top + radius` rows tall. Rows above `top` become
+    /// that page (dimmed by `keep`), and the page keeps its own rows below a
+    /// rounded top edge whose corners are `radius` round. The page's own rows
+    /// in the corner band are restored inside the rounded outline.
+    pub fn round_sheet_top(&mut self, top: i32, radius: f32, under: &Canvas, keep: f32) {
+        assert_eq!(under.w, self.w, "the under page is as wide as the sheet");
+        let (w, h) = (self.w as usize, self.h as usize);
+        let top = top.clamp(0, h as i32) as usize;
+        let radius = radius
+            .max(0.0)
+            .min(self.w as f32 / 2.0)
+            .min((h - top) as f32);
+        let end = (top as f32 + radius).ceil() as usize;
+        let row = w * 4;
+        let mut saved = vec![0u8; row * (end - top)];
+        for k in 0..(end - top) {
+            let at = (top + k) * row;
+            saved[k * row..(k + 1) * row].copy_from_slice(&self.data[at..at + row]);
+        }
+        let keep = (keep.clamp(0.0, 1.0) * 256.0).round() as u32;
+        for y in 0..end {
+            let at = y * row;
+            let from = &under.data[at..at + row];
+            let to = &mut self.data[at..at + row];
+            for (d, s) in to
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(from.as_chunks::<4>().0)
+            {
+                *d = darken(*s, keep);
+            }
+        }
+        for k in 0..(end - top) {
+            let yy = top + k;
+            let center = yy as f32 + 0.5;
+            let dy = center - (top as f32 + radius);
+            let inset = if dy < 0.0 {
+                radius - (radius * radius - dy * dy).max(0.0).sqrt()
+            } else {
+                0.0
+            };
+            let (xmin, xmax) = (inset, w as f32 - inset);
+            let row_at = yy * row;
+            let saved_row = &saved[k * row..(k + 1) * row];
+            for x in 0..w {
+                let px = x as f32 + 0.5;
+                let cover =
+                    ((px - xmin).clamp(0.0, 1.0) * (xmax - px).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                if cover <= 0.0 {
+                    continue;
+                }
+                let at = row_at + x * 4;
+                let over = &saved_row[x * 4..x * 4 + 4];
+                let under_px = &self.data[at..at + 4];
+                let a = (cover * 256.0).round() as u32;
+                let mix = |f: u8, b: u8| ((f as u32 * a + b as u32 * (256 - a) + 128) >> 8) as u8;
+                let out = [
+                    mix(over[0], under_px[0]),
+                    mix(over[1], under_px[1]),
+                    mix(over[2], under_px[2]),
+                    mix(over[3], under_px[3]),
+                ];
+                self.data[at..at + 4].copy_from_slice(&out);
+            }
+        }
+    }
+
     /// Show a page lifted by its foot: the page `front` has left by `at`
     /// pixels, over the page `behind`, darkened by `dim` (black laid over
     /// it, 0 to 1), with the screen's corners rounded by `radius`. Both

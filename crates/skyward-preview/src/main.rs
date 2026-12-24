@@ -242,6 +242,22 @@ fn main() -> Result<()> {
             write_png(&path, &whole_page(&mut app, &fonts, &info))?;
             println!("wrote {}", path.display());
         }
+        for (name, screen, dark) in [
+            ("07-sheet-settings-light", Screen::Settings, false),
+            ("07-sheet-files-light", Screen::Files, false),
+            ("07-sheet-about-light", Screen::About, false),
+        ] {
+            let mut app = opened(Screen::Home, w, h, ppd);
+            preview_theme(&mut app, dark);
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
+            app.open_over(screen);
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            let path = out.join(format!("{name}.png"));
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
         for (name, which, dark) in [
             ("02-home-ridge-dark", 1u8, true),
             ("02-home-orbit-light", 2, false),

@@ -1913,7 +1913,7 @@ pub fn browser(cx: &Ctx) -> Frame {
     }
 
     out.extend([
-        Hit { rect: exit_r, action: Action::Back },
+        Hit { rect: exit_r, action: Action::BrowserExit },
         Hit { rect: back_r, action: Action::BrowserBack },
         Hit { rect: fwd_r, action: Action::BrowserForward },
         Hit { rect: url_r, action: Action::BrowserEditUrl },

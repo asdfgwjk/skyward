@@ -118,6 +118,26 @@ pub use update::*;
 pub use wipe::*;
 pub use wlan::*;
 
+/// The pages that stand whole: the root pages, the browser's own pages, the
+/// control shade and the search page. Every other page above the root is a
+/// bottom sheet.
+pub(crate) fn sheet_screen(screen: Screen) -> bool {
+    !matches!(
+        screen,
+        Screen::Home
+            | Screen::Lock
+            | Screen::Decrypt
+            | Screen::Browser
+            | Screen::BrowserPage
+            | Screen::BrowserDownloads
+            | Screen::BrowserBookmarks
+            | Screen::BrowserHistory
+            | Screen::BrowserSettings
+            | Screen::Control
+            | Screen::Search
+    )
+}
+
 /// The pages of the recovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -799,6 +819,8 @@ pub enum Action {
     BrowserOpenDownloadsDir,
     /// Open or close the browser's menu.
     BrowserMenu,
+    /// Close the browser from its toolbar, whatever its history can do.
+    BrowserExit,
     /// Go to the browser's built-in home page.
     BrowserHome,
     /// Add the page shown to the bookmarks, or take it out.
@@ -1298,6 +1320,11 @@ const BEHIND_DIM: f32 = 0.47;
 /// The most lines of what an install script shows that its page keeps,
 /// the latest; the log keeps them all.
 const SCRIPT_LINES: usize = 500;
+/// How much of a sheet page's top the status-bar band hides, in dp: the
+/// page's own status-bar padding, which the sheet does not need.
+pub const SHEET_TOP_DP: f32 = 60.0;
+/// The round of a sheet page's top corners, in dp.
+pub const SHEET_RADIUS_DP: f32 = 18.0;
 /// How many saved addresses the browser keeps, newest first.
 pub const BROWSER_BOOKMARKS_MAX: usize = 100;
 /// How many visited addresses the browser keeps, newest first.
@@ -1654,6 +1681,9 @@ struct Turn {
     /// of the screen's width, as a spring settling where it goes; set off
     /// on the first frame of the slide.
     spring: Option<Spring>,
+    /// This page arrives from or leaves to the bottom, as a sheet, rather
+    /// than sliding from the right.
+    vertical: bool,
 }
 
 /// Where a page opened from the home pop-up returns to: the tile's icon
@@ -1899,6 +1929,9 @@ pub struct App {
     cols: u32,
     /// The canvas the last page left was drawn on, to draw the next on.
     backdrop: Option<Canvas>,
+    /// The top strip of the page under the first sheet page in the stack,
+    /// behind the sheet's rounded top and its status-bar band.
+    sheet_under: Option<Canvas>,
     /// Split-pane state, when the panel is wide enough for a sidebar.
     split: Option<split::Split>,
     /// How round the screen's corners are, in pixels.
@@ -2004,6 +2037,7 @@ impl App {
             stale: Vec::new(),
             cols: 0,
             backdrop: None,
+            sheet_under: None,
             split,
             corners: 0.0,
             dirty: true,
