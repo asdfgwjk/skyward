@@ -1680,6 +1680,8 @@ struct Pages<'a> {
     data_open_marked: bool,
     /// When the helper's link status file was last read.
     cellular_status_at: Option<Instant>,
+    /// When the last attempt was made to put back a dropped data route.
+    cellular_reconnect_at: Option<Instant>,
     /// When the cellular traffic counters were last sampled.
     cellular_traffic_at: Option<Instant>,
     /// The last cellular byte counters, for the speed between samples.
@@ -2066,6 +2068,7 @@ impl<'a> Pages<'a> {
             cellular_auto_started: false,
             data_open_marked: false,
             cellular_status_at: None,
+            cellular_reconnect_at: None,
             cellular_traffic_at: None,
             cellular_traffic_last: None,
             wpe_worker: None,
@@ -3479,17 +3482,58 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
 
     /// Take what the cellular worker found, and keep what it started so
     /// the switch can stop it again.
-    /// With no WLAN, the RIL data call's DNS servers are the ones the
-    /// browser and the updaters ask; put them where those workers read them.
-    fn sync_cellular_dns(&self) -> Result<()> {
-        let wlan_connected = self
-            .app
+    /// Whether the WLAN is connected and can carry the recovery's network.
+    fn wlan_connected(&self) -> bool {
+        self.app
             .state
             .wlan
             .as_ref()
             .and_then(|w| w.joined.as_ref())
-            .is_some_and(|j| matches!(j.stage, Joining::Connected(_)));
-        if wlan_connected || !self.app.state.cellular_link.connected {
+            .is_some_and(|j| matches!(j.stage, Joining::Connected(_)))
+    }
+
+    /// Whether the RIL/DSI data call still owns an IPv4 default route, and
+    /// the baseband may put the call back when the network dropped it.
+    fn cellular_reconnect_if_needed(&mut self) -> Result<()> {
+        if !self.app.state.cellular_data_on || self.cellular_restart {
+            return Ok(());
+        }
+        if !matches!(self.app.state.cellular, Cellular::On(_)) {
+            return Ok(());
+        }
+        if self.cellular_worker.is_some() || self.cellular_outcome.is_none() || self.wlan_connected() {
+            return Ok(());
+        }
+        if cellular::active_ril_route_up() {
+            self.cellular_reconnect_at = None;
+            return Ok(());
+        }
+        if self.cellular_reconnect_at.is_some_and(|at| at.elapsed() < Duration::from_secs(10)) {
+            return Ok(());
+        }
+        let (sim, _) = self.cellular_settings();
+        let Some(outcome) = self.cellular_outcome.take() else { return Ok(()) };
+        let backup = outcome.clone();
+        self.cellular_reconnect_at = Some(Instant::now());
+        match cellular::Worker::start_data_reconnect(outcome, sim) {
+            Ok(worker) => {
+                self.cellular_worker = Some(worker);
+                skyward_sys::kmsg(&format!(
+                    "cellular: the data call's IPv4 route is gone; reconnecting slot {sim}'s RIL/DSI data call"
+                ))?;
+            }
+            Err(e) => {
+                self.cellular_outcome = Some(backup);
+                skyward_sys::kmsg(&format!("cellular: data reconnect worker could not start: {e:#}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// With no WLAN, the RIL data call's DNS servers are the ones the
+    /// browser and the updaters ask; put them where those workers read them.
+    fn sync_cellular_dns(&self) -> Result<()> {
+        if self.wlan_connected() || !self.app.state.cellular_link.connected {
             return Ok(());
         }
         let dns: Vec<std::net::Ipv4Addr> = cellular::active_ril_dns()
@@ -3596,6 +3640,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 let before = self.app.state.cellular_link.clone();
                 self.app.cellular_link(link);
                 self.sync_cellular_dns()?;
+                self.cellular_reconnect_if_needed()?;
                 if self.app.state.cellular_link != before || first {
                     let link = &self.app.state.cellular_link;
                     skyward_sys::kmsg(&format!(

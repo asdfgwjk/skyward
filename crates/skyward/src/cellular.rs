@@ -180,6 +180,17 @@ impl Worker {
         Ok(Worker { worker })
     }
 
+    /// Re-establish a RIL/DSI data call after the network dropped the old
+    /// one while the recovery still holds a stale overlay and qcrild is up.
+    pub fn start_data_reconnect(outcome: Outcome, data_sim: u8) -> Result<Worker> {
+        let worker = skyward_sys::worker::Worker::start("cellular-data", move |tell| {
+            let _ = fs::remove_file(RIL_DATA_STATUS);
+            let outcome = bring_data(outcome, data_sim);
+            tell.tell(Event::Done(outcome));
+        })?;
+        Ok(Worker { worker })
+    }
+
     /// Turn mobile data off while keeping the baseband, qcrild/DSI and the
     /// signal-only direct helper running. Only the RIL/DSI data call is
     /// deactivated; a failure falls back to a full baseband start.
@@ -298,6 +309,22 @@ pub fn active_ril_dns() -> Vec<String> {
         }
     }
     out
+}
+
+/// Whether the active RIL/DSI data call still owns an IPv4 default route.
+pub fn active_ril_route_up() -> bool {
+    let Ok(text) = fs::read_to_string(RIL_DATA_STATUS) else { return false };
+    let mut active = false;
+    let mut ifname = None;
+    for line in text.lines() {
+        let Some((name, value)) = line.split_once('=') else { continue };
+        match name.trim() {
+            "active" => active = value.trim() == "1",
+            "ifname" => ifname = Some(value.trim().to_string()),
+            _ => {}
+        }
+    }
+    active && ifname.as_deref().is_some_and(default_route_on)
 }
 
 /// The call id of an active RIL/DSI data call, as written by the RIL path.
