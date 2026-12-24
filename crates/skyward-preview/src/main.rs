@@ -10,7 +10,7 @@ use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Joined, Link, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
-    Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, Choice,
+    Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, BrowserPhase, Choice,
     Clip, Damage, Data, DownloadEnd, DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow,
     FileTask, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd, Key, Keys, MountFailure,
     MountRow, Part, PartKind, PartStop, Pick, Place, Region, SCREEN_OFF, Screen, SkywardEnd,
@@ -214,6 +214,30 @@ fn main() -> Result<()> {
                 app.state.dual_boot = true;
                 app.state.wlan = Some(Wlan::default());
             }
+            let path = out.join(format!("{name}.png"));
+            write_png(&path, &whole_page(&mut app, &fonts, &info))?;
+            println!("wrote {}", path.display());
+        }
+        for (name, dark) in [("06-browser-menu-light", false), ("06-browser-menu-dark", true)] {
+            let mut app = opened(Screen::BrowserPage, w, h, ppd);
+            preview_theme(&mut app, dark);
+            app.state.browser.phase = BrowserPhase::Ready;
+            app.state.browser.url = "https://example.com".into();
+            app.state.browser.url_draft = app.state.browser.url.clone();
+            app.state.browser.menu = true;
+            let path = out.join(format!("{name}.png"));
+            write_png(&path, &whole_page(&mut app, &fonts, &info))?;
+            println!("wrote {}", path.display());
+        }
+        for (name, screen, dark) in [
+            ("06-browser-bookmarks-light", Screen::BrowserBookmarks, false),
+            ("06-browser-history-light", Screen::BrowserHistory, false),
+            ("06-browser-settings-light", Screen::BrowserSettings, false),
+        ] {
+            let mut app = opened(screen, w, h, ppd);
+            preview_theme(&mut app, dark);
+            app.state.browser_bookmarks = vec!["https://example.org/".into(), "https://www.example.com/path".into()];
+            app.state.browser_history = vec!["https://example.net/".into(), "https://example.org/page".into()];
             let path = out.join(format!("{name}.png"));
             write_png(&path, &whole_page(&mut app, &fonts, &info))?;
             println!("wrote {}", path.display());
@@ -1894,6 +1918,7 @@ fn opened(screen: Screen, w: u32, h: u32, ppd: f32) -> App {
 fn whole_page(app: &mut App, f: &Fonts, info: &DeviceInfo) -> Canvas {
     let t = app.theme();
     let (screen, state) = (app.screen(), app.state.clone());
+    let bar = app.bar(CLOCK, info);
     let frame = app.whole_frame(f, info);
     let mut c = Canvas::new(frame.canvas.w, frame.height(&t) as u32);
     c.clear(frame.bg);
@@ -1915,7 +1940,10 @@ fn whole_page(app: &mut App, f: &Fonts, info: &DeviceInfo) -> Canvas {
     if let Some(d) = &frame.dock {
         c.put(&d.canvas, (c.h - d.canvas.h) as i32);
     }
-    widgets::status_bar(&mut c, &t, f, &app.bar(CLOCK, info), t.pal.status);
+    widgets::status_bar(&mut c, &t, f, &bar, t.pal.status);
+    if let Some(menu) = &frame.menu {
+        c.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
+    }
     c
 }
 

@@ -16,7 +16,7 @@ use std::sync::{mpsc, Arc, Mutex};
 
 const SDCARD_BROWSER_DIR: &str = "Download/Skyward";
 const PROFILE_DIR: &str = "/data/skyward/browser/profile";
-const DEFAULT_HOME_URL: &str = "https://www.bing.com";
+const DEFAULT_HOME_URL: &str = skyward_ui::app::BROWSER_HOME_URL;
 const FRAME_POOL_CAP: usize = 3;
 
 type FramePool = Arc<Mutex<Vec<Vec<u8>>>>;
@@ -43,7 +43,7 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(data_open: bool, servers: Servers) -> Result<Self> {
+    pub fn start(data_open: bool, servers: Servers, zoom: u32) -> Result<Self> {
         let efd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
         if efd < 0 {
             return Err(std::io::Error::last_os_error()).context("create browser command eventfd");
@@ -59,7 +59,7 @@ impl Worker {
 
         let worker = worker::Worker::start("browser", move |tell| {
             let work_dir = Path::new(skyward_sys::RUN).join("browser");
-            if let Err(err) = run_worker(data_open, &work_dir, servers, &stop_bg, &tell, wake_rd, rx, &pool_bg) && !stop_bg.load(Ordering::Relaxed) {
+            if let Err(err) = run_worker(data_open, &work_dir, servers, zoom, &stop_bg, &tell, wake_rd, rx, &pool_bg) && !stop_bg.load(Ordering::Relaxed) {
                 // Why the browser did not come up goes to the kernel log as
                 // well: the screen shows as much as fits, and the worker's
                 // own words are longer than that.
@@ -111,6 +111,7 @@ fn run_worker(
     data_open: bool,
     work_dir: &Path,
     servers: Servers,
+    zoom: u32,
     stop: &AtomicBool,
     tell: &worker::Teller<Event>,
     wake_fd: RawFd,
@@ -151,6 +152,9 @@ fn run_worker(
         dns_servers,
     })?;
     session.send(&Message::with_text(Kind::Open, DEFAULT_HOME_URL)?)?;
+    let mut zoom_message = Message::new(Kind::SetZoom);
+    zoom_message.value = zoom.clamp(50, 300);
+    session.send(&zoom_message)?;
 
     let mut fds = [
         libc::pollfd { fd: session.fd(), events: libc::POLLIN, revents: 0 },
@@ -275,6 +279,11 @@ fn dispatch_cmd(session: &BrowserSession, cmd: skyward_ui::app::BrowserCmd, tell
         BrowserCmd::CancelDownload(id) => {
             let mut m = Message::new(Kind::DownloadCancel);
             m.sequence = id;
+            m
+        }
+        BrowserCmd::SetZoom(percent) => {
+            let mut m = Message::new(Kind::SetZoom);
+            m.value = percent.clamp(50, 300);
             m
         }
     };

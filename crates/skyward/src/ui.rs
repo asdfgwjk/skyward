@@ -4845,7 +4845,8 @@ impl Pages<'_> {
                 self.sync_cellular_dns()?;
                 self.browser = None;
                 let data_open = self.app.state.data.storage_open();
-                match browser::Worker::start(data_open, self.servers.clone()) {
+                let zoom = self.app.state.browser_zoom_percent;
+                match browser::Worker::start(data_open, self.servers.clone(), zoom) {
                     Ok(w) => self.browser = Some(w),
                     Err(e) => self.app.browser_failed(format!("{e:#}")),
                 }

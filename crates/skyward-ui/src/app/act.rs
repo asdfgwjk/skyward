@@ -120,6 +120,9 @@ impl App {
                 if s == Screen::Browser {
                     return self.act(Action::Browser, now);
                 }
+                if self.screen() == Screen::BrowserPage {
+                    self.state.browser.menu = false;
+                }
                 match s {
                     Screen::KernelSu => {
                         self.state.kernel_su = None;
@@ -1468,6 +1471,70 @@ impl App {
                 };
                 self.open(target);
                 return self.arrive_at(target);
+            }
+            Action::BrowserMenu => {
+                let open = {
+                    let b = &mut self.state.browser;
+                    b.menu = !b.menu;
+                    if b.menu {
+                        b.editing_url = false;
+                        b.web_keyboard = false;
+                    }
+                    b.menu
+                };
+                if open {
+                    self.keys_off();
+                }
+                self.refresh();
+            }
+            Action::BrowserHome => return self.browser_open_url(crate::app::BROWSER_HOME_URL.to_string()),
+            Action::BrowserToggleBookmark => self.browser_toggle_bookmark(),
+            Action::BrowserRecord => {
+                self.state.browser.menu = false;
+                self.refresh();
+                return if self.state.record.on { vec![Effect::RecordStop] } else { vec![Effect::RecordStart] };
+            }
+            Action::BrowserMinimize => self.minimize_browser(),
+            Action::BrowserOpenBookmark(at) => {
+                let Some(url) = self.state.browser_bookmarks.get(at).cloned() else { return Vec::new() };
+                let mut fx = if self.screen() != Screen::BrowserPage { self.back(now) } else { Vec::new() };
+                fx.extend(self.browser_open_url(url));
+                return fx;
+            }
+            Action::BrowserOpenHistory(at) => {
+                let Some(url) = self.state.browser_history.get(at).cloned() else { return Vec::new() };
+                let mut fx = if self.screen() != Screen::BrowserPage { self.back(now) } else { Vec::new() };
+                fx.extend(self.browser_open_url(url));
+                return fx;
+            }
+            Action::BrowserRemoveBookmark(at) => {
+                if at < self.state.browser_bookmarks.len() {
+                    self.state.browser_bookmarks.remove(at);
+                    self.refresh();
+                }
+            }
+            Action::BrowserClearHistory => {
+                self.state.browser_history.clear();
+                self.refresh();
+            }
+            Action::BrowserClearBookmarks => {
+                self.state.browser_bookmarks.clear();
+                self.refresh();
+            }
+            Action::BrowserZoomIn | Action::BrowserZoomOut => {
+                let up = matches!(action, Action::BrowserZoomIn);
+                let current = self.state.browser_zoom_percent;
+                let next = if up {
+                    crate::app::BROWSER_ZOOM_STEPS.iter().copied().find(|zoom| *zoom > current)
+                } else {
+                    crate::app::BROWSER_ZOOM_STEPS.iter().rev().copied().find(|zoom| *zoom < current)
+                };
+                if let Some(next) = next {
+                    self.state.browser_zoom_percent = next;
+                    self.refresh();
+                    return vec![Effect::BrowserCommand(BrowserCmd::SetZoom(next))];
+                }
+                self.refresh();
             }
             // The page itself takes the finger, in the touch handling.
             Action::BrowserViewport => {}

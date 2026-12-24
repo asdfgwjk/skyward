@@ -7,6 +7,14 @@ pub const VIEW_WIDTH: i32 = 360;
 pub const VIEW_HEIGHT: i32 = 700;
 pub const FRAME_WIDTH: u32 = 1080;
 pub const FRAME_HEIGHT: u32 = 2100;
+/// The native AERA start page, which the browser uses as home.
+pub const BROWSER_HOME_URL: &str = "aera://start";
+/// How close to the bottom edge a swipe-up starts, in dp.
+pub const BROWSER_MINIMIZE_EDGE_DP: f32 = 24.0;
+/// How far a bottom-edge swipe has to travel before it minimizes, in dp.
+pub const BROWSER_MINIMIZE_SWIPE_DP: f32 = 64.0;
+/// The steps the browser settings page offers for the default page zoom.
+pub const BROWSER_ZOOM_STEPS: [u32; 8] = [50, 75, 100, 125, 150, 200, 250, 300];
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum BrowserPhase {
@@ -32,6 +40,7 @@ pub enum BrowserCmd {
     TouchUp(i32, i32),
     Key(u32),
     CancelDownload(u32),
+    SetZoom(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +74,8 @@ pub struct BrowserState {
     pub error: Option<String>,
     pub frame: Option<Arc<Vec<u8>>>,
     pub downloads: Vec<BrowserDownload>,
+    /// Whether the browser's bottom-sheet menu stands over the page.
+    pub menu: bool,
 }
 
 impl BrowserState {
@@ -79,6 +90,7 @@ impl BrowserState {
         self.can_forward = false;
         self.error = None;
         self.frame = None;
+        self.menu = false;
         for d in &mut self.downloads {
             if matches!(d.status, BrowserDownloadStatus::Downloading) {
                 d.status = BrowserDownloadStatus::Cancelled;
@@ -116,6 +128,7 @@ impl App {
     }
 
     pub fn browser_status(&mut self, progress: u8, can_back: bool, can_forward: bool, uri: String, error: Option<String>) {
+        let visit = (error.is_none() && (uri.starts_with("http://") || uri.starts_with("https://"))).then(|| uri.clone());
         let b = &mut self.state.browser;
         b.phase = BrowserPhase::Ready;
         if error.is_none() {
@@ -130,18 +143,65 @@ impl App {
             }
         }
         b.error = error;
+        if let Some(uri) = visit {
+            self.remember_browser_visit(&uri);
+        }
         if self.screen() == Screen::BrowserPage {
             self.refresh();
         }
+    }
+
+    /// Put a visited web address at the front of the history, as the WPE
+    /// browser did: only HTTP(S), no consecutive duplicate, kept in order.
+    fn remember_browser_visit(&mut self, uri: &str) {
+        let history = &mut self.state.browser_history;
+        if history.first().map(String::as_str) == Some(uri) {
+            return;
+        }
+        if let Some(at) = history.iter().position(|url| url == uri) {
+            history.remove(at);
+        }
+        history.insert(0, uri.to_string());
+        history.truncate(BROWSER_HISTORY_MAX);
+    }
+
+    /// Open an address in the running browser and keep the address bar in
+    /// step. The worker reports the final URL again when it starts loading.
+    pub(super) fn browser_open_url(&mut self, url: String) -> Vec<Effect> {
+        let b = &mut self.state.browser;
+        b.menu = false;
+        b.error = None;
+        b.url = url.clone();
+        b.url_draft = url.clone();
+        self.refresh();
+        vec![Effect::BrowserCommand(BrowserCmd::Open(url))]
+    }
+
+    /// Put the page shown into the bookmarks, or take it out if it is there.
+    pub(super) fn browser_toggle_bookmark(&mut self) {
+        let uri = self.state.browser.url.clone();
+        if !(uri.starts_with("http://") || uri.starts_with("https://")) {
+            return;
+        }
+        let list = &mut self.state.browser_bookmarks;
+        if let Some(at) = list.iter().position(|url| url == &uri) {
+            list.remove(at);
+        } else {
+            list.insert(0, uri);
+            list.truncate(BROWSER_BOOKMARKS_MAX);
+        }
+        self.state.browser.menu = false;
+        self.refresh();
     }
 
     pub fn browser_frame(&mut self, rgba: Arc<Vec<u8>>) -> Option<Arc<Vec<u8>>> {
         let b = &mut self.state.browser;
         let was_ready = matches!(b.phase, BrowserPhase::Ready) && b.frame.is_some();
         let kb_open = b.keyboard_open();
+        let menu_open = b.menu;
         b.phase = BrowserPhase::Ready;
         let old = b.frame.replace(rgba);
-        if self.screen() == Screen::BrowserPage {
+        if self.screen() == Screen::BrowserPage && !menu_open {
             if was_ready && !kb_open && self.frame.is_some() {
                 let t = self.theme();
                 let view_y = crate::pages::browser_view_y(&t) as u32;
@@ -324,6 +384,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::testing::*;
+    use crate::app::Touch;
 
     #[test]
     fn browser_opens_from_home_below_wlan_and_forwards_url_and_keys() {
@@ -430,5 +491,134 @@ mod tests {
         tap_back(&mut app, &f, &i, 60);
         assert_eq!(app.screen(), Screen::BrowserPage);
         assert_eq!(app.state.browser.phase, BrowserPhase::Ready);
+    }
+
+    fn ready_browser(f: &Fonts, i: &DeviceInfo) -> App {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan::default());
+        assert_eq!(tap(&mut app, f, i, Action::Open(Screen::BrowserPage)), vec![Effect::StartBrowser]);
+        app.state.browser.phase = BrowserPhase::Ready;
+        app.state.browser.url = "https://example.com".into();
+        app.state.browser.url_draft = app.state.browser.url.clone();
+        app
+    }
+
+    #[test]
+    fn browser_menu_bookmarks_history_and_saved_pages_follow_the_wpe_browser() {
+        let (f, i) = (fonts(), info());
+        let mut app = ready_browser(&f, &i);
+
+        // The menu's bookmark row toggles the page shown, then closes the sheet.
+        assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
+        let fr = app.whole_frame(&f, &i);
+        assert!(fr.menu.is_some(), "the browser menu stands over the page");
+        assert!(tap(&mut app, &f, &i, Action::BrowserToggleBookmark).is_empty());
+        assert_eq!(app.state.browser_bookmarks, ["https://example.com"]);
+        assert!(!app.state.browser.menu);
+
+        app.browser_status(0, false, false, "https://example.org/path".into(), None);
+        assert_eq!(app.state.browser_history[0], "https://example.org/path");
+
+        // The saved lists are full pages and a bookmark loads and returns to the browser.
+        assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
+        assert!(tap(&mut app, &f, &i, Action::Open(Screen::BrowserBookmarks)).is_empty());
+        assert_eq!(app.screen(), Screen::BrowserBookmarks);
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::BrowserOpenBookmark(0)),
+            vec![Effect::BrowserCommand(BrowserCmd::Open("https://example.com".into()))]
+        );
+        assert_eq!(app.screen(), Screen::BrowserPage);
+
+        assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
+        assert!(tap(&mut app, &f, &i, Action::Open(Screen::BrowserHistory)).is_empty());
+        assert_eq!(app.screen(), Screen::BrowserHistory);
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::BrowserOpenHistory(0)),
+            vec![Effect::BrowserCommand(BrowserCmd::Open("https://example.org/path".into()))]
+        );
+        assert_eq!(app.screen(), Screen::BrowserPage);
+
+        // A bookmark can be taken out of its list.
+        assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
+        assert!(tap(&mut app, &f, &i, Action::Open(Screen::BrowserBookmarks)).is_empty());
+        app.state.browser_bookmarks.push("https://example.com/two".into());
+        app.refresh();
+        assert!(tap(&mut app, &f, &i, Action::BrowserRemoveBookmark(0)).is_empty());
+        assert_eq!(app.state.browser_bookmarks, ["https://example.com/two"]);
+    }
+
+    #[test]
+    fn the_browser_menu_closes_on_an_outside_touch_and_with_back() {
+        let (f, i) = (fonts(), info());
+        let mut app = ready_browser(&f, &i);
+        assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
+        assert!(app.state.browser.menu);
+        // Compose the sheet before touching it, as the loop does next tick.
+        let _ = app.whole_frame(&f, &i);
+        // The top of the page is under the scrim, not a menu row.
+        app.touch(Touch::Down(W as f32 / 2.0, 80.0), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        assert!(!app.state.browser.menu, "a touch outside closes the sheet");
+
+        assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
+        assert!(app.state.browser.menu);
+        assert!(app.act(Action::Back, 0).is_empty());
+        assert_eq!(app.screen(), Screen::BrowserPage, "Back closes the sheet before the page");
+        assert!(!app.state.browser.menu);
+    }
+
+    #[test]
+    fn bottom_edge_swipe_minimizes_without_stopping_the_browser() {
+        let (f, i) = (fonts(), info());
+        let mut app = ready_browser(&f, &i);
+        let x = W as f32 / 2.0;
+        let y = H as f32 - app.theme().m.dp(12.0);
+        app.touch(Touch::Down(x, y), &f, 0);
+        app.touch(Touch::Move(x, y - app.theme().m.dp(80.0)), &f, 16);
+        app.touch(Touch::Up, &f, 16);
+        assert_eq!(app.screen(), Screen::Home);
+        assert_eq!(app.state.browser.phase, BrowserPhase::Ready);
+        // Opening the browser again resumes the page instead of starting it over.
+        assert!(tap(&mut app, &f, &i, Action::Open(Screen::BrowserPage)).is_empty());
+        assert_eq!(app.screen(), Screen::BrowserPage);
+    }
+
+    #[test]
+    fn browser_menu_records_the_screen_and_settings_change_the_zoom() {
+        let (f, i) = (fonts(), info());
+        let mut app = ready_browser(&f, &i);
+        assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
+        assert_eq!(tap(&mut app, &f, &i, Action::BrowserRecord), vec![Effect::RecordStart]);
+        assert!(!app.state.browser.menu);
+
+        app.state.record.on = true;
+        assert_eq!(app.act(Action::BrowserRecord, 0), vec![Effect::RecordStop]);
+        app.state.record.on = false;
+
+        assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
+        assert!(tap(&mut app, &f, &i, Action::Open(Screen::BrowserSettings)).is_empty());
+        assert_eq!(app.screen(), Screen::BrowserSettings);
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::BrowserZoomIn),
+            vec![Effect::BrowserCommand(BrowserCmd::SetZoom(125))]
+        );
+        assert_eq!(app.state.browser_zoom_percent, 125);
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::BrowserZoomOut),
+            vec![Effect::BrowserCommand(BrowserCmd::SetZoom(100))]
+        );
+        assert_eq!(app.state.browser_zoom_percent, 100);
+    }
+
+    #[test]
+    fn browser_home_uses_the_native_start_page() {
+        let (f, i) = (fonts(), info());
+        let mut app = ready_browser(&f, &i);
+        assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
+        assert_eq!(
+            tap(&mut app, &f, &i, Action::BrowserHome),
+            vec![Effect::BrowserCommand(BrowserCmd::Open(BROWSER_HOME_URL.into()))]
+        );
+        assert!(!app.state.browser.menu);
     }
 }

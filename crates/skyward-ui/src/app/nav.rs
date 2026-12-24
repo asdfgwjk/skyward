@@ -97,11 +97,34 @@ impl App {
     /// stopped; while a package is being read or written, the page stays.
     /// In the file manager, back climbs a folder until it reaches the root,
     /// and in a place, until it reaches the place's top.
+    /// Hide the browser below the page it came from, keeping its page and
+    /// worker alive. The address bar and the web keyboard go with it.
+    pub(super) fn minimize_browser(&mut self) {
+        if self.screen() != Screen::BrowserPage || self.stack.len() <= 1 || self.split_active() {
+            return;
+        }
+        let b = &mut self.state.browser;
+        b.menu = false;
+        b.editing_url = false;
+        b.web_keyboard = false;
+        self.state.typing = false;
+        self.keys_off();
+        self.leave(true);
+        self.stack.pop();
+        self.settle_page();
+        self.refresh();
+    }
+
     pub(super) fn back(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
         let lifted = 0.0;
         if self.screen() == Screen::Home && self.state.home_group.take().is_some() {
             self.forget_home_return();
+            self.refresh();
+            return fx;
+        }
+        if self.screen() == Screen::BrowserPage && self.state.browser.menu {
+            self.state.browser.menu = false;
             self.refresh();
             return fx;
         }

@@ -226,6 +226,9 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Browser => home(cx),
         Screen::BrowserPage => browser(cx),
         Screen::BrowserDownloads => browser_downloads(cx),
+        Screen::BrowserBookmarks => browser_bookmarks(cx),
+        Screen::BrowserHistory => browser_history(cx),
+        Screen::BrowserSettings => browser_settings(cx),
         Screen::ImageBackup => image_backup(cx),
         Screen::ImageRestore => image_restore(cx),
         Screen::FilesOtg => files_otg(cx),
@@ -1737,6 +1740,7 @@ pub fn browser(cx: &Ctx) -> Frame {
     let view_only = cx.band.is_some_and(|band| {
         matches!(b.phase, BrowserPhase::Ready)
             && b.frame.is_some()
+            && !b.menu
             && !b.keyboard_open()
             && band.rows.0 >= view_y as u32
             && band.rows.1 <= (view_y as u32 + full_h).min(m.h)
@@ -1771,7 +1775,8 @@ pub fn browser(cx: &Ctx) -> Frame {
     let back_r = Rect::new(exit_r.x + btn_w + gap, bar_y, btn_w, bar_h);
     let fwd_r = Rect::new(back_r.x + btn_w + gap, bar_y, btn_w, bar_h);
     let kb_r = Rect::new(m.w as f32 - pad - btn_w, bar_y, btn_w, bar_h);
-    let dl_r = Rect::new(kb_r.x - gap - btn_w, bar_y, btn_w, bar_h);
+    let menu_r = Rect::new(kb_r.x - gap - btn_w, bar_y, btn_w, bar_h);
+    let dl_r = Rect::new(menu_r.x - gap - btn_w, bar_y, btn_w, bar_h);
     let reload_r = Rect::new(dl_r.x - gap - btn_w, bar_y, btn_w, bar_h);
     let url_x = fwd_r.x + btn_w + gap;
     let url_w = (reload_r.x - gap - url_x).max(m.dp(60.0));
@@ -1874,6 +1879,15 @@ pub fn browser(cx: &Ctx) -> Frame {
             c.fill_round_rect(cx - sw / 2.0, top + 2.0 * (kh + g), sw, kh, kr, fg);
         };
 
+        // Three dots, the browser's menu.
+        let dots = |c: &mut Canvas, cx: f32, cy: f32, s: f32, fg: Rgba| {
+            let r = (s * 0.24).max(1.3);
+            let gap = s * 0.66;
+            for i in -1..=1 {
+                c.fill_circle(cx, cy + i as f32 * gap, r, fg);
+            }
+        };
+
         draw_btn(&mut c, exit_r, "×", false);
         draw_btn(&mut c, back_r, "<", false);
         draw_btn(&mut c, fwd_r, ">", false);
@@ -1883,6 +1897,7 @@ pub fn browser(cx: &Ctx) -> Frame {
             draw_icon(&mut c, reload_r, &round_again, false);
         }
         draw_icon(&mut c, dl_r, &into_tray, downloading);
+        draw_icon(&mut c, menu_r, &dots, b.menu);
         draw_icon(&mut c, kb_r, &keys_of, b.web_keyboard);
 
         c.fill_round_rect(url_r.x, url_r.y, url_r.w, url_r.h, radius, t.pal.search);
@@ -1904,6 +1919,7 @@ pub fn browser(cx: &Ctx) -> Frame {
         Hit { rect: url_r, action: Action::BrowserEditUrl },
         Hit { rect: reload_r, action: Action::BrowserReload },
         Hit { rect: dl_r, action: Action::Open(Screen::BrowserDownloads) },
+        Hit { rect: menu_r, action: Action::BrowserMenu },
         Hit { rect: kb_r, action: Action::BrowserKeyboard },
     ]);
 
@@ -1957,7 +1973,184 @@ pub fn browser(cx: &Ctx) -> Frame {
         }
     }
 
-    Frame { back: false, header: false, ..Frame::new(t, c, out, title, 0.0) }
+    let mut frame = Frame { back: false, header: false, ..Frame::new(t, c, out, title, 0.0) };
+    if b.menu {
+        frame.menu = Some(browser_menu_sheet(t, f, s, l));
+    }
+    frame
+}
+
+/// The WPE browser's bottom-sheet menu, rebuilt over the AERA page: home,
+/// the bookmark of the page shown, its saved lists, downloads, the screen
+/// recorder and the settings.
+fn browser_menu_sheet(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
+    let m = &t.m;
+    let row_h = m.dp(58.0);
+    let sheet_h = row_h * 7.0 + m.dp(16.0);
+    let top = m.h as f32 - sheet_h;
+    let mut c = Canvas::new(m.w, m.h);
+    c.fill_rect(0.0, 0.0, m.w as f32, m.h as f32, Rgba::rgb(0, 0, 0).with_alpha(120));
+    c.fill_round_rect(0.0, top, m.w as f32, sheet_h, m.dp(18.0), t.pal.card);
+    let mut hits = Vec::with_capacity(7);
+    let rows: [(&str, Action, Option<String>, Rgba); 7] = [
+        (
+            l.pick(texts::page::HOME),
+            Action::BrowserHome,
+            None,
+            t.pal.text,
+        ),
+        (
+            if s.browser.url.starts_with("http://") || s.browser.url.starts_with("https://") {
+                if s.browser_bookmarks.iter().any(|url| url == &s.browser.url) {
+                    l.pick(texts::browser::REMOVE_BOOKMARK)
+                } else {
+                    l.pick(texts::browser::ADD_BOOKMARK)
+                }
+            } else {
+                l.pick(texts::browser::ADD_BOOKMARK)
+            },
+            Action::BrowserToggleBookmark,
+            None,
+            if s.browser.url.starts_with("http://") || s.browser.url.starts_with("https://") {
+                t.pal.text
+            } else {
+                t.pal.placeholder
+            },
+        ),
+        (
+            l.pick(texts::browser::BOOKMARKS),
+            Action::Open(Screen::BrowserBookmarks),
+            None,
+            t.pal.text,
+        ),
+        (
+            l.pick(texts::browser::HISTORY),
+            Action::Open(Screen::BrowserHistory),
+            None,
+            t.pal.text,
+        ),
+        (
+            l.pick(texts::page::BROWSER_DOWNLOADS),
+            Action::Open(Screen::BrowserDownloads),
+            (s.browser.active_downloads() > 0).then(|| s.browser.active_downloads().to_string()),
+            t.pal.text,
+        ),
+        (
+            if s.record.on && s.record.paused {
+                l.pick(texts::browser::RECORDING_PAUSED)
+            } else {
+                l.pick(texts::browser::SCREEN_RECORDING)
+            },
+            Action::BrowserRecord,
+            Some(if s.record.on {
+                format!("{} {}", l.pick(texts::browser::STOP_RECORDING), s.record.elapsed)
+            } else {
+                l.pick(texts::browser::START_RECORDING).to_string()
+            }),
+            t.pal.text,
+        ),
+        (
+            l.pick(texts::page::SETTINGS),
+            Action::Open(Screen::BrowserSettings),
+            None,
+            t.pal.text,
+        ),
+    ];
+    for (row, (label, action, right, ink)) in rows.into_iter().enumerate() {
+        let y = top + m.dp(8.0) + row as f32 * row_h;
+        let cy = y + row_h / 2.0;
+        c.text_vc(&f.body, label, m.dp(20.0), cy, m.dp(17.0), ink, Some(m.w as f32 - m.dp(100.0)));
+        if let Some(right) = right {
+            let px = m.dp(15.0);
+            let w = c.text_width(&f.body, &right, px);
+            c.text_vc(&f.body, &right, m.w as f32 - m.dp(20.0) - w, cy, px, t.pal.subtitle, None);
+        }
+        hits.push(Hit { rect: Rect::new(0.0, y, m.w as f32, row_h), action });
+    }
+    Menu { canvas: c, at: (0, 0), hits, outside_closes: true }
+}
+
+/// The addresses the browser saved, or those it visited.
+fn browser_saved(cx: &Ctx, bookmarks: bool) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let bookmarks = bookmarks;
+    let urls: &[String] = if bookmarks { &s.browser_bookmarks } else { &s.browser_history };
+    let title = l.pick(if bookmarks { texts::browser::BOOKMARKS } else { texts::browser::HISTORY });
+    let empty = l.pick(if bookmarks { texts::browser::NO_BOOKMARKS } else { texts::browser::NO_HISTORY });
+    let clear = l.pick(if bookmarks { texts::browser::CLEAR_BOOKMARKS } else { texts::browser::CLEAR_HISTORY });
+    let mut c = long_page(cx);
+    let top = m.content_top;
+    let mut out = Vec::new();
+    if urls.is_empty() {
+        let list = widgets::list(&mut c, t, f, top, &[Row::new(empty).trail(Trail::None)]);
+        return Frame::new(t, fit(c, t, list.bottom), out, title, top);
+    }
+    let clear = widgets::list(&mut c, t, f, top, &[Row::new(clear).trail(Trail::None)]);
+    out.extend(hits(
+        &clear.rows,
+        &[if bookmarks { Action::BrowserClearBookmarks } else { Action::BrowserClearHistory }],
+    ));
+    let entries: Vec<(String, String)> = urls.iter().map(|url| (browser_site(url), url.clone())).collect();
+    let trail = if bookmarks { Trail::Text(" ") } else { Trail::Arrow };
+    let rows: Vec<Row<'_>> = entries
+        .iter()
+        .map(|(site, url)| Row::new(site.as_str()).subtitle(url.as_str()).trail(trail))
+        .collect();
+    let list = widgets::list(&mut c, t, f, clear.bottom + m.card_gap, &rows);
+    let open: Vec<Action> = (0..entries.len())
+        .map(|at| if bookmarks { Action::BrowserOpenBookmark(at) } else { Action::BrowserOpenHistory(at) })
+        .collect();
+    out.extend(hits(&list.rows, &open));
+    if bookmarks {
+        let mut remove_rects = Vec::with_capacity(entries.len());
+        for rect in &list.rows {
+            let (cx, cy) = (rect.x + rect.w - m.dp(28.0), rect.y + rect.h / 2.0);
+            let s = m.dp(6.0);
+            c.line(cx - s, cy - s, cx + s, cy + s, m.dp(2.0), t.pal.subtitle);
+            c.line(cx + s, cy - s, cx - s, cy + s, m.dp(2.0), t.pal.subtitle);
+            remove_rects.push(Rect::new(rect.x + rect.w - m.dp(52.0), rect.y, m.dp(52.0), rect.h));
+        }
+        let remove: Vec<Action> = (0..entries.len()).map(Action::BrowserRemoveBookmark).collect();
+        out.extend(hits(&remove_rects, &remove));
+    }
+    let bottom = list.bottom;
+    Frame::new(t, fit(c, t, bottom), out, title, top)
+}
+
+fn browser_site(url: &str) -> String {
+    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    if host.is_empty() { url.to_string() } else { host.to_string() }
+}
+
+fn browser_bookmarks(cx: &Ctx) -> Frame {
+    browser_saved(cx, true)
+}
+
+fn browser_history(cx: &Ctx) -> Frame {
+    browser_saved(cx, false)
+}
+
+/// The AERA browser's default page zoom, as the settings page offers it.
+fn browser_settings(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = m.content_top;
+    let title = l.pick(texts::page::SETTINGS);
+    let zoom_text = format!("{}%", s.browser_zoom_percent);
+    let rows = [
+        Row::new(l.pick(texts::browser::DEFAULT_ZOOM)).trail(Trail::Text(&zoom_text)),
+        Row::new(l.pick(texts::browser::ZOOM_OUT)).trail(Trail::None),
+        Row::new(l.pick(texts::browser::ZOOM_IN)).trail(Trail::None),
+    ];
+    let list = widgets::list(&mut c, t, f, top, &rows);
+    out.extend(hits(&list.rows[1..2], &[Action::BrowserZoomOut]));
+    out.extend(hits(&list.rows[2..3], &[Action::BrowserZoomIn]));
+    Frame::new(t, fit(c, t, list.bottom), out, title, top)
 }
 
 /// Download queue and history for files fetched in the sandboxed browser.

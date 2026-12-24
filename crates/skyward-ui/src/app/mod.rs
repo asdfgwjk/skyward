@@ -148,6 +148,12 @@ pub enum Screen {
     BrowserPage,
     /// What the AERA browser downloaded, and how far each download came.
     BrowserDownloads,
+    /// The addresses the browser saved as bookmarks.
+    BrowserBookmarks,
+    /// The addresses the browser visited.
+    BrowserHistory,
+    /// The browser's default zoom.
+    BrowserSettings,
     /// The images kept of the partitions, to write back or delete.
     ImageBackup,
     /// The USB drive's files, browsed as the OTG page.
@@ -791,6 +797,30 @@ pub enum Action {
     BrowserClearDownloads,
     /// Open the folder the browser saves what it downloads into.
     BrowserOpenDownloadsDir,
+    /// Open or close the browser's menu.
+    BrowserMenu,
+    /// Go to the browser's built-in home page.
+    BrowserHome,
+    /// Add the page shown to the bookmarks, or take it out.
+    BrowserToggleBookmark,
+    /// Start or stop the screen recording from the browser.
+    BrowserRecord,
+    /// Hide the browser, keeping its page and worker alive.
+    BrowserMinimize,
+    /// Open the bookmark at this place.
+    BrowserOpenBookmark(usize),
+    /// Open the history entry at this place.
+    BrowserOpenHistory(usize),
+    /// Take the bookmark at this place out.
+    BrowserRemoveBookmark(usize),
+    /// Forget every visited address.
+    BrowserClearHistory,
+    /// Forget every bookmark.
+    BrowserClearBookmarks,
+    /// Raise the browser's default page zoom one step.
+    BrowserZoomIn,
+    /// Lower the browser's default page zoom one step.
+    BrowserZoomOut,
     /// A control whose work is not wired up yet; touching it says so.
     Unavailable(&'static str),
 }
@@ -1153,6 +1183,8 @@ enum Drag {
     /// Dragging over the page the browser draws: the rectangle it fills,
     /// and where the finger last was in the page's own coordinates.
     BrowserView { rect: Rect, last: (i32, i32) },
+    /// A bottom-edge swipe-up that will minimize the browser.
+    BrowserMinimize { start_y: f32 },
     /// Scrolling a terminal's screen back through what the shell wrote, or
     /// the editor's text, `carry` being the part of a row not yet scrolled.
     History { last: f32, carry: f32, pitch: f32 },

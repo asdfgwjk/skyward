@@ -148,6 +148,9 @@ impl App {
                             if let Some(fr) = &mut self.frame {
                                 fr.menu = None;
                             }
+                            if self.screen() == Screen::BrowserPage {
+                                self.state.browser.menu = false;
+                            }
                             self.state.home_group = None;
                             self.forget_home_return();
                             self.dirty = true;
@@ -207,6 +210,15 @@ impl App {
         }
         let t = self.theme();
         let m = t.m;
+        if self.screen() == Screen::BrowserPage
+            && !self.state.browser.menu
+            && !split
+            && let Touch::Down(_, y) = ev
+            && y >= m.h as f32 - m.dp(super::BROWSER_MINIMIZE_EDGE_DP)
+        {
+            self.drag = Drag::BrowserMinimize { start_y: y };
+            return Vec::new();
+        }
         let (slop, edge) = (m.dp(8.0), m.dp(20.0));
         let scroll = self.top().1;
         let mut fx = Vec::new();
@@ -486,6 +498,14 @@ impl App {
                         self.dirty = true;
                     }
                     self.drag = Drag::RecordPill { dx, dy, start, moved };
+                }
+                Drag::BrowserMinimize { start_y } => {
+                    if start_y - y >= m.dp(super::BROWSER_MINIMIZE_SWIPE_DP) {
+                        fx.extend(self.act(Action::BrowserMinimize, now));
+                        self.drag = Drag::Idle;
+                    } else {
+                        self.drag = Drag::BrowserMinimize { start_y };
+                    }
                 }
                 Drag::Idle => {}
             },
