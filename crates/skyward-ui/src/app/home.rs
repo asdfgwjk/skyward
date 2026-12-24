@@ -340,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_folds_back_into_its_popup_tile() {
+    fn a_page_closes_back_to_its_home_popup() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         let mut out = crate::canvas::Canvas::new(W, H);
@@ -349,20 +349,12 @@ mod tests {
         tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
         assert_eq!((app.screen(), app.state.home_group.is_some()), (Screen::Root, true));
         assert!(app.home_return.is_some(), "the tile the page came from is remembered");
-        // Let the opening slide finish, so the page has a last shown frame.
         app.compose(&mut out, &f, &i, "12:00", 1000);
         app.act(Action::Back, 1000);
         assert_eq!(app.screen(), Screen::Home);
-        assert!(app.turn.is_none(), "the page does not slide back");
-        assert!(app.shrink.is_some(), "the page folds back into its tile");
-        assert_eq!(app.deadline(1000), Some(0), "the fold asks for frame-by-frame drawing");
-        assert!(app.frame(&f, &i).menu.is_some(), "the pop-up is already under the fold");
-        app.compose(&mut out, &f, &i, "12:00", 1070);
-        assert!(app.shrink.is_some(), "the fold is still moving");
-        app.compose(&mut out, &f, &i, "12:00", 1760);
-        assert!(app.shrink.is_none(), "the fold has settled");
-        assert!(app.state.home_group.is_some(), "the pop-up remains open after the fold");
-        assert!(app.frame(&f, &i).menu.is_some());
+        assert!(app.turn.is_none(), "the card does not slide back");
+        assert!(app.shrink.is_none(), "the card closes rather than folding into its tile");
+        assert!(app.frame(&f, &i).menu.is_some(), "the pop-up is open under the card");
         app.act(Action::Back, 1800);
         assert!(app.state.home_group.is_none());
         assert!(app.frame(&f, &i).menu.is_none());
@@ -382,7 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_swipe_folds_a_page_back_to_its_home_popup() {
+    fn an_edge_swipe_closes_a_card_page_to_its_home_popup() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         let mut out = crate::canvas::Canvas::new(W, H);
@@ -395,10 +387,8 @@ mod tests {
         app.touch(Touch::Move(80.0, y), &f, 1008);
         app.touch(Touch::Move(320.0, y), &f, 1016);
         app.touch(Touch::Up, &f, 1024);
-        assert_eq!(app.screen(), Screen::Home, "the edge swipe leaves the page");
-        assert!(app.shrink.is_some(), "and folds it back into the pop-up tile");
-        app.compose(&mut out, &f, &i, "12:00", 1780);
-        assert!(app.shrink.is_none());
+        assert_eq!(app.screen(), Screen::Home, "the edge swipe leaves the card");
+        assert!(app.shrink.is_none(), "the card closes rather than folding into its tile");
         assert!(app.state.home_group.is_some(), "the pop-up stays open");
         assert!(app.frame(&f, &i).menu.is_some());
     }

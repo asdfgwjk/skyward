@@ -12,13 +12,29 @@ impl App {
         // A page opens with no keypad up, whatever the page before was
         // typing into.
         self.state.typing = false;
-        self.leave(false);
-        if !self.split_active()
-            && sheet_screen(screen)
-            && let Some(turn) = &mut self.turn
-        {
-            turn.vertical = true;
+        if !self.split_active() && sheet_screen(screen) {
+            if self.sheet_base.is_none() && !self.is_sheet() {
+                let dimmed = self.screen() == Screen::Home && self.state.home_group.is_some();
+                self.leave(false);
+                if let Some(turn) = self.turn.take() {
+                    let mut base = turn.left;
+                    if !dimmed {
+                        base.dim(135.0 / 255.0);
+                    }
+                    self.sheet_base = Some(base);
+                }
+            } else {
+                self.end_turn();
+            }
+            self.push(screen);
+            return;
         }
+        if !self.split_active() && self.is_sheet() {
+            self.end_turn();
+            self.push(screen);
+            return;
+        }
+        self.leave(false);
         self.push(screen);
     }
 
@@ -35,7 +51,7 @@ impl App {
     pub(super) fn snapshot_turn(&mut self, back: bool) -> Option<Turn> {
         let view = self.shown.take()?;
         let w = self.pane_w();
-        let mut left = self.backdrop.take().filter(|c| c.w == w && c.h == self.h).unwrap_or_else(|| Canvas::new(w, self.h));
+        let mut left = self.backdrop.take().filter(|c| c.w == w && c.h == self.page_h()).unwrap_or_else(|| Canvas::new(w, self.page_h()));
         // The `<` comes up with the finger, before its page goes.
         let view = View { pressing: None, ..view };
         let t = self.theme();
@@ -43,7 +59,7 @@ impl App {
         // A page left within the first frames of sliding in, before it was
         // drawn across, shows its colour where it was not drawn yet.
         if let Some(fr) = self.frame.as_ref().filter(|_| self.cols < w) {
-            left.fill_rect(self.cols as f32, 0.0, (w - self.cols) as f32, self.h as f32, fr.bg);
+            left.fill_rect(self.cols as f32, 0.0, (w - self.cols) as f32, self.page_h() as f32, fr.bg);
         }
         // A page opened from the home pop-up leaves the pop-up behind it.
         if !back && self.screen() == Screen::Home
@@ -174,14 +190,20 @@ impl App {
         if !self.try_leave(left, true, now, &mut fx) {
             return fx;
         }
+        let next = if self.stack.len() >= 2 { Some(self.stack[self.stack.len() - 2].0) } else { None };
+        let card_transition = !self.split_active()
+            && (sheet_screen(left) || next.is_some_and(sheet_screen));
         let returning_home = self.stack.len() >= 2 && self.stack[self.stack.len() - 2].0 == Screen::Home;
         let folding = !morph
+            && !card_transition
             && !self.split_active()
             && left != Screen::Home
             && returning_home
             && self.state.home_group.is_some()
             && self.home_return.is_some();
-        if folding {
+        if card_transition {
+            self.end_turn();
+        } else if folding {
             self.end_turn();
             let (target, icon) = {
                 let origin = self.home_return.as_ref().expect("a page folding home has a tile");
@@ -213,6 +235,9 @@ impl App {
         if self.screen() == Screen::Control && left != Screen::Control && self.stack.len() > 1 {
             self.clear_control();
             self.stack.pop();
+        }
+        if !self.stack.iter().skip(1).any(|(screen, ..)| sheet_screen(*screen)) {
+            self.sheet_base = None;
         }
         self.state.confirm = 0.0;
         self.settle_page();

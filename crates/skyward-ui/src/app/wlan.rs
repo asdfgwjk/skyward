@@ -338,7 +338,8 @@ mod tests {
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().all(|h| matches!(h.action, Action::CloseChoices | Action::PickSecurity(_))));
         assert!(frame.caret.is_none(), "no cursor shows through the list");
-        let below = (W as f32 / 2.0, H as f32 - 20.0);
+        let card = app.sheet_card().expect("the add page is a card");
+        let below = (W as f32 / 2.0, (card.y + card.h as i32) as f32 - 20.0);
         app.touch(Touch::Down(below.0, below.1), &f, 0);
         app.touch(Touch::Up, &f, 0);
         let a = app.state.adding.clone().unwrap();

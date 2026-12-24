@@ -812,6 +812,44 @@ impl Canvas {
         }
     }
 
+    /// Lay the whole `front` at screen (`x`, `y`) with four rounded corners
+    /// of `radius`, over this canvas. The pixels are moved one for one; the
+    /// corners outside the outline are left as they were. The middle rows
+    /// are copied whole, so this is the quick path for a card whose size
+    /// does not change.
+    pub fn lay_rounded(&mut self, front: &Canvas, x: i32, y: i32, radius: f32) {
+        assert!(front.whole() && self.whole(), "a card is laid whole");
+        let (fw, fh) = (front.w as i32, front.h as i32);
+        let w = fw.min(self.w as i32 - x).max(0);
+        let h = fh.min(self.h as i32 - y).max(0);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let x0 = x.max(0);
+        let y0 = y.max(0);
+        let radius = radius.max(0.0).min(fw as f32 / 2.0).min(fh as f32 / 2.0);
+        for py in y0..(y + h) {
+            let ry = py - y;
+            let edge = (ry as f32 + 0.5).min(fh as f32 - (ry as f32 + 0.5));
+            let inset = if edge < radius {
+                let d = radius - edge;
+                radius - (radius * radius - d * d).max(0.0).sqrt()
+            } else {
+                0.0
+            };
+            let left = (inset + 0.5).floor() as i32;
+            let right = (fw as f32 - inset - 0.5).ceil() as i32;
+            let (lx, rx) = (x0.max(x + left), (x + w).min(x + right));
+            if lx >= rx {
+                continue;
+            }
+            let src = (ry as usize * fw as usize + (lx - x) as usize) * 4;
+            let dst = (py as usize * self.w as usize + lx as usize) * 4;
+            let n = (rx - lx) as usize * 4;
+            self.data[dst..dst + n].copy_from_slice(&front.data[src..src + n]);
+        }
+    }
+
     /// Show a page lifted by its foot: the page `front` has left by `at`
     /// pixels, over the page `behind`, darkened by `dim` (black laid over
     /// it, 0 to 1), with the screen's corners rounded by `radius`. Both

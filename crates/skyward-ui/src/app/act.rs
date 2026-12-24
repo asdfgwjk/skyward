@@ -100,6 +100,10 @@ impl App {
                 self.refresh();
             }
             Action::CellularPickData(_) => {}
+            Action::PowerMenuClose => {
+                self.close_power_menu();
+                return Vec::new();
+            }
             Action::PowerMenu => {
                 if self.screen() == Screen::Control {
                     self.stack.pop();

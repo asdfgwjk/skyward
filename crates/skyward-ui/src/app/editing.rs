@@ -421,7 +421,7 @@ mod tests {
     /// until the word there is selected, and let go.
     fn hold_text(app: &mut App, f: &Fonts, i: &DeviceInfo, row: usize, col: f32, now: u64) -> Vec<Effect> {
         app.frame(f, i);
-        let (x, y) = text_spot(app, row, col);
+        let (x, y) = text_spot(app, f, i, row, col);
         app.touch(Touch::Down(x, y), f, now);
         let fx = app.tick(now + LONG_PRESS_MS);
         app.touch(Touch::Up, f, now + LONG_PRESS_MS + 50);
@@ -475,7 +475,7 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = reading(&f, "echo hello world\n");
         app.frame(&f, &i);
-        let (x, y) = text_spot(&app, 0, 12.5);
+        let (x, y) = text_spot(&mut app, &f, &i, 0, 12.5);
         app.touch(Touch::Down(x, y), &f, 5000);
         assert!(app.deadline(5000).is_some_and(|due| due <= 5000 + LONG_PRESS_MS), "the page wakes to see the finger still there");
         assert!(app.tick(5000 + LONG_PRESS_MS - 1).is_empty());
@@ -493,7 +493,7 @@ mod tests {
         // A finger that moves before then scrolls, and selects nothing.
         let mut app = reading(&f, &long());
         app.frame(&f, &i);
-        let (x, y) = text_spot(&app, 20, 2.5);
+        let (x, y) = text_spot(&mut app, &f, &i, 20, 2.5);
         app.touch(Touch::Down(x, y), &f, 5000);
         app.touch(Touch::Move(x, y - 300.0), &f, 5100);
         assert!(app.tick(5000 + LONG_PRESS_MS).is_empty());
@@ -536,7 +536,8 @@ mod tests {
         assert_eq!(ed(&app).selection(), Some(((4, 5), (4, 7))));
         // Held under the last row, the end takes a row more every so often.
         let (x, y) = spot(&mut app, &f, &i, Action::Edit(EditPart::Handle(true)));
-        let under = l.y0 + l.rows as f32 * l.pitch + 4.0;
+        let oy = app.sheet_card().map_or(0.0, |card| card.y as f32);
+        let under = oy + l.y0 + l.rows as f32 * l.pitch + 4.0;
         assert!(under < H as f32, "the glass reaches under the last row");
         app.touch(Touch::Down(x, y), &f, 4000);
         app.touch(Touch::Move(x, under), &f, 4020);
@@ -776,12 +777,12 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = reading(&f, &long());
         let reading_rows = app.editor_layout().rows;
-        tap_text(&mut app, &f, &i, 30, 2.2, 1000);
-        assert_eq!(ed(&app).cursor(), (30, 2));
+        tap_text(&mut app, &f, &i, 5, 2.2, 1000);
+        assert_eq!(ed(&app).cursor(), (5, 2));
         let (top, view) = (ed(&app).top(), ed(&app).view());
-        assert!((top..top + view).contains(&30), "the text scrolls to keep the cursor over the keyboard: {top} and {view} more");
+        assert!((top..top + view).contains(&5), "the text scrolls to keep the cursor over the keyboard: {top} and {view} more");
         tap_at(&mut app, &f, &i, key(EditKey::HideKeys), 2000);
-        assert_eq!((ed(&app).keys, ed(&app).view(), ed(&app).cursor()), (false, reading_rows, (30, 2)));
+        assert_eq!((ed(&app).keys, ed(&app).view(), ed(&app).cursor()), (false, reading_rows, (5, 2)));
         check_drawn(&mut app, &f, &i, 2100);
     }
 

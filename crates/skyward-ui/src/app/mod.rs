@@ -787,6 +787,8 @@ pub enum Action {
     InstallAsModule,
     /// Take the power menu's row at this place.
     PowerMenu,
+    /// Put the power menu away from its close button.
+    PowerMenuClose,
     PowerChoose(usize),
     /// Take the power menu's confirmation row at this place.
     PowerAnswer(usize),
@@ -1325,6 +1327,13 @@ const SCRIPT_LINES: usize = 500;
 pub const SHEET_TOP_DP: f32 = 60.0;
 /// The round of a sheet page's top corners, in dp.
 pub const SHEET_RADIUS_DP: f32 = 18.0;
+/// The pop-up card the home "More tools" group opens: its padding, header,
+/// gap under the header, and the height its eight rows of tiles need.
+pub const CARD_PAD_DP: f32 = 16.0;
+pub const CARD_HEADER_DP: f32 = 40.0;
+pub const CARD_TOP_GAP_DP: f32 = 10.0;
+pub const CARD_HEIGHT_DP: f32 = 632.0;
+pub const CARD_CLOSE_DP: f32 = 36.0;
 /// How many saved addresses the browser keeps, newest first.
 pub const BROWSER_BOOKMARKS_MAX: usize = 100;
 /// How many visited addresses the browser keeps, newest first.
@@ -1686,6 +1695,49 @@ struct Turn {
     vertical: bool,
 }
 
+/// The theme the page's own top-right buttons take in the card header: the
+/// first sits just left of the close button and the rest stand left of it.
+pub(super) fn card_button_theme(t: &Theme, card: &Card) -> Theme {
+    let mut bt = *t;
+    let close_left = card.w as f32 - card.pad - card.close;
+    let first = close_left - t.m.dp(25.0);
+    let offset = bt.m.back_x + bt.m.back_w / 2.0 + bt.m.dp(1.55);
+    bt.m.w = (first + offset).round().max(0.0) as u32;
+    bt.m.back_cy = card.header_cy();
+    bt
+}
+
+impl App {
+    /// Where the page card's close X and its own top-right buttons are on
+    /// the screen, and what each does. They lie above the page itself.
+    pub(super) fn card_header_hits(&self) -> Vec<(crate::geom::Rect, Action)> {
+        let Some(card) = self.sheet_card() else { return Vec::new() };
+        let t = self.theme();
+        let bt = card_button_theme(&t, &card);
+        let close_left = card.w as f32 - card.pad - card.close;
+        let mut hits = vec![(
+            crate::geom::Rect::new(
+                card.x as f32 + close_left,
+                card.y as f32 + card.pad,
+                card.close,
+                card.close,
+            ),
+            Action::Back,
+        )];
+        if let Some(frame) = self.frame.as_ref() {
+            for (place, _, action) in frame.buttons() {
+                let (cx, cy, r) = widgets::button_disc(&bt, place);
+                let r = r + t.m.dp(4.0);
+                hits.push((
+                    crate::geom::Rect::new(card.x as f32 + cx - r, card.y as f32 + cy - r, r * 2.0, r * 2.0),
+                    action,
+                ));
+            }
+        }
+        hits
+    }
+}
+
 /// Where a page opened from the home pop-up returns to: the tile's icon
 /// and, if one was read, that icon's pixels.
 struct PopupReturn {
@@ -1727,6 +1779,31 @@ fn keyboard_strip(t: &Theme, frame: &Frame) -> (Canvas, i32) {
     let mut strip = Canvas::new(frame.canvas.w, (frame.canvas.h as i32 - top).max(0) as u32);
     strip.put_rows(&frame.canvas, top, frame.canvas.h as i32, 0);
     (strip, top)
+}
+
+/// The pop-up card in the middle of the panel: its screen rectangle and
+/// the geometry a page laid out inside it uses.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Card {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    /// Card-local padding and header, and where the body starts.
+    pub pad: f32,
+    pub header: f32,
+    pub body_top: f32,
+    pub close: f32,
+    pub radius: f32,
+}
+
+impl Card {
+    pub fn rect(&self) -> crate::geom::Rect {
+        crate::geom::Rect::new(self.x as f32, self.y as f32, self.w as f32, self.h as f32)
+    }
+    pub fn header_cy(&self) -> f32 {
+        self.pad + self.header / 2.0
+    }
 }
 
 pub struct App {
@@ -1932,6 +2009,14 @@ pub struct App {
     /// The top strip of the page under the first sheet page in the stack,
     /// behind the sheet's rounded top and its status-bar band.
     sheet_under: Option<Canvas>,
+    /// The whole page under the first card sheet, dimmed behind it.
+    sheet_base: Option<Canvas>,
+    /// Where the finger touching a card page is: in its body, its header,
+    /// or outside it.
+    sheet_body_touch: bool,
+    sheet_header_touch: bool,
+    sheet_outside_touch: bool,
+    sheet_edge_touch: bool,
     /// Split-pane state, when the panel is wide enough for a sidebar.
     split: Option<split::Split>,
     /// How round the screen's corners are, in pixels.
@@ -2038,6 +2123,11 @@ impl App {
             cols: 0,
             backdrop: None,
             sheet_under: None,
+            sheet_base: None,
+            sheet_body_touch: false,
+            sheet_header_touch: false,
+            sheet_outside_touch: false,
+            sheet_edge_touch: false,
             split,
             corners: 0.0,
             dirty: true,
@@ -2054,10 +2144,49 @@ impl App {
 
     /// Width of the active detail page canvas (`detail_w` in split view, `self.w` otherwise).
     pub(super) fn pane_w(&self) -> u32 {
+        if let Some(card) = self.sheet_card() {
+            return card.w;
+        }
         match &self.split {
             Some(sp) if self.stack[0].0 == Screen::Home => sp.detail_w,
             _ => self.w,
         }
+    }
+
+    /// The height a page is laid out in: the card's height for a sheet.
+    pub(super) fn page_h(&self) -> u32 {
+        self.sheet_card().map_or(self.h, |card| card.h)
+    }
+
+    /// The card a page above the root is drawn in, if it is a sheet. The
+    /// split view keeps its own full-height detail pane.
+    pub(super) fn sheet_card(&self) -> Option<Card> {
+        if self.split_active() || !self.is_sheet() {
+            return None;
+        }
+        let t = self.full_theme();
+        let m = &t.m;
+        let w = ((m.w as f32 - 2.0 * m.margin).min(m.dp(560.0))).round().max(0.0) as u32;
+        let h = m.dp(CARD_HEIGHT_DP).min((m.h as f32 - 2.0 * m.margin).max(0.0)).round().max(0.0) as u32;
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let x = ((m.w as f32 - w as f32) / 2.0).round() as i32;
+        let y = ((m.h as f32 - h as f32) / 2.0).round() as i32;
+        let pad = m.dp(CARD_PAD_DP);
+        let header = m.dp(CARD_HEADER_DP);
+        let body_top = pad + header + m.dp(CARD_TOP_GAP_DP);
+        Some(Card {
+            x,
+            y,
+            w,
+            h,
+            pad,
+            header,
+            body_top,
+            close: m.dp(CARD_CLOSE_DP),
+            radius: m.card_radius,
+        })
     }
 
     /// How far in from its left edge, in pixels, the About page's field
@@ -2243,7 +2372,22 @@ impl App {
     }
 
     pub fn theme(&self) -> Theme {
-        self.themed(self.pane_w(), self.h, self.px_per_dp)
+        let mut t = self.themed(self.pane_w(), self.page_h(), self.px_per_dp);
+        if let Some(card) = self.sheet_card() {
+            t.m.sheet = true;
+            t.m.margin = card.pad;
+            t.m.bottom_margin = card.pad;
+            t.m.title_x = card.pad;
+            t.m.title_top = card.pad;
+            t.m.title_px = t.m.dp(21.0);
+            t.m.back_cy = card.header_cy();
+            t.m.content_top = card.body_top;
+            // The page cards stand on the same white card the home pop-up
+            // uses; their cards take its grey.
+            t.pal.bg = t.pal.popup;
+            t.pal.card = t.pal.search;
+        }
+        t
     }
 
     /// The chosen theme, the installed system's dark mode or the hour has
@@ -2593,7 +2737,7 @@ impl App {
     /// How far past its end the page shows at `now`: negative past the
     /// top, positive past the bottom.
     fn overscroll(&self, now: u64) -> f32 {
-        scroll::overscroll(self.pull, self.bounce, self.h, now)
+        scroll::overscroll(self.pull, self.bounce, self.page_h(), now)
     }
 
     /// Something laid over the page changed (the clock): compose again.

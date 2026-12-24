@@ -112,6 +112,97 @@ impl App {
             self.drag = Drag::RecordPill { dx: x - body.x, dy: y - body.y, start: (x, y), moved: false };
             return Vec::new();
         }
+        // A card page answers in its own small coordinate space. Its header
+        // takes the close X and the page's round buttons; a finger in the
+        // body is moved into that space so the page's own controls work.
+        if !split && self.is_sheet() {
+            if let Touch::Down(x, y) = ev {
+                self.sheet_body_touch = false;
+                self.sheet_header_touch = false;
+                self.sheet_outside_touch = false;
+                self.sheet_edge_touch = false;
+                if let Some(card) = self.sheet_card() {
+                    let in_x = x >= card.x as f32 && x < (card.x + card.w as i32) as f32;
+                    if self.frame.as_ref().is_some_and(|fr| fr.menu.is_some()) {
+                        let in_y = y >= card.y as f32 && y < (card.y + card.h as i32) as f32;
+                        if in_x && in_y {
+                            self.sheet_body_touch = true;
+                            ev = Touch::Down(x - card.x as f32, y - card.y as f32);
+                        } else {
+                            self.sheet_outside_touch = true;
+                            return Vec::new();
+                        }
+                    } else {
+                    let in_y = y >= card.y as f32 && y < (card.y + card.h as i32) as f32;
+                    let in_body = in_x && in_y && y >= card.y as f32 + card.body_top;
+                    if in_body {
+                        self.sheet_body_touch = true;
+                        ev = Touch::Down(x - card.x as f32, y - card.y as f32);
+                    } else {
+                        let hit = if in_x && y >= card.y as f32 && y < card.y as f32 + card.body_top {
+                            self.card_header_hits()
+                                .into_iter()
+                                .find(|(r, _)| r.contains(x, y))
+                                .map(|(_, action)| action)
+                        } else {
+                            None
+                        };
+                        if let Some(action) = hit {
+                            self.field = None;
+                            self.drag = Drag::Press { x, y, action: Some(action), edge: None, at: now };
+                            self.sheet_header_touch = true;
+                        } else {
+                            let full = self.full_theme();
+                            let edge = full.m.dp(20.0);
+                            let side = if x < edge {
+                                Some(true)
+                            } else if x > full.m.w as f32 - edge {
+                                Some(false)
+                            } else {
+                                None
+                            };
+                            if side.is_some() && self.can_edge_back() {
+                                self.drag = Drag::Press { x, y, action: None, edge: side, at: now };
+                                self.sheet_edge_touch = true;
+                            } else {
+                                self.sheet_outside_touch = true;
+                            }
+                        }
+                        return Vec::new();
+                    }
+                    }
+                }
+            } else if self.sheet_edge_touch {
+                match ev {
+                    Touch::Move(..) => {}
+                    Touch::Up => self.sheet_edge_touch = false,
+                    _ => {}
+                }
+            } else if self.sheet_body_touch {
+                if let Some(card) = self.sheet_card() {
+                    match ev {
+                        Touch::Move(x, y) => ev = Touch::Move(x - card.x as f32, y - card.y as f32),
+                        Touch::Up => self.sheet_body_touch = false,
+                        Touch::Down(..) => {}
+                    }
+                }
+            } else if self.sheet_header_touch {
+                match ev {
+                    Touch::Move(..) => return Vec::new(),
+                    Touch::Up => self.sheet_header_touch = false,
+                    _ => {}
+                }
+            } else if self.sheet_outside_touch {
+                match ev {
+                    Touch::Move(..) => return Vec::new(),
+                    Touch::Up => {
+                        self.sheet_outside_touch = false;
+                        return Vec::new();
+                    }
+                    _ => {}
+                }
+            }
+        }
         // A swipe in from either edge puts the home page's pop-up away, as
         // the back key does. A plain tap beside it does not.
         if let Touch::Down(x, y) = ev
@@ -210,14 +301,6 @@ impl App {
         }
         let t = self.theme();
         let m = t.m;
-        if self.is_sheet()
-            && !split
-            && let Touch::Down(x, y) = ev
-            && y < m.dp(crate::app::SHEET_TOP_DP)
-        {
-            self.drag = Drag::Press { x, y, action: Some(Action::Back), edge: None, at: now };
-            return Vec::new();
-        }
         if self.screen() == Screen::BrowserPage
             && !self.state.browser.menu
             && !split
@@ -272,7 +355,7 @@ impl App {
                 let back = widgets::back_rect(&t);
                 let strip = self.frame.as_ref().and_then(|fr| fr.pinned.as_ref()).map(|p| (p, pinned_top(&t, p, scroll)));
                 let on_strip = strip.filter(|&(p, top)| y >= top && y < top + p.canvas.h as f32);
-                let dock = self.frame.as_ref().and_then(|fr| fr.dock.as_ref()).map(|d| (d, self.h as f32 - d.canvas.h as f32));
+                let dock = self.frame.as_ref().and_then(|fr| fr.dock.as_ref()).map(|d| (d, self.page_h() as f32 - d.canvas.h as f32));
                 let on_dock = dock.filter(|&(_, top)| y >= top);
                 let button = self
                     .frame
@@ -554,7 +637,7 @@ impl App {
                 }
                 Drag::Scroll { .. } if self.pull != 0.0 => {
                     // A page let go past its end springs back.
-                    self.bounce = Some(Spring::new(now, motion::rubber(self.pull, self.h as f32), 0.0, 0.4));
+                    self.bounce = Some(Spring::new(now, motion::rubber(self.pull, self.page_h() as f32), 0.0, 0.4));
                     self.pull = 0.0;
                     self.dirty = true;
                 }
@@ -956,8 +1039,9 @@ mod tests {
         let t = Theme::light(W, H, PPD);
         let mut c = Canvas::new(W, H);
 
-        // `<`: a disc behind it, the `<` lighter on it.
-        let mut app = opened(Screen::Mount, &f, &i);
+        // `<`: a disc behind it, the `<` lighter on it, on a full-screen
+        // browser page; ordinary pages now show the card's close X instead.
+        let mut app = App::new(Screen::BrowserBookmarks, W, H, PPD);
         let (cx, cy, r) = widgets::back_disc(&t);
         let (bx, by) = widgets::back_rect(&t).centre();
         let around = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
@@ -975,7 +1059,7 @@ mod tests {
         app.compose(&mut c, &f, &i, "12:00", 6050);
         assert_eq!(grey_at(&c, cx + r * 0.6, cy), t.pal.bg.r);
         app.touch(Touch::Up, &f, 6100);
-        assert_eq!(app.screen(), Screen::Mount);
+        assert_eq!(app.screen(), Screen::BrowserBookmarks);
 
         // The search page's round button.
         let mut app = App::new(Screen::Search, W, H, PPD);

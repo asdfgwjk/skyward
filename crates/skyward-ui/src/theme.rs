@@ -103,6 +103,8 @@ pub fn sidebar_width(w: u32, px_per_dp: f32) -> u32 {
 pub struct Metrics {
     pub w: u32,
     pub h: u32,
+    /// This theme lays a page out inside the home pop-up card.
+    pub sheet: bool,
     pub px_per_dp: f32,
     pub margin: f32,
     pub bottom_margin: f32,
@@ -308,6 +310,7 @@ fn metrics(w: u32, h: u32, px_per_dp: f32) -> Metrics {
     Metrics {
         w,
         h,
+        sheet: false,
         px_per_dp,
         margin,
         bottom_margin: dp(24.0),

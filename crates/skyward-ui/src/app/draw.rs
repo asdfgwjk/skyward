@@ -26,6 +26,43 @@ enum Slide {
     Vertical { along: f32, back: bool },
 }
 
+/// The card header shared by the page cards and the home pop-up: a compact
+/// title on the left, the page's own round buttons and a close X on the
+/// right. The page itself has already drawn its content beneath it.
+fn draw_card_header(c: &mut Canvas, t: &Theme, f: &Fonts, card: &Card, title: &str, buttons: &[(usize, widgets::Glyph, Action)], pressing: Option<Action>) {
+    c.fill_rect(0.0, 0.0, card.w as f32, card.body_top, t.pal.popup);
+    let close_left = card.w as f32 - card.pad - card.close;
+    let bt = crate::app::card_button_theme(t, card);
+    let limit = match buttons.last() {
+        Some((place, ..)) => {
+            let (cx, _, r) = widgets::button_disc(&bt, *place);
+            cx - r - t.m.dp(8.0)
+        }
+        None => close_left - t.m.dp(8.0),
+    };
+    let max_w = (limit - card.pad).max(0.0);
+    if !title.is_empty() {
+        c.text_vc(&f.heading, title, card.pad, card.header_cy(), t.m.dp(21.0), t.pal.text, Some(max_w));
+    }
+    if !buttons.is_empty() {
+        let (chip, x, y) = widgets::button_chip(&bt);
+        for (place, glyph, action) in buttons {
+            c.lay(&chip, x - widgets::button_pitch(&bt) as i32 * *place as i32, y, 1.0);
+            if pressing == Some(*action) {
+                widgets::button_held(c, &bt, *place, *glyph);
+            } else {
+                widgets::button_glyph(c, &bt, *place, *glyph, t.pal.text);
+            }
+        }
+    }
+    let (cx, cy) = (close_left + card.close / 2.0, card.pad + card.close / 2.0);
+    c.fill_round_rect(close_left, card.pad, card.close, card.close, card.close / 2.0, t.pal.search);
+    let r = t.m.dp(6.0);
+    let sw = t.m.chevron_stroke;
+    c.line(cx - r, cy - r, cx + r, cy + r, sw, t.pal.text);
+    c.line(cx + r, cy - r, cx - r, cy + r, sw, t.pal.text);
+}
+
 impl App {
     /// What the status bar shows, its clock reading `clock`: the battery,
     /// the network joined, the data partition's lock, the slot the system
@@ -136,7 +173,7 @@ impl App {
             let t = self.theme();
             let screen = self.screen();
             let first = self.top().1.max(0.0) as u32;
-            let band = Band { rows: (first, first + self.h), cols: (0, wide.min(w)) };
+            let band = Band { rows: (first, first + self.page_h()), cols: (0, wide.min(w)) };
             let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: Some(band) };
             let mut frame = pages::render(screen, &cx);
             if hide_root_back {
@@ -203,12 +240,12 @@ impl App {
             self.draw_rows(f, info, held.end as f32, (held.end + 1) as f32);
         } else if held.start > 0 {
             self.draw_rows(f, info, (held.start - 1) as f32, held.start as f32);
-        } else if self.dither.as_ref().is_none_or(|d| !d.matches(w as usize, self.h as usize, rise)) {
-            self.dither = Some(glow::Dither::rising(w as usize, self.h as usize, rise));
+        } else if self.dither.as_ref().is_none_or(|d| !d.matches(w as usize, self.page_h() as usize, rise)) {
+            self.dither = Some(glow::Dither::rising(w as usize, self.page_h() as usize, rise));
         }
         self.cols < w
             || self.frame.as_ref().is_some_and(|fr| !fr.canvas.whole())
-            || self.dither.as_ref().is_none_or(|d| !d.matches(w as usize, self.h as usize, rise))
+            || self.dither.as_ref().is_none_or(|d| !d.matches(w as usize, self.page_h() as usize, rise))
     }
 
     /// Draw the columns of the current page's rows drawn from where they
@@ -238,7 +275,7 @@ impl App {
         let h = frame.canvas.h;
         let (from, to) = ((from.max(0.0) as u32).min(h), (to.max(0.0).ceil() as u32).min(h));
         let held = frame.canvas.held();
-        let least = self.h / 4;
+        let least = self.page_h() / 4;
         let mut bands = Vec::new();
         if from < held.start {
             bands.push((from.min(held.start.saturating_sub(least)), held.start));
@@ -263,7 +300,7 @@ impl App {
     }
 
     pub(super) fn max_scroll(&self) -> f32 {
-        (self.height - self.h as f32).max(0.0)
+        (self.height - self.page_h() as f32).max(0.0)
     }
 
     fn clamp_scroll(&mut self) {
@@ -329,6 +366,11 @@ impl App {
         // cover it.
         let power_t = self.full_theme();
         self.compose_power_menu(out, &power_t, f, now);
+        // The card keeps the status bar readable over its softened ground,
+        // as the home pop-ups and the cards do.
+        if self.power_menu.is_some() {
+            widgets::status_bar(out, &power_t, f, &self.bar(clock, info), power_t.pal.status);
+        }
         out.dim(self.curtain.level(now));
     }
 
@@ -481,21 +523,26 @@ impl App {
                 self.morph = None;
             }
         }
+        if self.sheet_card().is_some() {
+            self.compose_card_page(out, f, info, clock, now);
+            return;
+        }
         self.compose_detail(out, f, info, now);
         self.update_sheet_under();
         self.draw_sheet(out);
         let t = self.theme();
         self.draw_back_cue(out, &t, now);
+        if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
+            out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
+        }
         // The control center covers the whole panel, its own clock at the
-        // top: the status bar goes with the page under it.
+        // top: the status bar goes with the page under it. A page's pop-up
+        // is under the status bar, as the home pop-up's card is.
         if self.screen() != Screen::Control {
             widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
         }
         if let Some((text, _)) = &self.toast {
             widgets::toast(out, &t, f, text, self.state.record.on);
-        }
-        if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
-            out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
         }
         // The edge-swipe cue over the home page's pop-up lies above its
         // dimmed page and card, as the gesture is above the page.
@@ -632,6 +679,47 @@ impl App {
         self.draw_sheet_to(out);
     }
 
+    /// Draw a page as the card the home More tools pop-up shows: the page
+    /// below dimmed around it, the card's shadow, the page itself laid out
+    /// at the card's width and height, then its title and close button.
+    fn compose_card_page(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, clock: &str, now: u64) {
+        let Some(card) = self.sheet_card() else { return };
+        let full = self.full_theme();
+        self.end_turn();
+        if let Some(base) = self.sheet_base.as_ref().filter(|base| base.w == out.w && base.h == out.h) {
+            out.put(base, 0);
+        } else {
+            out.fill_rect(0.0, 0.0, out.w as f32, out.h as f32, full.pal.bg);
+            out.dim(135.0 / 255.0);
+        }
+        let d = full.m.dp(4.0);
+        out.fill_round_rect(
+            card.x as f32 - d,
+            card.y as f32 - d,
+            card.w as f32 + d * 2.0,
+            card.h as f32 + d * 2.0,
+            card.radius + d,
+            full.pal.shadow,
+        );
+        let t = self.theme();
+        let mut c = Canvas::new(card.w, card.h);
+        self.compose_detail(&mut c, f, info, now);
+        if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
+            c.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
+        }
+        let (title, buttons) = {
+            let frame = self.frame.as_ref().expect("a card page is rendered");
+            (frame.title.to_string(), frame.buttons().collect::<Vec<_>>())
+        };
+        draw_card_header(&mut c, &t, f, &card, &title, &buttons, self.pressing());
+        out.lay_rounded(&c, card.x, card.y, card.radius);
+        widgets::status_bar(out, &full, f, &self.bar(clock, info), full.pal.status);
+        if let Some((text, _)) = &self.toast {
+            widgets::toast(out, &full, f, text, self.state.record.on);
+        }
+        self.compose_browser_prompt(out, f, now);
+    }
+
     /// Compose the active content pane onto `out` (width `pane_w()`), including
     /// its scrolling/sliding transitions and edge-swipe back cue.
     fn compose_detail(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, now: u64) {
@@ -693,7 +781,7 @@ impl App {
                 _ => w,
             };
             self.draw_cols(f, info, wide);
-            self.draw_rows(f, info, offset, offset + self.h as f32);
+            self.draw_rows(f, info, offset, offset + self.page_h() as f32);
         }
         // The row a finger holds, drawn once more as held down when it
         // starts darkening, and only that row: a finger that moves on
@@ -946,30 +1034,32 @@ impl App {
             out.put(&d.canvas, (out.h - d.canvas.h) as i32);
             shine(out, Group::Dock);
         }
-        if frame.back {
-            let (_, chip, x, y) = self.chip.as_ref().expect("a page's `<` is drawn with it");
-            out.lay(chip, *x, *y, bar);
-            if pressing == Some(Action::Back) {
-                widgets::back_held(out, t);
-            } else {
-                widgets::back_arrow(out, t, t.pal.text);
+        if !m.sheet {
+            if frame.back {
+                let (_, chip, x, y) = self.chip.as_ref().expect("a page's `<` is drawn with it");
+                out.lay(chip, *x, *y, bar);
+                if pressing == Some(Action::Back) {
+                    widgets::back_held(out, t);
+                } else {
+                    widgets::back_arrow(out, t, t.pal.text);
+                }
             }
-        }
-        for (place, glyph, action) in frame.buttons() {
-            let (_, chip, x, y) = self.button_chip.as_ref().expect("a page's round buttons are drawn with their chip");
-            out.lay(chip, *x - widgets::button_pitch(t) as i32 * place as i32, *y, bar);
-            if pressing == Some(action) {
-                widgets::button_held(out, t, place, glyph);
-            } else {
-                widgets::button_glyph(out, t, place, glyph, t.pal.text);
+            for (place, glyph, action) in frame.buttons() {
+                let (_, chip, x, y) = self.button_chip.as_ref().expect("a page's round buttons are drawn with their chip");
+                out.lay(chip, *x - widgets::button_pitch(t) as i32 * place as i32, *y, bar);
+                if pressing == Some(action) {
+                    widgets::button_held(out, t, place, glyph);
+                } else {
+                    widgets::button_glyph(out, t, place, glyph, t.pal.text);
+                }
             }
+            if frame.back || frame.buttons().next().is_some() {
+                shine(out, Group::Fixed);
+            }
+            let level = view.title;
+            let blur = if frame.hero.is_some() { 0.0 } else { (1.0 - level) * m.dp(TITLE_BLUR_DP) };
+            draw_faded(out, small, 0.0, 0.0, t.pal.text, level, blur);
         }
-        if frame.back || frame.buttons().next().is_some() {
-            shine(out, Group::Fixed);
-        }
-        let level = view.title;
-        let blur = if frame.hero.is_some() { 0.0 } else { (1.0 - level) * m.dp(TITLE_BLUR_DP) };
-        draw_faded(out, small, 0.0, 0.0, t.pal.text, level, blur);
     }
 
     /// Where a page sliding in over the page left, or the page left

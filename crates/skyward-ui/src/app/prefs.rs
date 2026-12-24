@@ -483,7 +483,7 @@ mod tests {
         let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer));
         if y > H as f32 * 0.9 {
             let to = (y - H as f32 * 0.8).min(app.max_scroll());
-            scroll_to(&mut app, &f, to, 0);
+            scroll_to(&mut app, &f, &i, to, 0);
         }
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FileTransfer), 2000), [Effect::FileTransfer(false)]);
         assert!(!app.state.file_transfer);
@@ -500,7 +500,7 @@ mod tests {
         let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::Adb));
         if y > H as f32 * 0.9 {
             let to = (y - H as f32 * 0.8).min(app.max_scroll());
-            scroll_to(&mut app, &f, to, 0);
+            scroll_to(&mut app, &f, &i, to, 0);
         }
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Adb), 2000), [Effect::Adb(false)]);
         assert!(!app.state.adb && app.state.file_transfer, "file transfer stays as it was");
@@ -519,7 +519,7 @@ mod tests {
         let (_, y) = spot(&mut app, &f, &i, Action::Toggle(Switch::FastCharge));
         if y > H as f32 * 0.9 {
             let to = (y - H as f32 * 0.8).min(app.max_scroll());
-            scroll_to(&mut app, &f, to, 0);
+            scroll_to(&mut app, &f, &i, to, 0);
         }
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::FastCharge), 2000), [Effect::FastCharge(false)]);
         assert!(!app.state.fast_charge);
@@ -860,9 +860,11 @@ mod control_tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
         app.act(Action::Open(Screen::Tiles), 0);
+        let (ox, oy) = app.sheet_card().map_or((0.0, 0.0), |c| (c.x as f32, c.y as f32));
         let frame = app.frame(&f, &i);
         let row = |k: usize| frame.hits.iter().find(|h| h.action == Action::ToggleTile(k)).expect("a tile row").rect;
         let (from, to) = (row(0).centre(), row(2).centre());
+        let (from, to) = ((ox + from.0, oy + from.1), (ox + to.0, oy + to.1));
         app.touch(Touch::Down(from.0, from.1), &f, 0);
         app.touch(Touch::Move(to.0, to.1), &f, 0);
         app.touch(Touch::Up, &f, 0);
@@ -877,7 +879,8 @@ mod control_tests {
         app.act(Action::Open(Screen::Tiles), 0);
         // The icon at the left of a row is a button of its own.
         let icon = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::TileColor(0)).expect("a colour button").rect;
-        app.touch(Touch::Down(icon.centre().0, icon.centre().1), &f, 0);
+        let (ox, oy) = app.sheet_card().map_or((0.0, 0.0), |c| (c.x as f32, c.y as f32));
+        app.touch(Touch::Down(ox + icon.centre().0, oy + icon.centre().1), &f, 0);
         app.touch(Touch::Up, &f, 0);
         assert_eq!(app.state.tile_colors, vec!["wlan:0"], "the first touch takes the first colour, and not the switch");
         assert!(app.state.tiles.iter().any(|id| id == "wlan"), "the tile stays shown");

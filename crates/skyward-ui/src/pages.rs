@@ -516,9 +516,8 @@ fn home_group_menu(t: &Theme, f: &Fonts, l: Lang, heading: &str, entries: &[Entr
     let tile_h = m.dp(60.0);
     let gap = m.dp(10.0);
     let top_gap = m.dp(10.0);
-    let rows = entries.len().div_ceil(2).max(1);
     let card_w = (w - 2.0 * m.margin).min(m.dp(560.0));
-    let card_h = 2.0 * pad + header_h + top_gap + rows as f32 * tile_h + (rows - 1) as f32 * gap;
+    let card_h = m.dp(crate::app::CARD_HEIGHT_DP).min(h - 2.0 * m.margin);
     let card_x = (w - card_w) / 2.0;
     let card_y = (h - card_h) / 2.0;
     canvas.fill_round_rect(
@@ -1985,13 +1984,28 @@ pub fn browser(cx: &Ctx) -> Frame {
 /// recorder and the settings.
 fn browser_menu_sheet(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
     let m = &t.m;
-    let row_h = m.dp(58.0);
-    let sheet_h = row_h * 7.0 + m.dp(16.0);
-    let top = m.h as f32 - sheet_h;
+    let (w, h) = (m.w as f32, m.h as f32);
+    let card_w = (w - 2.0 * m.margin).min(m.dp(560.0));
+    let card_h = m.dp(crate::app::CARD_HEIGHT_DP).min(h - 2.0 * m.margin);
+    let card_x = (w - card_w) / 2.0;
+    let card_y = (h - card_h) / 2.0;
     let mut c = Canvas::new(m.w, m.h);
-    c.fill_rect(0.0, 0.0, m.w as f32, m.h as f32, Rgba::rgb(0, 0, 0).with_alpha(120));
-    c.fill_round_rect(0.0, top, m.w as f32, sheet_h, m.dp(18.0), t.pal.card);
-    let mut hits = Vec::with_capacity(7);
+    c.fill_rect(0.0, 0.0, w, h, Rgba::rgb(0, 0, 0).with_alpha(120));
+    c.fill_round_rect(card_x - m.dp(4.0), card_y - m.dp(4.0), card_w + m.dp(8.0), card_h + m.dp(8.0), m.card_radius + m.dp(4.0), t.pal.shadow);
+    c.fill_round_rect(card_x, card_y, card_w, card_h, m.card_radius, t.pal.popup);
+    let pad = m.dp(16.0);
+    let header = m.dp(40.0);
+    let body_top = pad + header + m.dp(10.0);
+    let close = m.dp(36.0);
+    let close_x = card_x + card_w - pad - close;
+    let close_y = card_y + pad;
+    c.text_vc(&f.heading, l.pick(texts::page::BROWSER), card_x + pad, card_y + pad + header / 2.0, m.dp(21.0), t.pal.text, None);
+    c.fill_round_rect(close_x, close_y, close, close, close / 2.0, t.pal.search);
+    let (cx, cy, r) = (close_x + close / 2.0, close_y + close / 2.0, m.dp(6.0));
+    c.line(cx - r, cy - r, cx + r, cy + r, m.chevron_stroke, t.pal.text);
+    c.line(cx + r, cy - r, cx - r, cy + r, m.chevron_stroke, t.pal.text);
+    let mut hits = Vec::with_capacity(8);
+    hits.push(Hit { rect: Rect::new(close_x, close_y, close, close), action: Action::BrowserMenu });
     let rows: [(&str, Action, Option<String>, Rgba); 7] = [
         (
             l.pick(texts::page::HOME),
@@ -2056,19 +2070,21 @@ fn browser_menu_sheet(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
             t.pal.text,
         ),
     ];
+    let row_h = ((card_h - body_top - pad) / 7.0).max(m.dp(40.0));
     for (row, (label, action, right, ink)) in rows.into_iter().enumerate() {
-        let y = top + m.dp(8.0) + row as f32 * row_h;
+        let y = card_y + body_top + row as f32 * row_h;
         let cy = y + row_h / 2.0;
-        c.text_vc(&f.body, label, m.dp(20.0), cy, m.dp(17.0), ink, Some(m.w as f32 - m.dp(100.0)));
+        c.text_vc(&f.body, label, card_x + pad, cy, m.dp(17.0), ink, Some(card_w - pad * 2.0 - m.dp(84.0)));
         if let Some(right) = right {
             let px = m.dp(15.0);
-            let w = c.text_width(&f.body, &right, px);
-            c.text_vc(&f.body, &right, m.w as f32 - m.dp(20.0) - w, cy, px, t.pal.subtitle, None);
+            let rw = c.text_width(&f.body, &right, px);
+            c.text_vc(&f.body, &right, card_x + card_w - pad - rw, cy, px, t.pal.subtitle, None);
         }
-        hits.push(Hit { rect: Rect::new(0.0, y, m.w as f32, row_h), action });
+        hits.push(Hit { rect: Rect::new(card_x, y, card_w, row_h), action });
     }
     Menu { canvas: c, at: (0, 0), hits, outside_closes: true }
 }
+
 
 /// The addresses the browser saved, or those it visited.
 fn browser_saved(cx: &Ctx, bookmarks: bool) -> Frame {
@@ -2439,7 +2455,12 @@ fn app_row<'a>(app: &'a crate::app::AppRow, fallback: Rgba) -> Row<'a> {
 /// whole list out tall.
 pub fn data_apps(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let top = t.m.content_top;
+    let pill_h = t.m.dp(widgets::PILL_DP);
+    let top = if t.m.sheet {
+        t.m.content_top + 2.0 * (pill_h + t.m.dp(10.0))
+    } else {
+        t.m.content_top
+    };
     let mut c = page(cx);
     let mut out = Vec::new();
     let mut sample = Row::new("Ag").icon(PURPLE, Icon::Layers);
@@ -2468,10 +2489,14 @@ pub fn data_apps(cx: &Ctx) -> Frame {
     }
     let page = s.app_page.min(pages.saturating_sub(1));
     // The search pill stands on the line the back arrow is on; the pager on
-    // the title's.
-    let ph = t.m.dp(widgets::PILL_DP);
-    let py = t.m.back_cy - ph / 2.0;
-    let pager_y = t.m.title_top + t.m.title_px * 0.46 - ph / 2.0;
+    // the title's. A card has neither line: both sit in a strip of its body.
+    let ph = pill_h;
+    let py = if t.m.sheet { t.m.content_top } else { t.m.back_cy - ph / 2.0 };
+    let pager_y = if t.m.sheet {
+        t.m.content_top + ph + t.m.dp(10.0)
+    } else {
+        t.m.title_top + t.m.title_px * 0.46 - ph / 2.0
+    };
     let mut x = t.m.w as f32 - t.m.margin;
     let search_label = l.among("搜索应用", "搜尋應用程式", "Search apps");
     let w = widgets::pill_width(&c, t, f, search_label);
@@ -2493,7 +2518,12 @@ pub fn data_apps(cx: &Ctx) -> Frame {
 /// only to be looked at: taking one away keeps the system from starting.
 pub fn system_apps(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let top = t.m.content_top;
+    let pill_h = t.m.dp(widgets::PILL_DP);
+    let top = if t.m.sheet {
+        t.m.content_top + pill_h + t.m.dp(10.0)
+    } else {
+        t.m.content_top
+    };
     let mut c = page(cx);
     let mut out = Vec::new();
     let mut sample = Row::new("Ag").icon(SLATE, Icon::Layers);
@@ -2521,8 +2551,12 @@ pub fn system_apps(cx: &Ctx) -> Frame {
         }
     }
     let page = s.sys_page.min(pages.saturating_sub(1));
-    let ph = t.m.dp(widgets::PILL_DP);
-    let pager_y = t.m.title_top + t.m.title_px * 0.46 - ph / 2.0;
+    let ph = pill_h;
+    let pager_y = if t.m.sheet {
+        t.m.content_top
+    } else {
+        t.m.title_top + t.m.title_px * 0.46 - ph / 2.0
+    };
     pager(t, f, &mut c, &mut out, l, pager_y, page, pages, Action::SysPage);
     let listed = widgets::list(&mut c, t, f, top, &rows);
     out.extend(hits(&listed.rows, &acts));
@@ -4259,8 +4293,9 @@ pub fn specs(cx: &Ctx) -> Frame {
     let gap = t.m.card_gap;
     let mut c = long_page(cx);
     let mut out = Vec::new();
-    // This page leaves more room under the title than the settings pages.
-    let top = t.m.dp(188.0);
+    // This page leaves more room under the big title; a card header leaves
+    // all of it to the page.
+    let top = if t.m.sheet { t.m.content_top } else { t.m.dp(188.0) };
 
     let mut grid = vec![Spec { icon: Outline::Phone, label: l.pick(texts::specs::MODEL), value: fmt::model_lines(&i.model) }];
     if let Some(design) = i.battery.as_ref().and_then(|b| b.design) {
@@ -7659,7 +7694,7 @@ fn listing(
         false => files::root_of(cx.state.lang, &shown),
     };
     let pinned = Some(files::strip(t, f, &strip_top, &shown, skip));
-    Frame { bg, rows, pinned, hits: chips, ..Frame::new(t, c, Vec::new(), title, t.m.dp(files::STRIP_TOP_DP)) }
+    Frame { bg, rows, pinned, hits: chips, ..Frame::new(t, c, Vec::new(), title, files::strip_top(t)) }
 }
 
 /// Row `i` of the page's long list over the whole of `c`, sized for it,

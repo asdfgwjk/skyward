@@ -725,46 +725,52 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_page_keeps_the_page_under_it_for_its_top_band() {
+    fn a_card_page_stands_over_the_dimmed_page_below() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.state.wlan = Some(Wlan::default());
+        let mut home = Canvas::new(W, H);
+        app.compose(&mut home, &f, &i, "12:00", 0);
+        tap(&mut app, &f, &i, Action::Open(Screen::Settings));
+        assert_eq!(app.screen(), Screen::Settings);
+        let card = app.sheet_card().expect("a page over Home is a card");
         let mut out = Canvas::new(W, H);
         app.compose(&mut out, &f, &i, "12:00", 0);
-        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Settings)), Vec::<Effect>::new());
-        assert_eq!(app.screen(), Screen::Settings);
-        app.compose(&mut out, &f, &i, "12:00", 0);
-        assert!(app.sheet_under.is_some(), "the sheet has the page below it for its top band");
+        let keep = (135.0f32 / 255.0 * 256.0).round() as u32;
+        let t = app.full_theme();
+        let (x, y) = (W / 2, card.y as u32 - t.m.dp(20.0) as u32);
+        let at = |c: &Canvas| c.data[((y * W + x) * 4) as usize] as u32;
+        assert_eq!(at(&out), (at(&home) * keep) >> 8, "the page under the card is dimmed once");
+        // The close button in the header puts it away.
+        let (x, y) = app
+            .card_header_hits()
+            .into_iter()
+            .find(|(_, action)| *action == Action::Back)
+            .expect("the card has its close button")
+            .0
+            .centre();
+        app.touch(Touch::Down(x, y), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        assert_eq!(app.screen(), Screen::Home);
     }
 
     #[test]
-    fn a_sheet_page_rises_from_the_foot_over_the_page_below() {
+    fn a_card_page_uses_the_more_tools_card_geometry() {
         let (f, i) = (fonts(), info());
+        let mut home = App::new(Screen::Home, W, H, PPD);
+        home.act(Action::HomeGroup(crate::app::HomeGroupId::More), 0);
+        let frame = home.frame(&f, &i);
+        let menu = frame.menu.as_ref().expect("More tools opens its card");
+        let tools = menu
+            .hits
+            .iter()
+            .find(|h| h.action == Action::HomeGroup(crate::app::HomeGroupId::More))
+            .expect("the card's own area")
+            .rect;
         let mut app = App::new(Screen::Home, W, H, PPD);
-        app.state.wlan = Some(Wlan::default());
-        let mut out = Canvas::new(W, H);
-        app.compose(&mut out, &f, &i, "12:00", 0);
-        let home = out.data.clone();
-        tap_at(&mut app, &f, &i, Action::Open(Screen::Settings), 1000);
-        assert_eq!(app.screen(), Screen::Settings);
-        app.compose(&mut out, &f, &i, "12:00", 1000);
-        app.compose(&mut out, &f, &i, "12:00", 1050);
-        let mid = out.data.clone();
-        let at = |data: &[u8], x: u32, y: u32| data[((y * W + x) * 4) as usize] as u32;
-        let (x, y) = (W / 2, H / 2);
-        let keep = (0.58f32 * 256.0).round() as u32;
-        assert_eq!(
-            at(&mid, x, y),
-            (at(&home, x, y) * keep) >> 8,
-            "halfway up, the sheet has not reached the middle of the screen"
-        );
-        app.compose(&mut out, &f, &i, "12:00", 3000);
-        assert!(app.turn.is_none(), "the sheet comes to rest");
-        // A tap in the band above the sheet puts it away, as a pop-up does.
-        let top = app.theme().m.dp(crate::app::SHEET_TOP_DP);
-        app.touch(Touch::Down(W as f32 / 2.0, top - app.theme().m.dp(10.0)), &f, 3000);
-        app.touch(Touch::Up, &f, 3000);
-        assert_eq!(app.screen(), Screen::Home);
+        tap(&mut app, &f, &i, Action::Open(Screen::Settings));
+        let card = app.sheet_card().expect("a page over Home is a card");
+        assert_eq!(card.rect(), tools, "pages use the home pop-up's card");
     }
 
     #[test]

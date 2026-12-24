@@ -837,7 +837,7 @@ mod tests {
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
         let end = app.max_scroll();
-        scroll_to(&mut app, &f, end, 1000);
+        scroll_to(&mut app, &f, &i, end, 1000);
         app.compose(&mut c, &f, &i, "12:00", 2000);
         assert!(app.drawn.len() < 40, "only the rows near the screen are kept drawn: {}", app.drawn.len());
         assert!(app.drawn.iter().any(|(k, _)| *k == 4999), "the last row shows");
@@ -854,7 +854,7 @@ mod tests {
         let folders = Vec::from_fn(300, |k| entry(&format!("dir{k:03}"), folder(k)));
         app.set_files("/".into(), Ok(folders.clone()), LISTED);
         app.frame(&f, &i);
-        scroll_to(&mut app, &f, 9000.0, 0);
+        scroll_to(&mut app, &f, &i, 9000.0, 0);
         let (_, y) = spot(&mut app, &f, &i, Action::OpenEntry(36));
         assert!(y > 0.0 && y < H as f32, "row 36 is on screen at {y}");
         assert_eq!(tap_at(&mut app, &f, &i, Action::OpenEntry(36), 2000), vec![Effect::ReadDir("/dir036".into())]);
@@ -866,16 +866,16 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_opened_or_gone_back_up_to_has_its_bar_from_its_first_frame() {
+    fn a_folder_opened_or_gone_back_up_to_keeps_its_scroll() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         tap(&mut app, &f, &i, Action::Open(Screen::Files));
         let folders = Vec::from_fn(300, |k| entry(&format!("dir{k:03}"), folder(k)));
         app.set_files("/".into(), Ok(folders.clone()), LISTED);
         app.frame(&f, &i);
-        scroll_to(&mut app, &f, 9000.0, 0);
+        scroll_to(&mut app, &f, &i, 9000.0, 0);
         app.tick(2000);
-        assert_eq!((app.title.level(2000), app.bar.level(2000)), (1.0, 1.0), "scrolled down, the bar is up");
+        assert_eq!(app.top().1, 9000.0, "scrolled down, the folder stays there");
         // The runtime lists a folder as it is asked to, then goes round its
         // loop: time passes, and the next frame is the folder's first.
         let mut c = Canvas::new(W, H);
@@ -883,14 +883,13 @@ mod tests {
         app.set_files("/dir036".into(), Ok(vec![entry("a", FileKind::File)]), LISTED);
         app.tick(3008);
         app.compose(&mut c, &f, &i, "12:00", 3008);
-        assert_eq!((app.title.level(3008), app.bar.level(3008)), (0.0, 0.0), "a folder opened at its top has only its large title");
+        assert_eq!(app.top().1, 0.0, "a folder opened at its top starts there");
         app.tick(4008);
         assert_eq!(app.key(Key::Back, 4100), vec![Effect::ReadDir("/".into())]);
         app.set_files("/".into(), Ok(folders), LISTED);
         app.tick(4108);
         app.compose(&mut c, &f, &i, "12:00", 4108);
-        assert_eq!((app.title.level(4108), app.bar.level(4108)), (1.0, 1.0), "back up, the list is under the bar from the first frame");
-        assert_ne!(app.deadline(4108), Some(0), "nothing eases in after it");
+        assert_eq!(app.top().1, 9000.0, "back up, the list is where it was left");
     }
 
     #[test]
@@ -900,7 +899,7 @@ mod tests {
         let many = Vec::from_fn(200, |k| entry(&format!("lib{k:03}.so"), FileKind::File));
         app.set_files("/system/lib64".into(), Ok(many), LISTED);
         assert_eq!(tap(&mut app, &f, &i, Action::OpenAncestor(1)), vec![Effect::ReadDir("/system".into())]);
-        scroll_to(&mut app, &f, 6000.0, 0);
+        scroll_to(&mut app, &f, &i, 6000.0, 0);
         app.tick(2000);
         let t = app.theme();
         let (_, y) = spot(&mut app, &f, &i, Action::OpenAncestor(0));

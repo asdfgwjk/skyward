@@ -79,6 +79,10 @@ impl App {
         self.last_tap = None;
         self.leaving_saved = false;
         self.open(Screen::Editor);
+        // The editor opens as a card when it has a page under it; wrap the
+        // text to the size that page now has.
+        self.text_cell = editor::cell(&self.theme(), f);
+        self.fit_editor();
         if strays {
             self.say(l.pick(texts::toast::STRAY_BYTES), now);
         }
@@ -395,7 +399,8 @@ mod tests {
         assert_eq!(ed(&app).cursor(), (2, 4), "after \"line\" on the third row");
         let (card, pitch) = app.frame(&f, &i).scrollback.expect("the editor's text scrolls");
         assert_eq!(card, app.editor_layout().card, "the card that ends over the keys");
-        let (x, y) = (card.x + card.w / 2.0, card.y + card.h / 2.0);
+        let (ox, oy) = app.sheet_card().map_or((0.0, 0.0), |c| (c.x as f32, c.y as f32));
+        let (x, y) = (ox + card.x + card.w / 2.0, oy + card.y + card.h / 2.0);
         app.touch(Touch::Down(x, y), &f, 1000);
         app.touch(Touch::Move(x, y - pitch * 5.5), &f, 1010);
         app.touch(Touch::Up, &f, 1400);

@@ -40,48 +40,100 @@ pub(super) fn info() -> DeviceInfo {
     }
 }
 
+/// Scroll a card page so the point `local_y` in its content is in the body,
+/// and return where it now stands on the screen.
+fn reveal_card_y(app: &mut App, f: &Fonts, i: &DeviceInfo, local_y: f32) -> f32 {
+    let Some(card) = app.sheet_card() else { return local_y };
+    let scroll = app.top().1;
+    let local = local_y - scroll;
+    let margin = app.theme().m.dp(8.0);
+    let lo = card.body_top + margin;
+    let hi = card.h as f32 - margin;
+    if local >= lo && local <= hi {
+        return card.y as f32 + local;
+    }
+    let want = if local < lo { lo } else { hi };
+    let max = (app.height - card.h as f32).max(0.0);
+    let new = (local_y - want).clamp(0.0, max);
+    if (new - scroll).abs() < 0.5 {
+        return card.y as f32 + local;
+    }
+    app.top_mut().1 = new;
+    app.snap = true;
+    app.refresh();
+    app.frame(f, i);
+    card.y as f32 + local_y - new
+}
+
+/// If the control found on a card is below or under the header, scroll the
+/// card to it.
+fn reveal_card(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, p: (f32, f32)) -> (f32, f32) {
+    let Some(card) = app.sheet_card() else { return p };
+    if app.frame.as_ref().is_some_and(|fr| fr.menu.is_some()) {
+        return p;
+    }
+    if app.card_header_hits().iter().any(|(_, a)| *a == action) {
+        return p;
+    }
+    let scroll = app.top().1;
+    let local_y = p.1 - card.y as f32 + scroll;
+    (p.0, reveal_card_y(app, f, i, local_y))
+}
+
 fn locate(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> Option<(f32, f32)> {
+    let card = app.sheet_card();
     let (t, scroll) = (app.theme(), app.top().1);
+    app.frame(f, i);
+    let header = if card.is_some() { app.card_header_hits() } else { Vec::new() };
     let fr = app.frame(f, i);
+    let put = |x: f32, y: f32| match card {
+        Some(card) => (x + card.x as f32, y + card.y as f32),
+        None => (x, y),
+    };
     if let Some(menu) = &fr.menu
         && let Some(h) = menu.hits.iter().find(|h| {
             h.action == action || matches!(h.action, Action::HomeGroupPick(entry) if entry.action() == action)
         })
     {
         let (x, y) = h.rect.centre();
-        return Some((x, y));
+        return Some(put(x, y));
     }
-    if let Some((place, _, _)) = fr.buttons().find(|(_, _, a)| *a == action) {
+    if let Some((rect, _)) = header.into_iter().find(|(_, a)| *a == action) {
+        return Some(rect.centre());
+    }
+    if card.is_none()
+        && let Some((place, _, _)) = fr.buttons().find(|(_, _, a)| *a == action)
+    {
         return Some(widgets::button_rect(&t, place).centre());
     }
     if let Some(h) = fr.hits.iter().find(|h| h.action == action) {
         let (x, y) = h.rect.centre();
-        return Some((x, y - scroll));
+        return Some(put(x, y - scroll));
     }
     if let Some(p) = &fr.pinned
         && let Some(h) = p.hits.iter().find(|h| h.action == action)
     {
         let (x, y) = h.rect.centre();
-        return Some((x, y + pinned_top(&t, p, scroll)));
+        return Some(put(x, y + pinned_top(&t, p, scroll)));
     }
     if let Some(d) = &fr.dock
         && let Some(h) = d.hits.iter().find(|h| h.action == action)
     {
         let (x, y) = h.rect.centre();
-        return Some((x, y + H as f32 - d.canvas.h as f32));
+        return Some(put(x, y + t.m.h as f32 - d.canvas.h as f32));
     }
     let rows = fr.rows.as_ref()?;
     let answer = rows.action?;
     let k = (0..rows.count()).find(|&k| answer(k) == action)?;
     let (x, y) = rows.rect(k, fr.canvas.w as f32).centre();
-    Some((x, y - scroll))
+    Some(put(x, y - scroll))
 }
 
 /// Where on screen the first control doing `action` sits. Home groups open
 /// as pop-ups; a test that asks for a hidden entry opens the group first.
 pub(super) fn spot(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> (f32, f32) {
     if let Some(p) = locate(app, f, i, action) {
-        return p;
+        return reveal_card(app, f, i, action, p);
     }
     if app.screen() == Screen::Home {
         let groups = std::iter::once(HomeGroupId::Fixed)
@@ -91,7 +143,7 @@ pub(super) fn spot(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> 
             app.state.home_group = Some(group);
             app.refresh();
             if let Some(p) = locate(app, f, i, action) {
-                return p;
+                return reveal_card(app, f, i, action, p);
             }
             app.state.home_group = None;
             app.refresh();
@@ -113,16 +165,20 @@ pub(super) fn tap_at(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, n
 
 /// Where the editor page shows column `col` of the row `row` of its view,
 /// at the row's middle height.
-pub(super) fn text_spot(app: &App, row: usize, col: f32) -> (f32, f32) {
+pub(super) fn text_spot(app: &mut App, f: &Fonts, i: &DeviceInfo, row: usize, col: f32) -> (f32, f32) {
     let l = app.editor_layout();
     let ed = app.state.editor.as_ref().expect("the editor page shows a file");
-    (l.text_x(ed) + col * l.cell, l.y0 + (row as f32 + 0.5) * l.pitch)
+    let (x, y) = (l.text_x(ed) + col * l.cell, l.y0 + (row as f32 + 0.5) * l.pitch);
+    match app.sheet_card() {
+        Some(card) => (x + card.x as f32, reveal_card_y(app, f, i, y)),
+        None => (x, y),
+    }
 }
 
 /// Tap the editor's text at column `col` of the row `row` of its view.
 pub(super) fn tap_text(app: &mut App, f: &Fonts, i: &DeviceInfo, row: usize, col: f32, now: u64) {
     app.frame(f, i);
-    let (x, y) = text_spot(app, row, col);
+    let (x, y) = text_spot(app, f, i, row, col);
     app.touch(Touch::Down(x, y), f, now);
     app.touch(Touch::Up, f, now);
 }
@@ -135,15 +191,34 @@ pub(super) fn ed(app: &App) -> &Editor {
 /// Tap the `<`, which stays at the top of the screen.
 pub(super) fn tap_back(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
     app.frame(f, i);
-    let (x, y) = widgets::back_rect(&app.theme()).centre();
+    let (x, y) = if app.sheet_card().is_some() {
+        app.card_header_hits()
+            .into_iter()
+            .find(|(_, action)| *action == Action::Back)
+            .expect("a card has its close button")
+            .0
+            .centre()
+    } else {
+        widgets::back_rect(&app.theme()).centre()
+    };
     app.touch(Touch::Down(x, y), f, now);
     app.touch(Touch::Up, f, now);
 }
 
 /// Tap the round button at the right end of the bar.
 pub(super) fn tap_button(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) -> Vec<Effect> {
-    app.frame(f, i);
-    let (x, y) = widgets::button_rect(&app.theme(), 0).centre();
+    let action = app.frame(f, i).buttons().next().expect("a page's round button").2;
+    let card = app.sheet_card();
+    let (x, y) = if card.is_some() {
+        app.card_header_hits()
+            .into_iter()
+            .find(|(_, a)| *a == action)
+            .expect("the card header draws the round button")
+            .0
+            .centre()
+    } else {
+        widgets::button_rect(&app.theme(), 0).centre()
+    };
     let mut fx = app.touch(Touch::Down(x, y), f, now);
     fx.extend(app.touch(Touch::Up, f, now));
     fx
@@ -222,8 +297,20 @@ pub(super) fn flick(app: &mut App, f: &Fonts, start: u64, step: f32) -> u64 {
 /// touch slop, and comes back to the mark. It runs down the page's
 /// margin, clear of the sliders, which a finger landing on moves
 /// instead of the page.
-pub(super) fn scroll_to(app: &mut App, f: &Fonts, to: f32, now: u64) {
-    let (from, x) = (app.top().1, app.theme().m.margin / 2.0);
+pub(super) fn scroll_to(app: &mut App, f: &Fonts, i: &DeviceInfo, to: f32, now: u64) {
+    if let Some(card) = app.sheet_card() {
+        app.frame(f, i);
+        let max = (app.height - card.h as f32).max(0.0);
+        app.top_mut().1 = to.clamp(0.0, max);
+        app.snap = true;
+        app.settle_page();
+        app.refresh();
+        app.tick(now + 800);
+        assert!((app.top().1 - to).abs() < 0.01, "{} {to}", app.top().1);
+        return;
+    }
+    let from = app.top().1;
+    let x = app.theme().m.margin / 2.0;
     app.touch(Touch::Down(x, 2400.0), f, now);
     app.touch(Touch::Move(x, 2300.0), f, now + 200);
     app.touch(Touch::Move(x, 2400.0 - (to - from)), f, now + 400);
@@ -269,12 +356,21 @@ pub(super) fn light_on(app: &mut App, f: &Fonts, i: &DeviceInfo, stop: Stop) {
 
 /// Drag the knob of a swipe-to-confirm track all the way across.
 pub(super) fn swipe(app: &mut App, f: &Fonts, i: &DeviceInfo, which: Confirm) -> Vec<Effect> {
+    swipe_at(app, f, i, which, 0)
+}
+
+/// The same swipe when the panel has only just lit; the wake guard would
+/// otherwise take the first touch for a wake and not a drag.
+pub(super) fn swipe_at(app: &mut App, f: &Fonts, i: &DeviceInfo, which: Confirm, now: u64) -> Vec<Effect> {
+    let _ = spot(app, f, i, Action::Confirm(which));
     let track = app.frame(f, i).hits.iter().find(|h| h.action == Action::Confirm(which)).expect("the track is on the page").rect;
-    let y = track.centre().1 - app.top().1;
-    let mut fx = app.touch(Touch::Down(track.x + track.h / 2.0, y), f, 0);
-    fx.extend(app.touch(Touch::Move(track.x + track.w / 2.0, y), f, 0));
-    fx.extend(app.touch(Touch::Move(track.x + track.w, y), f, 0));
-    fx.extend(app.touch(Touch::Up, f, 0));
+    let card = app.sheet_card();
+    let (ox, oy) = card.map_or((0.0, 0.0), |c| (c.x as f32, c.y as f32));
+    let y = track.centre().1 - app.top().1 + oy;
+    let mut fx = app.touch(Touch::Down(ox + track.x + track.h / 2.0, y), f, now);
+    fx.extend(app.touch(Touch::Move(ox + track.x + track.w / 2.0, y), f, now));
+    fx.extend(app.touch(Touch::Move(ox + track.x + track.w, y), f, now));
+    fx.extend(app.touch(Touch::Up, f, now));
     fx
 }
 
@@ -296,9 +392,15 @@ pub(super) fn check_drawn(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
 /// field's middle height on the glass.
 pub(super) fn place(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action, line: &Line, k: usize) -> (f32, f32) {
     let scroll = app.top().1;
-    let frame = app.frame(f, i);
-    let (_, field) = frame.fields.iter().find(|(of, _)| *of == action).expect("the field is on the page");
-    (field.at(line, k), field.rect.centre().1 - scroll)
+    let (x, content_y) = {
+        let frame = app.frame(f, i);
+        let (_, field) = frame.fields.iter().find(|(of, _)| *of == action).expect("the field is on the page");
+        (field.at(line, k), field.rect.centre().1)
+    };
+    match app.sheet_card() {
+        Some(card) => (x + card.x as f32, reveal_card_y(app, f, i, content_y)),
+        None => (x, content_y - scroll),
+    }
 }
 
 /// Tap the field answering `action` on the place before character `k`

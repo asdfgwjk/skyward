@@ -383,7 +383,7 @@ impl App {
             Group::Fixed => 0.0,
             Group::Strip => pinned_top(&self.pane_theme(pane), fr.pinned.as_ref().expect("the strip holds its controls"), offset),
             Group::Page => return fr.shown(s.rect, offset),
-            Group::Dock => self.h as f32 - fr.dock.as_ref().expect("the dock holds its controls").canvas.h as f32,
+            Group::Dock => self.page_h() as f32 - fr.dock.as_ref().expect("the dock holds its controls").canvas.h as f32,
         };
         Some(Rect { y: s.rect.y + dy, ..s.rect })
     }
@@ -398,7 +398,7 @@ impl App {
             Some(p) => pinned_top(&t, p, scroll) + p.canvas.h as f32,
             None => widgets::bar_bottom(&t),
         };
-        (top, self.h as f32 - fr.dock.as_ref().map_or(0.0, |d| d.canvas.h as f32))
+        (top, self.page_h() as f32 - fr.dock.as_ref().map_or(0.0, |d| d.canvas.h as f32))
     }
 
     #[cfg(test)]

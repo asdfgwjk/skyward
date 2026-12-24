@@ -18,6 +18,15 @@ use std::path::{Component, Path};
 /// Where the path strip starts on an unscrolled page; scrolled up to the
 /// bar, it stays right under it.
 pub const STRIP_TOP_DP: f32 = 164.0;
+/// Where a file page's path strip starts: the page's top on a full page,
+/// the top of the card body in a card.
+pub fn strip_top(t: &Theme) -> f32 {
+    if t.m.sheet {
+        t.m.content_top
+    } else {
+        t.m.dp(STRIP_TOP_DP)
+    }
+}
 /// The SD card's place: where the phone's card, its card partition, is
 /// mounted while one is in it.
 pub const SD_CARD: &str = "/SD卡";
@@ -501,7 +510,7 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out:
     let m = &t.m;
     let p = palette(t);
     let l = s.lang;
-    let y0 = m.dp(STRIP_TOP_DP + STRIP_DP + 6.0);
+    let y0 = strip_top(t) + m.dp(STRIP_DP + 6.0);
     let h = m.dp(30.0);
     let gap = m.dp(7.0);
     let px = m.dp(11.0);
@@ -621,7 +630,7 @@ pub fn strip(t: &Theme, f: &Fonts, top: &str, folder: &str, skip: usize) -> Pinn
         }
         x += w + step;
     }
-    Pinned { canvas: c, top: m.dp(STRIP_TOP_DP), hits }
+    Pinned { canvas: c, top: strip_top(t), hits }
 }
 
 /// What the page says in place of the list, centred below the path, with

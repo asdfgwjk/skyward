@@ -253,37 +253,47 @@ impl App {
         let body = menu.body(l);
         let title = menu.title(l);
         let m = &t.m;
-        // The stock sheet's shape: its side, its foot, its corner, the inset
-        // of its words and keys, and a whole-row key's height and gap.
-        let (side, foot, radius) = (m.dp(12.6), m.dp(29.7), m.dp(41.5));
-        let pad = m.dp(25.0);
+        let (full_w, full_h) = (m.w as f32, m.h as f32);
+        let card_w = (full_w - 2.0 * m.margin).min(m.dp(560.0));
+        let card_h = m.dp(crate::app::CARD_HEIGHT_DP).min(full_h - 2.0 * m.margin);
+        let card_x = (full_w - card_w) / 2.0;
+        let rest = (full_h - card_h) / 2.0;
+        let off = (1.0 - along) * (full_h - rest);
+        let top = rest + off;
+        let pad = m.dp(crate::app::CARD_PAD_DP);
+        let header = m.dp(crate::app::CARD_HEADER_DP);
+        let body_top = pad + header + m.dp(crate::app::CARD_TOP_GAP_DP);
+        let close = m.dp(crate::app::CARD_CLOSE_DP);
+        let close_x = card_x + card_w - pad - close;
+        let close_y = top + pad;
+        let shadow = m.dp(4.0);
+        out.fill_round_rect(card_x - shadow, top - shadow, card_w + 2.0 * shadow, card_h + 2.0 * shadow, m.card_radius + shadow, t.pal.shadow);
+        out.fill_round_rect(card_x, top, card_w, card_h, m.card_radius, t.pal.popup);
+        out.text_vc(&f.heading, title, card_x + pad, top + pad + header / 2.0, m.dp(21.0), t.pal.text, Some(card_w - pad * 2.0 - close - m.dp(8.0)));
+        out.fill_round_rect(close_x, close_y, close, close, close / 2.0, t.pal.search);
+        let (cx, cy, r) = (close_x + close / 2.0, close_y + close / 2.0, m.dp(6.0));
+        out.line(cx - r, cy - r, cx + r, cy + r, m.chevron_stroke, t.pal.text);
+        out.line(cx + r, cy - r, cx - r, cy + r, m.chevron_stroke, t.pal.text);
         let key_h = m.dp(53.0);
         let gap = m.dp(12.5);
         let rows_h = rows.len() as f32 * key_h + (rows.len().saturating_sub(1)) as f32 * gap;
-        let title_h = m.dp(40.0);
         let body_h = if body.is_some() { m.dp(30.0) } else { 0.0 };
-        let card_h = m.dp(14.0) + title_h + body_h + m.dp(14.0) + rows_h + m.dp(18.0);
-        let card_w = m.w as f32 - side * 2.0;
-        let rest = m.h as f32 - foot - card_h;
-        let off = (1.0 - along) * (m.h as f32 - rest);
-        let top = rest + off;
-        out.fill_round_rect(side, top, card_w, card_h, radius, t.pal.card);
-        out.text_center(&f.heading, title, m.w as f32 / 2.0, top + m.dp(14.0) + title_h / 2.0, m.dp(18.5), t.pal.text);
-        let mut y = top + m.dp(14.0) + title_h;
+        let area_top = top + body_top + body_h;
+        let area_bottom = top + card_h - pad;
+        let mut y = area_top + ((area_bottom - area_top - rows_h).max(0.0) / 2.0);
         if let Some(body) = body {
-            out.text_top(&f.body, body, side + pad, y, m.dp(16.0), t.pal.subtitle, Some(card_w - pad * 2.0));
-            y += body_h;
+            out.text_top(&f.body, body, card_x + pad, top + body_top, m.dp(16.0), t.pal.subtitle, Some(card_w - pad * 2.0));
         }
-        y += m.dp(14.0);
-        let mut hits = Vec::with_capacity(actions.len());
+        let mut hits = Vec::with_capacity(actions.len() + 1);
+        hits.push(Hit { rect: Rect::new(close_x, close_y, close, close), action: Action::PowerMenuClose });
         let mut at = 0;
         for row in &rows {
             let columns = row.len();
             let key_w = if columns == 2 { (card_w - pad * 2.0 - gap) / 2.0 } else { card_w - pad * 2.0 };
             for (col, (label, action)) in row.iter().enumerate() {
-                let x = side + pad + col as f32 * (key_w + gap);
+                let x = card_x + pad + col as f32 * (key_w + gap);
                 let lit = menu.lit && at == menu.chosen;
-                out.fill_round_rect(x, y, key_w, key_h, m.dp(15.0), if lit { t.pal.accent } else { t.pal.track });
+                out.fill_round_rect(x, y, key_w, key_h, m.dp(15.0), if lit { t.pal.accent } else { t.pal.search });
                 let ink = if lit { Rgba::rgb(255, 255, 255) } else { t.pal.text };
                 out.text_center(&f.heading, label, x + key_w / 2.0, y + key_h / 2.0, m.dp(16.0), ink);
                 hits.push(Hit { rect: Rect::new(x, y, key_w, key_h), action: *action });
@@ -406,10 +416,13 @@ mod tests {
     fn blank_card_pixel(app: &App) -> (u32, u32) {
         let t = app.full_theme();
         let m = &t.m;
-        let rows = 4.0;
-        let card_h = m.dp(14.0) + m.dp(40.0) + m.dp(14.0) + rows * m.dp(53.0) + (rows - 1.0) * m.dp(12.5) + m.dp(18.0);
-        let top = app.h as f32 - m.dp(29.7) - card_h;
-        ((m.dp(12.6) + m.dp(50.0)) as u32, (top + m.dp(5.0)) as u32)
+        let card_w = (m.w as f32 - 2.0 * m.margin).min(m.dp(560.0));
+        let card_h = m.dp(crate::app::CARD_HEIGHT_DP).min(m.h as f32 - 2.0 * m.margin);
+        let (x, y) = (
+            (m.w as f32 - card_w) / 2.0 + card_w / 2.0,
+            (m.h as f32 - card_h) / 2.0 + m.dp(crate::app::CARD_PAD_DP + crate::app::CARD_HEADER_DP + crate::app::CARD_TOP_GAP_DP + 8.0),
+        );
+        (x as u32, y as u32)
     }
 
     #[test]
@@ -426,7 +439,7 @@ mod tests {
         let k = ((y * W + x) * 4) as usize;
         assert_eq!(
             [out.data[k], out.data[k + 1], out.data[k + 2], out.data[k + 3]],
-            [t.pal.card.r, t.pal.card.g, t.pal.card.b, t.pal.card.a],
+            [t.pal.popup.r, t.pal.popup.g, t.pal.popup.b, t.pal.popup.a],
             "the power menu's card is above the home pop-up and its dimming"
         );
     }

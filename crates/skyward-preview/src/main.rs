@@ -11,7 +11,7 @@ use skyward_net::wlan::{Bands, Joined, Link, Network, Power, Stage as Joining, T
 use skyward_systems::{Named, Other, Overview, Who};
 use skyward_ui::app::{
     Action, Adding, App, Asked, BackupAt, BackupEnd, BackupEntry, BackupJob, BackupRefusal, BrowserPhase, Choice,
-    Clip, Damage, Data, DownloadEnd, DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow,
+    Clip, Damage, Data, DownloadEnd, DownloadJob, EraseStop, Field, FileKind, FileOp, FileRow, HomeGroupId,
     FileTask, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd, Key, Keys, MountFailure,
     MountRow, Part, PartKind, PartStop, Pick, Place, Region, SCREEN_OFF, Screen, SkywardEnd,
     SkywardJob, SkywardStage, Source, State, SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive,
@@ -255,6 +255,69 @@ fn main() -> Result<()> {
             let mut canvas = Canvas::new(w, h);
             app.compose(&mut canvas, &fonts, &info, "23:46", 0);
             let path = out.join(format!("{name}.png"));
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        // The More tools pop-up and a page opened from Home with the Home
+        // page as its dimmed ground.
+        {
+            let mut app = opened(Screen::Home, w, h, ppd);
+            preview_theme(&mut app, false);
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
+            app.state.home_group = Some(HomeGroupId::More);
+            app.refresh();
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            let path = out.join("08-more-tools-light.png");
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        {
+            let mut app = opened(Screen::Home, w, h, ppd);
+            preview_theme(&mut app, false);
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            let hit = app
+                .frame(&fonts, &info)
+                .hits
+                .iter()
+                .find(|h| h.action == Action::Open(Screen::Settings))
+                .expect("the Settings tile is on Home")
+                .rect
+                .centre();
+            app.touch(Touch::Down(hit.0, hit.1), &fonts, 0);
+            app.touch(Touch::Up, &fonts, 0);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            let path = out.join("08-settings-card-light.png");
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        {
+            let mut app = opened(Screen::BrowserPage, w, h, ppd);
+            preview_theme(&mut app, false);
+            app.state.browser.menu = true;
+            app.refresh();
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            let path = out.join("08-browser-menu-light.png");
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        {
+            let mut app = opened(Screen::Home, w, h, ppd);
+            preview_theme(&mut app, false);
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
+            let now = 2_000_000_000u64;
+            app.key(Key::Power, now);
+            app.tick(now + 1000);
+            app.tick(now + 2000);
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, "23:46", now + 2000);
+            let path = out.join("08-power-menu-light.png");
             write_png(&path, &canvas)?;
             println!("wrote {}", path.display());
         }

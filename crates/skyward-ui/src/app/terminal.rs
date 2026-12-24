@@ -113,7 +113,7 @@ mod tests {
         let mut app = App::new(Screen::Advanced, W, H, PPD);
         assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Terminal)), vec![Effect::StartShell("/".into())], "the page asks for a shell the first time");
         let (rows, cols) = app.term_size(&f);
-        assert!(rows >= 20 && cols >= 40, "a screen of {rows} rows by {cols}");
+        assert!(rows >= 8 && cols >= 40, "a screen of {rows} rows by {cols}");
         app.term_started(rows, cols);
         assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Char('l'))), vec![Effect::TermInput(b"l".to_vec())]);
         assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![Effect::TermInput(b"\r".to_vec())]);
@@ -176,7 +176,7 @@ mod tests {
         for now in (1000..1500).step_by(8) {
             pixel(&mut app, now);
         }
-        let (x, y) = widgets::button_rect(&t, 1).centre();
+        let (x, y) = spot(&mut app, &f, &i, Action::SaveText);
         app.touch(Touch::Down(x, y), &f, 1500);
         pixel(&mut app, 1500);
         assert_eq!(app.touch(Touch::Up, &f, 1550), vec![Effect::SaveText { path: "/data/adb/a.txt".into(), bytes: b"ba".to_vec() }]);

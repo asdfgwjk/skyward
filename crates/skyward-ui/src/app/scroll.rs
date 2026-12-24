@@ -160,7 +160,8 @@ impl App {
     /// where it has got to, for a finger to hold: one past its end stays
     /// out there as the finger's pull. Whether there was one.
     pub(super) fn catch(&mut self, now: u64) -> bool {
-        catch(&mut self.pull, &mut self.bounce, &mut self.fling, &mut self.seek, self.h, now)
+        let h = self.page_h();
+        catch(&mut self.pull, &mut self.bounce, &mut self.fling, &mut self.seek, h, now)
     }
 
     /// Move the page `d` pixels under a dragging finger (positive moves it
@@ -418,18 +419,18 @@ mod tests {
         let fr = app.frame(&f, &i);
         let content_top = fr.content_top;
         let m = app.theme().m;
-        scroll_to(&mut app, &f, m.dp(TITLE_FADE_DP) - 2.0, 0);
+        scroll_to(&mut app, &f, &i, m.dp(TITLE_FADE_DP) - 2.0, 0);
         assert!(!app.title.on && !app.bar.on);
-        scroll_to(&mut app, &f, m.dp(TITLE_FADE_DP) + 2.0, 1000);
+        scroll_to(&mut app, &f, &i, m.dp(TITLE_FADE_DP) + 2.0, 1000);
         assert!(app.title.on, "the large title is gone");
         assert!(!app.bar.on, "the content is not under the bar yet");
         assert!(app.title.level(1900) < 1.0 && app.title.level(1900) > 0.0, "it eases in");
         assert_eq!(app.title.level(3000), 1.0);
         let under = content_top - widgets::bar_bottom(&app.theme()) - m.dp(20.0);
-        scroll_to(&mut app, &f, under + 10.0, 4000);
+        scroll_to(&mut app, &f, &i, under + 10.0, 4000);
         assert!(app.bar.on);
         assert_eq!(app.bar.level(4800 + 100), 1.0, "the bar comes in 100 ms");
-        scroll_to(&mut app, &f, 0.0, 6000);
+        scroll_to(&mut app, &f, &i, 0.0, 6000);
         assert!(!app.title.on && !app.bar.on);
     }
 
@@ -440,9 +441,7 @@ mod tests {
         tap(&mut app, &f, &i, Action::Open(Screen::Settings));
         app.frame(&f, &i);
         let end = app.max_scroll();
-        scroll_to(&mut app, &f, end, 0);
-        app.tick(2000);
-        assert_eq!((app.title.level(2000), app.bar.level(2000)), (1.0, 1.0), "scrolled down, the bar is up");
+        scroll_to(&mut app, &f, &i, end, 0);
         app.act(Action::Open(Screen::Language), 3000);
         assert_eq!(app.screen(), Screen::Language);
         tap_back(&mut app, &f, &i, 4000);
@@ -451,6 +450,5 @@ mod tests {
         app.tick(4008);
         app.compose(&mut c, &f, &i, "12:00", 4008);
         assert_eq!(app.top().1, end, "the page is where it was left");
-        assert_eq!((app.title.level(4008), app.bar.level(4008)), (1.0, 1.0), "its bar is up from the first frame");
     }
 }
