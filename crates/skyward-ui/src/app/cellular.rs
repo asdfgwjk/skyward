@@ -90,10 +90,42 @@ impl App {
     /// Take the direct QMI helper's latest link and signal reading.
     pub fn cellular_link(&mut self, link: Option<CellularLink>) {
         let previous = self.state.cellular_link.clone();
-        let link = match link {
+        let mut link = match link {
             Some(link) => merge_sim_identity(link, &previous),
             None => keep_sim_identity(&previous),
         };
+        // While the data SIM is being moved, the QMI helper is paused and the
+        // old RIL holder has exited: both status sources can be empty for the
+        // few seconds the handover takes.  Keep the last signal reading on
+        // the bar so the 5G label and both SIMs' bars do not blank out during
+        // the switch.  The same holds for a transient missing QMI reading
+        // while the baseband is still alive and the SIM is enabled.
+        let live = matches!(self.state.cellular, Cellular::On(_) | Cellular::Starting | Cellular::Stopping);
+        let switching = self.state.cellular_data_switching;
+        if live || switching {
+            for i in 0..2 {
+                // A powered-down or removed SIM must not keep stale bars.
+                let keep = self.state.sim_enabled[i] && (link.present[i] || switching);
+                if !keep {
+                    continue;
+                }
+                if link.bars[i].is_none() {
+                    link.bars[i] = previous.bars[i];
+                }
+                if link.signal_dbm[i].is_none() {
+                    link.signal_dbm[i] = previous.signal_dbm[i];
+                }
+                if link.present[i] == false {
+                    link.present[i] = previous.present[i];
+                }
+                if link.technology[i].is_empty() {
+                    link.technology[i] = previous.technology[i].clone();
+                }
+                if !link.roaming[i] && previous.roaming[i] {
+                    link.roaming[i] = true;
+                }
+            }
+        }
         if previous != link {
             self.state.cellular_link = link;
             self.refresh();
@@ -437,6 +469,38 @@ mod tests {
         // Both disabled: no cellular mark at all.
         let _ = app.act(Action::CellularSimToggle(2), 0);
         assert_eq!(app.bar("12:00", &info).cell, None);
+    }
+
+    #[test]
+    fn the_signal_bars_stay_while_the_data_sim_is_being_switched() {
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_done(Ok("modem running".into()), 0);
+        app.cellular_link(Some(CellularLink {
+            connected: true,
+            data_sim: 1,
+            data_on: true,
+            present: [true, true],
+            bars: [Some(4), Some(3)],
+            signal_dbm: [Some(-80), Some(-90)],
+            technology: ["5G".into(), "5G".into()],
+            roaming: [false, false],
+            ..Default::default()
+        }));
+        app.state.cellular_data_switching = true;
+        app.cellular_link(None);
+        let link = &app.state.cellular_link;
+        assert_eq!(link.bars, [Some(4), Some(3)]);
+        assert_eq!(link.technology, ["5G", "5G"]);
+        assert_eq!(link.signal_dbm, [Some(-80), Some(-90)]);
+        assert!(link.present[0] && link.present[1]);
+        // After the switch flag is gone a transient missing reading still
+        // keeps the enabled SIMs' bars; a disabled SIM does not.
+        app.cellular_data_done();
+        app.cellular_link(None);
+        assert_eq!(app.state.cellular_link.bars, [Some(4), Some(3)]);
+        app.state.sim_enabled = [false, false];
+        app.cellular_link(None);
+        assert_eq!(app.state.cellular_link.bars, [None, None]);
     }
 
     #[test]
