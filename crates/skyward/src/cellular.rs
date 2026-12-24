@@ -272,6 +272,34 @@ pub fn active_ril_sim() -> Option<u8> {
     active.then_some(sim).flatten()
 }
 
+/// The DNS servers of the active RIL/DSI data call, as written by the RIL
+/// path. The data call's own servers are used when there is no WLAN.
+pub fn active_ril_dns() -> Vec<String> {
+    let Ok(text) = fs::read_to_string(RIL_DATA_STATUS) else { return Vec::new() };
+    let mut active = false;
+    let mut dns1 = None;
+    let mut dns2 = None;
+    for line in text.lines() {
+        let Some((name, value)) = line.split_once('=') else { continue };
+        match name.trim() {
+            "active" => active = value.trim() == "1",
+            "dns1" => dns1 = Some(value.trim().to_string()),
+            "dns2" => dns2 = Some(value.trim().to_string()),
+            _ => {}
+        }
+    }
+    if !active {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for value in [dns1, dns2].into_iter().flatten() {
+        if value.parse::<std::net::Ipv4Addr>().is_ok() && !out.contains(&value) {
+            out.push(value);
+        }
+    }
+    out
+}
+
 /// The call id of an active RIL/DSI data call, as written by the RIL path.
 pub fn active_ril_cid() -> Option<i32> {
     let text = fs::read_to_string(RIL_DATA_STATUS).ok()?;

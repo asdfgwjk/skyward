@@ -3479,6 +3479,34 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
 
     /// Take what the cellular worker found, and keep what it started so
     /// the switch can stop it again.
+    /// With no WLAN, the RIL data call's DNS servers are the ones the
+    /// browser and the updaters ask; put them where those workers read them.
+    fn sync_cellular_dns(&self) -> Result<()> {
+        let wlan_connected = self
+            .app
+            .state
+            .wlan
+            .as_ref()
+            .and_then(|w| w.joined.as_ref())
+            .is_some_and(|j| matches!(j.stage, Joining::Connected(_)));
+        if wlan_connected || !self.app.state.cellular_link.connected {
+            return Ok(());
+        }
+        let dns: Vec<std::net::Ipv4Addr> = cellular::active_ril_dns()
+            .into_iter()
+            .filter_map(|value| value.parse().ok())
+            .collect();
+        if dns.is_empty() {
+            return Ok(());
+        }
+        let mut servers = self.servers.lock().expect("the DNS servers are not held by a thread that panicked");
+        if *servers != dns {
+            skyward_sys::kmsg(&format!("cellular: using the data call's DNS servers {dns:?}"))?;
+            *servers = dns;
+        }
+        Ok(())
+    }
+
     fn cellular_told(&mut self, now: u64) -> Result<()> {
         let told = self.cellular_worker.as_ref().map(cellular::Worker::events).unwrap_or_default();
         let mut done = None;
@@ -3567,6 +3595,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 let link = Self::read_cellular_link();
                 let before = self.app.state.cellular_link.clone();
                 self.app.cellular_link(link);
+                self.sync_cellular_dns()?;
                 if self.app.state.cellular_link != before || first {
                     let link = &self.app.state.cellular_link;
                     skyward_sys::kmsg(&format!(
@@ -4768,6 +4797,7 @@ impl Pages<'_> {
                 self.start_browser(now)?;
             }
             Effect::StartBrowser => {
+                self.sync_cellular_dns()?;
                 self.browser = None;
                 let data_open = self.app.state.data.storage_open();
                 match browser::Worker::start(data_open, self.servers.clone()) {
