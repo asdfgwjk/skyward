@@ -7,6 +7,8 @@ use skyward_browser::sandbox::{self, BrowserSession, LaunchConfig};
 use skyward_net::http::Servers;
 use skyward_sys::worker;
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,6 +19,8 @@ use std::sync::{mpsc, Arc, Mutex};
 const SDCARD_BROWSER_DIR: &str = "Download/Skyward";
 const PROFILE_DIR: &str = "/data/skyward/browser/profile";
 const DEFAULT_HOME_URL: &str = skyward_ui::app::BROWSER_HOME_URL;
+/// Where the browser starts if the loopback home page cannot be served.
+const FALLBACK_HOME_URL: &str = "https://www.bing.com";
 const FRAME_POOL_CAP: usize = 3;
 
 type FramePool = Arc<Mutex<Vec<Vec<u8>>>>;
@@ -151,7 +155,8 @@ fn run_worker(
         profile_dir,
         dns_servers,
     })?;
-    session.send(&Message::with_text(Kind::Open, DEFAULT_HOME_URL)?)?;
+    let home = browser_home_url();
+    session.send(&Message::with_text(Kind::Open, &home)?)?;
     let mut zoom_message = Message::new(Kind::SetZoom);
     zoom_message.value = zoom.clamp(50, 300);
     session.send(&zoom_message)?;
@@ -288,6 +293,71 @@ fn dispatch_cmd(session: &BrowserSession, cmd: skyward_ui::app::BrowserCmd, tell
         }
     };
     session.send(&msg)
+}
+
+/// The WPE browser's start page, served on loopback for the AERA browser's
+/// home. The page is the one the old WPE browser wrote and loaded: a search
+/// box and the sites a first open is likely to want. Its foot now names the
+/// bottom-edge gesture the AERA page has: minimize, not exit.
+fn browser_home_url() -> String {
+    static STARTED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    match STARTED.get_or_init(|| start_home_server().map_err(|e| format!("{e:#}"))) {
+        Ok(()) => DEFAULT_HOME_URL.to_string(),
+        Err(e) => {
+            let _ = skyward_sys::kmsg(&format!("the browser home page could not start: {e}"));
+            FALLBACK_HOME_URL.to_string()
+        }
+    }
+}
+
+fn start_home_server() -> Result<()> {
+    // The loopback interface is not always up in recovery; bring it up
+    // before the page served on 127.0.0.1 is requested.
+    if !Command::new("/system/bin/ifconfig").args(["lo", "up"]).status().is_ok_and(|status| status.success()) {
+        let _ = Command::new("/system/bin/toybox").args(["ifconfig", "lo", "up"]).status();
+    }
+    let port = DEFAULT_HOME_URL
+        .strip_prefix("http://127.0.0.1:")
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|port| port.parse::<u16>().ok())
+        .context("the browser home URL must name a port on 127.0.0.1")?;
+    let listener = TcpListener::bind(("127.0.0.1", port)).with_context(|| format!("bind 127.0.0.1:{port} for the browser home"))?;
+    let html = Arc::new(
+        crate::wpe_browser::start_page_html(false)
+            .replace("底部边缘上滑退出浏览器", "底部边缘上滑最小化浏览器"),
+    );
+    std::thread::Builder::new()
+        .name("browser-home".into())
+        .spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let _ = serve_home(&mut stream, &html);
+            }
+        })
+        .context("start the browser home page server")?;
+    let _ = skyward_sys::kmsg(&format!("browser: the start page is served at {DEFAULT_HOME_URL}"));
+    Ok(())
+}
+
+fn serve_home(stream: &mut TcpStream, html: &str) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(1)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(1)))?;
+    let mut request = [0u8; 2048];
+    let n = stream.read(&mut request).unwrap_or(0);
+    let request = String::from_utf8_lossy(&request[..n]);
+    let path = request.lines().next().and_then(|line| line.split_whitespace().nth(1)).unwrap_or("/");
+    let (status, body, content_type) = if path == "/" || path == "/start.html" {
+        ("200 OK", html, "text/html; charset=utf-8")
+    } else {
+        ("404 Not Found", "Not found", "text/plain; charset=utf-8")
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
+    stream.write_all(body.as_bytes())?;
+    stream.flush()
 }
 
 fn handle_worker_msg(msg: &Message, tell: &worker::Teller<Event>) -> Result<()> {

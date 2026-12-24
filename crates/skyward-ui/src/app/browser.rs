@@ -7,8 +7,9 @@ pub const VIEW_WIDTH: i32 = 360;
 pub const VIEW_HEIGHT: i32 = 700;
 pub const FRAME_WIDTH: u32 = 1080;
 pub const FRAME_HEIGHT: u32 = 2100;
-/// The native AERA start page, which the browser uses as home.
-pub const BROWSER_HOME_URL: &str = "aera://start";
+/// The WPE browser's start page, served by the recovery on loopback for the
+/// AERA browser's home button.
+pub const BROWSER_HOME_URL: &str = "http://127.0.0.1:38999/start.html";
 /// How close to the bottom edge a swipe-up starts, in dp.
 pub const BROWSER_MINIMIZE_EDGE_DP: f32 = 24.0;
 /// How far a bottom-edge swipe has to travel before it minimizes, in dp.
@@ -117,6 +118,57 @@ pub(super) fn map_viewport_point(rect: Rect, full_h: f32, x: f32, y: f32) -> (i3
     let nx = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 0.999);
     let ny = ((y - rect.y) / full_h.max(1.0)).clamp(0.0, 0.999);
     ((nx * VIEW_WIDTH as f32) as i32, (ny * VIEW_HEIGHT as f32) as i32)
+}
+
+/// What the address bar asks for, as the WPE browser did: a URL made whole,
+/// or a Baidu search for words that are not a host. AERA's own address check
+/// only takes URLs, so search terms are turned into one here.
+pub(super) fn browser_address(raw: &str) -> Option<String> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if text == "aera://start" || text == "aera://test" {
+        return Some(text.to_string());
+    }
+    if text.chars().any(char::is_whitespace) {
+        return Some(browser_search_url(text));
+    }
+    if let Some((scheme, _)) = text.split_once("://") {
+        if matches!(scheme, "http" | "https" | "aera") {
+            return Some(text.to_string());
+        }
+        return Some(browser_search_url(text));
+    }
+    let host = text.split(['/', '?', '#']).next().unwrap_or("");
+    let host_name = host.split(':').next().unwrap_or("");
+    let looks_like_host = !host_name.is_empty()
+        && host_name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+        && (host_name.contains('.') || host_name == "localhost")
+        && !host_name.starts_with('.')
+        && !host_name.ends_with('.');
+    if looks_like_host {
+        let scheme = if host_name == "localhost" { "http" } else { "https" };
+        return Some(format!("{scheme}://{text}"));
+    }
+    Some(browser_search_url(text))
+}
+
+fn browser_search_url(text: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::from("https://www.baidu.com/s?wd=");
+    for byte in text.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(*byte as char);
+        } else if *byte == b' ' {
+            out.push('+');
+        } else {
+            out.push('%');
+            out.push(HEX[(byte >> 4) as usize] as char);
+            out.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+    }
+    out
 }
 
 impl App {
@@ -358,8 +410,8 @@ impl App {
                     let typed = self.state.browser.url_draft.trim().to_string();
                     self.state.browser.editing_url = false;
                     self.refresh();
-                    if !typed.is_empty() {
-                        return vec![Effect::BrowserCommand(BrowserCmd::Open(typed))];
+                    if let Some(url) = browser_address(&typed) {
+                        return vec![Effect::BrowserCommand(BrowserCmd::Open(url))];
                     }
                 }
                 _ => self.refresh(),
@@ -409,7 +461,7 @@ mod tests {
         }
         assert_eq!(
             tap(&mut app, &f, &i, Action::Type(Cap::Enter)),
-            vec![Effect::BrowserCommand(BrowserCmd::Open("example.com".into()))]
+            vec![Effect::BrowserCommand(BrowserCmd::Open("https://example.com".into()))]
         );
         assert!(!app.state.browser.editing_url);
 
@@ -611,7 +663,18 @@ mod tests {
     }
 
     #[test]
-    fn browser_home_uses_the_native_start_page() {
+    fn browser_address_makes_urls_and_searches_like_the_wpe_browser() {
+        assert_eq!(browser_address("example.com"), Some("https://example.com".into()));
+        assert_eq!(browser_address("127.0.0.1:38999/start.html"), Some("https://127.0.0.1:38999/start.html".into()));
+        assert_eq!(browser_address("localhost:8080/x"), Some("http://localhost:8080/x".into()));
+        assert_eq!(browser_address("aera://start"), Some("aera://start".into()));
+        assert_eq!(browser_address("https://example.org/a b"), Some("https://www.baidu.com/s?wd=https%3A%2F%2Fexample.org%2Fa+b".into()));
+        assert_eq!(browser_address("你好"), Some("https://www.baidu.com/s?wd=%E4%BD%A0%E5%A5%BD".into()));
+        assert_eq!(browser_address("  "), None);
+    }
+
+    #[test]
+    fn browser_home_opens_the_wpe_start_page() {
         let (f, i) = (fonts(), info());
         let mut app = ready_browser(&f, &i);
         assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
