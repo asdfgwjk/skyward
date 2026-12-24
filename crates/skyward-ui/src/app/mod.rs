@@ -42,6 +42,8 @@ pub use partition::{PartExport, PartRow};
 mod control_panel;
 mod backup;
 mod cellular;
+mod browser;
+pub use browser::*;
 mod browser_prompt;
 mod decrypt;
 mod draw;
@@ -141,6 +143,11 @@ pub enum Screen {
     /// The browser tile's page identity. The WPE browser itself is launched
     /// as an overlay by [`Action::Browser`], not shown as a page.
     Browser,
+    /// The AERA browser page: its address bar, the page it draws, and the
+    /// keys it is typed with.
+    BrowserPage,
+    /// What the AERA browser downloaded, and how far each download came.
+    BrowserDownloads,
     /// The images kept of the partitions, to write back or delete.
     ImageBackup,
     /// The USB drive's files, browsed as the OTG page.
@@ -767,6 +774,23 @@ pub enum Action {
     BrowserRetry,
     /// Confirm downloading the WPE runtime into the temporary folder.
     BrowserTempConfirm,
+    /// The browser's back and forward, its reload, its address bar, and the
+    /// keys a page is typed into it with.
+    BrowserBack,
+    BrowserForward,
+    BrowserReload,
+    BrowserEditUrl,
+    BrowserKeyboard,
+    /// Try the browser's runtime again, after it did not start.
+    BrowserPageRetry,
+    /// A touch on the page the browser draws, which is passed to it.
+    BrowserViewport,
+    /// Stop this download.
+    BrowserCancelDownload(u32),
+    /// Take the downloads that have ended off the list.
+    BrowserClearDownloads,
+    /// Open the folder the browser saves what it downloads into.
+    BrowserOpenDownloadsDir,
     /// A control whose work is not wired up yet; touching it says so.
     Unavailable(&'static str),
 }
@@ -976,6 +1000,13 @@ pub enum Effect {
     BrowserRetry,
     /// Confirm downloading the WPE runtime into the temporary folder.
     BrowserTempConfirm,
+    /// Start the AERA browser: its runtime checked, downloaded and unpacked,
+    /// then its page brought up.
+    StartBrowser,
+    /// Leave the AERA browser, stopping it and its downloads.
+    StopBrowser,
+    /// What the AERA browser is asked to do with the page it shows.
+    BrowserCommand(BrowserCmd),
     /// Install the update held for the user to agree to.
     Install,
     /// Forget what the system asked of the recovery, so that the next start
@@ -1119,6 +1150,9 @@ enum Drag {
     Edge { start: f32, from_left: bool, armed: bool, x: f32, cy: f32 },
     Slider(Slider, Rect),
     Confirm { which: Confirm, track: Rect, grab: f32 },
+    /// Dragging over the page the browser draws: the rectangle it fills,
+    /// and where the finger last was in the page's own coordinates.
+    BrowserView { rect: Rect, last: (i32, i32) },
     /// Scrolling a terminal's screen back through what the shell wrote, or
     /// the editor's text, `carry` being the part of a row not yet scrolled.
     History { last: f32, carry: f32, pitch: f32 },

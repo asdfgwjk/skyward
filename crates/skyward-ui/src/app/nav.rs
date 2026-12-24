@@ -201,6 +201,11 @@ impl App {
         let l = self.state.lang;
         match screen {
             Screen::Mount => self.state.mount_failure = None,
+            // Leaving the browser stops it, and what it has under way.
+            Screen::BrowserPage => {
+                self.state.browser.reset_session();
+                fx.push(Effect::StopBrowser);
+            }
             // A slot picked and not switched to is put down.
             Screen::Slot => self.state.next_slot = None,
             // So is a system; the page stays while the boot partitions are
@@ -393,6 +398,16 @@ impl App {
     pub(super) fn arrive_at(&mut self, s: Screen) -> Vec<Effect> {
         match s {
             Screen::Mount => vec![Effect::ReadMounts],
+            Screen::BrowserPage => {
+                self.state.browser.editing_url = false;
+                self.state.browser.web_keyboard = false;
+                if matches!(self.state.browser.phase, BrowserPhase::Idle | BrowserPhase::Failed(_)) {
+                    self.state.browser.phase = BrowserPhase::Checking;
+                    vec![Effect::StartBrowser]
+                } else {
+                    Vec::new()
+                }
+            }
             Screen::Root | Screen::Advanced => vec![Effect::ReadKernelSu, Effect::ReadMagisk, Effect::ReadModules],
             Screen::KernelSu | Screen::KernelSuKmi => vec![Effect::ReadKernelSu],
             Screen::Magisk => vec![Effect::ReadMagisk],

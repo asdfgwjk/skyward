@@ -1,4 +1,5 @@
 use crate::backup;
+use crate::browser;
 use crate::cellular;
 use crate::credential;
 use crate::decrypt::{self, Decryptor};
@@ -1687,6 +1688,8 @@ struct Pages<'a> {
     wpe_worker: Option<WpeWork>,
     /// The WPE browser session, while it stands over the pages.
     wpe_browser: Option<crate::wpe_browser_ui::Browser>,
+    /// The sandboxed AERA browser, while its page is open.
+    browser: Option<browser::Worker>,
     /// The verified bundle root the WPE browser was launched from.
     wpe_root: PathBuf,
     /// Whether the pages' own overlays cover the WPE browser.
@@ -2067,6 +2070,7 @@ impl<'a> Pages<'a> {
             cellular_traffic_last: None,
             wpe_worker: None,
             wpe_browser: None,
+            browser: None,
             wpe_root: PathBuf::from(crate::wpe_test::ROOT),
             wpe_overlay: false,
             wpe_toast: false,
@@ -2309,6 +2313,7 @@ impl<'a> Pages<'a> {
         }
         self.wpe_told(now)?;
         self.browser_told(now)?;
+        self.aera_browser_told(now);
         let (lit, shown) = self.show(now)?;
         self.wait(sleeper, uevents, now, lit, shown)?;
         let now = monotonic_ms();
@@ -2364,6 +2369,50 @@ impl<'a> Pages<'a> {
 
     /// What time passing asks for: the motor's clicks and ticks, and the
     /// status bar's clock drawn again as its minute turns.
+    /// What the AERA browser tells: how far its runtime has come, the page
+    /// it draws, where it went, and what it downloaded.
+    fn aera_browser_told(&mut self, now: u64) {
+        let Some(b) = &self.browser else { return };
+        let mut stop_worker = false;
+        let mut latest_frame = None;
+        for ev in b.events() {
+            match ev {
+                browser::Event::Phase(phase) => self.app.browser_phase(phase),
+                browser::Event::Status { progress, can_back, can_forward, uri, error } => {
+                    if let Some(msg) = &error {
+                        self.app.report(msg, now);
+                    }
+                    self.app.browser_status(progress, can_back, can_forward, uri, error);
+                }
+                browser::Event::Frame(rgba) => {
+                    if let Some(skipped) = latest_frame.replace(rgba) {
+                        b.recycle(skipped);
+                    }
+                }
+                browser::Event::Keyboard(show) => self.app.browser_keyboard(show),
+                browser::Event::DownloadStarted { id, name } => self.app.browser_download_started(id, &name, now),
+                browser::Event::DownloadProgress { id, name, percent, received_kib, total_kib } => {
+                    self.app.browser_download_progress(id, &name, percent, received_kib, total_kib);
+                }
+                browser::Event::DownloadFinished { id, name } => self.app.browser_download_finished(id, &name, now),
+                browser::Event::DownloadFailed { id, error } => self.app.browser_download_failed(id, &error, now),
+                browser::Event::DownloadCancelled { id, name } => self.app.browser_download_cancelled(id, &name, now),
+                browser::Event::Failed(why) => {
+                    self.app.browser_failed(why);
+                    stop_worker = true;
+                }
+            }
+        }
+        if let Some(rgba) = latest_frame
+            && let Some(old) = self.app.browser_frame(rgba)
+        {
+            b.recycle(old);
+        }
+        if stop_worker {
+            self.browser = None;
+        }
+    }
+
     fn tick(&mut self, now: u64) -> Result<()> {
         for fx in self.app.tick(now) {
             match fx {
@@ -2680,6 +2729,9 @@ impl<'a> Pages<'a> {
         if let Some(b) = &self.wpe_browser {
             fds.push(b.event_fd());
         }
+        if let Some(b) = &self.browser {
+            fds.push(b.fd());
+        }
         if let Some(s) = &self.systems_worker {
             fds.push(s.fd());
         }
@@ -2714,6 +2766,7 @@ impl<'a> Pages<'a> {
             || self.cellular_worker.is_some()
             || self.wpe_worker.is_some()
             || self.wpe_browser.is_some()
+            || self.browser.is_some()
             || systems_busy;
         let joining = self.app.state.wlan.as_ref().and_then(|w| w.joined.as_ref()).is_some_and(|j| matches!(j.stage, Joining::Joining | Joining::Addressing));
         let running = match &self.shell {
@@ -4713,6 +4766,20 @@ impl Pages<'_> {
             Effect::BrowserTempConfirm => {
                 self.wpe_temp_confirms = self.wpe_temp_confirms.saturating_add(1);
                 self.start_browser(now)?;
+            }
+            Effect::StartBrowser => {
+                self.browser = None;
+                let data_open = self.app.state.data.storage_open();
+                match browser::Worker::start(data_open, self.servers.clone()) {
+                    Ok(w) => self.browser = Some(w),
+                    Err(e) => self.app.browser_failed(format!("{e:#}")),
+                }
+            }
+            Effect::StopBrowser => self.browser = None,
+            Effect::BrowserCommand(cmd) => {
+                if let Some(b) = &self.browser {
+                    b.send(cmd);
+                }
             }
             Effect::ReadModules => self.app.set_modules(modules::read()),
             Effect::ModuleSwitch { id, on } => {

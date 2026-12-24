@@ -1095,6 +1095,7 @@ impl App {
             }
             // A key let go once the screen lock takes nothing types nothing.
             Action::Type(_) if self.screen() == Screen::Decrypt && !self.lock_takes() => {}
+            Action::Type(cap) if self.screen() == Screen::BrowserPage => return self.browser_typed(cap),
             Action::Type(cap) if self.screen() == Screen::Terminal => return self.term_typed(cap),
             Action::Type(cap) if self.screen() == Screen::Editor => self.edit_typed(cap),
             Action::Type(cap) => return self.type_key(cap, now),
@@ -1420,6 +1421,56 @@ impl App {
                 }
                 return vec![Effect::NameBackup { folder, name, note }];
             }
+            Action::BrowserBack => return vec![Effect::BrowserCommand(BrowserCmd::Back)],
+            Action::BrowserForward => return vec![Effect::BrowserCommand(BrowserCmd::Forward)],
+            Action::BrowserReload => {
+                let loading = self.state.browser.progress > 0 && self.state.browser.progress < 100;
+                return vec![Effect::BrowserCommand(if loading { BrowserCmd::Stop } else { BrowserCmd::Reload })];
+            }
+            Action::BrowserEditUrl => {
+                let b = &mut self.state.browser;
+                b.editing_url = !b.editing_url;
+                if b.editing_url {
+                    b.web_keyboard = false;
+                    b.url_draft = b.url.clone();
+                    self.state.layer = Layer::Letters;
+                }
+                self.refresh();
+            }
+            Action::BrowserKeyboard => {
+                let b = &mut self.state.browser;
+                b.web_keyboard = !b.web_keyboard;
+                if b.web_keyboard {
+                    b.editing_url = false;
+                    self.state.layer = Layer::Letters;
+                }
+                self.refresh();
+            }
+            Action::BrowserPageRetry => {
+                self.state.browser.reset_session();
+                self.state.browser.phase = BrowserPhase::Checking;
+                self.refresh();
+                return vec![Effect::StartBrowser];
+            }
+            Action::BrowserCancelDownload(id) => {
+                return vec![Effect::BrowserCommand(BrowserCmd::CancelDownload(id))];
+            }
+            Action::BrowserClearDownloads => {
+                self.state.browser.downloads.retain(|d| matches!(d.status, BrowserDownloadStatus::Downloading));
+                self.refresh();
+            }
+            Action::BrowserOpenDownloadsDir => {
+                let target = if self.state.data.storage_open() {
+                    self.state.files = Folder::new("/sdcard/Download/Skyward");
+                    Screen::Files
+                } else {
+                    Screen::Decrypt
+                };
+                self.open(target);
+                return self.arrive_at(target);
+            }
+            // The page itself takes the finger, in the touch handling.
+            Action::BrowserViewport => {}
             Action::Unavailable(text) => self.say(text, now),
         }
         Vec::new()

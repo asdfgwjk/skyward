@@ -204,6 +204,9 @@ fn main() -> Result<()> {
             ("05-theme-dark", Screen::Theme, true),
             ("04-wallpaper-light", Screen::HomeWallpaper, false),
             ("04-wallpaper-dark", Screen::HomeWallpaper, true),
+            ("06-browser-light", Screen::BrowserPage, false),
+            ("06-browser-dark", Screen::BrowserPage, true),
+            ("06-browser-downloads-light", Screen::BrowserDownloads, false),
         ] {
             let mut app = opened(screen, w, h, ppd);
             preview_theme(&mut app, dark);

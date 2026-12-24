@@ -117,7 +117,7 @@ impl Entry {
             Entry::Record => Screen::Record,
             Entry::Tasks => Screen::Tasks,
             Entry::Fetch => Screen::Fetch,
-            Entry::Browser => Screen::Browser,
+            Entry::Browser => Screen::BrowserPage,
             Entry::Update => Screen::Update,
             Entry::Avb => Screen::Avb,
             Entry::Root => Screen::Root,
@@ -130,10 +130,7 @@ impl Entry {
     }
 
     pub fn action(self) -> crate::app::Action {
-        match self {
-            Entry::Browser => crate::app::Action::Browser,
-            _ => crate::app::Action::Open(self.screen()),
-        }
+        crate::app::Action::Open(self.screen())
     }
 
     pub fn name(self, l: crate::lang::Lang) -> &'static str {
@@ -372,15 +369,15 @@ mod tests {
     }
 
     #[test]
-    fn the_browser_tile_opens_the_wpe_browser_over_the_popup() {
+    fn the_browser_tile_opens_the_browser_from_the_popup() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         let mut out = crate::canvas::Canvas::new(W, H);
         app.act(Action::HomeGroup(HomeGroupId::Section(1)), 0);
         app.compose(&mut out, &f, &i, "12:00", 0);
         let effects = tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Browser));
-        assert!(matches!(effects.as_slice(), [Effect::Browser]), "{effects:?}");
-        assert_eq!(app.screen(), Screen::Home, "the browser stands over the popup, it is not a page");
+        assert!(matches!(effects.as_slice(), [Effect::StartBrowser]), "{effects:?}");
+        assert_eq!(app.screen(), Screen::BrowserPage, "the browser is a page of its own");
         assert!(app.state.home_group.is_some(), "the pop-up stays where the browser will return to");
     }
 

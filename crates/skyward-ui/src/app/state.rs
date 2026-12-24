@@ -244,6 +244,9 @@ pub struct State {
     /// The WPE browser asks sites for their desktop layout instead of the
     /// mobile one.
     pub browser_desktop: bool,
+    /// The AERA browser: how far its runtime has come, the page it shows,
+    /// and what it downloaded.
+    pub browser: BrowserState,
     /// The modules the phone's root manager keeps, read when the page
     /// opens, or why they could not be read.
     pub modules: Option<Result<Vec<ModuleRow>, String>>,
@@ -560,6 +563,7 @@ impl Default for State {
             browser_zoom_percent: 100,
             browser_pinch: true,
             browser_desktop: false,
+            browser: BrowserState::default(),
             modules: None,
             module_at: None,
             lsp: Vec::new(),

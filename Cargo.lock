@@ -2558,6 +2558,7 @@ dependencies = [
  "skyward-binder",
  "skyward-block",
  "skyward-bootimg",
+ "skyward-browser",
  "skyward-config",
  "skyward-crypto",
  "skyward-files",
@@ -2629,6 +2630,22 @@ dependencies = [
  "flate2",
  "libc",
  "lz4_flex 0.14.0",
+ "tempfile",
+]
+
+[[package]]
+name = "skyward-browser"
+version = "0.6.2-ossi"
+dependencies = [
+ "anyhow",
+ "hex",
+ "libc",
+ "liblzma",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "skyward-net",
+ "skyward-sys",
  "tempfile",
 ]
 

@@ -54,6 +54,7 @@ skyward-programs = { path = "../skyward-programs" }
 skyward-bootimg = { path = "../skyward-bootimg" }
 skyward-root = { path = "../skyward-root" }
 skyward-ksu = { path = "../skyward-ksu" }
+skyward-browser = { path = "../skyward-browser" }
 skyward-systems = { path = "../skyward-systems" }
 skyward-net = { path = "../skyward-net" }
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
