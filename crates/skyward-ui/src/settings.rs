@@ -133,16 +133,6 @@ pub struct Settings {
     /// theme's own.
     #[serde(default)]
     pub accent: Option<[u8; 3]>,
-    /// The home page's sections, and the entries in them.
-    #[serde(default)]
-    pub home_sections: Vec<HomeSection>,
-    /// Whether the home layout has been brought up to the entries this
-    /// version knows: an older file's layout gets the app pages put in.
-    #[serde(default)]
-    pub home_apps: bool,
-    /// The title the home page shows, where one was written.
-    #[serde(default)]
-    pub home_title: String,
     /// The browser's bookmarks, newest first.
     #[serde(default)]
     pub web_bookmarks: Vec<String>,
@@ -202,14 +192,6 @@ fn half() -> f32 {
 }
 
 /// A section of the home page as its file keeps it: a name and the entries
-/// under it, by their short names.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct HomeSection {
-    pub name: String,
-    pub entries: Vec<String>,
-}
-
 /// The tiles every control center starts with, in the order the pages
 /// offer them: the first twelve, the rest waiting in the tile editing to
 /// be added.
@@ -348,16 +330,6 @@ impl Settings {
             wallpaper_pan_x: state.wallpaper_pan_x,
             wallpaper_pan_y: state.wallpaper_pan_y,
             accent: state.accent.map(|(r, g, b)| [r, g, b]),
-            home_apps: true,
-            home_sections: state
-                .home_sections
-                .iter()
-                .map(|section| HomeSection {
-                    name: section.name.clone(),
-                    entries: section.entries.iter().map(|entry| entry.id().to_string()).collect(),
-                })
-                .collect(),
-            home_title: state.home_title.clone(),
             web_bookmarks: state.browser_bookmarks.clone(),
             web_history: state.browser_history.clone(),
             browser: Browser {
@@ -510,33 +482,6 @@ impl Settings {
             state.wallpaper_pan_y = self.wallpaper_pan_y;
         }
         state.accent = self.accent.map(|[r, g, b]| (r, g, b));
-        let mut sections: Vec<crate::app::Section> = self
-            .home_sections
-            .iter()
-            .map(|section| crate::app::Section {
-                name: section.name.clone(),
-                entries: section.entries.iter().filter_map(|id| crate::app::Entry::from_id(id)).collect(),
-            })
-            .filter(|section| !section.entries.is_empty())
-            .collect();
-        crate::app::normalize(&mut sections);
-        if sections.is_empty() {
-            sections = crate::app::default_sections();
-        } else if !self.home_apps {
-            // The layout was saved before the app page was on the home
-            // page: it is put in the tools section now. The system apps
-            // page is reached from the app page, not from home.
-            let has = |e: crate::app::Entry| sections.iter().any(|s| s.entries.contains(&e));
-            let missing: Vec<crate::app::Entry> = [crate::app::Entry::DataApps].into_iter().filter(|e| !has(*e)).collect();
-            if !missing.is_empty() {
-                let at = sections.iter().position(|s| s.name == "@tools").or(if sections.is_empty() { None } else { Some(sections.len() - 1) });
-                if let Some(at) = at {
-                    sections[at].entries.extend(missing);
-                }
-            }
-        }
-        state.home_sections = sections;
-        state.home_title = self.home_title.trim().to_string();
         if tiles.is_empty() {
             // A list this version does not know, such as one kept before the
             // tiles were renamed, starts again from the twelve it starts with.
@@ -808,29 +753,7 @@ mod tests {
         assert!(Settings::read("dark = true").is_err(), "not JSON");
     }
 
-    #[test]
-    fn a_saved_system_apps_home_entry_is_dropped() {
-        let kept = Settings::read(r#"{ "home_sections": [ { "name": "@tools", "entries": ["apps", "system_apps", "files"] } ], "home_apps": true }"#).unwrap();
-        let mut state = State::default();
-        kept.apply(&mut state);
-        assert!(state.home_sections.iter().any(|s| s.entries.contains(&crate::app::Entry::DataApps)));
-        assert!(state.home_sections.iter().all(|s| s.entries.iter().all(|e| e.id() != "system_apps")));
-    }
 
-    #[test]
-    fn an_older_home_layout_gets_the_app_pages() {
-        let kept = Settings::read(r#"{ "home_sections": [ { "name": "@tools", "entries": ["install", "files"] } ] }"#).unwrap();
-        let mut state = State::default();
-        kept.apply(&mut state);
-        let has = |e: crate::app::Entry| state.home_sections.iter().any(|s| s.entries.contains(&e));
-        assert!(has(crate::app::Entry::DataApps), "the app page is put in the tools section");
-        // A layout saved by this version is left as the user arranged it.
-        let mut arranged = state.clone();
-        arranged.home_sections = vec![crate::app::Section { name: "@tools".into(), entries: vec![crate::app::Entry::Files] }];
-        let mut back = State::default();
-        Settings::of(&arranged).apply(&mut back);
-        assert!(!back.home_sections.iter().any(|s| s.entries.contains(&crate::app::Entry::DataApps)), "what a later layout leaves out stays out");
-    }
 
     #[test]
     fn adb_is_on_until_its_switch_is_turned_off_and_kept_so() {

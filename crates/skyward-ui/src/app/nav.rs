@@ -412,7 +412,7 @@ impl App {
                 self.state.wallpaper_picking = false;
                 Vec::new()
             }
-            Screen::Serve | Screen::Fetch | Screen::HomeTitle => {
+            Screen::Serve | Screen::Fetch => {
                 self.state.typing = false;
                 Vec::new()
             }

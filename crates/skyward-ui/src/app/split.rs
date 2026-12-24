@@ -72,9 +72,6 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::SkywardUpdate
         | Screen::Wallpaper
         | Screen::HomeWallpaper
-        | Screen::Layout
-        | Screen::HomeOrder
-        | Screen::HomeTitle
         | Screen::Theme => Some(Screen::Settings),
         Screen::Reboot => Some(Screen::Reboot),
         Screen::Home
@@ -460,7 +457,6 @@ impl App {
             &mut sp.seek,
             sp.frame.as_ref(),
             max,
-            t.m.dp(HARD_BOUNCE_DP),
             now,
         );
         dirty |= sp.follow_scroll(&t, now);

@@ -121,9 +121,6 @@ impl App {
                 if link.technology[i].is_empty() {
                     link.technology[i] = previous.technology[i].clone();
                 }
-                if !link.roaming[i] && previous.roaming[i] {
-                    link.roaming[i] = true;
-                }
             }
         }
         if previous != link {
@@ -313,6 +310,21 @@ mod tests {
             ..Default::default()
         }));
         assert_eq!(app.bar("12:00", &info).cell.unwrap().label, Some("R"));
+        // The next reading is registered on the home network: the R goes,
+        // even though the link is still live and the bars may be carried.
+        app.cellular_link(Some(CellularLink {
+            connected: true,
+            present: [true, true],
+            bars: [Some(4), Some(3)],
+            technology: ["5G".into(), "5G".into()],
+            roaming: [false, false],
+            ..Default::default()
+        }));
+        assert_eq!(
+            app.bar("12:00", &info).cell.unwrap().label,
+            None,
+            "the R is gone; with Wi-Fi joined the network type stays hidden"
+        );
     }
 
     #[test]

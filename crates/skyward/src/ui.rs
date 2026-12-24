@@ -1367,9 +1367,6 @@ fn install_options(app: &App) -> Options {
     Options { keep: app.state.keep_recovery && app.state.recovery_partitions, signed: app.state.check_signature }
 }
 
-/// Where the home layout is kept: on internal storage, beside the backups.
-const LAYOUT_FILE: &str = "/data/media/0/Skyward/layout.txt";
-
 /// The pictures a wallpaper folder holds, in name order: the kinds the
 /// decoder reads.
 fn wallpaper_folder(dir: &str) -> (Vec<String>, Option<String>) {
@@ -1393,15 +1390,6 @@ fn wallpaper_folder(dir: &str) -> (Vec<String>, Option<String>) {
     }
     files.sort();
     (files, None)
-}
-
-/// Write the layout to its file, making its folder where it is not.
-fn save_layout(text: &str) -> std::io::Result<()> {
-    let path = Path::new(LAYOUT_FILE);
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    std::fs::write(path, text)
 }
 
 /// How often the WLAN page scans while it shows.
@@ -4640,14 +4628,6 @@ impl Pages<'_> {
                 let (files, note) = wallpaper_folder(&dir);
                 self.app.set_wallpaper_files(files, note);
             }
-            Effect::SaveLayout(text) => match save_layout(&text) {
-                Ok(()) => self.app.layout_saved(now),
-                Err(e) => self.app.report(&format!("the layout was not written: {e:#}"), now),
-            },
-            Effect::LoadLayout => match std::fs::read_to_string(LAYOUT_FILE) {
-                Ok(text) if self.app.apply_layout(&text) => self.app.layout_imported(now),
-                _ => self.app.layout_failed(now),
-            },
             Effect::Cellular(on) => self.cellular_switch(on, now)?,
             Effect::CellularData => self.cellular_data(now)?,
             Effect::CellularSim { sim, on } => self.cellular_sim(sim, on)?,

@@ -217,9 +217,6 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Tiles => tiles(cx),
         Screen::Wallpaper => wallpaper(cx),
         Screen::HomeWallpaper => home_wallpaper(cx),
-        Screen::Layout => layout(cx),
-        Screen::HomeOrder => home_order(cx),
-        Screen::HomeTitle => home_title(cx),
         Screen::Theme => theme_page(cx),
         Screen::Serve => serve(cx),
         Screen::Fetch => fetch(cx),
@@ -964,9 +961,9 @@ pub(crate) fn home_split(cx: &Ctx, active: Option<Screen>) -> Frame {
     let field = if t.dark || active.is_some() { t.pal.bg } else { HOME_FIELD };
     let mut c = sheet(cx, if m.h < 1600 { m.h * 6 } else { m.h * 3 }, field);
     let mut out = Vec::new();
-    let title = cx.state.home_title.clone();
-    let head = !title.is_empty();
-    let top = if head { m.content_top } else { m.dp(84.0) };
+    let title = HOME_TITLE.to_string();
+    let head = false;
+    let top = m.dp(84.0);
 
     let card = home_summary(&mut c, t, f, i, l, top);
     if active == Some(Screen::About) {
@@ -1168,7 +1165,7 @@ pub(crate) fn home_split(cx: &Ctx, active: Option<Screen>) -> Frame {
         after = list.bottom;
     }
 
-    for (index, section) in cx.state.home_sections.iter().enumerate() {
+    for (index, section) in crate::app::default_sections().iter().enumerate() {
         let entries: Vec<Entry> = section
             .entries
             .iter()
@@ -1225,7 +1222,8 @@ pub(crate) fn home_split(cx: &Ctx, active: Option<Screen>) -> Frame {
                 data_text,
             )),
             HomeGroupId::Section(at) => {
-                let section = cx.state.home_sections.get(at)?;
+                let sections = crate::app::default_sections();
+                let section = sections.get(at)?;
                 let entries: Vec<Entry> = section
                     .entries
                     .iter()
@@ -1271,11 +1269,11 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     let mut c = long_page(cx);
     paint_wallpaper(&mut c, &t, cx.state.wallpaper);
     let mut out = Vec::new();
-    // The home layout page can give this page a title; without one the
-    // cards start right under the status bar.
-    let head = !cx.state.home_title.is_empty();
-    let title = if head { cx.state.home_title.clone() } else { HOME_TITLE.to_string() };
-    let top = if head { t.m.content_top } else { t.m.dp(84.0) };
+    // No home title setting any more: the cards start right under the
+    // status bar.
+    let head = false;
+    let title = HOME_TITLE.to_string();
+    let top = t.m.dp(84.0);
     let cards_top = top;
 
     let sub = match &i.os_version {
@@ -1651,7 +1649,8 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
                     .collect(),
             ),
             HomeGroupId::Section(at) => {
-                let section = cx.state.home_sections.get(at)?;
+                let sections = crate::app::default_sections();
+                let section = sections.get(at)?;
                 let entries: Vec<Entry> = section
                     .entries
                     .iter()
@@ -1670,7 +1669,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
             }
             HomeGroupId::More => (
                 l.pick(texts::page::MORE_TOOLS).to_string(),
-                crate::app::flattened(&cx.state.home_sections)
+                crate::app::flattened(&crate::app::default_sections())
                     .into_iter()
                     .filter(|entry| !home_on_page(*entry) && cx.state.offers(entry.screen()))
                     .collect(),
@@ -2320,89 +2319,6 @@ pub fn theme_page(cx: &Ctx) -> Frame {
     ));
     let y = list.bottom;
     Frame::new(t, fit(c, t, y), out, l.among("主题", "主題", "Theme"), top)
-}
-
-/// The home page's sections and the entries in them, to arrange: tap an
-/// entry to pick it, then tap another to put it before that one; the title
-/// opens its own page.
-pub fn home_order(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let m = &t.m;
-    let mut c = long_page(cx);
-    let mut out = Vec::new();
-    let top = m.content_top;
-    let title = if s.home_title.is_empty() { HOME_TITLE } else { s.home_title.as_str() };
-    let y = widgets::section_first(&mut c, t, f, top, l.among("标题", "標題", "Title"));
-    let heading = widgets::list(&mut c, t, f, y, &[Row::new(title).trail(Trail::Arrow)]);
-    out.extend(hits(&heading.rows, &[Action::Open(Screen::HomeTitle)]));
-    let mut y = heading.bottom + m.card_gap;
-    for section in &s.home_sections {
-        if section.entries.is_empty() {
-            continue;
-        }
-        let name = if section.name.is_empty() { l.among("更多", "更多", "More") } else { section.name.as_str() };
-        let start = widgets::section(&mut c, t, f, y, name);
-        let rows: Vec<Row> = section
-            .entries
-            .iter()
-            .map(|entry| {
-                let row = Row::new(entry.name(l)).icon(entry.color(), entry.icon());
-                if s.home_pick == Some(*entry) {
-                    row.trail(Trail::Value(l.among("已拿起", "已拿起", "Picked")))
-                } else {
-                    row.trail(Trail::None)
-                }
-            })
-            .collect();
-        let list = widgets::list(&mut c, t, f, start, &rows);
-        for (entry, rect) in section.entries.iter().zip(&list.rows) {
-            let action = if s.home_pick.is_some() && s.home_pick != Some(*entry) { Action::HomePlace(*entry) } else { Action::HomePick(*entry) };
-            out.push(Hit { rect: *rect, action });
-        }
-        y = list.bottom + m.card_gap;
-    }
-    let reset = widgets::list(&mut c, t, f, y, &[
-        Row::new(l.among("恢复默认分组", "恢復預設分組", "Reset sections")).icon(SLATE, Icon::Restore),
-    ]);
-    out.extend(hits(&reset.rows, &[Action::HomeReset]));
-    let note = widgets::footnote(
-        &mut c,
-        t,
-        f,
-        reset.bottom,
-        l.among(
-            "点一条拿起，再点另一条放到它前面；点已拿起的那条放下。",
-            "點一條拿起，再點另一條放到它前面；點已拿起的那條放下。",
-            "Tap an entry to pick it, then tap another to put it before that one.",
-        ),
-    );
-    Frame::new(t, c.crop_height(fitted(t, note)), out, l.among("首页排序", "首頁排序", "Home order"), top)
-}
-
-/// The title the home page shows, typed on the keyboard.
-pub fn home_title(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let m = &t.m;
-    let mut c = page(cx);
-    let mut out = Vec::new();
-    let top = m.content_top;
-    let y = widgets::section_first(&mut c, t, f, top, l.among("标题", "標題", "Title"));
-    let typed = typing_text(s, &s.home_title, s.typing);
-    let at = if s.typing { s.caret + s.composing.chars().count() } else { s.home_title.chars().count() };
-    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &typed, at);
-    let field_top = y;
-    out.push(Hit { rect: Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0)), action: Action::TypeInto(Field::HomeTitle) });
-    let note = widgets::footnote(
-        &mut c,
-        t,
-        f,
-        below + m.card_gap,
-        l.among("留空则显示 Skyward。", "留空則顯示 Skyward。", "Empty shows Skyward."),
-    );
-    if s.typing {
-        keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
-    }
-    Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, c.crop_height(fitted(t, note)), out, l.among("标题", "標題", "Title"), top) }
 }
 
 /// What the home page says beside its entry to the systems: the one that
@@ -3331,22 +3247,6 @@ pub fn wallpaper(cx: &Ctx) -> Frame {
     Frame { caret: typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.pick(texts::wallpaper::TITLE), top) }
 }
 
-/// The home layout: writing it to its file, and reading it back.
-pub fn layout(cx: &Ctx) -> Frame {
-    let (t, f, l) = (cx.t, cx.f, cx.state.lang);
-    let mut c = page(cx);
-    let top = t.m.content_top;
-    let rows = [
-        Row::new(l.among("首页排序", "首頁排序", "Home order")).icon(SLATE, Icon::More),
-        Row::new(l.pick(texts::layout::EXPORT)).icon(BLUE, Icon::Backup),
-        Row::new(l.pick(texts::layout::IMPORT)).icon(GREEN, Icon::Restore),
-    ];
-    let list = widgets::list(&mut c, t, f, top, &rows);
-    let out = hits(&list.rows, &[Action::Open(Screen::HomeOrder), Action::ExportLayout, Action::ImportLayout]);
-    let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::layout::NOTE));
-    Frame::new(t, c.crop_height(fitted(t, y)), out, l.pick(texts::layout::TITLE), top)
-}
-
 /// The page that chooses the control center's tiles, and the order they
 /// are shown in: one with the switch on is on the center, and the order
 /// here is the order there.
@@ -3508,7 +3408,6 @@ pub fn settings(cx: &Ctx) -> Frame {
             Row::new(l.pick(texts::settings::WALLPAPER))
                 .icon(PURPLE, Icon::Layers)
                 .trail(Trail::Value(wallpaper_value)),
-            Row::new(l.pick(texts::settings::HOME_LAYOUT)).icon(BLUE, Icon::Backup),
             Row::new(l.pick(texts::page::FONTS)).icon(ORANGE, Icon::Log).trail(Trail::Value("MiSans")),
         ],
     );
@@ -3517,7 +3416,6 @@ pub fn settings(cx: &Ctx) -> Frame {
         &[
             Action::Open(Screen::Theme),
             Action::OpenWallpaper,
-            Action::Open(Screen::Layout),
             Action::Open(Screen::FontLicense),
         ],
     ));

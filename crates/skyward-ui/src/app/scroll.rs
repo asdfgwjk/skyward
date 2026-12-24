@@ -31,21 +31,11 @@ pub(super) fn catch(pull: &mut f32, bounce: &mut Option<Spring>, fling: &mut Opt
     glide || seeking || spring.is_some()
 }
 
-/// Scroll a pane by `d` pixels under a dragging finger, spilling travel
-/// past an end into `pull`.
-pub(super) fn drag_by(scroll: &mut f32, pull: &mut f32, max: f32, mut d: f32) {
-    if *pull != 0.0 {
-        let next_pull = *pull + d;
-        if next_pull * *pull > 0.0 {
-            *pull = next_pull;
-            return;
-        }
-        *pull = 0.0;
-        d = next_pull;
-    }
-    let next = *scroll + d;
-    *scroll = next.clamp(0.0, max);
-    *pull = next - *scroll;
+/// Scroll a pane by `d` pixels under a dragging finger. A page is held
+/// between its top and its bottom: pulling past either end moves nothing.
+pub(super) fn drag_by(scroll: &mut f32, pull: &mut f32, max: f32, d: f32) {
+    *pull = 0.0;
+    *scroll = (*scroll + d).clamp(0.0, max);
 }
 
 /// Ease a pane whose search bar is part-folded to fold it whole or unfold
@@ -70,7 +60,6 @@ pub(super) fn tick(
     seek: &mut Option<(f32, Spring)>,
     frame: Option<&Frame>,
     max: f32,
-    hard_bounce_px: f32,
     now: u64,
 ) -> bool {
     let mut dirty = false;
@@ -82,11 +71,8 @@ pub(super) fn tick(
             dirty = true;
         }
         if next != y {
-            // The glide ran into an end: the speed it had left throws
-            // the page past it, and it springs back.
-            let speed = fl.velocity(now);
-            let period = if speed.abs() <= hard_bounce_px { 0.4 } else { 0.55 };
-            *bounce = Some(Spring::new(now, 0.0, speed, period));
+            // The glide ran into an end and stops there; the page never
+            // shows past its top or its bottom.
             *fling = None;
             dirty = true;
         } else if done {
@@ -197,43 +183,38 @@ mod tests {
     use skyward_info::Charge;
 
     #[test]
-    fn pulling_past_the_top_resists_and_springs_back() {
+    fn the_top_stops_a_downward_drag() {
         let f = fonts();
         let mut app = App::new(Screen::Reboot, W, H, PPD);
+        app.frame(&f, &info());
         app.touch(Touch::Down(700.0, 1000.0), &f, 0);
         app.touch(Touch::Move(700.0, 1300.0), &f, 100);
         app.touch(Touch::Move(700.0, 1800.0), &f, 600);
-        let shown = app.overscroll(600);
-        assert!(shown < 0.0 && shown > -700.0, "the page follows less than the finger: {shown}");
-        assert_eq!(app.top().1, 0.0);
-        // Dragging back first undoes the pull.
-        app.touch(Touch::Move(700.0, 1400.0), &f, 1000);
-        assert!(app.overscroll(1000) > shown);
+        assert_eq!(app.top().1, 0.0, "the page stays at its top");
+        assert_eq!(app.overscroll(600), 0.0, "and shows nothing above it");
         app.touch(Touch::Up, &f, 1400);
-        assert!(app.overscroll(1400) < 0.0);
-        assert_eq!(app.deadline(1400), Some(0));
-        app.tick(1500);
-        assert!(app.overscroll(1500) > app.overscroll(1400), "on its way back");
         app.tick(3000);
+        assert_eq!((app.top().1, app.pull), (0.0, 0.0));
         assert_eq!(app.overscroll(3000), 0.0);
-        assert_eq!(app.deadline(3000), app.idle_due());
     }
 
     #[test]
-    fn a_page_pulled_past_its_end_can_be_caught() {
-        let f = fonts();
-        let mut app = App::new(Screen::Reboot, W, H, PPD);
-        app.touch(Touch::Down(700.0, 1000.0), &f, 0);
-        app.touch(Touch::Move(700.0, 1500.0), &f, 500);
+    fn the_bottom_stops_an_upward_drag() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        app.frame(&f, &i);
+        let max = app.max_scroll();
+        app.top_mut().1 = max;
+        app.refresh();
+        app.frame(&f, &i);
+        app.touch(Touch::Down(700.0, 1500.0), &f, 0);
+        app.touch(Touch::Move(700.0, 1200.0), &f, 100);
+        app.touch(Touch::Move(700.0, 500.0), &f, 600);
+        assert_eq!(app.top().1, max, "the page stays at its bottom");
+        assert_eq!(app.overscroll(600), 0.0, "and shows nothing under it");
         app.touch(Touch::Up, &f, 1000);
-        app.tick(1050);
-        let held = app.overscroll(1050);
-        app.touch(Touch::Down(700.0, 1200.0), &f, 1050);
-        app.tick(1500);
-        assert!((app.overscroll(1500) - held).abs() < 1.0, "the finger holds it where it was");
-        app.touch(Touch::Up, &f, 1600);
-        app.tick(4000);
-        assert_eq!(app.overscroll(4000), 0.0);
+        app.tick(3000);
+        assert_eq!((app.top().1, app.pull), (max, 0.0));
     }
 
     #[test]
@@ -253,7 +234,7 @@ mod tests {
         assert_eq!(app.top().1, 300.0);
         app.touch(Touch::Move(x, y + 100.0), &f, 500);
         assert_eq!(app.top().1, 0.0);
-        assert!(app.overscroll(500) < 0.0, "the last 100 px pull the page down");
+        assert_eq!(app.overscroll(500), 0.0, "the last 100 px do not pull the page down");
     }
 
     #[test]
@@ -337,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn a_glide_into_the_end_swings_past_it_and_back() {
+    fn a_glide_into_the_end_stops_at_it() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
         app.frame(&f, &i);
@@ -348,7 +329,7 @@ mod tests {
             furthest = furthest.max(app.overscroll(lift + ms));
         }
         assert_eq!(app.top().1, app.max_scroll());
-        assert!(furthest > app.theme().m.dp(8.0), "it ran on past the end: {furthest}");
+        assert_eq!(furthest, 0.0, "it never runs past the end");
         assert_eq!(app.overscroll(lift + 2000), 0.0);
         assert_eq!(app.deadline(lift + 2000), app.idle_due());
     }

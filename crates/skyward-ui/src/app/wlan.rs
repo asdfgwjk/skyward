@@ -37,7 +37,6 @@ pub enum Field {
     /// The folder the wallpaper pictures are read from.
     WallpaperDir,
     /// The title the home page shows.
-    HomeTitle,
     /// The folder the wireless transfer offers.
     ServeDir,
     /// The address the download page fetches.

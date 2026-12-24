@@ -134,14 +134,8 @@ pub struct State {
     pub image_copies: Option<Result<Vec<ImageCopy>, String>>,
     pub image_pick: Option<usize>,
     pub image_restore: Option<PartExport>,
-    /// The home page's sections and the entries in them, and the entry
-    /// picked to be moved.
-    pub home_sections: Vec<Section>,
-    pub home_pick: Option<Entry>,
     /// The home group whose pop-up is open.
     pub home_group: Option<HomeGroupId>,
-    /// The title the home page shows, where one was written.
-    pub home_title: String,
     /// The language was chosen on the language page, now or at an earlier
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
@@ -521,10 +515,7 @@ impl Default for State {
             image_copies: None,
             image_pick: None,
             image_restore: None,
-            home_sections: default_sections(),
-            home_pick: None,
             home_group: None,
-            home_title: String::new(),
             language_chosen: false,
             dark: false,
             brightness: SLIDER_START,

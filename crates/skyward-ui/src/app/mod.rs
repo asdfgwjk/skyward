@@ -126,12 +126,6 @@ pub enum Screen {
     Wallpaper,
     /// The wallpaper behind the home page: none or one of the built-in ones.
     HomeWallpaper,
-    /// The home layout, written to a file and read back.
-    Layout,
-    /// The home page's sections and the entries in them, to arrange.
-    HomeOrder,
-    /// The title the home page shows.
-    HomeTitle,
     /// The four themes, their accent colour and the automatic switches.
     Theme,
     /// The wireless file transfer: a folder offered to the network.
@@ -483,18 +477,12 @@ pub enum Action {
     WallpaperPick(usize),
     /// Turn the wallpaper page to another page of the pictures.
     WallpaperPage(usize),
-    /// Pick the entry at this place of the home page, or place the one
-    /// picked before it.
-    HomePick(Entry),
-    HomePlace(Entry),
     /// Open one of the home page's groups as a pop-up.
     HomeGroup(HomeGroupId),
     /// Take one entry out of the open pop-up.
     HomeGroupPick(Entry),
     /// Close the home page's open pop-up.
     HomeGroupClose,
-    /// Put the home page's sections back as they start.
-    HomeReset,
     /// Take this accent colour, or the theme's own where none is given.
     Accent(Option<(u8, u8, u8)>),
     /// Start or stop offering the transfer folder to the network.
@@ -547,10 +535,6 @@ pub enum Action {
     RecordStopTake,
     /// Step one of the recording's settings.
     RecordSetting(RecordSetting),
-    /// Write the home layout to its file.
-    ExportLayout,
-    /// Read the home layout back from its file.
-    ImportLayout,
     /// Choose which root patches a new slot's boot: 0 none, 1 KernelSU, 2 Magisk.
     AutoRoot(usize),
     /// Take the screen as it is into the gallery's screenshots.
@@ -846,10 +830,6 @@ pub enum Effect {
     RecordStop,
     /// Pause the take, or carry it on.
     RecordPause(bool),
-    /// Write this layout to the file, telling how it went.
-    SaveLayout(String),
-    /// Read the layout file back, telling how it went.
-    LoadLayout,
     /// Start or stop the experimental cellular baseband.
     Cellular(bool),
     /// Apply a SIM data switch after the app changed it.
@@ -1269,9 +1249,6 @@ const HANDLE_SCROLL_MS: u64 = 60;
 const MIN_FLING_DP: f32 = 50.0;
 /// The fastest a page starts gliding, in dp per second.
 const MAX_FLING_DP: f32 = 8000.0;
-/// A glide running into a page's end faster than this, in dp per second,
-/// swings out on the slower spring.
-const HARD_BOUNCE_DP: f32 = 1667.0;
 /// Scroll, in dp, over which a large title fades out.
 const TITLE_FADE_DP: f32 = 20.0;
 /// Blur, in dp, of a title faded out completely.
@@ -2433,9 +2410,8 @@ impl App {
             }
         }
         let max = self.max_scroll();
-        let hard_bounce = self.theme().m.dp(HARD_BOUNCE_DP);
         let mut s = self.top().1;
-        if scroll::tick(&mut s, &mut self.fling, &mut self.bounce, &mut self.seek, self.frame.as_ref(), max, hard_bounce, now) {
+        if scroll::tick(&mut s, &mut self.fling, &mut self.bounce, &mut self.seek, self.frame.as_ref(), max, now) {
             self.top_mut().1 = s;
             self.dirty = true;
         }

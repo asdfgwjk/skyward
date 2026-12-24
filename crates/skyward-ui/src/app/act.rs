@@ -669,28 +669,6 @@ impl App {
                     self.refresh();
                 }
             }
-            Action::HomePick(entry) => {
-                self.state.home_pick = if self.state.home_pick == Some(entry) { None } else { Some(entry) };
-                self.refresh();
-            }
-            Action::HomePlace(entry) => {
-                let Some(picked) = self.state.home_pick.take() else { return Vec::new() };
-                if picked == entry {
-                    self.refresh();
-                    return Vec::new();
-                }
-                for section in &mut self.state.home_sections {
-                    section.entries.retain(|e| *e != picked);
-                }
-                if let Some(section) = self.state.home_sections.iter_mut().find(|s| s.entries.contains(&entry)) {
-                    let at = section.entries.iter().position(|e| *e == entry).unwrap_or(0);
-                    section.entries.insert(at, picked);
-                } else {
-                    self.state.home_sections.push(crate::app::Section { name: String::new(), entries: vec![picked] });
-                }
-                crate::app::normalize(&mut self.state.home_sections);
-                self.refresh();
-            }
             Action::Accent(rgb) => {
                 self.state.accent = rgb;
                 self.refresh();
@@ -698,7 +676,7 @@ impl App {
             Action::HomeGroup(group) => {
                 if match group {
                     HomeGroupId::Fixed | HomeGroupId::More => true,
-                    HomeGroupId::Section(at) => self.state.home_sections.get(at).is_some(),
+                    HomeGroupId::Section(at) => at < crate::app::default_sections().len(),
                 } {
                     self.forget_home_return();
                     self.state.home_group = Some(group);
@@ -718,15 +696,6 @@ impl App {
                 self.remember_home_return(entry);
                 return self.act(entry.action(), now);
             }
-            Action::HomeReset => {
-                self.state.home_sections = crate::app::default_sections();
-                self.state.home_pick = None;
-                self.state.home_group = None;
-                self.forget_home_return();
-                self.refresh();
-            }
-            Action::ExportLayout => return vec![Effect::SaveLayout(self.layout_text())],
-            Action::ImportLayout => return vec![Effect::LoadLayout],
             Action::AutoRoot(which) => {
                 self.state.auto_root = if self.state.auto_root == which { 0 } else { which };
                 self.refresh();
@@ -1301,8 +1270,7 @@ impl App {
                     Screen::Wallpaper
                     | Screen::Serve
                     | Screen::Fetch
-                    | Screen::Modules
-                    | Screen::HomeTitle => {
+                    | Screen::Modules => {
                         self.state.typing = true;
                         self.state.caret = self.typing().chars().count();
                         // The keypad is drawn at the foot of the screen
@@ -1528,7 +1496,6 @@ impl App {
                     | Field::Gateway
                     | Field::Dns
                     | Field::WallpaperDir
-                    | Field::HomeTitle
                     | Field::ServeDir
                     | Field::FetchUrl
                     | Field::ModulesSearch => {
@@ -1537,7 +1504,6 @@ impl App {
                 }
             }
             Screen::Wallpaper => &mut self.state.wallpaper_dir,
-            Screen::HomeTitle => &mut self.state.home_title,
             Screen::Serve => &mut self.state.serve_dir,
             Screen::Fetch => &mut self.state.fetch_url,
             Screen::Modules => &mut self.state.modules_search,
@@ -1547,7 +1513,7 @@ impl App {
                 Field::Mask => &mut self.state.static_ip.mask,
                 Field::Gateway => &mut self.state.static_ip.gateway,
                 Field::Dns => &mut self.state.static_ip.dns,
-                Field::Name | Field::Password | Field::WallpaperDir | Field::HomeTitle | Field::ServeDir | Field::FetchUrl | Field::ModulesSearch => {
+                Field::Name | Field::Password | Field::WallpaperDir | Field::ServeDir | Field::FetchUrl | Field::ModulesSearch => {
                     unreachable!("the address page has no name or password")
                 }
             },
@@ -1781,12 +1747,6 @@ impl App {
                 Screen::Modules => {
                     self.state.typing = false;
                     self.refresh();
-                }
-                // The title page's keyboard takes the title as it is trimmed.
-                Screen::HomeTitle => {
-                    self.state.typing = false;
-                    self.state.home_title = self.state.home_title.trim().to_string();
-                    return self.back(now);
                 }
                 // The wallpaper page's keyboard reads the folder again, and
                 // puts itself away.

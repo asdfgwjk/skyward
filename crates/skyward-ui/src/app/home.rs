@@ -302,55 +302,6 @@ mod tests {
     use crate::canvas::Canvas;
 
     #[test]
-    fn the_home_page_lists_its_sections_and_arranges_them() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        let fr = app.frame(&f, &i);
-        assert!(fr.hits.iter().any(|h| h.action == Action::Open(Screen::Install)), "the install section is on the page");
-        assert!(
-            fr.hits.iter().all(|h| h.action != Action::Open(Screen::HomeOrder)),
-            "home order lives on the home layout page, not the home page"
-        );
-        app.act(Action::Open(Screen::HomeOrder), 0);
-        assert_eq!(app.screen(), Screen::HomeOrder);
-        tap(&mut app, &f, &i, Action::HomePick(Entry::Install));
-        tap(&mut app, &f, &i, Action::HomePlace(Entry::Settings));
-        let flat = flattened(&app.state.home_sections);
-        let at = flat.iter().position(|entry| *entry == Entry::Install).expect("the entry stays");
-        assert_eq!(flat[at + 1], Entry::Settings, "install sits before the settings entry");
-        tap(&mut app, &f, &i, Action::HomeReset);
-        assert_eq!(flattened(&app.state.home_sections), flattened(&default_sections()));
-    }
-
-    #[test]
-    fn the_home_layout_page_offers_home_order() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Layout, W, H, PPD);
-        let frame = app.frame(&f, &i);
-        assert!(
-            frame.hits.iter().any(|h| h.action == Action::Open(Screen::HomeOrder)),
-            "home order is on the home layout page"
-        );
-    }
-
-    #[test]
-    fn the_home_title_is_typed_and_shown() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        app.act(Action::Open(Screen::HomeOrder), 0);
-        tap(&mut app, &f, &i, Action::Open(Screen::HomeTitle));
-        assert_eq!(app.screen(), Screen::HomeTitle);
-        tap(&mut app, &f, &i, Action::TypeInto(Field::HomeTitle));
-        for ch in "recovery".chars() {
-            tap(&mut app, &f, &i, Action::Type(Cap::Char(ch)));
-        }
-        tap(&mut app, &f, &i, Action::Type(Cap::Enter));
-        assert_eq!(app.screen(), Screen::HomeOrder, "the title page goes back to the arrangement");
-        assert_eq!(app.state.home_title, "recovery");
-        app.act(Action::Back, 0);
-        assert_eq!(app.frame(&f, &i).title.as_ref(), "recovery", "the home page's title is the one typed");
-    }
-    #[test]
     fn home_groups_open_as_a_popup_and_pick_an_entry() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);

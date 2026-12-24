@@ -1,6 +1,4 @@
-//! The lock screen's wallpaper folder and the home layout's file: the
-//! pictures found in the folder, and the tiles and their colours written
-//! down and read back.
+//! The lock screen's wallpaper folder: the pictures found in it.
 
 use super::*;
 
@@ -16,100 +14,6 @@ impl App {
         self.dirty = true;
     }
 
-    /// The layout was written, read back, or could not be.
-    pub fn layout_saved(&mut self, now: u64) {
-        let l = self.state.lang;
-        self.say(l.pick(crate::texts::layout::EXPORTED), now);
-    }
-
-    pub fn layout_imported(&mut self, now: u64) {
-        let l = self.state.lang;
-        self.say(l.pick(crate::texts::layout::IMPORTED), now);
-    }
-
-    pub fn layout_failed(&mut self, now: u64) {
-        let l = self.state.lang;
-        self.say(l.pick(crate::texts::layout::FAILED), now);
-    }
-
-    /// The home layout as its file keeps it: the home page's sections and
-    /// the entries in them, then the control center's tiles and the colours
-    /// they were given.
-    pub fn layout_text(&self) -> String {
-        let mut out = String::new();
-        for section in &self.state.home_sections {
-            out.push_str("section=");
-            out.push_str(&section.name);
-            out.push('\n');
-            for entry in &section.entries {
-                out.push_str("entry=");
-                out.push_str(entry.id());
-                out.push('\n');
-            }
-        }
-        for id in &self.state.tiles {
-            out.push_str("tile=");
-            out.push_str(id);
-            out.push('\n');
-        }
-        for colour in &self.state.tile_colors {
-            out.push_str("color=");
-            out.push_str(colour);
-            out.push('\n');
-        }
-        out
-    }
-
-    /// Take a layout read from its file: the home page's sections and the
-    /// entries in them, and the control center's tiles and colours, as far
-    /// as the pages offer them. Says whether anything was taken; a file
-    /// naming nothing the pages offer leaves the layout as it is.
-    pub fn apply_layout(&mut self, text: &str) -> bool {
-        let mut tiles: Vec<String> = Vec::new();
-        let mut colours: Vec<String> = Vec::new();
-        let mut sections: Vec<Section> = Vec::new();
-        let mut at: Option<usize> = None;
-        for line in text.lines() {
-            let line = line.trim();
-            if let Some(name) = line.strip_prefix("section=") {
-                sections.push(Section { name: name.to_string(), entries: Vec::new() });
-                at = Some(sections.len() - 1);
-            } else if let Some(id) = line.strip_prefix("entry=") {
-                if let Some(section) = at.and_then(|at| sections.get_mut(at))
-                    && let Some(entry) = Entry::from_id(id)
-                    && !section.entries.contains(&entry)
-                {
-                    section.entries.push(entry);
-                }
-            } else if let Some(id) = line.strip_prefix("tile=")
-                && crate::pages::TILES.iter().any(|tile| tile.id == id)
-                && !tiles.iter().any(|tile| tile == id)
-            {
-                tiles.push(id.to_string());
-            } else if let Some(colour) = line.trim().strip_prefix("color=")
-                && let Some((id, at)) = colour.split_once(':')
-                && crate::pages::TILES.iter().any(|tile| tile.id == id)
-                && at.parse::<usize>().is_ok_and(|at| at < crate::pages::TILE_COLORS.len())
-            {
-                colours.retain(|kept| kept.split_once(':').is_none_or(|(who, _)| who != id));
-                colours.push(colour.to_string());
-            }
-        }
-        normalize(&mut sections);
-        let home = sections.iter().any(|section| !section.entries.is_empty());
-        if tiles.is_empty() && !home {
-            return false;
-        }
-        if home {
-            self.state.home_sections = sections;
-        }
-        if !tiles.is_empty() {
-            self.state.tiles = tiles;
-            self.state.tile_colors = colours;
-        }
-        self.refresh();
-        true
-    }
 }
 
 #[cfg(test)]
@@ -140,7 +44,6 @@ mod tests {
             (Screen::Serve, Field::ServeDir),
             (Screen::Fetch, Field::FetchUrl),
             (Screen::Modules, Field::ModulesSearch),
-            (Screen::HomeTitle, Field::HomeTitle),
         ] {
             let mut app = App::new(screen, W, H, PPD);
             let frame = app.frame(&f, &i);
@@ -236,17 +139,14 @@ mod tests {
     #[test]
     fn every_keypad_fits_the_screen_it_is_drawn_on() {
         let (f, i) = (fonts(), info());
-        for screen in [Screen::Wallpaper, Screen::Serve, Screen::Fetch, Screen::Modules, Screen::HomeTitle] {
+        for screen in [Screen::Wallpaper, Screen::Serve, Screen::Fetch, Screen::Modules] {
             let mut app = App::new(screen, W, H, PPD);
-            if screen == Screen::HomeTitle {
-                app.state.home_title = "x".into();
-            }
             let field = match screen {
                 Screen::Wallpaper => Field::WallpaperDir,
                 Screen::Serve => Field::ServeDir,
                 Screen::Fetch => Field::FetchUrl,
                 Screen::Modules => Field::ModulesSearch,
-                _ => Field::HomeTitle,
+                _ => unreachable!(),
             };
             tap(&mut app, &f, &i, Action::TypeInto(field));
             assert!(app.state.typing, "{screen:?} types");
@@ -951,20 +851,6 @@ mod tests {
         assert!(!app.state.follow_system_theme);
     }
 
-    #[test]
-    fn a_layout_written_out_reads_back_the_tiles_and_their_colours() {
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        app.state.tiles = vec!["wlan".into(), "shot".into()];
-        app.state.tile_colors = vec!["wlan:3".into()];
-        app.state.home_sections = default_sections();
-        let text = app.layout_text();
-        let mut other = App::new(Screen::Home, W, H, PPD);
-        assert!(other.apply_layout(&text));
-        assert_eq!(other.state.tiles, ["wlan", "shot"]);
-        assert_eq!(other.state.tile_colors, ["wlan:3"]);
-        assert_eq!(other.state.home_sections, default_sections(), "the home page's sections come back too");
-        assert!(!other.apply_layout("tile=not-a-tile"), "a file naming no tile the pages offer changes nothing");
-    }
 
 
 }
