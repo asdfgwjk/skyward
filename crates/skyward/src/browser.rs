@@ -1,13 +1,16 @@
 //! Background worker bridging the sandboxed WebKit browser with Skyward's UI loop.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use skyward_browser::protocol::{normalize_address, Kind, Message, FRAME_BYTES};
 use skyward_browser::runtime::{self, PrepareStage};
 use skyward_browser::sandbox::{self, BrowserSession, LaunchConfig};
 use skyward_net::http::Servers;
 use skyward_sys::worker;
+use std::fs;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
@@ -137,6 +140,7 @@ fn run_worker(
         return Ok(());
     }
     tell.tell(Event::Phase(skyward_ui::app::BrowserPhase::Starting));
+    ensure_gpu();
 
     let dns_servers = servers.lock().expect("DNS servers lock not poisoned").clone();
     let mut session = BrowserSession::spawn(&LaunchConfig {
@@ -343,4 +347,152 @@ fn handle_worker_msg(msg: &Message, tell: &worker::Teller<Event>) -> Result<()> 
         _ => {}
     }
     Ok(())
+}
+
+/// Make the GPU usable before the sandboxed browser starts.
+///
+/// The recovery kernel does not bring the GPU up on its own: the driver is a
+/// `vendor_dlkm` module, and its firmware lives in the vendor image's
+/// `firmware` directory, which the vfat `firmware_mnt` mount hides from the
+/// kernel's search path. Turnip opens `/dev/kgsl-3d0`, so copy the GPU's
+/// firmware out of the vendor image into `/lib/firmware` and load the module
+/// before the jail is built.
+fn ensure_gpu() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let node = Path::new("/dev/kgsl-3d0");
+    if opens(node) {
+        let _ = fs::set_permissions(node, fs::Permissions::from_mode(0o666));
+        return;
+    }
+    if let Err(e) = prepare_gpu() {
+        let _ = skyward_sys::kmsg(&format!("browser: the GPU is not ready: {e:#}"));
+        return;
+    }
+    // devtmpfs makes the node while the driver probes; give it a moment.
+    for _ in 0..20 {
+        if opens(node) {
+            let _ = fs::set_permissions(node, fs::Permissions::from_mode(0o666));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = skyward_sys::kmsg("browser: /dev/kgsl-3d0 still does not open; the page will say so");
+}
+
+/// Copy the GPU's firmware out of the vendor image and load `msm_kgsl`.
+fn prepare_gpu() -> Result<()> {
+    let firmware = Path::new("/lib/firmware");
+    fs::create_dir_all(firmware).with_context(|| format!("make {}", firmware.display()))?;
+
+    // The vendor image is mounted at /vendor, but its `firmware` directory is
+    // covered by the firmware_mnt vfat mount; mount the image once more at a
+    // private point and copy what the GPU driver asks for.
+    if let Some(source) = block_source_of("/vendor") {
+        let mount_point = Path::new("/skyward/run/vendor");
+        fs::create_dir_all(mount_point).with_context(|| format!("make {}", mount_point.display()))?;
+        let _ = Command::new("/system/bin/umount").arg(mount_point).status();
+        let mounted = Command::new("/system/bin/mount")
+            .arg("-o")
+            .arg("ro")
+            .arg(&source)
+            .arg(mount_point)
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if mounted {
+            if let Err(e) = copy_gpu_firmware(&mount_point.join("firmware"), firmware) {
+                let _ = skyward_sys::kmsg(&format!("browser: copying the GPU firmware: {e:#}"));
+            }
+            let _ = Command::new("/system/bin/umount").arg(mount_point).status();
+        } else {
+            let _ = skyward_sys::kmsg(&format!("browser: could not mount {source} at {}", mount_point.display()));
+        }
+    }
+    // Some devices expose the files directly; take them when they are there.
+    if !has_gpu_firmware(firmware) {
+        let _ = copy_gpu_firmware(Path::new("/vendor/firmware"), firmware);
+    }
+    // The kernel's compiled-in search path does not always include
+    // /lib/firmware; the loader's own path parameter does.
+    let _ = fs::write("/sys/module/firmware_class/parameters/path", firmware.to_string_lossy().as_bytes());
+
+    if !module_loaded("msm_kgsl") {
+        let module = ["/vendor_dlkm/lib/modules/msm_kgsl.ko", "/vendor/lib/modules/msm_kgsl.ko"]
+            .into_iter()
+            .map(Path::new)
+            .find(|path| path.is_file())
+            .context("no msm_kgsl.ko under /vendor_dlkm/lib/modules or /vendor/lib/modules")?;
+        let status = Command::new("/system/bin/insmod")
+            .arg(module)
+            .status()
+            .with_context(|| format!("run insmod {}", module.display()))?;
+        ensure!(status.success(), "insmod {} failed ({status})", module.display());
+    }
+    Ok(())
+}
+
+/// Whether a device node can be opened for reading and writing.
+fn opens(path: &Path) -> bool {
+    fs::OpenOptions::new().read(true).write(true).open(path).is_ok()
+}
+
+/// Whether `/proc/modules` lists a module.
+fn module_loaded(name: &str) -> bool {
+    fs::read_to_string("/proc/modules")
+        .map(|modules| modules.lines().any(|line| line.split(' ').next() == Some(name)))
+        .unwrap_or(false)
+}
+
+/// The block device behind a mount point, from `/proc/mounts`.
+fn block_source_of(target: &str) -> Option<String> {
+    let mounts = fs::read_to_string("/proc/mounts").ok()?;
+    for line in mounts.lines() {
+        let mut fields = line.split_whitespace();
+        let source = fields.next()?;
+        let point = fields.next()?;
+        if point == target && source.starts_with("/dev/block/") {
+            return Some(source.to_string());
+        }
+    }
+    None
+}
+
+/// Whether the directory holds at least one file the GPU driver asks for.
+fn has_gpu_firmware(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .map(|entries| entries.flatten().any(|entry| is_gpu_firmware(&entry.file_name().to_string_lossy())))
+        .unwrap_or(false)
+}
+
+/// Copy the files the GPU driver asks for; returns how many were new.
+fn copy_gpu_firmware(from: &Path, to: &Path) -> Result<usize> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut copied = 0;
+    let entries = fs::read_dir(from).with_context(|| format!("read {}", from.display()))?;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !is_gpu_firmware(&name.to_string_lossy()) {
+            continue;
+        }
+        let dest = to.join(&name);
+        if dest.is_file() {
+            continue;
+        }
+        fs::copy(entry.path(), &dest).with_context(|| format!("copy {} to {}", entry.path().display(), dest.display()))?;
+        let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o644));
+        copied += 1;
+    }
+    Ok(copied)
+}
+
+/// The names the Adreno driver asks the firmware loader for.
+fn is_gpu_firmware(name: &str) -> bool {
+    name.ends_with("_sqe.fw")
+        || name.ends_with("_aqe.fw")
+        || name.starts_with("gmu_gen")
+        || name.ends_with("_gmu.bin")
+        || name.contains("_zap.")
 }
