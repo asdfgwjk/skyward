@@ -42,6 +42,10 @@ pub enum BrowserCmd {
     Key(u32),
     CancelDownload(u32),
     SetZoom(u32),
+    /// A second finger of a pinch, by its pointer number.
+    FingerDown(u32, i32, i32),
+    FingerMove(u32, i32, i32),
+    FingerUp(u32, i32, i32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,6 +173,23 @@ fn browser_search_url(text: &str) -> String {
         }
     }
     out
+}
+
+/// Map a screen point to the page's logical viewport, or `None` when it is
+/// not over the page. Used for the second finger of a pinch.
+pub fn browser_viewport_point(t: &crate::theme::Theme, x: f32, y: f32) -> Option<(i32, i32)> {
+    let m = &t.m;
+    if x < 0.0 || x >= m.w as f32 {
+        return None;
+    }
+    let view_y = crate::pages::browser_view_y(t);
+    let full_h = (m.w as f32 * FRAME_HEIGHT as f32 / FRAME_WIDTH as f32).round();
+    if y < view_y || y >= (view_y + full_h).min(m.h as f32) {
+        return None;
+    }
+    let nx = (x / m.w as f32).clamp(0.0, 0.999);
+    let ny = ((y - view_y) / full_h).clamp(0.0, 0.999);
+    Some(((nx * VIEW_WIDTH as f32) as i32, (ny * VIEW_HEIGHT as f32) as i32))
 }
 
 impl App {
@@ -660,6 +681,24 @@ mod tests {
             vec![Effect::BrowserCommand(BrowserCmd::SetZoom(100))]
         );
         assert_eq!(app.state.browser_zoom_percent, 100);
+        assert!(tap(&mut app, &f, &i, Action::BrowserPinchToggle).is_empty());
+        assert!(!app.state.browser_pinch);
+        assert!(tap(&mut app, &f, &i, Action::BrowserPinchToggle).is_empty());
+        assert!(app.state.browser_pinch);
+    }
+
+    #[test]
+    fn a_second_finger_maps_only_onto_the_browser_page() {
+        let (f, i) = (fonts(), info());
+        let app = ready_browser(&f, &i);
+        let t = app.theme();
+        let top = crate::pages::browser_view_y(&t);
+        assert_eq!(browser_viewport_point(&t, 0.0, top), Some((0, 0)));
+        assert_eq!(browser_viewport_point(&t, 0.0, top - 1.0), None);
+        assert_eq!(browser_viewport_point(&t, -1.0, top + 10.0), None);
+        let w = t.m.w as f32;
+        let hidden = (top + w * FRAME_HEIGHT as f32 / FRAME_WIDTH as f32).min(t.m.h as f32);
+        assert_eq!(browser_viewport_point(&t, 0.0, hidden), None);
     }
 
     #[test]

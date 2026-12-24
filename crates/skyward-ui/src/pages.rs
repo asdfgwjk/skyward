@@ -2146,10 +2146,12 @@ fn browser_settings(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::browser::DEFAULT_ZOOM)).trail(Trail::Text(&zoom_text)),
         Row::new(l.pick(texts::browser::ZOOM_OUT)).trail(Trail::None),
         Row::new(l.pick(texts::browser::ZOOM_IN)).trail(Trail::None),
+        Row::new(l.pick(texts::browser::PINCH_ZOOM)).trail(Trail::Switch(s.browser_pinch)),
     ];
     let list = widgets::list(&mut c, t, f, top, &rows);
     out.extend(hits(&list.rows[1..2], &[Action::BrowserZoomOut]));
     out.extend(hits(&list.rows[2..3], &[Action::BrowserZoomIn]));
+    out.extend(hits(&list.rows[3..4], &[Action::BrowserPinchToggle]));
     Frame::new(t, fit(c, t, list.bottom), out, title, top)
 }
 

@@ -821,6 +821,8 @@ pub enum Action {
     BrowserZoomIn,
     /// Lower the browser's default page zoom one step.
     BrowserZoomOut,
+    /// Let the second finger of a pinch reach the page, or not.
+    BrowserPinchToggle,
     /// A control whose work is not wired up yet; touching it says so.
     Unavailable(&'static str),
 }

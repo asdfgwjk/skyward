@@ -291,6 +291,27 @@ fn dispatch_cmd(session: &BrowserSession, cmd: skyward_ui::app::BrowserCmd, tell
             m.value = percent.clamp(50, 300);
             m
         }
+        BrowserCmd::FingerDown(id, x, y) => {
+            let mut m = Message::new(Kind::TouchDown);
+            m.value = id.min(1);
+            m.x = x;
+            m.y = y;
+            m
+        }
+        BrowserCmd::FingerMove(id, x, y) => {
+            let mut m = Message::new(Kind::TouchMove);
+            m.value = id.min(1);
+            m.x = x;
+            m.y = y;
+            m
+        }
+        BrowserCmd::FingerUp(id, x, y) => {
+            let mut m = Message::new(Kind::TouchUp);
+            m.value = id.min(1);
+            m.x = x;
+            m.y = y;
+            m
+        }
     };
     session.send(&msg)
 }

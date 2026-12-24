@@ -47,7 +47,7 @@ use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
-    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
+    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, BrowserCmd, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
     FileRow, FileTask, FolderRefused, FsAction, FsRow, Have,
     Held, Keep, LeftOut, LeftOutWhy, LogSources,
     ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys,
@@ -1692,6 +1692,8 @@ struct Pages<'a> {
     wpe_browser: Option<crate::wpe_browser_ui::Browser>,
     /// The sandboxed AERA browser, while its page is open.
     browser: Option<browser::Worker>,
+    /// Where the second finger of a browser pinch last was, in page coordinates.
+    browser_finger1: Option<(i32, i32)>,
     /// The verified bundle root the WPE browser was launched from.
     wpe_root: PathBuf,
     /// Whether the pages' own overlays cover the WPE browser.
@@ -2074,6 +2076,7 @@ impl<'a> Pages<'a> {
             wpe_worker: None,
             wpe_browser: None,
             browser: None,
+            browser_finger1: None,
             wpe_root: PathBuf::from(crate::wpe_test::ROOT),
             wpe_overlay: false,
             wpe_toast: false,
@@ -2372,6 +2375,62 @@ impl<'a> Pages<'a> {
 
     /// What time passing asks for: the motor's clicks and ticks, and the
     /// status bar's clock drawn again as its minute turns.
+    /// Map a second finger on the browser page to the page's own
+    /// coordinates, leaving the menu and the keyboard to the first finger.
+    fn browser_page_point(&self, x: f32, y: f32) -> Option<(i32, i32)> {
+        if self.app.state.browser.menu || self.app.state.browser.keyboard_open() {
+            return None;
+        }
+        skyward_ui::app::browser_viewport_point(&self.app.theme(), x, y)
+    }
+
+    /// The AERA browser takes the second finger of a pinch directly, while
+    /// the first finger keeps taking the page's taps, drags and screen
+    /// controls through the pages. The worker's touch protocol numbers the
+    /// fingers 0 and 1.
+    fn browser_finger(&mut self, t: FingerTouch) {
+        if !self.app.state.browser_pinch {
+            if let Some((x, y)) = self.browser_finger1.take()
+                && let Some(b) = &self.browser
+            {
+                b.send(BrowserCmd::FingerUp(1, x, y));
+            }
+            return;
+        }
+        if t.finger() != 1 {
+            return;
+        }
+        match t {
+            FingerTouch::Down(_, x, y) => {
+                if let Some(pt) = self.browser_page_point(x, y) {
+                    self.browser_finger1 = Some(pt);
+                    if let Some(b) = &self.browser {
+                        b.send(BrowserCmd::FingerDown(1, pt.0, pt.1));
+                    }
+                } else {
+                    self.browser_finger1 = None;
+                }
+            }
+            FingerTouch::Move(_, x, y) => {
+                if self.browser_finger1.is_some()
+                    && let Some(pt) = self.browser_page_point(x, y)
+                {
+                    self.browser_finger1 = Some(pt);
+                    if let Some(b) = &self.browser {
+                        b.send(BrowserCmd::FingerMove(1, pt.0, pt.1));
+                    }
+                }
+            }
+            FingerTouch::Up(_) => {
+                if let Some((x, y)) = self.browser_finger1.take()
+                    && let Some(b) = &self.browser
+                {
+                    b.send(BrowserCmd::FingerUp(1, x, y));
+                }
+            }
+        }
+    }
+
     /// What the AERA browser tells: how far its runtime has come, the page
     /// it draws, where it went, and what it downloaded.
     fn aera_browser_told(&mut self, now: u64) {
@@ -4456,6 +4515,14 @@ impl Pages<'_> {
                                 _ => Vec::new(),
                             }
                         }
+                    } else if self.app.display_on()
+                        && self.app.screen() == Screen::BrowserPage
+                        && self.browser.is_some()
+                        && !self.app.overlay_open(now)
+                    {
+                        self.app.browser_activity(now);
+                        self.browser_finger(t);
+                        Vec::new()
                     } else {
                         self.browser_record_finger = false;
                         Vec::new()
@@ -4844,6 +4911,7 @@ impl Pages<'_> {
             Effect::StartBrowser => {
                 self.sync_cellular_dns()?;
                 self.browser = None;
+                self.browser_finger1 = None;
                 let data_open = self.app.state.data.storage_open();
                 let zoom = self.app.state.browser_zoom_percent;
                 match browser::Worker::start(data_open, self.servers.clone(), zoom) {
@@ -4851,7 +4919,10 @@ impl Pages<'_> {
                     Err(e) => self.app.browser_failed(format!("{e:#}")),
                 }
             }
-            Effect::StopBrowser => self.browser = None,
+            Effect::StopBrowser => {
+                self.browser = None;
+                self.browser_finger1 = None;
+            }
             Effect::BrowserCommand(cmd) => {
                 if let Some(b) = &self.browser {
                     b.send(cmd);

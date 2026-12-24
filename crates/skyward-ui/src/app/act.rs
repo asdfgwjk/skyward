@@ -1536,6 +1536,10 @@ impl App {
                 }
                 self.refresh();
             }
+            Action::BrowserPinchToggle => {
+                self.state.browser_pinch = !self.state.browser_pinch;
+                self.refresh();
+            }
             // The page itself takes the finger, in the touch handling.
             Action::BrowserViewport => {}
             Action::Unavailable(text) => self.say(text, now),
