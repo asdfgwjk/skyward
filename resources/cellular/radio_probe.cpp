@@ -30,6 +30,7 @@
 #include <aidl/android/hardware/radio/network/IRadioNetworkResponse.h>
 #include <aidl/android/hardware/radio/network/RegState.h>
 #include <aidl/android/hardware/radio/network/RegStateResult.h>
+#include <aidl/android/hardware/radio/network/SignalStrength.h>
 #include <aidl/android/hardware/radio/sim/AppStatus.h>
 #include <aidl/android/hardware/radio/sim/BnRadioSimIndication.h>
 #include <aidl/android/hardware/radio/sim/BnRadioSimResponse.h>
@@ -91,6 +92,9 @@ struct SharedState {
     int32_t appState = -1;
     bool regSeen = false;
     bool nrIndicator = false;
+    bool signalSeen = false;
+    RadioResponseInfo signalInfo{};
+    SignalStrength signal{};
     int32_t regState = -1;
     int32_t rat = -1;
     std::string plmn;
@@ -334,6 +338,15 @@ public:
         }
         return ::ndk::ScopedAStatus::ok();
     }
+    ::ndk::ScopedAStatus getSignalStrengthResponse(const RadioResponseInfo& info, const SignalStrength& signal) override {
+        {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->signalSeen = true;
+            state->signalInfo = info;
+            state->signal = signal;
+        }
+        return ::ndk::ScopedAStatus::ok();
+    }
     ::ndk::ScopedAStatus getAllowedNetworkTypesBitmapResponse(const RadioResponseInfo& info, int32_t bitmap) override {
         emit("[radio] getAllowedNetworkTypesBitmapResponse serial=%d error=%d bitmap=0x%x", info.serial, (int)info.error, bitmap);
         return ::ndk::ScopedAStatus::ok();
@@ -467,6 +480,24 @@ static std::shared_ptr<T> try_service(const char* name, const char* label) {
     auto client = T::fromBinder(binder);
     if (!client) emit("[radio] found %s for %s but it is not %s", name, label, name);
     return client;
+}
+
+static int bars_from_rsrp(int dbm) {
+    if (dbm >= -95) return 4;
+    if (dbm >= -105) return 3;
+    if (dbm >= -115) return 2;
+    if (dbm >= -125) return 1;
+    return 0;
+}
+
+static bool write_signal_status(int slot, int bars, int dbm, bool nr, bool valid) {
+    const std::string path = "/skyward/run/ril-signal.status";
+    const std::string temp = path + ".new";
+    FILE* f = std::fopen(temp.c_str(), "w");
+    if (!f) return false;
+    std::fprintf(f, "slot=%d\nbars=%d\ndbm=%d\nnr=%d\nvalid=%d\ndone=1\n", slot, bars, dbm, nr ? 1 : 0, valid ? 1 : 0);
+    std::fclose(f);
+    return std::rename(temp.c_str(), path.c_str()) == 0;
 }
 
 static void write_result(const std::string& out, int slot, const std::string& apn, const std::string& access,
@@ -1002,7 +1033,63 @@ int main(int argc, char** argv) {
         // process dies. Keep this setupDataCall client alive for as long as
         // the recovery wants the data call, so the call is not torn down.
         emit("[radio] holding the setupDataCall client alive for the recovery");
-        for (;;) std::this_thread::sleep_for(std::chrono::seconds(60));
+        int last_bars = -1;
+        int last_dbm = 0;
+        bool last_nr = false;
+        for (;;) {
+            {
+                std::lock_guard<std::mutex> guard(state->lock);
+                state->signalSeen = false;
+                state->signalInfo = RadioResponseInfo{};
+            }
+            auto sent = network->getSignalStrength(serial++);
+            bool seen = false;
+            SignalStrength signal{};
+            RadioResponseInfo info{};
+            auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (!seen && std::chrono::steady_clock::now() < until) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                std::lock_guard<std::mutex> guard(state->lock);
+                seen = state->signalSeen;
+                signal = state->signal;
+                info = state->signalInfo;
+            }
+            bool valid = false;
+            bool nr = false;
+            int dbm = 0;
+            int bars = 0;
+            if (seen && info.error == RadioError::NONE) {
+                bool nr_valid = signal.nr.ssRsrp <= -40 && signal.nr.ssRsrp >= -160;
+                bool lte_valid = signal.lte.rsrp <= -40 && signal.lte.rsrp >= -160;
+                if (nr_valid) {
+                    dbm = signal.nr.ssRsrp;
+                    nr = true;
+                    valid = true;
+                } else if (lte_valid) {
+                    dbm = signal.lte.rsrp;
+                    valid = true;
+                } else if (signal.lte.signalStrength > 0 && signal.lte.signalStrength <= 31) {
+                    // Fall back to the 0..31 LTE level when this modem leaves
+                    // the dBm fields empty.
+                    int level = signal.lte.signalStrength;
+                    bars = level >= 25 ? 4 : level >= 20 ? 3 : level >= 15 ? 2 : level >= 10 ? 1 : 0;
+                    valid = true;
+                }
+                if (valid && dbm != 0) bars = bars_from_rsrp(dbm);
+            }
+            if (seen && info.error == RadioError::NONE && valid) {
+                if (!write_signal_status(slot, bars, dbm, nr, true)) emit("[radio] could not write RIL signal status");
+                if (bars != last_bars || dbm != last_dbm || nr != last_nr) {
+                    emit("[radio] RIL signal slot=%d bars=%d dbm=%d nr=%d", slot, bars, dbm, nr ? 1 : 0);
+                    last_bars = bars;
+                    last_dbm = dbm;
+                    last_nr = nr;
+                }
+            } else if (sent.isOk()) {
+                emit("[radio] RIL signal slot=%d no response yet", slot);
+            }
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+        }
     }
     return 0;
 }

@@ -46,6 +46,7 @@ const RADIO_PROBE: &str = "/system/bin/skyward-radio";
 pub const RIL_STATUS: &str = "/skyward/run/ril-status.txt";
 pub const RIL_OTHER_STATUS: &str = "/skyward/run/ril-other-status.txt";
 pub const RIL_DATA_STATUS: &str = "/skyward/run/ril-data.status";
+pub const RIL_SIGNAL_STATUS: &str = "/skyward/run/ril-signal.status";
 const RIL_STOP_STATUS: &str = "/skyward/run/ril-stop.txt";
 const PD_MAPPER: &str = "/vendor/bin/pd-mapper";
 /// The modem's remote-storage server. The modem reads its persistent files
@@ -244,6 +245,7 @@ pub fn stop(outcome: &Outcome) {
     let _ = fs::remove_file(QMI_STATUS);
     let _ = fs::remove_file(QMI_DATA_HOLD);
     let _ = fs::remove_file(RIL_DATA_STATUS);
+    let _ = fs::remove_file(RIL_SIGNAL_STATUS);
     let _ = fs::remove_file(RIL_STATUS);
     if outcome.modem_started
         && let Some(path) = &outcome.modem
@@ -1462,6 +1464,7 @@ fn release_ril_holder(outcome: &mut Outcome, why: &str) {
     let Some(pid) = outcome.ril_holder.take() else { return };
     terminate(pid);
     outcome.pids.retain(|p| *p != pid);
+    let _ = fs::remove_file(RIL_SIGNAL_STATUS);
     note(&format!("ril: released the setupDataCall client holder ({why})"));
 }
 

@@ -3276,6 +3276,29 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         if let Ok(text) = fs::read_to_string(cellular::RIL_DATA_STATUS) {
             merge_ril_link(&mut link, &text);
         }
+        // The RIL data holder queries getSignalStrength for the data SIM while
+        // it keeps the setupDataCall client alive.  The direct QMI helper can
+        // lose the data subscription's signal after a SIM data switch; this
+        // reading keeps the data SIM's bars filled.
+        if link.ril && let Ok(text) = fs::read_to_string(cellular::RIL_SIGNAL_STATUS) {
+            let mut fields = std::collections::HashMap::new();
+            for line in text.lines() {
+                if let Some((name, value)) = line.split_once('=') {
+                    fields.insert(name.trim(), value.trim());
+                }
+            }
+            let slot = fields.get("slot").and_then(|v| v.parse::<u8>().ok());
+            let bars = fields.get("bars").and_then(|v| v.parse::<u8>().ok());
+            let valid = fields.get("valid") == Some(&"1");
+            if valid && slot == Some(link.data_sim) && let Some(bars) = bars.filter(|b| *b <= 4) {
+                let index = (link.data_sim.saturating_sub(1) as usize).min(1);
+                link.present[index] = true;
+                link.bars[index] = Some(bars);
+                if let Some(dbm) = fields.get("dbm").and_then(|v| v.parse::<i32>().ok()) {
+                    link.signal_dbm[index] = Some(dbm);
+                }
+            }
+        }
         if link.number.iter().any(String::is_empty)
             && let Ok(text) = fs::read_to_string(cellular::SIM_NUMBERS_STATUS)
         {
