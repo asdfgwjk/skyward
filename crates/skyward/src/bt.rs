@@ -23,14 +23,12 @@ const FIRMWARE_DIR: &str = "/etc/firmware";
 const FIRMWARE_PATH: &str = "/sys/module/firmware_class/parameters/path";
 
 /// The AIDL interface the vendor HAL registers, and the class of its
-/// callbacks. The AIDL calls are made with the mark of the installed
-/// system's libbinder; the recovery's service directory is still asked
-/// with its own mark.
+/// callbacks. The program loads the recovery's libbinder, so its AIDL
+/// calls carry the same mark as the recovery's service directory.
 const HAL_PROGRAM: &str = "/vendor/bin/hw/android.hardware.bluetooth@aidl-service-qti";
 const HAL_SERVICE: &str = "android.hardware.bluetooth.IBluetoothHci/default";
 const HAL_INTERFACE: &str = "android.hardware.bluetooth.IBluetoothHci";
 const CALLBACK_INTERFACE: &str = "android.hardware.bluetooth.IBluetoothHciCallbacks";
-const SYSTEM_HEADER: i32 = i32::from_be_bytes(*b"SYST");
 
 /// The methods of IBluetoothHci, in the order it declares them, and of
 /// IBluetoothHciCallbacks.
@@ -65,6 +63,10 @@ impl Worker {
             while let Ok(command) = asked.recv() {
                 let on = matches!(command, Command::On);
                 let result = if on { controller.enable() } else { controller.disable() }.map_err(|e| format!("{e:#}"));
+                match &result {
+                    Ok(what) => note(&format!("Bluetooth switch {} succeeded: {what}", if on { "on" } else { "off" })),
+                    Err(e) => note(&format!("Bluetooth switch {} failed: {e}", if on { "on" } else { "off" })),
+                }
                 if told.send(Outcome { on, result }).is_err() {
                     break;
                 }
@@ -235,12 +237,23 @@ impl Object<Binder> for Callbacks {
 /// the key services and data decryption as they were.
 fn start_hal() -> Result<()> {
     if crate::services::running(HAL_PROGRAM).is_some() {
+        note("the vendor Bluetooth HAL service is already running");
         return Ok(());
     }
+    // The service runs as root with no supplementary groups. Its hardware
+    // nodes and firmware are reachable that way whatever the phone's
+    // vendor group file names, and it needs no group the recovery's own
+    // account list may not carry.
+    let mut libraries: Vec<String> = vec!["/system/lib64".into(), "/vendor/lib64".into(), "/vendor/lib64/hw".into()];
+    if let Some(bundle) = crate::secure::libraries_or_none() {
+        libraries.push(bundle.to_string_lossy().into_owned());
+    }
+    libraries.push("/mnt/system/system/lib64".into());
+    libraries.push("/mnt/system/system/lib64/bootstrap".into());
     let service = skyward_config::Service {
         path: HAL_PROGRAM.to_string(),
         args: Vec::new(),
-        libraries: vec!["/system/lib64".into(), "/vendor/lib64".into(), "/vendor/lib64/hw".into()],
+        libraries,
         oneshot: false,
         ready_property: None,
         ready_service: None,
@@ -248,16 +261,15 @@ fn start_hal() -> Result<()> {
         ready_hardware_service: None,
         when: None,
         user: Some("root".into()),
-        groups: vec!["root".into(), "system".into(), "bluetooth".into(), "net_raw".into(), "wakelock".into()],
+        groups: Vec::new(),
         capabilities: Vec::new(),
     };
+    note("starting the vendor Bluetooth HAL service");
     crate::services::start(&[skyward_programs::secure::Started::from(service)], None).context("start the vendor Bluetooth HAL")?;
     note("the vendor Bluetooth HAL service was started");
     Ok(())
 }
 
-/// Initialize the controller through the vendor HAL and wait for the
-/// callback that says its firmware and transport are ready.
 /// Initialize the controller through the vendor HAL and wait for the
 /// callback that says its firmware and transport are ready.
 fn initialize_hal() -> Result<String> {
@@ -285,7 +297,7 @@ fn initialize_hal() -> Result<String> {
         thread::sleep(Duration::from_millis(200));
     };
 
-    let mut call = Parcel::call_with_header(HAL_INTERFACE, SYSTEM_HEADER);
+    let mut call = Parcel::call(HAL_INTERFACE);
     call.object(number);
     let reply = handle.transact(INITIALIZE, &call).context("call the Bluetooth HAL's initialize")?;
     let mut read = reply.read();
@@ -319,7 +331,7 @@ fn close_hal() -> Result<()> {
     let handle = service::find(&binder, HAL_SERVICE)
         .context("look up the Bluetooth HAL")?
         .context("the vendor Bluetooth HAL is not registered")?;
-    let call = Parcel::call_with_header(HAL_INTERFACE, SYSTEM_HEADER);
+    let call = Parcel::call(HAL_INTERFACE);
     let reply = handle.transact(CLOSE, &call).context("call the Bluetooth HAL's close")?;
     status::ok(&mut reply.read()).context("the Bluetooth HAL refused close")?;
     note("the vendor Bluetooth HAL closed the controller");
