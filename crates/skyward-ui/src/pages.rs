@@ -3578,6 +3578,10 @@ pub fn control(cx: &Ctx) -> Frame {
     let panel_bottom = m.h as f32 - m.dp(10.0);
     let sheet_h = panel_bottom - panel_top;
     let panel_h = sheet_h;
+    // The tiles and their two sliders sit on a card of their own, the same
+    // backplate the device status card and the notifications use.
+    let tiles_card_y = panel_top + m.dp(8.0);
+    let tiles_card_h = capsules_y + capsule_h + m.dp(12.0) - tiles_card_y;
     // What lies over the darkened page: the clock, the date, the name and
     // the pencil, in light ink, as the phone's own shade writes them over a
     // page it has darkened.
@@ -3592,6 +3596,8 @@ pub fn control(cx: &Ctx) -> Frame {
     // rounded above the ten-dp gap.
     c.shadow_round_rect(left, panel_top, right - left, sheet_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
     c.fill_round_rect(left, panel_top, right - left, sheet_h, m.card_radius, CONTROL_SHEET);
+    c.shadow_round_rect(card_left, tiles_card_y, card_right - card_left, tiles_card_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
+    c.fill_round_rect(card_left, tiles_card_y, card_right - card_left, tiles_card_h, m.card_radius, t.pal.card);
     c.fill_circle(bcx, bcy, d / 2.0, t.pal.accent);
     let ink = Rgba::rgb(0xff, 0xff, 0xff);
     // A pencil: its shaft, its tip and the band that holds it. It opens the
