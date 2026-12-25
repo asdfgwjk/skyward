@@ -169,23 +169,25 @@ fn install_firmware() -> Result<()> {
     // This partition is one per slot; `/by-name/bluetooth` itself is not
     // there. The phone's own table says which slot's is mounted, and that
     // table's slot select is what resolves it to bluetooth_a or _b.
-    let mounted = (|| -> Result<&'static str> {
-        let device = match skyward_block::fstab::partition(BLUETOOTH_PARTITION)? {
-            Some(entry) => skyward_block::fstab::device(&entry)?,
+    let mounted = (|| -> Result<()> {
+        let (device, filesystem, options) = match skyward_block::fstab::partition(BLUETOOTH_PARTITION)? {
+            Some(entry) => (skyward_block::fstab::device(&entry)?, entry.filesystem, entry.options),
             None => {
                 let suffix = skyward_block::slot_suffix()?.unwrap_or_default();
                 let by_name = Path::new(skyward_block::BY_NAME).join(format!("{BLUETOOTH_PARTITION}{suffix}"));
                 if !by_name.exists() {
                     bail!("the phone has no {} partition", by_name.display());
                 }
-                by_name.to_string_lossy().into_owned()
+                (by_name.to_string_lossy().into_owned(), "vfat".to_string(), vec!["ro".to_string()])
             }
         };
-        note(&format!("the Bluetooth firmware device is {device}"));
-        skyward_block::mount::mount_ro(Path::new(&device), at)
+        note(&format!("the Bluetooth firmware device is {device} ({filesystem})"));
+        // The Bluetooth firmware partition is vfat, which mount_ro does
+        // not try; the phone's own table gives the filesystem and options.
+        skyward_block::mount::mount(Path::new(&device), at, &filesystem, &options)
     })();
     match &mounted {
-        Ok(fs) => note(&format!("the Bluetooth firmware partition is mounted as {fs}")),
+        Ok(()) => note(&format!("the Bluetooth firmware partition is mounted at {}", at.display())),
         Err(e) => note(&format!("the Bluetooth firmware partition did not mount: {e:#}")),
     }
     if mounted.is_ok() {
