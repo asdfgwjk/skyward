@@ -44,6 +44,8 @@ pub enum Switch {
     /// over.
     KeepRecovery,
     Wlan,
+    /// The experimental Bluetooth controller.
+    Bluetooth,
     /// Show the password typed rather than a dot for each character.
     ShowPassword,
     /// Two taps on the dark panel light it again.
@@ -834,11 +836,26 @@ mod control_tests {
     use crate::app::testing::*;
 
     #[test]
+    fn the_bluetooth_tile_asks_for_the_controller_and_waits_for_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        assert!(app.state.tiles.iter().any(|id| id == "bt"), "the experimental tile starts shown");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Bluetooth), 2000), [Effect::Bluetooth(true)]);
+        assert!(app.state.bluetooth_busy, "the switch waits for the runtime");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Bluetooth), 2100), [], "a second tap is ignored while it starts");
+        app.bluetooth_done(true, Ok("hci0 00:11:22:33:44:55".into()), 3000);
+        assert!(!app.state.bluetooth_busy);
+        assert!(app.state.bluetooth_on, "a started controller leaves the switch on");
+        app.bluetooth_done(false, Err("no rfkill switch".into()), 4000);
+        assert!(app.state.bluetooth_on, "a failed stop leaves the switch where it was");
+    }
+
+    #[test]
     fn the_control_center_lists_the_tiles_chosen_and_the_page_chooses_them() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
         assert_eq!(app.screen(), Screen::Control);
-        assert_eq!(app.state.tiles.len(), 12, "twelve tiles start shown, the rest wait to be added");
+        assert_eq!(app.state.tiles.len(), 13, "thirteen tiles start shown, the rest wait to be added");
         // A tile turned off on the chooser leaves the center.
         app.act(Action::Open(Screen::Tiles), 0);
         tap(&mut app, &f, &i, Action::ToggleTile(0));

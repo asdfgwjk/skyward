@@ -278,6 +278,18 @@ impl App {
                 self.state.follow_system_zone.toggle();
                 self.refresh();
             }
+            // The controller switch moves at once; the runtime then says
+            // whether the controller came up.
+            Action::Toggle(Switch::Bluetooth) => {
+                if self.state.bluetooth_busy {
+                    return Vec::new();
+                }
+                let on = !self.state.bluetooth_on;
+                self.state.bluetooth_on = on;
+                self.state.bluetooth_busy = true;
+                self.refresh();
+                return vec![Effect::Bluetooth(on)];
+            }
             Action::Toggle(switch) => {
                 let on = match switch {
                     Switch::Vibrate => &mut self.state.vibrate,
@@ -299,7 +311,7 @@ impl App {
                     Switch::FollowSystemTheme => &mut self.state.follow_system_theme,
                     Switch::NightTheme => &mut self.state.night_theme,
                     Switch::KeepSystems => &mut self.state.keep_systems,
-                    Switch::Wlan | Switch::SystemTimeZone => {
+                    Switch::Wlan | Switch::Bluetooth | Switch::SystemTimeZone => {
                         unreachable!("the switch is turned above")
                     }
                 };

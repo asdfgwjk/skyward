@@ -110,6 +110,11 @@ pub struct Settings {
     /// shown in.
     #[serde(default = "every_tile")]
     pub tiles: Vec<String>,
+    /// Which additions to the tile list a saved file has already been
+    /// offered. Files written before the experimental Bluetooth tile have
+    /// none, and get it once; a later removal is left alone.
+    #[serde(default)]
+    pub tile_schema: u8,
     /// The colour given to a tile, as `id:place` in the palette, where one
     /// was given.
     #[serde(default)]
@@ -193,10 +198,10 @@ fn half() -> f32 {
 
 /// A section of the home page as its file keeps it: a name and the entries
 /// The tiles every control center starts with, in the order the pages
-/// offer them: the first twelve, the rest waiting in the tile editing to
+/// offer them: the first thirteen, the rest waiting in the tile editing to
 /// be added.
 fn every_tile() -> Vec<String> {
-    crate::pages::TILES.iter().take(12).map(|tile| tile.id.to_string()).collect()
+    crate::pages::TILES.iter().take(13).map(|tile| tile.id.to_string()).collect()
 }
 
 /// The install page's options.
@@ -322,6 +327,7 @@ impl Settings {
             record_fps: state.record.fps,
             record_format: state.record.format,
             tiles: state.tiles.clone(),
+            tile_schema: 1,
             tile_colors: state.tile_colors.clone(),
             wallpaper_dir: state.wallpaper_dir.clone(),
             wallpaper_file: state.wallpaper_file.clone(),
@@ -484,8 +490,15 @@ impl Settings {
         state.accent = self.accent.map(|[r, g, b]| (r, g, b));
         if tiles.is_empty() {
             // A list this version does not know, such as one kept before the
-            // tiles were renamed, starts again from the twelve it starts with.
+            // tiles were renamed, starts again from the thirteen it starts with.
             tiles = every_tile();
+        }
+        // One older file gets the experimental Bluetooth tile once, in the
+        // position it takes among the defaults; a later choice to remove it
+        // is recorded with the schema and respected.
+        if self.tile_schema < 1 && !tiles.iter().any(|id| id == "bt") {
+            let at = crate::pages::TILES.iter().position(|t| t.id == "bt").unwrap_or(tiles.len());
+            tiles.insert(at.min(tiles.len()), "bt".to_string());
         }
         state.tiles = tiles;
         state.check_signature = self.install.check_signature;
@@ -771,6 +784,23 @@ mod tests {
         let mut state = State::default();
         kept.settings().unwrap().apply(&mut state);
         assert!(!state.adb && state.file_transfer, "and the switch shows it");
+    }
+
+    #[test]
+    fn the_bluetooth_tile_is_offered_to_an_old_tile_list_once() {
+        let mut old = Settings::default();
+        old.tiles.retain(|id| id != "bt");
+        old.tile_schema = 0;
+        let mut state = State::default();
+        old.apply(&mut state);
+        assert!(state.tiles.iter().any(|id| id == "bt"), "an older file gains the experimental tile once");
+
+        let mut chosen = Settings::default();
+        chosen.tiles.retain(|id| id != "bt");
+        chosen.tile_schema = 1;
+        let mut state = State::default();
+        chosen.apply(&mut state);
+        assert!(!state.tiles.iter().any(|id| id == "bt"), "removing it later is respected");
     }
 
     #[test]

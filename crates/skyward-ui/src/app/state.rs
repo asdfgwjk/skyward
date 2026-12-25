@@ -211,6 +211,10 @@ pub struct State {
     pub cellular_choosing: bool,
     /// Whether the WLAN was on at the last start, and is turned on again.
     pub wlan_on: bool,
+    /// The experimental Bluetooth controller is on, and the request under
+    /// way while the switch waits for the answer.
+    pub bluetooth_on: bool,
+    pub bluetooth_busy: bool,
     /// Whether the WLAN joins the saved networks it finds in reach.
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
@@ -492,7 +496,7 @@ impl Default for State {
     fn default() -> Self {
         State {
             lang: Lang::Hans,
-            tiles: crate::pages::TILES.iter().take(12).map(|tile| tile.id.to_string()).collect(),
+            tiles: crate::pages::TILES.iter().take(13).map(|tile| tile.id.to_string()).collect(),
             tile_colors: Vec::new(),
             notices: Vec::new(),
             notice_open: None,
@@ -565,6 +569,8 @@ impl Default for State {
             cellular_data_switching: false,
             cellular_choosing: false,
             wlan_on: false,
+            bluetooth_on: false,
+            bluetooth_busy: false,
             wlan_auto: true,
             wlan_remember: true,
             static_on: false,

@@ -1191,6 +1191,37 @@ impl App {
         self.say(text, now);
     }
 
+    /// The experimental Bluetooth controller's switch was answered. A
+    /// failed request leaves the switch where it was before the tap.
+    pub fn bluetooth_done(&mut self, on: bool, result: Result<String, String>, now: u64) {
+        self.state.bluetooth_busy = false;
+        self.state.bluetooth_on = if result.is_ok() { on } else { !on };
+        let l = self.state.lang;
+        let text = match (on, result) {
+            (true, Ok(hci)) => l.among(
+                format!("蓝牙控制器已启动（实验）：{hci}"),
+                format!("藍牙控制器已啟動（實驗）：{hci}"),
+                format!("Bluetooth controller started (experimental): {hci}"),
+            ),
+            (true, Err(why)) => l.among(
+                format!("蓝牙控制器启动失败：{why}"),
+                format!("藍牙控制器啟動失敗：{why}"),
+                format!("Bluetooth controller failed to start: {why}"),
+            ),
+            (false, Ok(_)) => l.among(
+                "蓝牙控制器已关闭".to_string(),
+                "藍牙控制器已關閉".to_string(),
+                "Bluetooth controller is off".to_string(),
+            ),
+            (false, Err(why)) => l.among(
+                format!("蓝牙控制器关闭失败：{why}"),
+                format!("藍牙控制器關閉失敗：{why}"),
+                format!("Bluetooth controller failed to stop: {why}"),
+            ),
+        };
+        self.report(&text, now);
+    }
+
     /// The screenshot [`Effect::Screenshot`] asked for went where `saved`
     /// says, or did not, as the system says why.
     pub fn screenshot_saved(&mut self, saved: Result<Shot, String>, now: u64) {

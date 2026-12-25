@@ -129,6 +129,7 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
     Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Record },
+    Tile { id: "bt", icon: Icon::Bluetooth, color: BLUE, action: TileAction::Toggle(Switch::Bluetooth) },
     Tile { id: "cellular", icon: Icon::Phone, color: GREEN, action: TileAction::Screen(Screen::Cellular) },
     Tile { id: "terminal", icon: Icon::Terminal, color: SLATE, action: TileAction::Screen(Screen::Terminal) },
     Tile { id: "backup", icon: Icon::Backup, color: BLUE, action: TileAction::Screen(Screen::Backup) },
@@ -149,6 +150,9 @@ fn tile_name(l: Lang, id: &str) -> &'static str {
     }
     if id == "cellular" {
         return l.among("移动数据", "移動數據", "Mobile data");
+    }
+    if id == "bt" {
+        return l.among("蓝牙", "藍牙", "Bluetooth");
     }
     l.pick(match id {
         "wlan" => texts::page::WLAN,
@@ -3640,6 +3644,7 @@ pub fn control(cx: &Ctx) -> Frame {
             "transfer" => (s.file_transfer, tile_name(l, tile.id).to_string()),
             "record" => (s.record.on, tile_name(l, tile.id).to_string()),
             "cellular" => (matches!(s.cellular, Cellular::On(_) | Cellular::Starting), tile_name(l, tile.id).to_string()),
+            "bt" => (s.bluetooth_on, tile_name(l, tile.id).to_string()),
             _ => (false, tile_name(l, tile.id).to_string()),
         };
         place(&mut c, tile, on, &name, &mut out);

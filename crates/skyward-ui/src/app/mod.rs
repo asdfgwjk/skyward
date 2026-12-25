@@ -905,6 +905,8 @@ pub enum Effect {
     RecordPause(bool),
     /// Start or stop the experimental cellular baseband.
     Cellular(bool),
+    /// Power the experimental Bluetooth controller on or off.
+    Bluetooth(bool),
     /// Apply a SIM data switch after the app changed it.
     CellularData,
     /// Power one SIM card slot on or off while the baseband runs.

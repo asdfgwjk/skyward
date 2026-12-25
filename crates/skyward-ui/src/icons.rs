@@ -65,6 +65,8 @@ pub enum Icon {
     Shield,
     /// The WLAN's fan, as the stock Settings' WLAN shows it.
     Wlan,
+    /// The Bluetooth rune: a vertical stroke with the two crossing arms.
+    Bluetooth,
     /// A battery, as the stock Settings' battery shows it.
     Battery,
     /// Two phones, the one behind showing round the one in front.
@@ -115,6 +117,12 @@ const TILE: &[Part] = &[add(Shape::Fill(
      C25.327,1.53 26.47,2.673 27.186,4.079C28,5.677 28,7.768 28,11.952V16.048C28,20.232 28,22.323 27.186,23.921C26.47,25.327 25.327,26.47 23.921,27.186\
      C22.323,28 20.232,28 16.048,28H11.952C7.768,28 5.677,28 4.079,27.186C2.673,26.47 1.53,25.327 0.814,23.921C0,22.323 0,20.232 0,16.048V11.952Z",
 ))];
+
+const BLUETOOTH: &[Part] = &[
+    add(Shape::Line("M14,4.6V23.4", 2.25)),
+    add(Shape::Line("M14,4.6L20.4,9.6L8.1,19.7", 2.0)),
+    add(Shape::Line("M14,23.4L20.4,18.4L8.1,8.3", 2.0)),
+];
 
 const WLAN: &[Part] = &[add(Shape::Fill(
     "M11.305,19.161C11.117,18.97 11.023,18.874 10.981,18.739C10.948,18.635 10.949,18.477 10.983,18.374C11.028,18.239 11.104,18.164 11.256,18.014\
@@ -414,6 +422,7 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Bell => (BELL, 1.0),
         Icon::Shield => (SHIELD, 1.0),
         Icon::Wlan => (WLAN, 1.0),
+        Icon::Bluetooth => (BLUETOOTH, 1.0),
         Icon::Battery => (BATTERY, 1.0),
         Icon::Systems => (SYSTEMS, 1.0),
         Icon::KernelSu => (KERNEL_SU, 1.0),

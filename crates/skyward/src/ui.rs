@@ -8,6 +8,7 @@ use crate::haptics::Haptics;
 use crate::relabel;
 use crate::input::{monotonic_ms, Event, Inputs};
 use crate::merge;
+use crate::bt;
 use crate::modules;
 use crate::partwork;
 use crate::pty;
@@ -1624,6 +1625,8 @@ struct Pages<'a> {
     servers: Servers,
     /// The WLAN, on a phone whose driver the recovery brings up.
     wlan: Option<wlan::Worker>,
+    /// The experimental Bluetooth controller's worker.
+    bluetooth: Option<bt::Worker>,
     scanned_at: Instant,
     /// Asking the update server, and downloading the full package.
     checker: Option<updates::Worker>,
@@ -2013,6 +2016,7 @@ impl<'a> Pages<'a> {
             switched: false,
             servers: Arc::new(Mutex::new(Vec::new())),
             wlan: None,
+            bluetooth: None,
             scanned_at: Instant::now(),
             checker: None,
             downloader: None,
@@ -2227,6 +2231,9 @@ impl<'a> Pages<'a> {
                 }
             }
         }
+        // The experimental Bluetooth controller stands by on its own
+        // thread; it does nothing until the control center's switch asks.
+        self.bluetooth = Some(bt::Worker::start(cfg.clone())?);
         self.scanned_at = Instant::now();
         self.app.state.update_server = cfg.update.is_some();
         self.drive_at = Instant::now();
@@ -2251,6 +2258,11 @@ impl<'a> Pages<'a> {
             }
         }
         self.tick(now)?;
+        if let Some(worker) = &self.bluetooth {
+            while let Some(outcome) = worker.poll() {
+                self.app.bluetooth_done(outcome.on, outcome.result, now);
+            }
+        }
         self.take_readings(now)?;
         // The boot animation starts the cellular worker before /data opens.
         // Tell it when that happens, and cover requests that do not start
@@ -4800,6 +4812,10 @@ impl Pages<'_> {
                 let slot = self.info.slot.context("only an A/B phone merges an update")?;
                 skyward_sys::kmsg("merging the update, as the update page asked")?;
                 self.merger = Some(merge::Merger::start(slot, true)?);
+            }
+            Effect::Bluetooth(on) => {
+                let worker = self.bluetooth.as_ref().context("the Bluetooth controller worker is not running")?;
+                worker.send(if on { bt::Command::On } else { bt::Command::Off })?;
             }
             Effect::Wlan(on) => wlan_worker(&self.wlan)?.send(if on { wlan::Command::On } else { wlan::Command::Off }),
             Effect::ScanWlan => {
