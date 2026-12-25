@@ -56,11 +56,6 @@ impl App {
             self.drag = Drag::Waking;
             return Vec::new();
         }
-        // The browser's prompt takes every touch while it shows; the power
-        // menu, the charging screen and the lock above it answer first.
-        if self.browser_prompt.is_some() {
-            return self.browser_prompt_touch(ev, f, now);
-        }
         // A finger on the glass puts the keys' light out, whatever a key
         // held down was doing comes to nothing, and a page sliding comes to
         // rest.
@@ -416,6 +411,12 @@ impl App {
                         self.trace(&t, x, y + scroll);
                         Drag::Pattern
                     }
+                    // A control center notification answers a left sweep by
+                    // opening its delete button, and a vertical drag by
+                    // scrolling the list.
+                    Some((Action::NoticeRow(index), _)) => {
+                        Drag::Notice { index, x0: x, y0: y, scroll0: self.state.notice_scroll, decided: false }
+                    }
                     // The page the browser draws takes the finger itself, in
                     // its own coordinates, from the first touch to the last.
                     Some((Action::BrowserViewport, rect)) if at_edge.is_none() => {
@@ -572,6 +573,33 @@ impl App {
                     self.drag_thumb(grab, y);
                     self.drag = Drag::Thumb { grab };
                 }
+                Drag::Notice { index, x0, y0, scroll0, decided } => {
+                    if decided {
+                        self.drag = Drag::Notice { index, x0, y0, scroll0, decided };
+                    } else {
+                        let (dx, dy) = (x - x0, y - y0);
+                        if dx.abs() > slop && dx.abs() > dy.abs() {
+                            if dx < 0.0 {
+                                self.state.notice_open = Some(index);
+                            } else if self.state.notice_open == Some(index) {
+                                self.state.notice_open = None;
+                            }
+                            self.dirty = true;
+                            self.drag = Drag::Notice { index, x0, y0, scroll0, decided: true };
+                        } else if dy.abs() > slop && dy.abs() > dx.abs() {
+                            self.state.notice_scroll = (scroll0 + (y0 - y)).clamp(0.0, self.notice_max_scroll());
+                            self.dirty = true;
+                            self.drag = Drag::NoticeScroll { y0, scroll0 };
+                        } else {
+                            self.drag = Drag::Notice { index, x0, y0, scroll0, decided };
+                        }
+                    }
+                }
+                Drag::NoticeScroll { y0, scroll0 } => {
+                    self.state.notice_scroll = (scroll0 + (y0 - y)).clamp(0.0, self.notice_max_scroll());
+                    self.dirty = true;
+                    self.drag = Drag::NoticeScroll { y0, scroll0 };
+                }
                 Drag::Waking => self.drag = Drag::Waking,
                 Drag::Held => self.drag = Drag::Held,
                 Drag::ControlPanel { y0 } => {
@@ -604,6 +632,13 @@ impl App {
                 self.tile_hold = None;
                 match std::mem::replace(&mut self.drag, Drag::Idle) {
                 Drag::ControlPanel { .. } => self.control_release(now),
+                Drag::Notice { index, decided: false, .. } => {
+                    if self.state.notice_open == Some(index) {
+                        self.state.notice_open = None;
+                        self.dirty = true;
+                    }
+                }
+                Drag::Notice { .. } | Drag::NoticeScroll { .. } => {}
                 Drag::Press { action: Some(_), .. } if self.tile_held => {
                     // The hold already turned the panel into its editing;
                     // the tile under it is not pressed as well.
@@ -717,8 +752,17 @@ impl App {
         fx
     }
 
-    /// The button a finger holds down, which shows held at once: `<`, the
-    /// search page's round button, or the home page's search bar.
+    /// How far the control center's notification list may be scrolled.
+    fn notice_max_scroll(&self) -> f32 {
+        let Some(rect) = self.frame.as_ref().and_then(|fr| fr.notice_rect) else { return 0.0 };
+        let m = self.theme().m;
+        let row = m.dp(crate::app::NOTICE_CARD_DP);
+        let gap = m.dp(crate::app::NOTICE_GAP_DP);
+        let n = self.state.notices.len() as f32;
+        let content = if n == 0.0 { 0.0 } else { n * (row + gap) - gap };
+        (content - rect.h).max(0.0)
+    }
+
     pub(super) fn pressing(&self) -> Option<Action> {
         let button = |a: Action| self.frame.iter().flat_map(|fr| fr.buttons()).any(|(_, _, of)| of == a);
         match self.drag {

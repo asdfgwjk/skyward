@@ -9,7 +9,6 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         // The lock screen is no sidebar entry: it is closed before one shows.
         // The browser tile is an overlay opened from Home, not a detail page.
         Screen::Lock
-        | Screen::Browser
         | Screen::BrowserPage
         | Screen::BrowserDownloads
         | Screen::BrowserBookmarks

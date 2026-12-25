@@ -2548,7 +2548,6 @@ dependencies = [
  "hex",
  "jpeg-decoder",
  "libc",
- "lzma-rs",
  "png 0.17.16",
  "procfs",
  "rusqlite",

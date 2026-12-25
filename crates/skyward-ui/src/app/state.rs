@@ -46,6 +46,13 @@ pub struct State {
     /// The colour given to a tile, as `id:place` in the palette, where one
     /// was given.
     pub tile_colors: Vec<String>,
+    /// What the recovery has said since it started, newest first, for the
+    /// control center's notifications.
+    pub notices: Vec<String>,
+    /// The notification whose delete button is open, if one is.
+    pub notice_open: Option<usize>,
+    /// How far the notification list is scrolled down.
+    pub notice_scroll: f32,
     /// The folder the lock screen's wallpaper pictures are read from, and
     /// the picture chosen from it; none is the installed system's.
     pub wallpaper_dir: String,
@@ -232,16 +239,16 @@ pub struct State {
     pub magisk: Option<Result<MagiskStatus, String>>,
     /// Writing Magisk, or how it last ended.
     pub magisk_job: Option<KernelSuJob>,
-    /// The WPE browser's saved addresses, newest first.
+    /// The browser's saved addresses, newest first.
     pub browser_bookmarks: Vec<String>,
-    /// The WPE browser's visited addresses, newest first.
+    /// The browser's visited addresses, newest first.
     pub browser_history: Vec<String>,
-    /// The WPE browser's default page zoom, in percent of the mobile
+    /// The browser's default page zoom, in percent of the mobile
     /// layout's own zoom (100 is the layout as designed).
     pub browser_zoom_percent: u32,
-    /// Two fingers pinch-zoom the WPE browser page.
+    /// Two fingers pinch-zoom the browser page.
     pub browser_pinch: bool,
-    /// The WPE browser asks sites for their desktop layout instead of the
+    /// The browser asks sites for their desktop layout instead of the
     /// mobile one.
     pub browser_desktop: bool,
     /// The AERA browser: how far its runtime has come, the page it shows,
@@ -472,6 +479,9 @@ impl Default for State {
             lang: Lang::Hans,
             tiles: crate::pages::TILES.iter().take(12).map(|tile| tile.id.to_string()).collect(),
             tile_colors: Vec::new(),
+            notices: Vec::new(),
+            notice_open: None,
+            notice_scroll: 0.0,
             wallpaper_dir: String::new(),
             wallpaper_file: None,
             wallpaper_files: Vec::new(),

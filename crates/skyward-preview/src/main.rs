@@ -300,6 +300,28 @@ fn main() -> Result<()> {
             preview_theme(&mut app, false);
             app.state.dual_boot = true;
             app.state.wlan = Some(Wlan::default());
+            for text in [
+                "WLAN 已关闭",
+                "截图已保存到相册",
+                "已保存",
+                "恢复 data 分区或内部存储需先完成「解密」",
+                "已替换 2 处",
+            ] {
+                app.say(text, 0);
+            }
+            app.state.notice_open = Some(0);
+            app.open_over(Screen::Control);
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            let path = out.join("10-control-notifications-light.png");
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        {
+            let mut app = opened(Screen::Home, w, h, ppd);
+            preview_theme(&mut app, false);
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
             app.state.home_group = Some(HomeGroupId::More);
             app.refresh();
             app.open_over(Screen::Control);

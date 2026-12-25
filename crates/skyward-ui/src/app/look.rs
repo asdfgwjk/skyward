@@ -524,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_is_a_capsule_at_the_top() {
+    fn a_prompt_is_now_a_notification_in_the_control_center() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.state.data = Data::Open;
@@ -535,14 +535,14 @@ mod tests {
         let m = &t.m;
         let px = |c: &Canvas, x: usize, y: usize| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec();
         let top = px(&out, W as usize / 2, (m.status_cy + m.dp(28.0) + m.dp(10.0)) as usize);
-        assert!(top.iter().all(|&c| c < 60), "the prompt is the dark card at the top: {top:?}");
-        let row = (m.status_cy + m.dp(28.0) + m.dp(10.0)) as usize;
-        for x in [(m.margin + m.dp(6.0)) as usize, (m.w as f32 - m.margin - m.dp(6.0)) as usize] {
-            let edge = px(&out, x, row);
-            assert!(edge.iter().all(|&c| c < 60), "it goes across the screen: {edge:?}");
-        }
-        let bottom = px(&out, W as usize / 2, (m.h as f32 - m.dp(100.0)) as usize);
-        assert!(bottom.iter().any(|&c| c > 150), "the bottom is the page, not the prompt: {bottom:?}");
+        assert!(top.iter().any(|&c| c > 150), "no prompt is left at the top of the page: {top:?}");
+        assert_eq!(app.state.notices, ["已卸载"], "the words are kept as a notification");
+        app.act(Action::Open(Screen::Control), 0);
+        let mut center = Canvas::new(W, H);
+        app.compose(&mut center, &f, &i, "12:00", 0);
+        let frame = app.frame(&f, &i);
+        assert!(frame.notice_rect.is_some(), "the control center has the notification list");
+        assert!(frame.hits.iter().any(|h| h.action == Action::NoticeRow(0)), "the notification is there to sweep");
     }
 
     #[test]

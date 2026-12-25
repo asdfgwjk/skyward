@@ -23,6 +23,54 @@ const DEFAULT_HOME_URL: &str = skyward_ui::app::BROWSER_HOME_URL;
 const FALLBACK_HOME_URL: &str = "https://www.bing.com";
 const FRAME_POOL_CAP: usize = 3;
 
+pub fn start_page_html(desktop: bool) -> String {
+    // Tiles point at the mobile host outright in mobile mode:
+    // a tile tap navigates inside the page, where no address-bar
+    // rewrite stands between the tap and the desktop host.
+    let pick = |mobile: &'static str, desk: &'static str| if desktop { desk } else { mobile };
+    let links: [(&str, &str); 12] = [
+        ("百度", pick("https://m.baidu.com/", "https://www.baidu.com/")),
+        ("哔哩哔哩", pick("https://m.bilibili.com/", "https://www.bilibili.com/")),
+        ("知乎", "https://www.zhihu.com/"),
+        ("微博", pick("https://m.weibo.cn/", "https://weibo.com/")),
+        ("京东", pick("https://m.jd.com/", "https://www.jd.com/")),
+        ("淘宝", pick("https://m.taobao.com/", "https://www.taobao.com/")),
+        ("网易新闻", pick("https://3g.163.com/", "https://www.163.com/")),
+        ("GitHub", "https://github.com/"),
+        ("抖音", "https://www.douyin.com/"),
+        ("小红书", "https://www.xiaohongshu.com/"),
+        ("搜狐", pick("https://m.sohu.com/", "https://www.sohu.com/")),
+        ("新浪", pick("https://sina.cn/", "https://www.sina.com.cn/")),
+    ];
+    let search_action = pick("https://m.baidu.com/s", "https://www.baidu.com/s");
+    let mut tiles = String::new();
+    for (name, url) in links {
+        tiles.push_str(&format!("<a class=tile href=\"{url}\">{name}</a>"));
+    }
+    format!(
+        "<!DOCTYPE html><html lang=zh-CN><head><meta charset=utf-8>\
+<meta name=viewport content=\"width=device-width,initial-scale=1\">\
+<title>Skyward 浏览器</title><style>\
+*{{box-sizing:border-box}}\
+body{{font-family:sans-serif;margin:0;padding:6vw 4vw;background:#f3f3f3;color:#111;overflow-x:hidden}}\
+h1{{font-size:7vw;margin:2vw 0 5vw;white-space:nowrap}}\
+form{{display:flex;gap:3vw}}\
+input{{flex:1;min-width:0;font-size:4.2vw;padding:3.5vw 5vw;border:0;border-radius:999px;background:#fff;outline:none}}\
+button{{flex:none;font-size:4.2vw;padding:3.5vw 6vw;border:0;border-radius:999px;background:#4a80f7;color:#fff;white-space:nowrap}}\
+.grid{{display:grid;grid-template-columns:1fr 1fr;gap:3vw;margin-top:6vw}}\
+.tile{{display:block;padding:6vw 2vw;background:#fff;border-radius:4vw;color:#111;text-decoration:none;font-size:4.6vw;text-align:center;white-space:nowrap;overflow:hidden}}\
+p{{color:#888;font-size:3.4vw;margin-top:6vw;line-height:1.6}}\
+</style></head><body><h1>Skyward 浏览器</h1>\
+<form action=\"{search_action}\" method=get>\
+<input name=wd type=search placeholder=\"搜索或输入网址\" autocomplete=off>\
+<button type=submit>搜索</button></form>\
+<div class=grid>{tiles}</div>\
+<p>点上方地址栏可输入任意网址；底部边缘上滑退出浏览器。</p>\
+</body></html>"
+    )
+}
+
+
 type FramePool = Arc<Mutex<Vec<Vec<u8>>>>;
 
 pub enum Event {
@@ -316,8 +364,8 @@ fn dispatch_cmd(session: &BrowserSession, cmd: skyward_ui::app::BrowserCmd, tell
     session.send(&msg)
 }
 
-/// The WPE browser's start page, served on loopback for the AERA browser's
-/// home. The page is the one the old WPE browser wrote and loaded: a search
+/// The browser's start page, served on loopback for the AERA browser's
+/// home. The page is the one the old browser wrote and loaded: a search
 /// box and the sites a first open is likely to want. Its foot now names the
 /// bottom-edge gesture the AERA page has: minimize, not exit.
 fn browser_home_url() -> String {
@@ -344,7 +392,7 @@ fn start_home_server() -> Result<()> {
         .context("the browser home URL must name a port on 127.0.0.1")?;
     let listener = TcpListener::bind(("127.0.0.1", port)).with_context(|| format!("bind 127.0.0.1:{port} for the browser home"))?;
     let html = Arc::new(
-        crate::wpe_browser::start_page_html(false)
+        start_page_html(false)
             .replace("底部边缘上滑退出浏览器", "底部边缘上滑最小化浏览器"),
     );
     std::thread::Builder::new()

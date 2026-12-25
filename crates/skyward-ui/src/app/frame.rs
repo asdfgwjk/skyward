@@ -51,6 +51,9 @@ pub struct Frame {
     /// The sheet a page draws over the page under it, where the compose
     /// blurs that page under it: the control center's glass.
     pub sheet: Option<Rect>,
+    /// The rectangle the control center's notifications occupy, when it
+    /// has any; a finger scrolling them is bounded by it.
+    pub notice_rect: Option<Rect>,
     /// A text field's card, where a finger puts the caret.
     pub text_field: Option<Rect>,
     /// The round button at the right end of the bar: what it shows, and
@@ -242,6 +245,7 @@ impl Frame {
             caret: None,
             menu: None,
             sheet: None,
+            notice_rect: None,
             text_field: None,
             button: None,
             second: None,

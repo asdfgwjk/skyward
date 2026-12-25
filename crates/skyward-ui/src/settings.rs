@@ -139,12 +139,12 @@ pub struct Settings {
     /// The addresses the browser remembers visiting, newest first.
     #[serde(default)]
     pub web_history: Vec<String>,
-    /// The WPE browser's choices.
+    /// The browser's choices.
     #[serde(default)]
     pub browser: Browser,
 }
 
-/// The WPE browser's choices, changed in its own settings sheet and kept
+/// The browser's choices, changed in its own settings sheet and kept
 /// with the rest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

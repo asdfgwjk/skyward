@@ -44,7 +44,6 @@ mod backup;
 mod cellular;
 mod browser;
 pub use browser::*;
-mod browser_prompt;
 mod decrypt;
 mod draw;
 mod editing;
@@ -127,7 +126,6 @@ pub(crate) fn sheet_screen(screen: Screen) -> bool {
         Screen::Home
             | Screen::Lock
             | Screen::Decrypt
-            | Screen::Browser
             | Screen::BrowserPage
             | Screen::BrowserDownloads
             | Screen::BrowserBookmarks
@@ -160,9 +158,6 @@ pub enum Screen {
     SystemApps,
     /// One application's own page.
     AppInfo,
-    /// The browser tile's page identity. The WPE browser itself is launched
-    /// as an overlay by [`Action::Browser`], not shown as a page.
-    Browser,
     /// The AERA browser page: its address bar, the page it draws, and the
     /// keys it is typed with.
     BrowserPage,
@@ -461,6 +456,11 @@ pub enum Action {
     /// Try opening the data partition again, after it did not open.
     OpenData,
     Back,
+    /// A notification of the control center, touched to close its delete
+    /// button.
+    NoticeRow(usize),
+    /// Delete the control center's notification at this place.
+    NoticeDelete(usize),
     Theme {
         dark: bool,
     },
@@ -792,16 +792,6 @@ pub enum Action {
     PowerChoose(usize),
     /// Take the power menu's confirmation row at this place.
     PowerAnswer(usize),
-    /// Run the WPE browser: download and unpack its runtime where needed,
-    /// then launch it over the pages.
-    Browser,
-    /// Stop the WPE browser's download or launch work and put its prompt
-    /// away.
-    BrowserCancel,
-    /// Try the WPE browser again after it failed or finished.
-    BrowserRetry,
-    /// Confirm downloading the WPE runtime into the temporary folder.
-    BrowserTempConfirm,
     /// The browser's back and forward, its reload, its address bar, and the
     /// keys a page is typed into it with.
     BrowserBack,
@@ -1046,16 +1036,6 @@ pub enum Effect {
     /// [`App::wipe_others`], [`App::wipe_modules`] and
     /// [`App::reset_held`].
     MeasureWipe,
-    /// Run the WPE browser: download and unpack its runtime where needed,
-    /// then launch it over the pages.
-    Browser,
-    /// Stop the WPE browser's download or launch work and put its prompt
-    /// away.
-    BrowserCancel,
-    /// Try the WPE browser again after it failed or finished.
-    BrowserRetry,
-    /// Confirm downloading the WPE runtime into the temporary folder.
-    BrowserTempConfirm,
     /// Start the AERA browser: its runtime checked, downloaded and unpacked,
     /// then its page brought up.
     StartBrowser,
@@ -1196,6 +1176,11 @@ enum Drag {
     /// A tile of the control center's chooser being dragged down or up its
     /// rows, by the place the pages list its tile in.
     Tiles { tile: usize },
+    /// A finger on a control center notification, before it has moved far
+    /// enough to be a left swap or the list scrolling.
+    Notice { index: usize, x0: f32, y0: f32, scroll0: f32, decided: bool },
+    /// A finger scrolling the control center's notifications.
+    NoticeScroll { y0: f32, scroll0: f32 },
     /// The recording pill dragged by a finger: where on it the finger came
     /// down, where it came down, and whether it has moved since.
     RecordPill { dx: f32, dy: f32, start: (f32, f32), moved: bool },
@@ -1334,6 +1319,12 @@ pub const CARD_HEADER_DP: f32 = 40.0;
 pub const CARD_TOP_GAP_DP: f32 = 10.0;
 pub const CARD_HEIGHT_DP: f32 = 632.0;
 pub const CARD_CLOSE_DP: f32 = 36.0;
+/// The control center's notifications, shaped like its device card: the
+/// height of each, the gap between them, and the width the delete button
+/// takes on the right when a row is swept open.
+pub const NOTICE_CARD_DP: f32 = 74.0;
+pub const NOTICE_GAP_DP: f32 = 11.0;
+pub const NOTICE_DELETE_DP: f32 = 64.0;
 /// How many saved addresses the browser keeps, newest first.
 pub const BROWSER_BOOKMARKS_MAX: usize = 100;
 /// How many visited addresses the browser keeps, newest first.
@@ -1831,9 +1822,6 @@ pub struct App {
     /// The softened copy of the page the power menu stands on, made once
     /// while it stands.
     power_blur: Option<Canvas>,
-    /// The card the runtime raises while the WPE browser is being fetched,
-    /// unpacked or opened, and any failure it has to show.
-    browser_prompt: Option<browser_prompt::BrowserPrompt>,
     /// The page the lock lies over, at the scroll it had, and its drawn
     /// canvas; the lock's own offset, the finger dragging it, and the slide
     /// carrying it once the finger lets go.
@@ -2050,7 +2038,6 @@ impl App {
             power_menu: None,
             power_hits: Vec::new(),
             power_blur: None,
-            browser_prompt: None,
             lock_under: None,
             lock_under_canvas: None,
             control_under: None,
@@ -2369,6 +2356,24 @@ impl App {
             t.hero.card = t.hero.card.with_alpha((t.hero.card.a as f32 * opacity).round() as u8);
         }
         t
+    }
+
+    /// Put the keys' light out, as a touch on the glass does.
+    pub(super) fn keys_off(&mut self) {
+        if self.keys {
+            self.keys = false;
+            self.adjusting = false;
+            self.dirty = true;
+        }
+    }
+
+    /// Whether an overlay above the pages owns the panel: the power menu,
+    /// the charging screen, the lock or the control center over a page.
+    pub fn overlay_open(&self, _now: u64) -> bool {
+        self.power_menu.is_some()
+            || self.charge_shown()
+            || self.screen() == Screen::Lock
+            || (self.screen() == Screen::Control && self.control_under.is_some())
     }
 
     pub fn theme(&self) -> Theme {

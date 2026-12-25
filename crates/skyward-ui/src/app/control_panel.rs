@@ -109,17 +109,6 @@ impl App {
         true
     }
 
-    /// Use an already drawn screen as the page under the panel. The WPE
-    /// browser lives outside the pages' stack, so its frame is not a
-    /// `Screen` render; keeping the captured browser canvas here lets the
-    /// shade pull down over the browser rather than over the home page
-    /// underneath it.
-    pub fn set_control_under_canvas(&mut self, canvas: Canvas) {
-        let radius = self.theme().m.dp(18.0) as u32;
-        self.control_under_blurred = Some(blur_canvas(&canvas, radius));
-        self.control_under_canvas = Some(canvas);
-    }
-
     /// Draw the page under the panel, then the panel itself, cut under the
     /// phone's state with both bottom corners rounded. A finger can have
     /// carried the panel up, and the page under shows below it.
@@ -278,6 +267,52 @@ mod tests {
     /// Whether `line`, as drawn, is `blurred` darkened by the shade's dim.
     fn is_dimmed_blurred(line: &[u8], blurred: &[u8]) -> bool {
         line.chunks(4).zip(blurred.chunks(4)).all(|(got, was)| (0..3).all(|k| (f32::from(got[k]) - f32::from(was[k]) * CONTROL_KEEP).abs() <= 3.0))
+    }
+
+    #[test]
+    fn notifications_show_in_the_panel_and_delete_from_the_right() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.say("first notice", 0);
+        app.say("second notice", 1);
+        assert_eq!(app.state.notices, ["second notice", "first notice"], "newest first");
+        app.act(Action::Open(Screen::Control), 0);
+        let mut c = Canvas::new(W, H);
+        app.compose(&mut c, &f, &i, "12:00", 0);
+        assert!(app.frame(&f, &i).notice_rect.is_some(), "the notifications have their list");
+        // Sweep the newest row left; its delete button opens on the right.
+        let (x, y) = spot(&mut app, &f, &i, Action::NoticeRow(0));
+        app.touch(Touch::Down(x, y), &f, 2);
+        app.touch(Touch::Move(x - 100.0, y), &f, 4);
+        app.touch(Touch::Up, &f, 6);
+        app.compose(&mut c, &f, &i, "12:00", 6);
+        assert_eq!(app.state.notice_open, Some(0), "the row is open");
+        // The delete button is on the right of that row.
+        let row = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::NoticeRow(0)).expect("the row").rect;
+        let delete = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::NoticeDelete(0)).expect("the delete button").rect;
+        assert!(delete.x > row.x, "delete is on the right");
+        tap(&mut app, &f, &i, Action::NoticeDelete(0));
+        assert_eq!(app.state.notices, ["first notice"], "the swept row is gone");
+        assert_eq!(app.state.notice_open, None);
+    }
+
+    #[test]
+    fn notification_rows_scroll_when_they_do_not_fit() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        for at in 0..20 {
+            app.say(&format!("notice {at}"), at);
+        }
+        app.act(Action::Open(Screen::Control), 0);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let (x, y) = spot(&mut app, &f, &i, Action::NoticeRow(0));
+        app.touch(Touch::Down(x, y), &f, 1);
+        app.touch(Touch::Move(x, y - 120.0), &f, 3);
+        app.touch(Touch::Up, &f, 5);
+        assert!(app.state.notice_scroll > 0.0, "the list moves under the finger");
+        assert!(app.state.notice_open.is_none(), "a vertical drag does not open a delete button");
     }
 
     #[test]
@@ -491,7 +526,7 @@ mod tests {
         let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
         let px = |c: &Canvas, x: usize, y: usize| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec();
         // The page shows beside the panel and above it, blurred and dimmed;
-        // below the panel's end the page is the page, with no overlay on it.
+        // the panel now runs all the way to the foot.
         for (x, y) in [(W as usize - 10, 120usize), (10usize, 300usize)] {
             let want: Vec<f32> = px(blurred, x, y).iter().map(|v| f32::from(*v) * CONTROL_KEEP).collect();
             let got = px(&over, x, y);
@@ -501,9 +536,9 @@ mod tests {
         }
         let row = W as usize * 4;
         let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
-        let foot = app.height as usize + 60;
-        assert!(foot < H as usize, "the panel ends above the foot of the screen");
-        assert_eq!(line(&over, foot), line(&plain, foot), "the page below the panel is the page, not the overlay");
+        assert_eq!(app.height as usize, H as usize, "the panel reaches the foot of the screen");
+        let foot = H as usize - 40;
+        assert_ne!(line(&over, foot), line(&plain, foot), "the panel covers the page at the foot");
     }
 
     #[test]

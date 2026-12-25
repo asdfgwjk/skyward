@@ -37,9 +37,10 @@ impl App {
         self.bright.set(true, now);
     }
 
-    /// A touch the WPE browser consumed: the browser sits outside the pages'
-    /// touch path, so it must still postpone the idle screen-off itself.
-    pub fn browser_activity(&mut self, now: u64) {
+    /// A touch the driver read outside the pages' own touch path, such as
+    /// the status-bar pull for the control center: it still postpones the
+    /// idle screen-off.
+    pub fn activity(&mut self, now: u64) {
         self.stir(now);
     }
 

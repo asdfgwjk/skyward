@@ -7,7 +7,7 @@ pub const VIEW_WIDTH: i32 = 360;
 pub const VIEW_HEIGHT: i32 = 700;
 pub const FRAME_WIDTH: u32 = 1080;
 pub const FRAME_HEIGHT: u32 = 2100;
-/// The WPE browser's start page, served by the recovery on loopback for the
+/// The browser's start page, served by the recovery on loopback for the
 /// AERA browser's home button.
 pub const BROWSER_HOME_URL: &str = "http://127.0.0.1:38999/start.html";
 /// How close to the bottom edge a swipe-up starts, in dp.
@@ -124,7 +124,7 @@ pub(super) fn map_viewport_point(rect: Rect, full_h: f32, x: f32, y: f32) -> (i3
     ((nx * VIEW_WIDTH as f32) as i32, (ny * VIEW_HEIGHT as f32) as i32)
 }
 
-/// What the address bar asks for, as the WPE browser did: a URL made whole,
+/// What the address bar asks for, as the old browser did: a URL made whole,
 /// or a Baidu search for words that are not a host. AERA's own address check
 /// only takes URLs, so search terms are turned into one here.
 pub(super) fn browser_address(raw: &str) -> Option<String> {
@@ -224,7 +224,7 @@ impl App {
         }
     }
 
-    /// Put a visited web address at the front of the history, as the WPE
+    /// Put a visited web address at the front of the history, as the old
     /// browser did: only HTTP(S), no consecutive duplicate, kept in order.
     fn remember_browser_visit(&mut self, uri: &str) {
         let history = &mut self.state.browser_history;

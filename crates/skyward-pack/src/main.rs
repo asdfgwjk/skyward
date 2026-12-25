@@ -82,6 +82,11 @@ enum Cmd {
         /// rules or MTP rules stay. `--keep prop.default`, for instance.
         #[arg(long = "keep", value_name = "RAMDISK")]
         keep: Vec<String>,
+        /// A file to remove from the base image's ramdisk, such as a
+        /// component this build no longer carries: `--without
+        /// skyward/libskyward_wpe_download.so`.
+        #[arg(long = "without", value_name = "RAMDISK")]
+        without: Vec<String>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -139,7 +144,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, also, also_link, keep, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, also, also_link, keep, without: removed, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -153,6 +158,14 @@ fn main() -> Result<()> {
             // What is left as the base has it: a build on another recovery
             // keeps that recovery's own init rules where it says to.
             let kept = |path: &str| keep.iter().any(|k| k == path);
+            for path in &removed {
+                if path.is_empty() || path.starts_with('/') || path.split('/').any(|part| part.is_empty() || part == "..") {
+                    anyhow::bail!("--without names a path inside the ramdisk, not {path:?}");
+                }
+                if rd.remove(path) {
+                    println!("without {path}");
+                }
+            }
             let put = |rd: &mut Ramdisk, name: &str, mode: u32, data: Vec<u8>| {
                 if kept(name) {
                     println!("kept {name}, as the base image has it");

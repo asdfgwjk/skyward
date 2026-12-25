@@ -19,7 +19,6 @@ use crate::settings;
 use crate::systems;
 use crate::updates;
 use crate::wipe::{self, Eraser, Measurer, Step};
-mod browser_host;
 use crate::wlan;
 use anyhow::{anyhow, ensure, Context, Result};
 use skyward_block::fsck::Fixed;
@@ -1501,22 +1500,6 @@ struct Sheet {
     closing: bool,
 }
 
-/// The WPE browser bundle work under way: the worker that downloads and
-/// unpacks it on a thread of its own, and the progress the prompt shows,
-/// so a new event does not rewrite the sheet with nothing new to say.
-struct WpeWork {
-    worker: crate::wpe_test::Worker,
-    /// The work was asked to stop: the worker is ending, and the prompt is
-    /// already put away.
-    cancelling: bool,
-    phase: crate::wpe_test::Phase,
-    index: usize,
-    total_chunks: usize,
-    done: u64,
-    total: u64,
-    temporary: bool,
-}
-
 struct Pages<'a> {
     cfg: &'a DeviceConfig,
     /// The phone's own programs that the recovery keeps running.
@@ -1571,14 +1554,6 @@ struct Pages<'a> {
     /// The control center pulled down from the status bar, while the finger
     /// holds it.
     sheet: Option<Sheet>,
-    /// The sheet's gesture came from the browser's multi-finger stream. The
-    /// paired single-finger Touch events (finger 0) must be swallowed until
-    /// its Touch::Up, or the control-center page would see them duplicated.
-    sheet_from_finger: bool,
-    /// Finger 0 went down on the recording pill while the WPE browser stands:
-    /// its Touch stream goes to the pages' pill, and its Finger stream must
-    /// not also reach the page or window.
-    browser_record_finger: bool,
     /// The frames the screen is being written out as, while it records.
     /// The password typed on the unlock page, to be kept once it opens what
     /// it was typed for, where the user asked it to be.
@@ -1686,22 +1661,10 @@ struct Pages<'a> {
     cellular_traffic_at: Option<Instant>,
     /// The last cellular byte counters, for the speed between samples.
     cellular_traffic_last: Option<(u64, u64)>,
-    /// The WPE browser runtime's download or unpacking, while it runs.
-    wpe_worker: Option<WpeWork>,
-    /// The WPE browser session, while it stands over the pages.
-    wpe_browser: Option<crate::wpe_browser_ui::Browser>,
     /// The sandboxed AERA browser, while its page is open.
     browser: Option<browser::Worker>,
     /// Where the second finger of a browser pinch last was, in page coordinates.
     browser_finger1: Option<(i32, i32)>,
-    /// The verified bundle root the WPE browser was launched from.
-    wpe_root: PathBuf,
-    /// Whether the pages' own overlays cover the WPE browser.
-    wpe_overlay: bool,
-    /// Whether a toast showed at the last browser frame.
-    wpe_toast: bool,
-    /// Confirmations already given for a temporary-folder download.
-    wpe_temp_confirms: u8,
     /// The install that asked for the new slot to be patched would have
     /// left once it finished; it waits for the patch.
     auto_root_leaves: bool,
@@ -2020,8 +1983,6 @@ impl<'a> Pages<'a> {
             blanked: false,
             last_tap: None,
             sheet: None,
-            sheet_from_finger: false,
-            browser_record_finger: false,
             pending_code: None,
             remember_tried: false,
             fastboot,
@@ -2073,14 +2034,8 @@ impl<'a> Pages<'a> {
             cellular_reconnect_at: None,
             cellular_traffic_at: None,
             cellular_traffic_last: None,
-            wpe_worker: None,
-            wpe_browser: None,
             browser: None,
             browser_finger1: None,
-            wpe_root: PathBuf::from(crate::wpe_test::ROOT),
-            wpe_overlay: false,
-            wpe_toast: false,
-            wpe_temp_confirms: 0,
             auto_root_leaves: false,
             auto_root_slots: Vec::new(),
             merge_leaves: false,
@@ -2317,8 +2272,6 @@ impl<'a> Pages<'a> {
             self.app.set_fastboot(running, link);
             self.port_at = Instant::now();
         }
-        self.wpe_told(now)?;
-        self.browser_told(now)?;
         self.aera_browser_told(now);
         let (lit, shown) = self.show(now)?;
         self.wait(sleeper, uevents, now, lit, shown)?;
@@ -2578,74 +2531,13 @@ impl<'a> Pages<'a> {
 
     fn show(&mut self, now: u64) -> Result<(bool, bool)> {
         let panel = self.app.panel(now);
-        // The browser stands over the pages, and the pages' overlays over
-        // it: whichever of the two is on top is the one composed, and a
-        // change of top redraws.
-        let overlay = self.wpe_browser.is_some() && self.app.overlay_open(now);
-        if overlay != self.wpe_overlay {
-            self.wpe_overlay = overlay;
-            if overlay {
-                if let Some(browser) = &mut self.wpe_browser {
-                    browser.cancel_finger(now);
-                }
-                self.app.redraw();
-            } else if let Some(browser) = &mut self.wpe_browser {
-                browser.mark_dirty();
-            }
-        }
-        let browser_visible = self.wpe_browser.is_some() && !overlay;
-        // A power menu that is the only overlay keeps the browser as its
-        // ground. Without this the menu is composed over the pages' own
-        // home page, so the home group pop-up the browser was opened from
-        // reappears behind the card.
-        let power_under_browser = overlay && self.wpe_browser.is_some() && self.app.power_menu_alone();
-        let toast = self.app.toast(now).map(str::to_string);
-        if toast.is_some() != self.wpe_toast {
-            self.wpe_toast = toast.is_some();
-            if let Some(browser) = &mut self.wpe_browser {
-                browser.mark_dirty();
-            }
-        }
         let mut shown = false;
         if panel.is_some() {
             // A display turned off comes on again with a frame drawn for it.
-            // The browser redraws on its own changes and on the pages' —
-            // the clock turning, a battery reading — so its status bar stays
-            // live between snapshot frames.
             let app_dirty = self.app.take_dirty();
-            let browser_dirty = browser_visible && self.wpe_browser.as_mut().is_some_and(|b| b.needs_draw(now));
-            if app_dirty || browser_dirty || !self.surface.is_on() {
+            if app_dirty || !self.surface.is_on() {
                 let t0 = Instant::now();
-                if browser_visible {
-                    let theme = self.app.theme();
-                    let bar = self.app.bar(&self.shown_clock, &self.info);
-                    if let Some(browser) = &mut self.wpe_browser {
-                        browser.draw(&mut self.screen, &theme, &self.fonts, &bar, toast.as_deref(), now);
-                    }
-                    if self.recorder.is_some() {
-                        // The take holds the browser page without the pill;
-                        // the panel gets the pill over that same frame.
-                        if let Some(rec) = &self.recorder {
-                            rec.push(&self.screen);
-                        }
-                        self.app.paint_record_pill(&mut self.screen, &self.fonts);
-                    }
-                } else if power_under_browser {
-                    let theme = self.app.theme();
-                    let bar = self.app.bar(&self.shown_clock, &self.info);
-                    if let Some(browser) = &mut self.wpe_browser {
-                        browser.draw(&mut self.screen, &theme, &self.fonts, &bar, toast.as_deref(), now);
-                    }
-                    self.app.compose_power_over(&mut self.screen, &self.fonts, now);
-                    if self.recorder.is_some() {
-                        // The take holds the browser and the power menu; the
-                        // panel gets the pill over that same frame.
-                        if let Some(rec) = &self.recorder {
-                            rec.push(&self.screen);
-                        }
-                        self.app.paint_record_pill(&mut self.screen, &self.fonts);
-                    }
-                } else if self.recorder.is_some() {
+                if self.recorder.is_some() {
                     // The take gets the page without the pill; the panel gets
                     // the pill over that same frame afterwards.
                     self.app.compose_for_recording(&mut self.screen, &self.fonts, &self.info, &self.shown_clock, now);
@@ -2707,19 +2599,7 @@ impl<'a> Pages<'a> {
         // gets at least a millisecond.
         let floor = if shown { 0 } else { 1 };
         let until_due = self.app.deadline(now).map(|d| d.saturating_sub(now) as i32);
-        let wpe_active = self.wpe_browser.is_some() && lit;
-        let wpe_cap = if !wpe_active {
-            1000
-        } else if self.wpe_overlay {
-            100
-        } else {
-            self.wpe_browser
-                .as_ref()
-                .map_or(16, |b| b.present_due_in_ms(now).min(12) as i32)
-                .max(1)
-        };
-        let cap = if wpe_active { wpe_cap } else { 1000 };
-        let timeout = if ahead { 0 } else { until_due.map_or(cap, |t| t.clamp(floor, cap)) };
+        let timeout = if ahead { 0 } else { until_due.map_or(1000, |t| t.clamp(floor, 1000)) };
         sleeper.allow(self.may_sleep()?);
         let mut fds = vec![self.inputs.fd(), uevents.fd(), sleeper.fd()];
         if let Some(i) = &self.installer {
@@ -2785,12 +2665,6 @@ impl<'a> Pages<'a> {
         if let Some(w) = &self.cellular_worker {
             fds.push(w.fd());
         }
-        if let Some(w) = &self.wpe_worker {
-            fds.push(w.worker.fd());
-        }
-        if let Some(b) = &self.wpe_browser {
-            fds.push(b.event_fd());
-        }
         if let Some(b) = &self.browser {
             fds.push(b.fd());
         }
@@ -2826,8 +2700,6 @@ impl<'a> Pages<'a> {
             || self.app_reader.is_some()
             || !self.app_reads.is_empty()
             || self.cellular_worker.is_some()
-            || self.wpe_worker.is_some()
-            || self.wpe_browser.is_some()
             || self.browser.is_some()
             || systems_busy;
         let joining = self.app.state.wlan.as_ref().and_then(|w| w.joined.as_ref()).is_some_and(|j| matches!(j.stage, Joining::Joining | Joining::Addressing));
@@ -4364,7 +4236,7 @@ impl Pages<'_> {
         if self.sheet.is_some() || y >= m.dp(48.0) {
             return false;
         }
-        self.app.browser_activity(now);
+        self.app.activity(now);
         let closing = self.app.screen() == Screen::Control;
         self.sheet = Some(Sheet { start_y: y, offset: 0.0, closing });
         if !closing {
@@ -4372,13 +4244,6 @@ impl Pages<'_> {
             // compose drawing it; the app is on the control center
             // from the first frame, over the page it hides.
             self.app.open_over(Screen::Control);
-            if self.wpe_browser.is_some() {
-                // The WPE browser is outside the pages' stack. Without
-                // this the control center would draw the App's home page
-                // under its glass and hide the browser. The browser's
-                // last composed panel is what the shade comes down over.
-                self.app.set_control_under_canvas(self.screen.clone());
-            }
             self.app.reveal_control(0.0);
         }
         self.app.refresh();
@@ -4395,7 +4260,7 @@ impl Pages<'_> {
         // into the status bar: the page shows below the finger
         // and not a row higher.
         self.app.reveal_control(y);
-        self.app.browser_activity(now);
+        self.app.activity(now);
         true
     }
 
@@ -4415,53 +4280,24 @@ impl Pages<'_> {
             self.app.close_over();
         }
         self.app.refresh();
-        self.app.browser_activity(now);
+        self.app.activity(now);
         true
     }
 
     /// A touch on the status bar pulls the control center down with the
     /// finger, and lets it go up again where it was let go: the page drawn
     /// under it is the one the pull reveals. Gives whether the touch was the
-    /// pull's. The browser takes the multi-finger stream, so when it owns
-    /// the panel the pull is read from Finger; its paired Touch stream is
-    /// swallowed until that finger's Touch::Up.
+    /// pull's.
     fn sheet_holds(&mut self, ev: &Event) -> bool {
-        // The browser's prompt sits over everything; the lock screen is
-        // dragged by the sheet's own finger.
-        if self.app.browser_prompt_open() || self.app.screen() == Screen::Lock {
+        // The lock screen is dragged by the sheet's own finger, not this one.
+        if self.app.screen() == Screen::Lock {
             return false;
         }
-        let browser = self.wpe_browser.is_some();
-        if browser {
-            // The sheet's paired Touch events are not the browser's, and
-            // must not reach the control-center page under the finger.
-            if let Event::Touch(touch, _) = ev
-                && (self.sheet.is_some() || self.sheet_from_finger)
-            {
-                if matches!(touch, Touch::Up) {
-                    self.sheet_from_finger = false;
-                }
-                return true;
-            }
-            match ev {
-                Event::Finger(FingerTouch::Down(0, _, y), at) => {
-                    let started = self.sheet_down(*y, *at);
-                    if started {
-                        self.sheet_from_finger = true;
-                    }
-                    started
-                }
-                Event::Finger(FingerTouch::Move(0, _, y), at) => self.sheet_move(*y, *at),
-                Event::Finger(FingerTouch::Up(0), at) => self.sheet_up(*at),
-                _ => false,
-            }
-        } else {
-            match ev {
-                Event::Touch(Touch::Down(_, y), at) => self.sheet_down(*y, *at),
-                Event::Touch(Touch::Move(_, y), at) => self.sheet_move(*y, *at),
-                Event::Touch(Touch::Up, at) => self.sheet_up(*at),
-                _ => false,
-            }
+        match ev {
+            Event::Touch(Touch::Down(_, y), at) => self.sheet_down(*y, *at),
+            Event::Touch(Touch::Move(_, y), at) => self.sheet_move(*y, *at),
+            Event::Touch(Touch::Up, at) => self.sheet_up(*at),
+            _ => false,
         }
     }
 
@@ -4497,80 +4333,24 @@ impl Pages<'_> {
                     Vec::new()
                 }
                 Incoming::Input(Event::Finger(t, at)) => {
-                    // The browser takes every finger while it stands and no
-                    // overlay covers it; the keys stay the phone's, except
-                    // back, which is the browser's own. The recording pill
-                    // over it is the pages', so its finger is kept from the
-                    // page and its paired Touch stream does the pill's work.
-                    if self.wpe_browser.is_some() && self.app.display_on() && !self.app.overlay_open(now) {
-                        self.app.browser_activity(now);
-                        if let FingerTouch::Down(0, x, y) = &t {
-                            self.browser_record_finger = self.app.record_pill_at(*x, *y);
-                        }
-                        if self.browser_record_finger {
-                            Vec::new()
-                        } else {
-                            match self.wpe_browser.as_mut().map(|b| b.touch(t, at)) {
-                                Some(true) => vec![Effect::Haptic],
-                                _ => Vec::new(),
-                            }
-                        }
-                    } else if self.app.display_on()
+                    // The AERA browser takes the second finger of a pinch
+                    // directly while its page and no overlay cover the panel.
+                    if self.app.display_on()
                         && self.app.screen() == Screen::BrowserPage
                         && self.browser.is_some()
                         && !self.app.overlay_open(now)
                     {
-                        self.app.browser_activity(now);
+                        self.app.activity(now);
                         self.browser_finger(t);
-                        Vec::new()
-                    } else {
-                        self.browser_record_finger = false;
-                        Vec::new()
-                    }
-                }
-                Incoming::Input(Event::Touch(t, at)) => {
-                    if self.wpe_browser.is_some() && self.app.display_on() && !self.app.overlay_open(now) {
-                        self.app.browser_activity(now);
-                        if self.browser_record_finger {
-                            let effects = self.app.touch(t, &self.fonts, at);
-                            if matches!(t, Touch::Up) {
-                                self.browser_record_finger = false;
-                            }
-                            effects
-                        } else {
-                            Vec::new()
-                        }
-                    } else {
-                        self.browser_record_finger = false;
-                        match self.double_tap(t, now) {
-                            Some(effects) => effects,
-                            None => self.app.touch(t, &self.fonts, at),
-                        }
-                    }
-                }
-                Incoming::Input(Event::Key(skyward_ui::app::Key::Back, true))
-                    if self.wpe_browser.is_some() && !self.app.overlay_open(now) =>
-                {
-                    self.app.browser_activity(now);
-                    if let Some(browser) = &mut self.wpe_browser {
-                        browser.hardware_back(now);
                     }
                     Vec::new()
                 }
-                Incoming::Input(Event::Key(k, true)) => {
-                    let effects = self.app.key(k, now);
-                    if self.wpe_browser.is_some() && !self.app.overlay_open(now) {
-                        self.app.keys_off();
-                    }
-                    effects
-                }
-                Incoming::Input(Event::Key(k, false)) => {
-                    let effects = self.app.key_up(k, now);
-                    if self.wpe_browser.is_some() && !self.app.overlay_open(now) {
-                        self.app.keys_off();
-                    }
-                    effects
-                }
+                Incoming::Input(Event::Touch(t, at)) => match self.double_tap(t, now) {
+                    Some(effects) => effects,
+                    None => self.app.touch(t, &self.fonts, at),
+                },
+                Incoming::Input(Event::Key(k, true)) => self.app.key(k, now),
+                Incoming::Input(Event::Key(k, false)) => self.app.key_up(k, now),
             };
             // What the pages ask for in answer to the work done goes on
             // after it.
@@ -4901,13 +4681,6 @@ impl Pages<'_> {
                     self.app.lsp_toggle_failed(format!("{e:#}"));
                 }
             },
-            Effect::Browser => self.start_browser(now)?,
-            Effect::BrowserCancel => self.cancel_browser_work(now),
-            Effect::BrowserRetry => self.retry_browser(now)?,
-            Effect::BrowserTempConfirm => {
-                self.wpe_temp_confirms = self.wpe_temp_confirms.saturating_add(1);
-                self.start_browser(now)?;
-            }
             Effect::StartBrowser => {
                 self.sync_cellular_dns()?;
                 self.browser = None;

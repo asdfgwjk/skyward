@@ -15,8 +15,9 @@
 #       build on another recovery image instead of the stock one, its
 #       ramdisk the base: CONFIG= names the device configuration to write
 #       (default devices/PLQ110.toml), KEEP=a,b leaves those ramdisk
-#       files as the base has them, and BINARY=/SYSTEM_INIT= carry given
-#       programs instead of the ones built here.
+#       files as the base has them, BINARY=/SYSTEM_INIT= carry given
+#       programs instead of the ones built here, and WITHOUT=a,b removes
+#       components the base image still holds.
 #   SKYWARD_BUILD_TAG=theme-home-0.6.2-r29-online-update ./scripts/build-plq110.sh
 #       name the release this image is for; it lets the online updater
 #       order builds of one version. A tree checked out at a release tag
@@ -57,6 +58,8 @@ STOCK=${STOCK:-$BUILD/stock-recovery-plq110.img}
 BASELINE=${BASELINE:-}
 CONFIG=${CONFIG:-$REPO/devices/PLQ110.toml}
 KEEP=${KEEP:-}
+# Components a build stopped carrying: files the base image may still hold.
+WITHOUT=${WITHOUT:-skyward/libskyward_wpe_download.so,skyward/libskyward_wpe_hook.so}
 BINARY=${BINARY:-}
 SYSTEM_INIT=${SYSTEM_INIT:-}
 OUT=${OUT:-$REPO/skyward-plq110-0.6.2-ossi.img}
@@ -181,7 +184,6 @@ set -- recovery \
     --also resources/fonts/NotoColorEmoji.ttf:skyward/NotoColorEmoji.ttf:0644 \
     --also resources/fonts/NotoColorEmojiFlags.ttf:skyward/NotoColorEmojiFlags.ttf:0644 \
     --also resources/fonts/NotoColorEmoji-OFL.txt:skyward/NotoColorEmoji-OFL.txt:0644 \
-    --also resources/wpe/libskyward_wpe_download.so:skyward/libskyward_wpe_download.so:0644 \
     --also resources/cellular/libqcril_trace.so:system/lib64/libqcril_trace.so:0644 \
     --also resources/cellular/libpm_log.so:system/lib64/libpm_log.so:0644 \
     --also resources/cellular/libqcrild_binder_init.so:system/lib64/libqcrild_binder_init.so:0644 \
@@ -201,6 +203,11 @@ if [ -n "${SEVEN_ZIP:-}" ]; then
     fi
 fi
 # Files the base image keeps as they are, set after everything else.
+if [ -n "$WITHOUT" ]; then
+    for path in $(printf '%s' "$WITHOUT" | tr ',' ' '); do
+        set -- "$@" --without "$path"
+    done
+fi
 if [ -n "$KEEP" ]; then
     for path in $(printf '%s' "$KEEP" | tr ',' ' '); do
         set -- "$@" --keep "$path"

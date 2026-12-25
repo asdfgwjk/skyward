@@ -116,17 +116,6 @@ impl App {
         self.power_menu.is_some()
     }
 
-    /// Whether the power menu is the only pages' overlay standing, so the
-    /// browser can put its own frame under it instead of the page (and the
-    /// pop-up) the browser was opened from.
-    pub fn power_menu_alone(&self) -> bool {
-        self.power_menu.is_some()
-            && self.browser_prompt.is_none()
-            && self.charging.is_none()
-            && self.screen() != Screen::Lock
-            && !(self.screen() == Screen::Control && self.control_under.is_some())
-    }
-
     /// A key while the menu is up: the volume keys move the light, the
     /// power key takes what it is on, and Back goes back to the menu or
     /// puts it away.
@@ -353,19 +342,6 @@ fn soft_ground(picture: &Canvas, w: u32, h: u32) -> Canvas {
 mod tests {
     use super::*;
     use crate::app::testing::*;
-
-    #[test]
-    fn the_power_menu_is_alone_until_another_overlay_joins_it() {
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        assert!(!app.power_menu_alone());
-        app.act(Action::HomeGroup(HomeGroupId::Section(1)), 0);
-        app.show_power_menu(0);
-        assert!(app.power_menu_alone(), "a home pop-up is not another overlay");
-        app.show_browser_prompt(crate::lang::same("WPE"), "Downloading.".into(), vec![vec![]], 0);
-        assert!(!app.power_menu_alone(), "the browser prompt stands with the power menu");
-        app.close_browser_prompt(0);
-        assert!(app.power_menu_alone());
-    }
 
     #[test]
     fn the_power_menu_can_use_the_browser_frame_as_its_ground() {

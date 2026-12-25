@@ -380,9 +380,7 @@ impl App {
         self.compose_record_pill(out, f);
     }
 
-    /// Whether a point is on the recording pill drawn over the panel. The
-    /// WPE browser leaves these touches to the pages, so its own gestures
-    /// and page never see them.
+    /// Whether a point is on the recording pill drawn over the panel.
     pub fn record_pill_at(&self, x: f32, y: f32) -> bool {
         self.state.record.on && self.record_hits.is_some_and(|(body, _, _)| body.contains(x, y))
     }
@@ -497,10 +495,6 @@ impl App {
             if self.screen() != Screen::Control {
                 widgets::status_bar(out, &full_t, f, &self.bar(clock, info), full_t.pal.status);
             }
-            if let Some((text, _)) = &self.toast {
-                widgets::toast(out, &full_t, f, text, self.state.record.on);
-            }
-            self.compose_browser_prompt(out, f, now);
             return;
         }
         if self.morph.is_some() {
@@ -541,9 +535,6 @@ impl App {
         if self.screen() != Screen::Control {
             widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
         }
-        if let Some((text, _)) = &self.toast {
-            widgets::toast(out, &t, f, text, self.state.record.on);
-        }
         // The edge-swipe cue over the home page's pop-up lies above its
         // dimmed page and card, as the gesture is above the page.
         if self.screen() == Screen::Home && self.state.home_group.is_some() {
@@ -557,7 +548,6 @@ impl App {
         }
         // The prompt is above the page pop-up, the back cue and a shrink,
         // as its touch handling already is.
-        self.compose_browser_prompt(out, f, now);
     }
 
     /// Fold a page opened from the home pop-up back into its tile: the page
@@ -714,10 +704,6 @@ impl App {
         draw_card_header(&mut c, &t, f, &card, &title, &buttons, self.pressing());
         out.lay_rounded(&c, card.x, card.y, card.radius);
         widgets::status_bar(out, &full, f, &self.bar(clock, info), full.pal.status);
-        if let Some((text, _)) = &self.toast {
-            widgets::toast(out, &full, f, text, self.state.record.on);
-        }
-        self.compose_browser_prompt(out, f, now);
     }
 
     /// Compose the active content pane onto `out` (width `pane_w()`), including
@@ -1166,9 +1152,6 @@ impl App {
         if self.screen() != Screen::Control {
             widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
         }
-        if let Some((text, _)) = &self.toast {
-            widgets::toast(out, &t, f, text, self.state.record.on);
-        }
     }
 
     /// Put the page back where it rests, for a page just opened or returned
@@ -1224,6 +1207,8 @@ impl App {
     }
 
     pub fn say(&mut self, text: &str, now: u64) {
+        self.state.notices.insert(0, text.to_string());
+        self.state.notice_open = None;
         self.toast = Some((text.to_string(), now + TOAST_MS));
         self.dirty = true;
     }

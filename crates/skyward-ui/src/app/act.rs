@@ -7,10 +7,6 @@ impl App {
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
         match action {
-            Action::Browser => return vec![Effect::Browser],
-            Action::BrowserCancel => return vec![Effect::BrowserCancel],
-            Action::BrowserRetry => return vec![Effect::BrowserRetry],
-            Action::BrowserTempConfirm => return vec![Effect::BrowserTempConfirm],
             // The baseband experiment is started only when asked, and its
             // switch does nothing while the runtime is working on it.
             Action::CellularToggle => match &self.state.cellular {
@@ -100,6 +96,21 @@ impl App {
                 self.refresh();
             }
             Action::CellularPickData(_) => {}
+            Action::NoticeRow(index) => {
+                if self.state.notice_open == Some(index) {
+                    self.state.notice_open = None;
+                    self.refresh();
+                }
+                return Vec::new();
+            }
+            Action::NoticeDelete(index) => {
+                if index < self.state.notices.len() {
+                    self.state.notices.remove(index);
+                    self.state.notice_open = None;
+                    self.refresh();
+                }
+                return Vec::new();
+            }
             Action::PowerMenuClose => {
                 self.close_power_menu();
                 return Vec::new();
@@ -121,9 +132,6 @@ impl App {
                 return self.arrive_at(s);
             }
             Action::Open(s) => {
-                if s == Screen::Browser {
-                    return self.act(Action::Browser, now);
-                }
                 if self.screen() == Screen::BrowserPage {
                     self.state.browser.menu = false;
                 }
@@ -1645,7 +1653,6 @@ impl App {
             Screen::Serve => &mut self.state.serve_dir,
             Screen::Fetch => &mut self.state.fetch_url,
             Screen::Modules => &mut self.state.modules_search,
-            Screen::Browser => unreachable!("the browser is an overlay, not a typing page"),
             Screen::WlanStatic => match self.state.static_field {
                 Field::Address => &mut self.state.static_ip.address,
                 Field::Mask => &mut self.state.static_ip.mask,
