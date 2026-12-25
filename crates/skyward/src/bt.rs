@@ -373,7 +373,13 @@ fn start_bluez() -> Result<()> {
     for dir in ["/run/dbus", "/run/udev", "/var/run", "/var/lib/bluetooth"] {
         fs::create_dir_all(dir).with_context(|| format!("make {dir}"))?;
     }
-    start_program(DBUS_PROGRAM, &[&format!("--config-file={DBUS_CONFIG}"), "--nofork", "--nopidfile"], "D-Bus daemon", Vec::new())?;
+    let bluez_libraries = vec!["/usr/lib/aarch64-linux-gnu".to_string()];
+    start_program(
+        DBUS_PROGRAM,
+        &[&format!("--config-file={DBUS_CONFIG}"), "--nofork", "--nopidfile"],
+        "D-Bus daemon",
+        bluez_libraries.clone(),
+    )?;
     let until = Instant::now() + Duration::from_secs(3);
     while !Path::new(DBUS_SOCKET).exists() {
         if Instant::now() >= until {
@@ -383,7 +389,7 @@ fn start_bluez() -> Result<()> {
     }
     note("the system D-Bus is listening");
 
-    start_program(BLUEZ_PROGRAM, &["--nodetach"], "BlueZ daemon", Vec::new())?;
+    start_program(BLUEZ_PROGRAM, &["--nodetach"], "BlueZ daemon", bluez_libraries)?;
     let until = Instant::now() + Duration::from_secs(5);
     let mut last = String::new();
     loop {
@@ -396,6 +402,7 @@ fn start_bluez() -> Result<()> {
                 "org.freedesktop.DBus.NameHasOwner",
                 "string:org.bluez",
             ])
+            .env("LD_LIBRARY_PATH", "/usr/lib/aarch64-linux-gnu")
             .output();
         match answer {
             Ok(out) if out.status.success() => {
