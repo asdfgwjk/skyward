@@ -176,26 +176,6 @@ oneshot = true
 user = "root"
 groups = ["root", "system", "wakelock", "graphics"]
 
-# The vendor Bluetooth HAL: the stock userspace transport for this phone's
-# WCN7861 controller. It downloads the firmware the kernel's legacy qca
-# line discipline does not know and powers the UART through /dev/btpower.
-# This service only registers the AIDL interface; the recovery's Bluetooth
-# worker initializes it when the experimental tile is turned on.
-[[service]]
-path = "/vendor/bin/hw/android.hardware.bluetooth@aidl-service-qti"
-libraries = ["/system/lib64", "/vendor/lib64", "/vendor/lib64/hw"]
-user = "root"
-groups = ["root", "system", "bluetooth", "net_raw", "wakelock"]
-registers = [
-    "android.hardware.bluetooth.IBluetoothHci/default",
-    "android.hardware.bluetooth.finder.IBluetoothFinder/default",
-    "vendor.qti.hardware.bluetooth_sar.IBluetoothSar/default",
-    "vendor.qti.hardware.bttpi.IBtTpi/default",
-    "android.hardware.bluetooth.lmp_event.IBluetoothLmpEvent/default",
-    "android.hardware.bluetooth.audio.IBluetoothAudioProviderFactory/default",
-    "vendor.qti.hardware.fm.IFmHci/default",
-]
-
 # The touchscreen's frames are carried by the HBP core to its report device;
 # OPLUS's own recovery init.rc starts this service, which turns them into
 # touches. It runs without waiting on registration, so a failure cannot hold

@@ -26,6 +26,7 @@ const FIRMWARE_PATH: &str = "/sys/module/firmware_class/parameters/path";
 /// callbacks. The AIDL calls are made with the mark of the installed
 /// system's libbinder; the recovery's service directory is still asked
 /// with its own mark.
+const HAL_PROGRAM: &str = "/vendor/bin/hw/android.hardware.bluetooth@aidl-service-qti";
 const HAL_SERVICE: &str = "android.hardware.bluetooth.IBluetoothHci/default";
 const HAL_INTERFACE: &str = "android.hardware.bluetooth.IBluetoothHci";
 const CALLBACK_INTERFACE: &str = "android.hardware.bluetooth.IBluetoothHciCallbacks";
@@ -89,6 +90,7 @@ impl Controller {
     fn enable(&self) -> Result<String> {
         install_firmware()?;
         self.load_modules()?;
+        start_hal()?;
         initialize_hal()
     }
 
@@ -228,6 +230,34 @@ impl Object<Binder> for Callbacks {
     }
 }
 
+/// Start the vendor HAL only when the switch is turned on. Starting it at
+/// boot was the change made in r228; keeping it off the boot path leaves
+/// the key services and data decryption as they were.
+fn start_hal() -> Result<()> {
+    if crate::services::running(HAL_PROGRAM).is_some() {
+        return Ok(());
+    }
+    let service = skyward_config::Service {
+        path: HAL_PROGRAM.to_string(),
+        args: Vec::new(),
+        libraries: vec!["/system/lib64".into(), "/vendor/lib64".into(), "/vendor/lib64/hw".into()],
+        oneshot: false,
+        ready_property: None,
+        ready_service: None,
+        registers: Vec::new(),
+        ready_hardware_service: None,
+        when: None,
+        user: Some("root".into()),
+        groups: vec!["root".into(), "system".into(), "bluetooth".into(), "net_raw".into(), "wakelock".into()],
+        capabilities: Vec::new(),
+    };
+    crate::services::start(&[skyward_programs::secure::Started::from(service)], None).context("start the vendor Bluetooth HAL")?;
+    note("the vendor Bluetooth HAL service was started");
+    Ok(())
+}
+
+/// Initialize the controller through the vendor HAL and wait for the
+/// callback that says its firmware and transport are ready.
 /// Initialize the controller through the vendor HAL and wait for the
 /// callback that says its firmware and transport are ready.
 fn initialize_hal() -> Result<String> {
