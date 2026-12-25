@@ -537,7 +537,7 @@ mod tests {
         let top = px(&out, W as usize / 2, (m.status_cy + m.dp(28.0) + m.dp(10.0)) as usize);
         assert!(top.iter().all(|&c| c < 60), "the heads-up notification is at the top: {top:?}");
         assert!(app.bar("12:00", &i).notice, "the status bar carries the notification mark");
-        assert_eq!(app.state.notices, ["已卸载"], "the words are kept as a notification");
+        assert_eq!(app.state.notices.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["已卸载"], "the words are kept as a notification");
         app.act(Action::Open(Screen::Control), 0);
         let mut center = Canvas::new(W, H);
         app.compose(&mut center, &f, &i, "12:00", 0);

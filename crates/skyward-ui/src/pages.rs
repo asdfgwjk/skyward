@@ -3725,7 +3725,8 @@ pub fn control(cx: &Ctx) -> Frame {
         c.text_top(&f.body, l.among("暂无通知", "暫無通知", "No notifications"), card_left, notice_top, m.dp(15.0), t.pal.subtitle, None);
     } else if notice_view_h > 0.0 {
         let mut list = Canvas::new(row_w.ceil().max(1.0) as u32, notice_view_h.ceil().max(1.0) as u32);
-        for (i, text) in s.notices.iter().enumerate() {
+        for (i, notice) in s.notices.iter().enumerate() {
+            let text = &notice.text;
             let top = i as f32 * (row_h + gap) - scroll;
             if top >= notice_view_h || top + row_h <= 0.0 {
                 continue;
@@ -3742,6 +3743,14 @@ pub fn control(cx: &Ctx) -> Frame {
             let ix = x + m.dp(18.0);
             list.fill_round_rect(ix, top + (row_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
             icons::glyph(&mut list, Icon::Bell, ix + icon_side / 2.0, top + row_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
+            if notice.count > 1 {
+                let badge = m.dp(18.0);
+                let bx = ix + icon_side - m.dp(3.0);
+                let by = top + (row_h - icon_side) / 2.0 + m.dp(3.0);
+                list.fill_circle(bx, by, badge / 2.0, RED);
+                let label = if notice.count > 99 { "99+".to_string() } else { notice.count.to_string() };
+                list.text_center_in(&f.badge, &label, bx, by, m.dp(10.0), white, badge - m.dp(2.0));
+            }
             let text_x = ix + icon_side + m.dp(16.0);
             let text_w = (row_w - m.dp(18.0) - icon_side - m.dp(16.0) - m.dp(14.0)).max(1.0);
             let px = m.dp(16.0);

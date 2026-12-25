@@ -15,6 +15,8 @@ mod decrypt;
 #[cfg(target_os = "android")]
 mod apps;
 #[cfg(target_os = "android")]
+mod audio_bridge;
+#[cfg(target_os = "android")]
 mod browser;
 #[cfg(target_os = "android")]
 mod cellular;
@@ -1104,6 +1106,9 @@ fn recovery() -> Result<()> {
                 let _ = skyward_sys::kmsg(&format!("usb after the modules: {}", skyward_sys::usb::status()));
             }
             let root = Path::new("/");
+            // A silent bridge for AERA's browser audio sink: without it the
+            // sink cannot start and videos never play in the browser.
+            audio_bridge::start();
             ui::run(&cfg, &programs, &root.join(ramdisk::FONT), &root.join(ramdisk::MONO), kept, request, Screen::Home, None)
         }
         #[cfg(not(target_os = "android"))]

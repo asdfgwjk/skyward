@@ -318,10 +318,12 @@ fn main() -> Result<()> {
                 "已保存",
                 "恢复 data 分区或内部存储需先完成「解密」",
                 "已替换 2 处",
+                "Load request cancelled",
+                "Load request cancelled",
             ] {
                 app.say(text, 0);
             }
-            app.state.notice_open = Some(0);
+            app.state.notice_open = Some(1);
             app.open_over(Screen::Control);
             let mut canvas = Canvas::new(w, h);
             app.compose(&mut canvas, &fonts, &info, "23:46", 0);

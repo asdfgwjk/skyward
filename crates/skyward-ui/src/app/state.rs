@@ -34,6 +34,20 @@ pub struct LspModule {
     pub enabled: bool,
 }
 
+/// One notification the recovery has said, with how many times the same
+/// words have come since it first did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub text: String,
+    pub count: u32,
+}
+
+impl Notice {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into(), count: 1 }
+    }
+}
+
 /// Choices the pages show and the user changes, and where installing
 /// stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,8 +61,9 @@ pub struct State {
     /// was given.
     pub tile_colors: Vec<String>,
     /// What the recovery has said since it started, newest first, for the
-    /// control center's notifications.
-    pub notices: Vec<String>,
+    /// control center's notifications; repeated words are one entry with
+    /// their count.
+    pub notices: Vec<Notice>,
     /// The notification whose delete button is open, if one is.
     pub notice_open: Option<usize>,
     /// How far the notification list is scrolled down.

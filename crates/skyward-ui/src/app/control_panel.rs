@@ -279,7 +279,7 @@ mod tests {
         app.state.data = Data::Open;
         app.say("first notice", 0);
         app.say("second notice", 1);
-        assert_eq!(app.state.notices, ["second notice", "first notice"], "newest first");
+        assert_eq!(app.state.notices.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["second notice", "first notice"], "newest first");
         app.act(Action::Open(Screen::Control), 0);
         let mut c = Canvas::new(W, H);
         app.compose(&mut c, &f, &i, "12:00", 0);
@@ -296,8 +296,26 @@ mod tests {
         let delete = app.frame(&f, &i).hits.iter().find(|h| h.action == Action::NoticeDelete(0)).expect("the delete button").rect;
         assert!(delete.x > row.x, "delete is on the right");
         tap(&mut app, &f, &i, Action::NoticeDelete(0));
-        assert_eq!(app.state.notices, ["first notice"], "the swept row is gone");
+        assert_eq!(app.state.notices.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["first notice"], "the swept row is gone");
         assert_eq!(app.state.notice_open, None);
+    }
+
+    #[test]
+    fn repeated_notifications_are_one_row_with_their_count() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.say("Load request cancelled", 0);
+        app.say("other notice", 1);
+        app.say("Load request cancelled", 2);
+        let texts: Vec<_> = app.state.notices.iter().map(|n| n.text.as_str()).collect();
+        assert_eq!(texts, ["Load request cancelled", "other notice"], "the repeated words move back to the top once");
+        assert_eq!(app.state.notices[0].count, 2, "the repeat is counted");
+        assert_eq!(app.state.notices[1].count, 1, "the other notice is untouched");
+        app.act(Action::Open(Screen::Control), 0);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let hits = app.frame(&f, &i).hits.iter().filter(|h| matches!(h.action, Action::NoticeRow(_))).count();
+        assert_eq!(hits, 2, "the control center shows two rows, not three");
     }
 
     #[test]
