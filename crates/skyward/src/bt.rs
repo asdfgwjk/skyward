@@ -9,8 +9,12 @@ use skyward_binder::serve::{Object, Objects};
 use skyward_binder::service;
 use skyward_binder::status::{self, Refusal};
 use skyward_config::DeviceConfig;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -38,7 +42,28 @@ const CALLBACK_INTERFACE: &str = "android.hardware.bluetooth.IBluetoothHciCallba
 /// IBluetoothHciCallbacks.
 const CLOSE: u32 = 1;
 const INITIALIZE: u32 = 2;
+const SEND_ACL: u32 = 3;
+const SEND_COMMAND: u32 = 4;
+const SEND_ISO: u32 = 5;
+const SEND_SCO: u32 = 6;
+const ACL_RECEIVED: u32 = 1;
+const EVENT_RECEIVED: u32 = 2;
 const INITIALIZATION_COMPLETE: u32 = 3;
+const ISO_RECEIVED: u32 = 4;
+const SCO_RECEIVED: u32 = 5;
+
+/// The marks the HCI virtual controller driver puts before each packet.
+const HCI_COMMAND: u8 = 0x01;
+const HCI_ACL: u8 = 0x02;
+const HCI_SCO: u8 = 0x03;
+const HCI_EVENT: u8 = 0x04;
+const HCI_ISO: u8 = 0x05;
+const HCI_VENDOR: u8 = 0xff;
+
+/// Bringing up an HCI device, as BlueZ's `hciconfig up` does it.
+const AF_BLUETOOTH: libc::c_int = 31;
+const BTPROTO_HCI: libc::c_int = 1;
+const HCIDEVUP: libc::c_int = 0x4004_48c9;
 
 #[derive(Clone, Copy)]
 pub enum Command {
@@ -63,7 +88,7 @@ impl Worker {
         let (commands, asked) = mpsc::channel();
         let (told, outcomes) = mpsc::channel();
         thread::Builder::new().name("bluetooth".into()).spawn(move || {
-            let controller = Controller { cfg };
+            let mut controller = Controller { cfg, bridge: None };
             while let Ok(command) = asked.recv() {
                 let on = matches!(command, Command::On);
                 let result = if on { controller.enable() } else { controller.disable() }.map_err(|e| format!("{e:#}"));
@@ -90,17 +115,42 @@ impl Worker {
 
 struct Controller {
     cfg: DeviceConfig,
+    bridge: Option<Bridge>,
 }
 
 impl Controller {
-    fn enable(&self) -> Result<String> {
+    fn enable(&mut self) -> Result<String> {
         install_firmware()?;
         self.load_modules()?;
         start_hal()?;
-        initialize_hal()
+        let (packets, waiting) = mpsc::channel();
+        let active = Arc::new(AtomicBool::new(false));
+        initialize_hal(packets, active.clone())?;
+        let bridge = match Bridge::start(waiting, active) {
+            Ok(bridge) => bridge,
+            Err(e) => {
+                let _ = close_hal();
+                return Err(e);
+            }
+        };
+        let up = match bridge.bring_up() {
+            Ok(()) => {
+                note("the virtual HCI device is up");
+                true
+            }
+            Err(e) => {
+                note(&format!("the virtual HCI device was made but did not come up: {e:#}"));
+                false
+            }
+        };
+        self.bridge = Some(bridge);
+        Ok(if up { "hci0 is up".into() } else { "hci0 was created".into() })
     }
 
-    fn disable(&self) -> Result<String> {
+    fn disable(&mut self) -> Result<String> {
+        if let Some(bridge) = self.bridge.take() {
+            bridge.stop();
+        }
         close_hal()?;
         Ok(String::new())
     }
@@ -120,7 +170,7 @@ impl Controller {
         let required = ["rfkill".to_string(), "bluetooth".to_string(), "hci_uart".to_string(), "btqca".to_string()];
         skyward_modules::load(&dirs, &required).context("load the Bluetooth HCI modules")?;
         // The vendor power driver and the codecs the vendor HAL expects.
-        for name in ["btpower", "btfmcodec", "btfm_slim_codec", "radio-i2c-rtc6226-qca"] {
+        for name in ["btpower", "btfmcodec", "btfm_slim_codec", "radio-i2c-rtc6226-qca", "hci_vhci"] {
             if let Err(e) = skyward_modules::load(&dirs, &[name.to_string()]) {
                 note(&format!("bluetooth module {name} was not loaded: {e:#}"));
             }
@@ -197,11 +247,13 @@ fn copy_tree(from: &Path, to: &Path) -> Result<usize> {
     Ok(count)
 }
 
-/// The callback object the vendor HAL holds while it initializes the
-/// controller. Only the initialization answer is used here; HCI packets
-/// will be carried by a later stage.
+/// The callback object the vendor HAL holds after it initializes the
+/// controller. HCI packets from the controller are handed to the bridge
+/// that writes them to the virtual HCI device.
 struct Callbacks {
     init: Arc<(Mutex<Option<i32>>, Condvar)>,
+    packets: Sender<Vec<u8>>,
+    active: Arc<AtomicBool>,
 }
 
 impl Object<Binder> for Callbacks {
@@ -219,8 +271,21 @@ impl Object<Binder> for Callbacks {
 
     fn call(&self, _with: &Binder, code: u32, read: &mut Reader) -> Result<Option<Parcel>, Refusal> {
         match code {
-            1 | 2 | 4 | 5 => {
-                let _ = read.blob();
+            ACL_RECEIVED | EVENT_RECEIVED | ISO_RECEIVED | SCO_RECEIVED => {
+                let data = read.blob().map_err(|e| Refusal::illegal_argument(e.to_string()))?;
+                if self.active.load(Ordering::Acquire) {
+                    let kind = match code {
+                        ACL_RECEIVED => HCI_ACL,
+                        EVENT_RECEIVED => HCI_EVENT,
+                        ISO_RECEIVED => HCI_ISO,
+                        SCO_RECEIVED => HCI_SCO,
+                        _ => unreachable!(),
+                    };
+                    let mut packet = Vec::with_capacity(data.len() + 1);
+                    packet.push(kind);
+                    packet.extend_from_slice(&data);
+                    let _ = self.packets.send(packet);
+                }
             }
             INITIALIZATION_COMPLETE => {
                 let value = read.i32().map_err(|e| Refusal::illegal_argument(e.to_string()))?;
@@ -278,13 +343,198 @@ fn start_program(path: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
+/// A kernel HCI device whose packets are carried by the vendor HAL, and
+/// the two directions of that bridge.
+struct Bridge {
+    hci: u16,
+    stop: Arc<AtomicBool>,
+    file: Arc<File>,
+    reader: Option<thread::JoinHandle<()>>,
+    writer: Option<thread::JoinHandle<()>>,
+}
+
+impl Bridge {
+    /// Open the virtual HCI driver, create its HCI device, read the id the
+    /// driver gives it, and start carrying packets in both directions.
+    fn start(packets: Receiver<Vec<u8>>, active: Arc<AtomicBool>) -> Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open("/dev/vhci")
+            .context("open /dev/vhci (is the hci_vhci driver there?)")?;
+        let file = Arc::new(file);
+        let hci = create_vhci(&file)?;
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let read = {
+            let file = file.clone();
+            let stop = stop.clone();
+            thread::Builder::new().name("bt-vhci-in".into()).spawn(move || read_vhci(&file, &stop))?
+        };
+        let write = {
+            let file = file.clone();
+            let stop = stop.clone();
+            thread::Builder::new().name("bt-vhci-out".into()).spawn(move || write_vhci(&file, packets, &stop))?
+        };
+        active.store(true, Ordering::Release);
+        note(&format!("the virtual HCI device is hci{hci}"));
+        Ok(Self { hci, stop, file, reader: Some(read), writer: Some(write) })
+    }
+
+    /// Bring the HCI device up the way a Bluetooth daemon does. This makes
+    /// the kernel HCI core send its setup commands through the bridge.
+    fn bring_up(&self) -> Result<()> {
+        let fd = unsafe { libc::socket(AF_BLUETOOTH, libc::SOCK_RAW, BTPROTO_HCI) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error()).context("make an HCI socket");
+        }
+        let outcome = unsafe { libc::ioctl(fd, HCIDEVUP, self.hci as libc::c_int) };
+        let error = io::Error::last_os_error();
+        unsafe { libc::close(fd) };
+        match outcome {
+            0 => Ok(()),
+            _ if error.raw_os_error() == Some(libc::EALREADY) => Ok(()),
+            _ => Err(error).with_context(|| format!("bring hci{} up", self.hci)),
+        }
+    }
+
+    fn stop(mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
+        if let Some(writer) = self.writer.take() {
+            let _ = writer.join();
+        }
+        drop(self.file);
+    }
+}
+
+/// Ask the virtual HCI driver for a device and return the id it assigned.
+fn create_vhci(file: &File) -> Result<u16> {
+    let mut out: &File = file;
+    out.write_all(&[HCI_VENDOR, 0]).context("create the virtual HCI device")?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let mut poll = libc::pollfd { fd: file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let ready = unsafe { libc::poll(&mut poll, 1, 50) };
+        if ready > 0 && poll.revents & libc::POLLIN != 0 {
+            let mut buf = [0u8; 16];
+            let mut input: &File = file;
+            let count = match input.read(&mut buf) {
+                Ok(count) => count,
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => 0,
+                Err(e) => return Err(e).context("read the virtual HCI device's answer"),
+            };
+            if count >= 4 && buf[0] == HCI_VENDOR {
+                return Ok(u16::from_le_bytes([buf[2], buf[3]]));
+            }
+        } else if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error).context("wait for the virtual HCI device");
+            }
+        }
+        if Instant::now() >= deadline {
+            bail!("the virtual HCI driver made no HCI device");
+        }
+    }
+}
+
+fn read_vhci(file: &File, stop: &AtomicBool) {
+    let binder = match Binder::open().context("open the binder for the virtual HCI bridge") {
+        Ok(binder) => binder,
+        Err(e) => {
+            note(&format!("the virtual HCI bridge could not open the binder: {e:#}"));
+            return;
+        }
+    };
+    let handle = match service::find(&binder, HAL_SERVICE).context("look up the Bluetooth HAL for the bridge") {
+        Ok(Some(handle)) => handle,
+        Ok(None) => {
+            note("the virtual HCI bridge found no Bluetooth HAL");
+            return;
+        }
+        Err(e) => {
+            note(&format!("the virtual HCI bridge could not find the Bluetooth HAL: {e:#}"));
+            return;
+        }
+    };
+    while !stop.load(Ordering::Acquire) {
+        let mut poll = libc::pollfd { fd: file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let ready = unsafe { libc::poll(&mut poll, 1, 100) };
+        if ready == 0 {
+            continue;
+        }
+        if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                note(&format!("the virtual HCI bridge stopped waiting: {error}"));
+                break;
+            }
+            continue;
+        }
+        if poll.revents & libc::POLLIN == 0 {
+            if poll.revents & (libc::POLLHUP | libc::POLLERR) != 0 {
+                break;
+            }
+            continue;
+        }
+        let mut buf = [0u8; 8192];
+        let mut input: &File = file;
+        let count = match input.read(&mut buf) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => continue,
+            Err(e) => {
+                note(&format!("the virtual HCI bridge could not read: {e}"));
+                break;
+            }
+        };
+        let code = match buf[0] {
+            HCI_COMMAND => SEND_COMMAND,
+            HCI_ACL => SEND_ACL,
+            HCI_SCO => SEND_SCO,
+            HCI_ISO => SEND_ISO,
+            _ => continue,
+        };
+        let mut call = Parcel::call(HAL_INTERFACE);
+        call.blob(&buf[1..count]);
+        match handle.transact(code, &call) {
+            Ok(reply) => {
+                if let Err(e) = status::ok(&mut reply.read()) {
+                    note(&format!("the Bluetooth HAL refused a host packet (code {code}): {e:#}"));
+                }
+            }
+            Err(e) => note(&format!("the virtual HCI bridge could not send a host packet (code {code}): {e:#}")),
+        }
+    }
+}
+
+fn write_vhci(file: &File, packets: Receiver<Vec<u8>>, stop: &AtomicBool) {
+    let mut out: &File = file;
+    while !stop.load(Ordering::Acquire) {
+        match packets.recv_timeout(Duration::from_millis(100)) {
+            Ok(packet) => {
+                if let Err(e) = out.write_all(&packet) {
+                    note(&format!("the virtual HCI bridge could not write a controller packet: {e}"));
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
 /// Initialize the controller through the vendor HAL and wait for the
 /// callback that says its firmware and transport are ready.
-fn initialize_hal() -> Result<String> {
+fn initialize_hal(packets: Sender<Vec<u8>>, active: Arc<AtomicBool>) -> Result<String> {
     let init = Arc::new((Mutex::new(None), Condvar::new()));
     let objects = Arc::new(Objects::<Binder>::default());
     let binder = Arc::new(Binder::serving(objects.clone()).context("open the binder for the Bluetooth HAL")?);
-    let number = objects.keep(Arc::new(Callbacks { init: init.clone() }));
+    let number = objects.keep(Arc::new(Callbacks { init: init.clone(), packets, active }));
     let serving = binder.clone();
     thread::Builder::new().name("bt-hal".into()).spawn(move || {
         let error = match serving.serve() {
