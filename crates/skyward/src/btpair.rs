@@ -111,10 +111,15 @@ fn pair(address: &str) -> Result<bool> {
     let _ = run(&["--timeout", "3", "pairable", "on"]);
     let out = run(&["--agent", "auto", "--timeout", "40", "pair", address])?;
     let answer = text(&out);
-    let paired = answer.contains("Pairing successful")
+    let mut paired = answer.contains("Pairing successful")
         || answer.contains("AlreadyExists")
         || answer.contains("Already paired")
         || answer.to_ascii_lowercase().contains("already paired");
+    // The pair command can end on an event line while the bond is already
+    // in place. Ask the device itself before treating that as a failure.
+    if !paired {
+        paired = is_paired(address);
+    }
     if !paired {
         let _ = skyward_sys::kmsg(&format!("bluetoothctl pair {address}: {}", answer.replace('\n', " | ")));
         let lines: Vec<&str> = answer.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
@@ -132,6 +137,12 @@ fn pair(address: &str) -> Result<bool> {
     let out = run(&["--timeout", "20", "connect", address])?;
     let answer = text(&out);
     Ok(answer.contains("Connection successful") || answer.contains("Already Connected"))
+}
+
+fn is_paired(address: &str) -> bool {
+    run(&["--timeout", "5", "info", address])
+        .map(|out| text(&out).contains("Paired: yes"))
+        .unwrap_or(false)
 }
 
 fn run(args: &[&str]) -> Result<Output> {
