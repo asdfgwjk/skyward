@@ -2304,7 +2304,7 @@ pub fn serve(cx: &Ctx) -> Frame {
             let y = widgets::footnote(&mut c, t, f, below, why);
             widgets::footnote(&mut c, t, f, y, l.among("服务没有起来。", "服務沒有起來。", "The service did not start."))
         }
-        Serving::Off => widgets::footnote(&mut c, t, f, below, l.among("WLAN 需先连接。", "Wi-Fi 需先連線。", "Wi-Fi has to be joined first.")),
+        Serving::Off => widgets::footnote(&mut c, t, f, below, l.among("无线网络需先连接。", "無線網路需先連線。", "Wi-Fi has to be joined first.")),
     };
     if s.typing {
         keyboard_hits(&mut c, t, f, s, l.among("应用", "套用", "Apply"), &mut out);
