@@ -1,6 +1,6 @@
-//! The KernelSU payloads the recovery may write: every LKM KernelSU ships,
-//! by the Android release and kernel KMI it was built for, and `ksud`, which
-//! puts the chosen one into a boot image.
+//! The KernelSU payload the PLQ110 recovery may write: the android15-6.6
+//! LKM, and `ksud`, which puts it into a boot image. The other KMI modules
+//! KernelSU ships were removed from this image; the phone's kernel is 6.6.
 //!
 //! The modules are KernelSU's own, from one release, and are redistributed
 //! under its licence beside them. Nothing here runs on the host: the bytes
@@ -67,16 +67,9 @@ macro_rules! kmi {
     };
 }
 
-/// Every LKM in the release, in the order KernelSU lists its KMIs.
+/// The single LKM in this image, for the PLQ110's Android 15 / kernel 6.6.
 pub static KMIS: &[Kmi] = &[
-    kmi!("android12-5.10", 12, "5.10", Boot, "lkm-aarch64-android12-5.10_kernelsu.ko"),
-    kmi!("android13-5.10", 13, "5.10", Boot, "lkm-aarch64-android13-5.10_kernelsu.ko"),
-    kmi!("android13-5.15", 13, "5.15", InitBoot, "lkm-aarch64-android13-5.15_kernelsu.ko"),
-    kmi!("android14-5.15", 14, "5.15", InitBoot, "lkm-aarch64-android14-5.15_kernelsu.ko"),
-    kmi!("android14-6.1", 14, "6.1", InitBoot, "lkm-aarch64-android14-6.1_kernelsu.ko"),
     kmi!("android15-6.6", 15, "6.6", InitBoot, "lkm-aarch64-android15-6.6_kernelsu.ko"),
-    kmi!("android16-6.12", 16, "6.12", InitBoot, "lkm-aarch64-android16-6.12_kernelsu.ko"),
-    kmi!("android17-6.18", 17, "6.18", InitBoot, "lkm-aarch64-android17-6.18_kernelsu.ko"),
 ];
 
 /// `ksud` for the phone, which patches a boot image with one of [`KMIS`].
@@ -165,7 +158,7 @@ mod tests {
 
     #[test]
     fn every_kmi_is_a_distinct_elf_module_with_its_own_partition() {
-        assert_eq!(KMIS.len(), 8);
+        assert_eq!(KMIS.len(), 1);
         for (i, k) in KMIS.iter().enumerate() {
             assert!(k.module.starts_with(b"\x7fELF"), "{} is an ELF module", k.id);
             assert_eq!(k.target, Target::for_kernel(k.kernel).unwrap());
@@ -178,10 +171,10 @@ mod tests {
 
     #[test]
     fn the_kernel_and_android_release_pick_the_module_to_offer() {
-        assert_eq!(default(Some("17"), "6.18.12-android17").unwrap().id, "android17-6.18");
-        assert_eq!(default(Some("13"), "5.10.198-android13").unwrap().id, "android13-5.10");
-        assert_eq!(default(Some("14"), "5.10.198-android12").unwrap().id, "android13-5.10", "a newer Android release on the same kernel");
-        assert_eq!(default(None, "6.1.75").unwrap().id, "android14-6.1");
+        assert_eq!(default(Some("15"), "6.6.165-android15").unwrap().id, "android15-6.6");
+        assert_eq!(default(None, "6.6.165-android15").unwrap().id, "android15-6.6");
+        assert_eq!(default(Some("16"), "6.6.165-android15").unwrap().id, "android15-6.6", "a newer Android release on the same kernel");
+        assert_eq!(default(Some("17"), "6.18.12-android17").map(|k| k.id), None, "a kernel with no module in this image");
         assert_eq!(default(Some("12"), "4.19.1").map(|k| k.id), None, "a kernel KernelSU does not ship");
     }
 
