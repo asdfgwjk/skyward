@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "android")]
 mod backup;
 mod bt;
+mod btpair;
 #[allow(dead_code, clippy::all)]
 #[cfg(target_os = "android")]
 mod decrypt;

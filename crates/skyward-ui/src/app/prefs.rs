@@ -836,9 +836,9 @@ mod control_tests {
     use crate::app::testing::*;
 
     #[test]
-    fn the_bluetooth_tile_asks_for_the_controller_and_waits_for_it() {
+    fn the_bluetooth_switch_asks_for_the_controller_and_waits_for_it() {
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Control, W, H, PPD);
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
         assert!(app.state.tiles.iter().any(|id| id == "bt"), "the experimental tile starts shown");
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Bluetooth), 2000), [Effect::Bluetooth(true)]);
         assert!(app.state.bluetooth_busy, "the switch waits for the runtime");

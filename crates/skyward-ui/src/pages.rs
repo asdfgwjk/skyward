@@ -129,7 +129,7 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
     Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Record },
-    Tile { id: "bt", icon: Icon::Bluetooth, color: BLUE, action: TileAction::Toggle(Switch::Bluetooth) },
+    Tile { id: "bt", icon: Icon::Bluetooth, color: BLUE, action: TileAction::Screen(Screen::Bluetooth) },
     Tile { id: "cellular", icon: Icon::Phone, color: GREEN, action: TileAction::Screen(Screen::Cellular) },
     Tile { id: "terminal", icon: Icon::Terminal, color: SLATE, action: TileAction::Screen(Screen::Terminal) },
     Tile { id: "backup", icon: Icon::Backup, color: BLUE, action: TileAction::Screen(Screen::Backup) },
@@ -299,6 +299,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::FileJob => file_job(cx),
         Screen::Wlan => wlan(cx),
         Screen::Cellular => cellular(cx),
+        Screen::Bluetooth => bluetooth(cx),
         Screen::WlanPassword => wlan_password(cx),
         Screen::WlanNetwork => wlan_network(cx),
         Screen::WlanAdd => wlan_add(cx),
@@ -6286,6 +6287,77 @@ pub fn advanced(cx: &Ctx) -> Frame {
 
 /// The mobile-data page: the two SIM cards, the default data SIM, its
 /// switch and what the baseband did.
+/// The Bluetooth pairing page: the controller switch, a scan and the
+/// devices the scan found. Tapping a device pairs it and, where it takes
+/// the connection, connects it.
+pub fn bluetooth(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let m = &t.m;
+    let top = m.content_top;
+    let title = l.among("蓝牙", "藍牙", "Bluetooth");
+    let mut out = Vec::new();
+
+    let power = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.among("蓝牙开关", "藍牙開關", "Bluetooth switch")).icon(BLUE, Icon::Bluetooth).trail(Trail::Switch(s.bluetooth_on)),
+    ]);
+    out.extend(hits(&power.rows, &[Action::Toggle(Switch::Bluetooth)]));
+    let mut y = power.bottom;
+
+    if s.bluetooth_busy {
+        y = widgets::footnote(&mut c, t, f, y, l.among("正在开启蓝牙…", "正在開啟藍牙…", "Turning Bluetooth on…"));
+    }
+    if !s.bluetooth_on {
+        y = widgets::footnote(&mut c, t, f, y, l.among(
+            "开启蓝牙后可以搜索附近设备并配对。",
+            "開啟藍牙後可以搜尋附近裝置並配對。",
+            "Turn Bluetooth on to look for nearby devices and pair them.",
+        ));
+        return Frame::new(t, fit(c, t, y), out, title, top);
+    }
+
+    if let Some(why) = &s.bluetooth_error {
+        y = widgets::footnote(&mut c, t, f, y, why);
+    }
+    if s.bluetooth_pairing {
+        y = widgets::footnote(&mut c, t, f, y, l.among("正在配对…", "正在配對…", "Pairing…"));
+    } else if s.bluetooth_scanning {
+        y = widgets::footnote(&mut c, t, f, y, l.among("正在搜索附近设备…", "正在搜尋附近裝置…", "Looking for nearby devices…"));
+    }
+
+    let scan = if s.bluetooth_scanning {
+        l.among("扫描中", "掃描中", "Scanning")
+    } else {
+        l.among("扫描", "掃描", "Scan")
+    };
+    let (below, rect) = widgets::section_action(&mut c, t, f, y, l.among("附近设备", "附近裝置", "Nearby devices"), scan);
+    out.push(Hit { rect, action: Action::BluetoothScan });
+    y = below;
+
+    if s.bluetooth_devices.is_empty() {
+        let list = widgets::list(&mut c, t, f, y, &[
+            Row::new(l.among("没有发现设备", "沒有發現裝置", "No devices found")).trail(Trail::None),
+        ]);
+        y = list.bottom;
+    } else {
+        let rows: Vec<Row> = s.bluetooth_devices.iter().map(|d| {
+            let name = if d.name.trim().is_empty() { d.address.as_str() } else { d.name.as_str() };
+            Row::new(name).icon(t.pal.accent, Icon::Bluetooth).subtitle(&d.address).trail(Trail::Arrow)
+        }).collect();
+        let list = widgets::list(&mut c, t, f, y, &rows);
+        let actions: Vec<Action> = (0..s.bluetooth_devices.len()).map(Action::BluetoothPair).collect();
+        out.extend(hits(&list.rows, &actions));
+        y = list.bottom;
+    }
+
+    y = widgets::footnote(&mut c, t, f, y, l.among(
+        "点按设备进行配对；已配对的设备会尝试连接。",
+        "點按裝置進行配對；已配對的裝置會嘗試連線。",
+        "Tap a device to pair it; a device already paired is connected.",
+    ));
+    Frame::new(t, fit(c, t, y), out, title, top)
+}
+
 pub fn cellular(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);

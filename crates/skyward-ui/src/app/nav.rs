@@ -557,6 +557,7 @@ impl App {
                 vec![Effect::CheckSkyward]
             }
             Screen::Wlan if self.state.wlan.as_ref().is_some_and(|w| w.power == Power::On) => vec![Effect::ScanWlan],
+            Screen::Bluetooth => self.bluetooth_scan(),
             _ => Vec::new(),
         }
     }

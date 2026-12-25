@@ -9,6 +9,7 @@ use crate::relabel;
 use crate::input::{monotonic_ms, Event, Inputs};
 use crate::merge;
 use crate::bt;
+use crate::btpair;
 use crate::modules;
 use crate::partwork;
 use crate::pty;
@@ -47,7 +48,7 @@ use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
-    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, BrowserCmd, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
+    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, BluetoothDevice, BrowserCmd, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
     FileRow, FileTask, FolderRefused, FsAction, FsRow, Have,
     Held, Keep, LeftOut, LeftOutWhy, LogSources,
     ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys,
@@ -70,6 +71,11 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// The pairing page's devices, as the pages hold them.
+fn ui_devices(devices: Vec<btpair::Device>) -> Vec<BluetoothDevice> {
+    devices.into_iter().map(|d| BluetoothDevice { name: d.name, address: d.address }).collect()
+}
 
 /// How long init may take to hand the USB port to another function: the
 /// program behind the new one has to start and get ready first.
@@ -1627,6 +1633,8 @@ struct Pages<'a> {
     wlan: Option<wlan::Worker>,
     /// The experimental Bluetooth controller's worker.
     bluetooth: Option<bt::Worker>,
+    /// The pairing page's bluetoothctl worker.
+    btpair: Option<btpair::Worker>,
     scanned_at: Instant,
     /// Asking the update server, and downloading the full package.
     checker: Option<updates::Worker>,
@@ -2017,6 +2025,7 @@ impl<'a> Pages<'a> {
             servers: Arc::new(Mutex::new(Vec::new())),
             wlan: None,
             bluetooth: None,
+            btpair: None,
             scanned_at: Instant::now(),
             checker: None,
             downloader: None,
@@ -2234,6 +2243,7 @@ impl<'a> Pages<'a> {
         // The experimental Bluetooth controller stands by on its own
         // thread; it does nothing until the control center's switch asks.
         self.bluetooth = Some(bt::Worker::start(cfg.clone())?);
+        self.btpair = Some(btpair::Worker::start()?);
         self.scanned_at = Instant::now();
         self.app.state.update_server = cfg.update.is_some();
         self.drive_at = Instant::now();
@@ -2261,6 +2271,23 @@ impl<'a> Pages<'a> {
         if let Some(worker) = &self.bluetooth {
             while let Some(outcome) = worker.poll() {
                 self.app.bluetooth_done(outcome.on, outcome.result, now);
+            }
+        }
+        if let Some(worker) = &self.btpair {
+            while let Some(outcome) = worker.poll() {
+                match outcome {
+                    btpair::Outcome::Devices(devices) => {
+                        self.app.set_bluetooth_devices(ui_devices(devices), now);
+                    }
+                    btpair::Outcome::ScanFailed(why) => {
+                        skyward_sys::kmsg(&format!("Bluetooth scan failed: {why}")).ok();
+                        self.app.bluetooth_scan_failed(why, now);
+                    }
+                    btpair::Outcome::PairDone { name, result, devices } => {
+                        skyward_sys::kmsg(&format!("Bluetooth pair {name}: {result:?}")).ok();
+                        self.app.bluetooth_pair_done(name, result, ui_devices(devices), now);
+                    }
+                }
             }
         }
         self.take_readings(now)?;
@@ -4816,6 +4843,14 @@ impl Pages<'_> {
             Effect::Bluetooth(on) => {
                 let worker = self.bluetooth.as_ref().context("the Bluetooth controller worker is not running")?;
                 worker.send(if on { bt::Command::On } else { bt::Command::Off })?;
+            }
+            Effect::BluetoothScan => {
+                let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
+                worker.send(btpair::Command::Scan)?;
+            }
+            Effect::BluetoothPair { address, name } => {
+                let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
+                worker.send(btpair::Command::Pair { address, name })?;
             }
             Effect::Wlan(on) => wlan_worker(&self.wlan)?.send(if on { wlan::Command::On } else { wlan::Command::Off }),
             Effect::ScanWlan => {

@@ -1287,6 +1287,8 @@ impl App {
                 return fx;
             }
             Action::Rescan => return vec![Effect::ScanWlan],
+            Action::BluetoothScan => return self.bluetooth_scan(),
+            Action::BluetoothPair(at) => return self.bluetooth_pair(at),
             Action::AddNetwork => {
                 self.state.adding = Some(Adding { name: String::new(), security: Security::Open, field: Field::Name, choosing: false });
                 self.state.password.clear();

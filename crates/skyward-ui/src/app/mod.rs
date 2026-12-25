@@ -41,9 +41,11 @@ pub use avb::AvbSlot;
 pub use partition::{PartExport, PartRow};
 mod control_panel;
 mod backup;
+mod bluetooth;
 mod cellular;
 mod browser;
 pub use browser::*;
+pub use bluetooth::*;
 mod decrypt;
 mod draw;
 mod editing;
@@ -344,6 +346,8 @@ pub enum Screen {
     WlanStatic,
     /// The experimental cellular page: its switch and what the baseband did.
     Cellular,
+    /// The Bluetooth pairing page: its switch, the scan and the devices.
+    Bluetooth,
 }
 
 /// How the file manager orders its list.
@@ -723,6 +727,10 @@ pub enum Action {
     LeaveNetwork,
     /// Look for the networks in range again.
     Rescan,
+    /// Look for Bluetooth devices, and pair one of them.
+    BluetoothScan,
+    /// Pair the device at this place in the pairing page's list.
+    BluetoothPair(usize),
     /// Open the page that adds a network by hand.
     AddNetwork,
     /// Open the page that sets the address by hand.
@@ -907,6 +915,9 @@ pub enum Effect {
     Cellular(bool),
     /// Power the experimental Bluetooth controller on or off.
     Bluetooth(bool),
+    /// Look for Bluetooth devices, and pair one of them.
+    BluetoothScan,
+    BluetoothPair { address: String, name: String },
     /// Apply a SIM data switch after the app changed it.
     CellularData,
     /// Power one SIM card slot on or off while the baseband runs.

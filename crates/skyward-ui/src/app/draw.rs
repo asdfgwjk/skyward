@@ -1196,6 +1196,13 @@ impl App {
     pub fn bluetooth_done(&mut self, on: bool, result: Result<String, String>, now: u64) {
         self.state.bluetooth_busy = false;
         self.state.bluetooth_on = if result.is_ok() { on } else { !on };
+        if result.is_ok() {
+            self.state.bluetooth_error = None;
+            if !on {
+                self.state.bluetooth_scanning = false;
+                self.state.bluetooth_pairing = false;
+            }
+        }
         let l = self.state.lang;
         let text = match (on, result) {
             (true, Ok(hci)) => l.among(
@@ -1303,6 +1310,7 @@ mod tests {
             Screen::Advanced,
             Screen::Files,
             Screen::Terminal,
+            Screen::Bluetooth,
             Screen::Language,
             Screen::TimeZone,
             Screen::TimeZones(Region::Asia),

@@ -48,6 +48,13 @@ impl Notice {
     }
 }
 
+/// A Bluetooth device the pairing page lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BluetoothDevice {
+    pub name: String,
+    pub address: String,
+}
+
 /// Choices the pages show and the user changes, and where installing
 /// stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -215,6 +222,12 @@ pub struct State {
     /// way while the switch waits for the answer.
     pub bluetooth_on: bool,
     pub bluetooth_busy: bool,
+    /// The devices the pairing page last found, and how its scan and pair
+    /// requests stand.
+    pub bluetooth_devices: Vec<BluetoothDevice>,
+    pub bluetooth_scanning: bool,
+    pub bluetooth_pairing: bool,
+    pub bluetooth_error: Option<String>,
     /// Whether the WLAN joins the saved networks it finds in reach.
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
@@ -571,6 +584,10 @@ impl Default for State {
             wlan_on: false,
             bluetooth_on: false,
             bluetooth_busy: false,
+            bluetooth_devices: Vec::new(),
+            bluetooth_scanning: false,
+            bluetooth_pairing: false,
+            bluetooth_error: None,
             wlan_auto: true,
             wlan_remember: true,
             static_on: false,

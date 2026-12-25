@@ -67,6 +67,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::ModuleInfo
         | Screen::Lsp
         | Screen::Cellular
+        | Screen::Bluetooth
         | Screen::ChooseKo(_) => Some(Screen::Advanced),
         Screen::Control | Screen::Tiles => Some(Screen::Control),
         Screen::Settings
