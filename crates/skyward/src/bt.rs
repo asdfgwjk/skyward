@@ -26,6 +26,10 @@ const FIRMWARE_PATH: &str = "/sys/module/firmware_class/parameters/path";
 /// callbacks. The program loads the recovery's libbinder, so its AIDL
 /// calls carry the same mark as the recovery's service directory.
 const HAL_PROGRAM: &str = "/vendor/bin/hw/android.hardware.bluetooth@aidl-service-qti";
+/// The vendor Bluetooth HAL asks the thermal service for the chip's
+/// temperature while it powers the controller up. The recovery has no
+/// lazy-service start for it, so bring it up beside the HAL.
+const THERMAL_PROGRAM: &str = "/vendor/bin/hw/android.hardware.thermal-service.qti";
 const HAL_SERVICE: &str = "android.hardware.bluetooth.IBluetoothHci/default";
 const HAL_INTERFACE: &str = "android.hardware.bluetooth.IBluetoothHci";
 const CALLBACK_INTERFACE: &str = "android.hardware.bluetooth.IBluetoothHciCallbacks";
@@ -236,14 +240,18 @@ impl Object<Binder> for Callbacks {
 /// boot was the change made in r228; keeping it off the boot path leaves
 /// the key services and data decryption as they were.
 fn start_hal() -> Result<()> {
-    if crate::services::running(HAL_PROGRAM).is_some() {
-        note("the vendor Bluetooth HAL service is already running");
+    start_program(THERMAL_PROGRAM, "vendor thermal HAL")?;
+    start_program(HAL_PROGRAM, "vendor Bluetooth HAL")
+}
+
+/// Start one of the phone's own services for this experiment. The service
+/// runs as root with no supplementary groups, so it needs no group the
+/// recovery's vendor/odm account files may not carry.
+fn start_program(path: &str, what: &str) -> Result<()> {
+    if crate::services::running(path).is_some() {
+        note(&format!("the {what} service is already running"));
         return Ok(());
     }
-    // The service runs as root with no supplementary groups. Its hardware
-    // nodes and firmware are reachable that way whatever the phone's
-    // vendor group file names, and it needs no group the recovery's own
-    // account list may not carry.
     let mut libraries: Vec<String> = vec!["/system/lib64".into(), "/vendor/lib64".into(), "/vendor/lib64/hw".into()];
     if let Some(bundle) = crate::secure::libraries_or_none() {
         libraries.push(bundle.to_string_lossy().into_owned());
@@ -251,7 +259,7 @@ fn start_hal() -> Result<()> {
     libraries.push("/mnt/system/system/lib64".into());
     libraries.push("/mnt/system/system/lib64/bootstrap".into());
     let service = skyward_config::Service {
-        path: HAL_PROGRAM.to_string(),
+        path: path.to_string(),
         args: Vec::new(),
         libraries,
         oneshot: false,
@@ -264,9 +272,9 @@ fn start_hal() -> Result<()> {
         groups: Vec::new(),
         capabilities: Vec::new(),
     };
-    note("starting the vendor Bluetooth HAL service");
-    crate::services::start(&[skyward_programs::secure::Started::from(service)], None).context("start the vendor Bluetooth HAL")?;
-    note("the vendor Bluetooth HAL service was started");
+    note(&format!("starting the {what} service"));
+    crate::services::start(&[skyward_programs::secure::Started::from(service)], None).with_context(|| format!("start the {what}"))?;
+    note(&format!("the {what} service was started"));
     Ok(())
 }
 
@@ -299,9 +307,11 @@ fn initialize_hal() -> Result<String> {
 
     let mut call = Parcel::call(HAL_INTERFACE);
     call.object(number);
+    note("calling the vendor Bluetooth HAL initialize");
     let reply = handle.transact(INITIALIZE, &call).context("call the Bluetooth HAL's initialize")?;
     let mut read = reply.read();
     status::ok(&mut read).context("the Bluetooth HAL refused initialize")?;
+    note("the vendor Bluetooth HAL initialize returned; waiting for initializationComplete");
 
     let (lock, wake) = &*init;
     let deadline = Instant::now() + Duration::from_secs(30);
