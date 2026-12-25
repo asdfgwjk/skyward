@@ -1,6 +1,7 @@
-//! The control center as a panel: its cards end under the phone's state,
-//! with the two bottom corners rounded, and the page it was pulled over
-//! shows below. The page under is drawn once and kept while the panel is up.
+//! The control center as a panel: its cards and dark sheet end under the
+//! phone's state, with the two bottom corners rounded above the outer glass.
+//! The page under is drawn once and kept while the panel is up; it only
+//! shows raw while the panel is pulled down or lifted up.
 
 use super::*;
 
@@ -110,8 +111,10 @@ impl App {
     }
 
     /// Draw the page under the panel, then the panel itself, cut under the
-    /// phone's state with both bottom corners rounded. A finger can have
-    /// carried the panel up, and the page under shows below it.
+    /// phone's state with both bottom corners rounded. The outer glass fills
+    /// the screen; at rest the dark sheet leaves fifteen dp at its foot over
+    /// that glass rather than the raw page. A finger can carry the panel up,
+    /// when the page under shows below it.
     pub(super) fn compose_control_panel(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, clock: &str, now: u64) {
         let t = self.theme();
         let m = t.m;
@@ -178,7 +181,7 @@ impl App {
         // out is the page under, as the rows below the foot are.
         let corner = (m.dp(20.0).round() as usize).min(reveal);
         if corner > 0
-            && reveal <= out.h as usize
+            && reveal < out.h as usize
             && let Some(under) = &self.control_under_canvas
         {
             let row = out.w as usize * 4;
@@ -521,9 +524,8 @@ mod tests {
         app.compose(&mut over, &f, &i, "12:00", 0);
         let row = W as usize * 4;
         let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
-        // The sheet runs to the foot of the screen: the page it was raised
-        // over shows only beside it and above it, blurred and darkened, and
-        // where the sheet is, it does not show itself.
+        // The outer glass still fills the screen; the dark sheet sits on it
+        // with its own rounded foot above the glass.
         let beside = 100usize;
         let edge = |c: &Canvas, y: usize| (0..8usize).flat_map(|x| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec()).collect::<Vec<u8>>();
         let blurred = app.control_under_blurred.as_ref().expect("the blurred page is kept");
@@ -557,12 +559,18 @@ mod tests {
         }
         let row = W as usize * 4;
         let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
-        // The control center is laid out at 480 dpi: its ten-dp gap is 30
-        // pixels of this panel, whatever the pages' own density.
-        let gap = 30usize;
-        assert_eq!(app.height as usize, H as usize - gap, "the panel leaves ten dp at the foot");
+        // The outer glass still fills the screen. The dark sheet, laid out at
+        // 480 dpi, leaves a fifteen-dp (45 px) strip above it; the strip is
+        // glass, not the raw page that was under the panel.
+        let gap = 45usize;
+        assert_eq!(app.height as usize, H as usize, "the outer glass still reaches the foot");
+        let frame = app.frame(&f, &i);
+        let sheet = frame.sheet.expect("the control center has its sheet");
+        assert!((sheet.y + sheet.h - (H as f32 - gap as f32)).abs() <= 1.0, "the dark sheet leaves fifteen dp at the foot");
+        let bottom = H as usize - 4;
+        assert_ne!(px(&over, W as usize / 2, bottom), px(&plain, W as usize / 2, bottom), "the foot shows the glass, not the raw page");
         let foot = H as usize - gap - 40;
-        assert_ne!(line(&over, foot), line(&plain, foot), "the panel covers the page above its foot");
+        assert_ne!(line(&over, foot), line(&plain, foot), "the dark sheet covers the page above its foot");
     }
 
     #[test]

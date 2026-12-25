@@ -3575,7 +3575,7 @@ pub fn control(cx: &Ctx) -> Frame {
     // card and the notifications stand on it.
     let card_h = m.dp(74.0);
     let card_y = capsules_y + capsule_h + m.dp(28.0) + m.dp(11.0);
-    let panel_bottom = m.h as f32 - m.dp(10.0);
+    let panel_bottom = m.h as f32 - m.dp(15.0);
     let sheet_h = panel_bottom - panel_top;
     let panel_h = sheet_h;
     // The tiles and their two sliders sit on a card of their own, the same
@@ -3779,9 +3779,10 @@ pub fn control(cx: &Ctx) -> Frame {
         c.lay(&list, card_left.round() as i32, notice_top.round() as i32, 1.0);
         notice_rect = Some(Rect::new(card_left, notice_top, row_w, notice_view_h));
     }
-    // The overlay ends ten dp above the foot, with rounded lower corners;
-    // what lies below its edge is the page under.
-    let end = panel_bottom.round() as u32;
+    // The dark sheet ends fifteen dp above the foot, with rounded lower
+    // corners; the outer glass still covers the whole screen, so the strip
+    // below the sheet is glass rather than the page under.
+    let end = m.h;
     // The shape of the sheet, for the compose to frost what lies under it:
     // the glass shows the page below blurred, not its words.
     let sheet = Some(Rect::new(left, panel_top, right - left, panel_h));
