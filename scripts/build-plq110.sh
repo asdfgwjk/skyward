@@ -195,6 +195,9 @@ set -- recovery \
 if [ -d resources/bluez/root ]; then
     set -- "$@" --also-tree "resources/bluez/root:"
 fi
+# No program in this recovery is 32-bit; its 32-bit Android libraries are
+# dead weight in the ramdisk.
+set -- "$@" --without-tree system/lib
 # A real 7-Zip some install scripts call, where the one to carry is given.
 if [ -n "${SEVEN_ZIP:-}" ]; then
     [ -f "$SEVEN_ZIP" ] || die "SEVEN_ZIP=$SEVEN_ZIP is not a file"

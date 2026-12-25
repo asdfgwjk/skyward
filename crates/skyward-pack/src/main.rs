@@ -94,6 +94,10 @@ enum Cmd {
         /// skyward/libskyward_wpe_download.so`.
         #[arg(long = "without", value_name = "RAMDISK")]
         without: Vec<String>,
+        /// A folder to remove from the base image's ramdisk, with
+        /// everything under it: `--without-tree system/lib`.
+        #[arg(long = "without-tree", value_name = "RAMDISK")]
+        without_tree: Vec<String>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -151,7 +155,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, also, also_link, also_tree, keep, without: removed, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, also, also_link, also_tree, keep, without: removed, without_tree, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -172,6 +176,16 @@ fn main() -> Result<()> {
                 if rd.remove(path) {
                     println!("without {path}");
                 }
+            }
+            for prefix in &without_tree {
+                let prefix = prefix.trim_matches('/');
+                if prefix.is_empty() || prefix.split('/').any(|part| part.is_empty() || part == "..") {
+                    anyhow::bail!("--without-tree names a folder inside the ramdisk, not {prefix:?}");
+                }
+                let before = rd.entries.len();
+                let under = format!("{prefix}/");
+                rd.entries.retain(|entry| entry.name != prefix && !entry.name.starts_with(&under));
+                println!("without tree {prefix} ({} entries)", before - rd.entries.len());
             }
             let put = |rd: &mut Ramdisk, name: &str, mode: u32, data: Vec<u8>| {
                 if kept(name) {
