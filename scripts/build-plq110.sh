@@ -198,6 +198,9 @@ fi
 if [ -d resources/bluez-obexd/root ]; then
     set -- "$@" --also-tree "resources/bluez-obexd/root:"
 fi
+if [ -d resources/bluez-alsa/root ]; then
+    set -- "$@" --also-tree "resources/bluez-alsa/root:"
+fi
 # No program in this recovery is 32-bit; its 32-bit Android libraries are
 # dead weight in the ramdisk.
 set -- "$@" --without-tree system/lib

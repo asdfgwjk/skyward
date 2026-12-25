@@ -47,6 +47,9 @@ const DBUS_SEND: &str = "/usr/bin/dbus-send";
 const OBEXD_PROGRAM: &str = "/usr/lib/bluetooth/obexd";
 const OBEXD_LIBRARIES: &str = "/skyward/bluez/musl/lib";
 const OBEXD_ROOT: &str = "/sdcard/Bluetooth";
+const BLUEALSA_PROGRAM: &str = "/usr/bin/bluealsa";
+const BLUEALSA_LIBRARIES: &str = "/usr/lib/aarch64-linux-gnu";
+const BLUEALSA_STATE: &str = "/var/lib/bluealsa";
 
 /// The methods of IBluetoothHci, in the order it declares them, and of
 /// IBluetoothHciCallbacks.
@@ -168,6 +171,9 @@ impl Controller {
         }
         if let Err(e) = start_obexd() {
             note(&format!("the OBEX file transfer daemon did not start: {e:#}"));
+        }
+        if let Err(e) = start_bluealsa() {
+            note(&format!("the BlueALSA audio daemon did not start: {e:#}"));
         }
         self.bridge = Some(bridge);
         Ok(if up { "hci0 is up; BlueZ is running".into() } else { "hci0 was created; BlueZ is running".into() })
@@ -373,6 +379,47 @@ fn start_program(path: &str, args: &[&str], what: &str, libraries: Vec<String>) 
     crate::services::start(&[skyward_programs::secure::Started::from(service)], None).with_context(|| format!("start the {what}"))?;
     note(&format!("the {what} service was started"));
     Ok(())
+}
+
+/// Start BlueALSA's A2DP source, which registers the A2DP endpoint with
+/// BlueZ and lets the browser audio bridge write PCM to a paired headset.
+fn start_bluealsa() -> Result<()> {
+    fs::create_dir_all(BLUEALSA_STATE).with_context(|| format!("make {BLUEALSA_STATE}"))?;
+    start_program(
+        BLUEALSA_PROGRAM,
+        &["--loglevel=info", "-p", "a2dp-source", "-c", "sbc"],
+        "BlueALSA daemon",
+        vec![BLUEALSA_LIBRARIES.to_string()],
+    )?;
+    let until = Instant::now() + Duration::from_secs(5);
+    let mut last = String::new();
+    loop {
+        let answer = ProcessCommand::new(DBUS_SEND)
+            .args([
+                "--system",
+                "--print-reply",
+                "--dest=org.freedesktop.DBus",
+                "/",
+                "org.freedesktop.DBus.NameHasOwner",
+                "string:org.bluealsa",
+            ])
+            .env("LD_LIBRARY_PATH", "/usr/lib/aarch64-linux-gnu")
+            .output();
+        match answer {
+            Ok(out) if out.status.success() => {
+                if String::from_utf8_lossy(&out.stdout).contains("boolean true") {
+                    note("the BlueALSA daemon owns org.bluealsa");
+                    return Ok(());
+                }
+            }
+            Ok(out) => last = String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            Err(e) => last = e.to_string(),
+        }
+        if Instant::now() >= until {
+            bail!("the BlueALSA daemon did not take org.bluealsa on the system bus: {last}");
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Start the OBEX Object Push server for receiving files. It uses the
