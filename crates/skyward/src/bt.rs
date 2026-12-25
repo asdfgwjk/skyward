@@ -1,40 +1,41 @@
-//! The experimental Bluetooth controller: its power, firmware and HCI
-//! device. This is the first step only; no Bluetooth stack, pairing, audio
-//! or file transfer is here yet.
+//! The experimental Bluetooth controller, through the vendor Bluetooth HAL.
+//! This is the first step only; no Bluetooth stack, pairing, audio or file
+//! transfer is here yet.
 
 use anyhow::{Context, Result, bail};
+use skyward_binder::driver::Binder;
+use skyward_binder::parcel::{Parcel, Reader};
+use skyward_binder::serve::{Object, Objects};
+use skyward_binder::service;
+use skyward_binder::status::{self, Refusal};
 use skyward_config::DeviceConfig;
-use std::fs::{self, File, OpenOptions};
-use std::os::unix::fs::OpenOptionsExt;
-use std::os::unix::io::AsRawFd;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// The firmware files the controller asks its loader for. The phone keeps
-/// them in this partition, under `image/qca`; the loader looks in
-/// `/etc/firmware`, where the files are put, as the WLAN's are.
-const BLUETOOTH_PARTITION: &str = "bluetooth";
+/// Where the controller firmware lives in the installed system. Its files
+/// are under `image/` on the Bluetooth partition.
+const HAL_FIRMWARE: &str = "/vendor/bt_firmware";
 const FIRMWARE_DIR: &str = "/etc/firmware";
-const FIRMWARE_AT: &str = "/mnt/bt_firmware";
 const FIRMWARE_PATH: &str = "/sys/module/firmware_class/parameters/path";
 
-/// Where the power driver and the HCI UART are on this phone. The UART is
-/// SE14, the one the firmware and the power node name `bt_kiwi`.
-const BTPOWER: &str = "/dev/btpower";
-const TTY: &str = "/dev/ttyHS0";
-const HCI0: &str = "/sys/class/bluetooth/hci0";
-const RFKILL: &str = "/sys/class/rfkill";
+/// The AIDL interface the vendor HAL registers, and the class of its
+/// callbacks. The AIDL calls are made with the mark of the installed
+/// system's libbinder; the recovery's service directory is still asked
+/// with its own mark.
+const HAL_SERVICE: &str = "android.hardware.bluetooth.IBluetoothHci/default";
+const HAL_INTERFACE: &str = "android.hardware.bluetooth.IBluetoothHci";
+const CALLBACK_INTERFACE: &str = "android.hardware.bluetooth.IBluetoothHciCallbacks";
+const SYSTEM_HEADER: i32 = i32::from_be_bytes(*b"SYST");
 
-/// The kernel's power ioctl and HCI line discipline. The latter comes from
-/// `drivers/bluetooth/hci_uart.h`; no userspace header in the recovery
-/// carries it.
-const BT_CMD_PWR_CTRL: libc::c_ulong = 0xbfad;
-const HCIUARTSETPROTO: libc::c_ulong = 0x4004_55c8;
-const TIOCSETD: libc::c_ulong = 0x5423;
-const N_HCI: libc::c_int = 15;
-const HCI_UART_QCA: libc::c_int = 8;
+/// The methods of IBluetoothHci, in the order it declares them, and of
+/// IBluetoothHciCallbacks.
+const CLOSE: u32 = 1;
+const INITIALIZE: u32 = 2;
+const INITIALIZATION_COMPLETE: u32 = 3;
 
 #[derive(Clone, Copy)]
 pub enum Command {
@@ -62,8 +63,7 @@ impl Worker {
             let controller = Controller { cfg };
             while let Ok(command) = asked.recv() {
                 let on = matches!(command, Command::On);
-                let result = if on { controller.enable() } else { controller.disable() }
-                    .map_err(|e| format!("{e:#}"));
+                let result = if on { controller.enable() } else { controller.disable() }.map_err(|e| format!("{e:#}"));
                 if told.send(Outcome { on, result }).is_err() {
                     break;
                 }
@@ -87,42 +87,13 @@ struct Controller {
 
 impl Controller {
     fn enable(&self) -> Result<String> {
-        // A second start finds the controller already there: only its radio
-        // may have been blocked by the switch.
-        if Path::new(HCI0).exists() {
-            unblock_hci()?;
-            return Ok(hci_name());
-        }
         install_firmware()?;
         self.load_modules()?;
-
-        // A serdev HCI device can appear at module load, without a
-        // userspace attach. Give it time before asking for the UART.
-        if let Some(hci) = wait_hci(Duration::from_secs(6)) {
-            let _ = unblock_all();
-            return Ok(hci);
-        }
-
-        power_on()?;
-        let tty = attach_uart()?;
-        if let Some(hci) = wait_hci(Duration::from_secs(25)) {
-            // The line discipline is bound to this open tty; closing it
-            // would take hci0 down again.
-            std::mem::forget(tty);
-            unblock_hci()?;
-            Ok(hci)
-        } else {
-            drop(tty);
-            bail!("hci0 did not appear after the Bluetooth UART was attached")
-        }
+        initialize_hal()
     }
 
     fn disable(&self) -> Result<String> {
-        if !Path::new(HCI0).exists() {
-            return Ok(String::new());
-        }
-        let at = hci_rfkill()?.context("the controller has no Bluetooth rfkill switch")?;
-        write_rfkill(&at, true)?;
+        close_hal()?;
         Ok(String::new())
     }
 
@@ -138,16 +109,9 @@ impl Controller {
         if dirs.is_empty() {
             bail!("the phone has no module folders");
         }
-        let required = [
-            "rfkill".to_string(),
-            "bluetooth".to_string(),
-            "hci_uart".to_string(),
-            "btqca".to_string(),
-        ];
+        let required = ["rfkill".to_string(), "bluetooth".to_string(), "hci_uart".to_string(), "btqca".to_string()];
         skyward_modules::load(&dirs, &required).context("load the Bluetooth HCI modules")?;
-        // The power driver is a vendor module. It may be absent on a phone
-        // whose kernel brings the controller up itself; the rest of the
-        // start then reports that there is no power node.
+        // The vendor power driver and the codecs the vendor HAL expects.
         for name in ["btpower", "btfmcodec", "btfm_slim_codec", "radio-i2c-rtc6226-qca"] {
             if let Err(e) = skyward_modules::load(&dirs, &[name.to_string()]) {
                 note(&format!("bluetooth module {name} was not loaded: {e:#}"));
@@ -157,63 +121,56 @@ impl Controller {
     }
 }
 
-/// Put every file the Bluetooth partition holds under `qca/` in the folder
-/// the firmware loader reads. Flattening is deliberate: the phone keeps
-/// them under `image/qca`, and the driver asks for `qca/<name>`.
+/// Mount the firmware partition where the vendor HAL looks for it and put
+/// the same files where the kernel's loader does as well.
 fn install_firmware() -> Result<()> {
+    let at = mount_bluetooth()?;
     let dst = Path::new(FIRMWARE_DIR).join("qca");
     fs::create_dir_all(&dst).with_context(|| format!("make {}", dst.display()))?;
-    let mut copied = 0usize;
-    let at = Path::new(FIRMWARE_AT);
-    fs::create_dir_all(at).with_context(|| format!("make {}", at.display()))?;
-    // This partition is one per slot; `/by-name/bluetooth` itself is not
-    // there. The phone's own table says which slot's is mounted, and that
-    // table's slot select is what resolves it to bluetooth_a or _b.
-    let mounted = (|| -> Result<()> {
-        let (device, filesystem, options) = match skyward_block::fstab::partition(BLUETOOTH_PARTITION)? {
-            Some(entry) => (skyward_block::fstab::device(&entry)?, entry.filesystem, entry.options),
-            None => {
-                let suffix = skyward_block::slot_suffix()?.unwrap_or_default();
-                let by_name = Path::new(skyward_block::BY_NAME).join(format!("{BLUETOOTH_PARTITION}{suffix}"));
-                if !by_name.exists() {
-                    bail!("the phone has no {} partition", by_name.display());
-                }
-                (by_name.to_string_lossy().into_owned(), "vfat".to_string(), vec!["ro".to_string()])
-            }
-        };
-        note(&format!("the Bluetooth firmware device is {device} ({filesystem})"));
-        // The Bluetooth firmware partition is vfat, which mount_ro does
-        // not try; the phone's own table gives the filesystem and options.
-        skyward_block::mount::mount(Path::new(&device), at, &filesystem, &options)
-    })();
-    match &mounted {
-        Ok(()) => note(&format!("the Bluetooth firmware partition is mounted at {}", at.display())),
-        Err(e) => note(&format!("the Bluetooth firmware partition did not mount: {e:#}")),
-    }
-    if mounted.is_ok() {
-        copied = copy_tree(at, &dst).with_context(|| format!("copy {} to {}", at.display(), dst.display()))?;
-        let _ = skyward_block::mount::umount(at);
-    }
+    let copied = copy_tree(&at, &dst).with_context(|| format!("copy {} to {}", at.display(), dst.display()))?;
     if copied == 0 {
-        for source in ["/vendor/bt_firmware", "/bt_firmware"] {
-            let source = Path::new(source);
-            if source.is_dir() {
-                copied = copy_tree(source, &dst).unwrap_or(0);
-                if copied > 0 {
-                    break;
-                }
+        bail!("no Bluetooth firmware was found under {}", at.display());
+    }
+    // The stock init links this too; some of the vendor HAL's paths use it.
+    if !Path::new("/bt_firmware").exists() {
+        let _ = std::os::unix::fs::symlink(HAL_FIRMWARE, "/bt_firmware");
+    }
+    let _ = fs::write(FIRMWARE_PATH, FIRMWARE_DIR);
+    note(&format!("{copied} Bluetooth firmware files are under {}", at.display()));
+    Ok(())
+}
+
+fn mount_bluetooth() -> Result<PathBuf> {
+    match skyward_block::fstab::mount("bluetooth") {
+        Ok(at) => {
+            if at == Path::new(HAL_FIRMWARE) {
+                return Ok(at);
             }
+            // The HAL names /vendor/bt_firmware even where the phone's
+            // table mounts it elsewhere.
+            fs::create_dir_all(HAL_FIRMWARE).with_context(|| format!("make {HAL_FIRMWARE}"))?;
+            if !skyward_block::mount::is_mount_point(Path::new(HAL_FIRMWARE))? {
+                skyward_block::mount::bind(&at, Path::new(HAL_FIRMWARE))
+                    .with_context(|| format!("show {} at {HAL_FIRMWARE}", at.display()))?;
+            }
+            Ok(PathBuf::from(HAL_FIRMWARE))
+        }
+        Err(e) => {
+            note(&format!("the Bluetooth firmware partition did not mount through the table: {e:#}"));
+            let suffix = skyward_block::slot_suffix()?.unwrap_or_default();
+            let device = Path::new(skyward_block::BY_NAME).join(format!("bluetooth{suffix}"));
+            if !device.exists() {
+                bail!("the phone has no {} partition", device.display());
+            }
+            let at = Path::new(HAL_FIRMWARE);
+            fs::create_dir_all(at).with_context(|| format!("make {}", at.display()))?;
+            if !skyward_block::mount::is_mount_point(at)? {
+                skyward_block::mount::mount(&device, at, "vfat", &["ro".to_string()])
+                    .with_context(|| format!("mount {} at {HAL_FIRMWARE}", device.display()))?;
+            }
+            Ok(at.to_path_buf())
         }
     }
-    if copied == 0 {
-        bail!("no Bluetooth firmware was found in the bluetooth partition");
-    }
-    // Make the kernel's direct loader search the folder too. The browser
-    // sets this for its GPU firmware; setting it here again covers the case
-    // where it has run since.
-    let _ = fs::write(FIRMWARE_PATH, FIRMWARE_DIR);
-    note(&format!("{copied} Bluetooth firmware files are in {}", dst.display()));
-    Ok(())
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<usize> {
@@ -232,129 +189,111 @@ fn copy_tree(from: &Path, to: &Path) -> Result<usize> {
     Ok(count)
 }
 
-/// Power the controller through the vendor power driver. When the driver
-/// has an rfkill of its own, that is used: its unblock path is the same
-/// power call the stock HAL reaches through its ioctl.
-fn power_on() -> Result<()> {
-    if let Some(at) = btpower_rfkill()? {
-        write_rfkill(&at, false)?;
-        return Ok(());
-    }
-    let until = Instant::now() + Duration::from_secs(3);
-    while !Path::new(BTPOWER).exists() {
-        if Instant::now() >= until {
-            bail!("the Bluetooth power node {BTPOWER} did not appear");
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-    let node = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(BTPOWER)
-        .with_context(|| format!("open {BTPOWER}"))?;
-    if unsafe { libc::ioctl(node.as_raw_fd(), BT_CMD_PWR_CTRL as _, 1 as libc::c_ulong) } < 0 {
-        return Err(std::io::Error::last_os_error()).with_context(|| format!("power {BTPOWER}"));
-    }
-    note("the Bluetooth controller was powered on");
-    Ok(())
+/// The callback object the vendor HAL holds while it initializes the
+/// controller. Only the initialization answer is used here; HCI packets
+/// will be carried by a later stage.
+struct Callbacks {
+    init: Arc<(Mutex<Option<i32>>, Condvar)>,
 }
 
-/// Bind the HCI line discipline to the controller's UART. The file is kept
-/// open by the caller while the kernel registers hci0.
-fn attach_uart() -> Result<File> {
-    let tty = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(libc::O_NOCTTY)
-        .open(TTY)
-        .with_context(|| format!("open {TTY}"))?;
-    let discipline = N_HCI;
-    if unsafe { libc::ioctl(tty.as_raw_fd(), TIOCSETD as _, &discipline) } < 0 {
-        return Err(std::io::Error::last_os_error()).with_context(|| format!("set N_HCI on {TTY}"));
+impl Object<Binder> for Callbacks {
+    fn interface(&self) -> &'static str {
+        CALLBACK_INTERFACE
     }
-    if unsafe { libc::ioctl(tty.as_raw_fd(), HCIUARTSETPROTO as _, HCI_UART_QCA as libc::c_ulong) } < 0 {
-        return Err(std::io::Error::last_os_error()).with_context(|| format!("set the QCA protocol on {TTY}"));
+
+    fn version(&self) -> i32 {
+        1
     }
-    note(&format!("the QCA HCI protocol is bound to {TTY}"));
-    Ok(tty)
+
+    fn hash(&self) -> &'static str {
+        "00000000000000000000000000000000"
+    }
+
+    fn call(&self, _with: &Binder, code: u32, read: &mut Reader) -> Result<Option<Parcel>, Refusal> {
+        match code {
+            1 | 2 | 4 | 5 => {
+                let _ = read.blob();
+            }
+            INITIALIZATION_COMPLETE => {
+                let value = read.i32().map_err(|e| Refusal::illegal_argument(e.to_string()))?;
+                let (lock, wake) = &*self.init;
+                if let Ok(mut answer) = lock.lock() {
+                    *answer = Some(value);
+                    wake.notify_all();
+                }
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(status::went_through()))
+    }
 }
 
-fn wait_hci(timeout: Duration) -> Option<String> {
-    let until = Instant::now() + timeout;
-    loop {
-        if Path::new(HCI0).exists() {
-            return Some(hci_name());
+/// Initialize the controller through the vendor HAL and wait for the
+/// callback that says its firmware and transport are ready.
+fn initialize_hal() -> Result<String> {
+    let init = Arc::new((Mutex::new(None), Condvar::new()));
+    let objects = Arc::new(Objects::<Binder>::default());
+    let binder = Arc::new(Binder::serving(objects.clone()).context("open the binder for the Bluetooth HAL")?);
+    let number = objects.keep(Arc::new(Callbacks { init: init.clone() }));
+    let serving = binder.clone();
+    thread::Builder::new().name("bt-hal".into()).spawn(move || {
+        let error = match serving.serve() {
+            Err(e) => e,
+            Ok(never) => match never {},
+        };
+        note(&format!("the Bluetooth HAL callback listener stopped: {error:#}"));
+    })?;
+
+    let until = Instant::now() + Duration::from_secs(15);
+    let handle = loop {
+        if let Some(handle) = service::find(&binder, HAL_SERVICE).context("look up the Bluetooth HAL")? {
+            break handle;
         }
         if Instant::now() >= until {
-            return None;
+            bail!("the vendor Bluetooth HAL is not registered; check the service's log");
         }
         thread::sleep(Duration::from_millis(200));
-    }
-}
+    };
 
-fn hci_name() -> String {
-    match fs::read_to_string(Path::new(HCI0).join("address")) {
-        Ok(address) if !address.trim().is_empty() => format!("hci0 {}", address.trim()),
-        _ => "hci0".to_string(),
-    }
-}
+    let mut call = Parcel::call_with_header(HAL_INTERFACE, SYSTEM_HEADER);
+    call.object(number);
+    let reply = handle.transact(INITIALIZE, &call).context("call the Bluetooth HAL's initialize")?;
+    let mut read = reply.read();
+    status::ok(&mut read).context("the Bluetooth HAL refused initialize")?;
 
-fn hci_rfkill() -> Result<Option<PathBuf>> {
-    rfkill(b"hci")
-}
-
-fn btpower_rfkill() -> Result<Option<PathBuf>> {
-    rfkill(b"bt_power")
-}
-
-fn rfkill(name: &[u8]) -> Result<Option<PathBuf>> {
-    let root = Path::new(RFKILL);
-    if !root.is_dir() {
-        return Ok(None);
-    }
-    for entry in fs::read_dir(root).with_context(|| format!("read {}", root.display()))? {
-        let at = entry?.path();
-        if fs::read_to_string(at.join("type")).ok().is_some_and(|t| t.trim() == "bluetooth")
-            && fs::read_to_string(at.join("name")).ok().is_some_and(|n| n.trim().as_bytes() == name)
-        {
-            return Ok(Some(at));
+    let (lock, wake) = &*init;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut answer = lock.lock().map_err(|_| anyhow::anyhow!("the Bluetooth callback state is locked"))?;
+    while answer.is_none() {
+        let now = Instant::now();
+        if now >= deadline {
+            bail!("the Bluetooth HAL did not report initialization complete");
         }
+        let (next, _) = wake
+            .wait_timeout(answer, deadline - now)
+            .map_err(|_| anyhow::anyhow!("the Bluetooth callback state is locked"))?;
+        answer = next;
     }
-    Ok(None)
+    let status = answer.expect("the wait only ends with an answer");
+    if status != 0 && status != 1 {
+        bail!("the Bluetooth HAL failed to initialize the controller (status {status})");
+    }
+    note("the vendor Bluetooth HAL initialized the controller");
+    Ok("vendor HAL".to_string())
 }
 
-fn unblock_hci() -> Result<()> {
-    if let Some(at) = hci_rfkill()? {
-        write_rfkill(&at, false)?;
-    }
+/// Close the vendor HAL's controller, which is how the switch turns its
+/// radio off. Its service stays registered for the next initialization.
+fn close_hal() -> Result<()> {
+    let binder = Binder::open().context("open the binder to close the Bluetooth HAL")?;
+    let handle = service::find(&binder, HAL_SERVICE)
+        .context("look up the Bluetooth HAL")?
+        .context("the vendor Bluetooth HAL is not registered")?;
+    let call = Parcel::call_with_header(HAL_INTERFACE, SYSTEM_HEADER);
+    let reply = handle.transact(CLOSE, &call).context("call the Bluetooth HAL's close")?;
+    status::ok(&mut reply.read()).context("the Bluetooth HAL refused close")?;
+    note("the vendor Bluetooth HAL closed the controller");
     Ok(())
-}
-
-fn unblock_all() -> Result<()> {
-    for at in all_bluetooth()? {
-        write_rfkill(&at, false)?;
-    }
-    Ok(())
-}
-
-fn all_bluetooth() -> Result<Vec<PathBuf>> {
-    let root = Path::new(RFKILL);
-    if !root.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    for entry in fs::read_dir(root).with_context(|| format!("read {}", root.display()))? {
-        let at = entry?.path();
-        if fs::read_to_string(at.join("type")).ok().is_some_and(|t| t.trim() == "bluetooth") {
-            out.push(at);
-        }
-    }
-    Ok(out)
-}
-
-fn write_rfkill(at: &Path, blocked: bool) -> Result<()> {
-    fs::write(at.join("state"), if blocked { "1\n" } else { "0\n" })
-        .with_context(|| format!("write the rfkill state of {}", at.display()))
 }
 
 fn note(text: &str) {
