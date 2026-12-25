@@ -107,6 +107,19 @@ impl App {
                 if index < self.state.notices.len() {
                     self.state.notices.remove(index);
                     self.state.notice_open = None;
+                    if self.state.notices.is_empty() {
+                        self.toast = None;
+                    }
+                    self.refresh();
+                }
+                return Vec::new();
+            }
+            Action::ClearNotices => {
+                if !self.state.notices.is_empty() {
+                    self.state.notices.clear();
+                    self.state.notice_open = None;
+                    self.state.notice_scroll = 0.0;
+                    self.toast = None;
                     self.refresh();
                 }
                 return Vec::new();
@@ -206,6 +219,14 @@ impl App {
                     self.clear_control();
                 }
                 self.settle_page();
+                self.refresh();
+                return Vec::new();
+            }
+            // The file manager's multi-select ends before the page does.
+            Action::Back if self.screen() == Screen::Files && self.state.file_multi => {
+                self.state.file_multi = false;
+                self.state.file_selected.clear();
+                self.state.file_delete_armed = false;
                 self.refresh();
                 return Vec::new();
             }

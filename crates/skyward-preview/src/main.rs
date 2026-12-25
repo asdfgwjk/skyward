@@ -300,6 +300,18 @@ fn main() -> Result<()> {
             preview_theme(&mut app, false);
             app.state.dual_boot = true;
             app.state.wlan = Some(Wlan::default());
+            app.say("截图已保存到相册", 0);
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            let path = out.join("11-notification-banner-light.png");
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        {
+            let mut app = opened(Screen::Home, w, h, ppd);
+            preview_theme(&mut app, false);
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
             for text in [
                 "WLAN 已关闭",
                 "截图已保存到相册",
@@ -1708,7 +1720,7 @@ fn battery_states(f: &Fonts, t: &Theme) -> Canvas {
     for (k, &battery) in states.iter().enumerate() {
         let mut bar = Canvas::new(t.m.w, row);
         bar.clear(t.pal.bg);
-        widgets::status_bar(&mut bar, t, f, &Bar { clock: CLOCK, battery: Some(battery), wlan: None, cell: None, cell_speed: None, data: None, slot: None, temp: None }, t.pal.status);
+        widgets::status_bar(&mut bar, t, f, &Bar { clock: CLOCK, notice: false, battery: Some(battery), wlan: None, cell: None, cell_speed: None, data: None, slot: None, temp: None }, t.pal.status);
         sheet.put(&bar, (row as usize * k) as i32);
     }
     sheet

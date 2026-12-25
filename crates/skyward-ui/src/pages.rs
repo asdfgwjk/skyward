@@ -3559,7 +3559,7 @@ pub fn control(cx: &Ctx) -> Frame {
     let (bcx, bcy) = (left + cell * 3.5, top + clock_px * 0.45);
     // The sheet's own shape, and what stands on it: the tiles, the two
     // sliders and the phone's state.
-    let panel_top = top + clock_px + m.dp(4.0) + m.sub_px + m.dp(2.0);
+    let panel_top = top + clock_px + m.dp(4.0) + m.sub_px + m.dp(14.0);
     let side = m.dp(56.0);
     let label = m.sub_px * 1.05;
     let pitch = side + label + m.dp(14.0);
@@ -3570,24 +3570,28 @@ pub fn control(cx: &Ctx) -> Frame {
     let gap = m.dp(28.0);
     let capsule_w = (content_right - content_x - gap) / 2.0;
     let capsules_y = grid_top + rows * pitch + m.dp(16.0);
-    // The sheet now runs all the way to the bottom of the panel: the device
-    // card and the notifications stand on it, rather than on the page under.
+    // The sheet runs to ten dp above the panel's foot, both its lower
+    // corners rounded, so the page under shows in that strip. The device
+    // card and the notifications stand on it.
     let card_h = m.dp(74.0);
     let card_y = capsules_y + capsule_h + m.dp(28.0) + m.dp(11.0);
-    let sheet_h = m.h as f32 - panel_top;
+    let panel_bottom = m.h as f32 - m.dp(10.0);
+    let sheet_h = panel_bottom - panel_top;
     let panel_h = sheet_h;
     // What lies over the darkened page: the clock, the date, the name and
     // the pencil, in light ink, as the phone's own shade writes them over a
     // page it has darkened.
     let under = t.pal;
+    let card_inset = m.dp(8.0);
+    let card_left = left + card_inset;
+    let card_right = right - card_inset;
     c.text_top(&f.title, &clock, content_x, top, clock_px, under.text, None);
     c.text_top(&f.body, &fmt::date(l, s.now, zone), content_x + clock_w + m.dp(12.0), date_y, date_px, under.text, None);
     c.text_top(&f.body, "Skyward", content_x, top + clock_px + m.dp(4.0), m.sub_px, under.text, None);
-    // The sheet's shadow, then the sheet itself. Its lower corners are
-    // carried past the foot of the panel, so the part seen is square there.
-    let sheet_paint_h = sheet_h + m.card_radius;
-    c.shadow_round_rect(left, panel_top, right - left, sheet_paint_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
-    c.fill_round_rect(left, panel_top, right - left, sheet_paint_h, m.card_radius, CONTROL_SHEET);
+    // The sheet's shadow, then the sheet itself, with both lower corners
+    // rounded above the ten-dp gap.
+    c.shadow_round_rect(left, panel_top, right - left, sheet_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
+    c.fill_round_rect(left, panel_top, right - left, sheet_h, m.card_radius, CONTROL_SHEET);
     c.fill_circle(bcx, bcy, d / 2.0, t.pal.accent);
     let ink = Rgba::rgb(0xff, 0xff, 0xff);
     // A pencil: its shaft, its tip and the band that holds it. It opens the
@@ -3677,12 +3681,12 @@ pub fn control(cx: &Ctx) -> Frame {
             parts.push(format!("{:.1}°C", temp as f32 / 10.0));
         }
     }
-    c.shadow_round_rect(left, card_y, right - left, card_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
-    c.fill_round_rect(left, card_y, right - left, card_h, m.card_radius, t.pal.card);
+    c.shadow_round_rect(card_left, card_y, card_right - card_left, card_h, m.card_radius, m.dp(14.0), Rgba::rgb(0, 0, 0).with_alpha(22));
+    c.fill_round_rect(card_left, card_y, card_right - card_left, card_h, m.card_radius, t.pal.card);
     let icon_side = m.dp(40.0);
-    c.fill_round_rect(left + m.dp(18.0), card_y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
-    icons::glyph(&mut c, Icon::Phone, left + m.dp(18.0) + icon_side / 2.0, card_y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
-    let text_x = left + m.dp(18.0) + icon_side + m.dp(16.0);
+    c.fill_round_rect(card_left + m.dp(18.0), card_y + (card_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
+    icons::glyph(&mut c, Icon::Phone, card_left + m.dp(18.0) + icon_side / 2.0, card_y + card_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
+    let text_x = card_left + m.dp(18.0) + icon_side + m.dp(16.0);
     c.text_top(&f.heading, l.pick(texts::page::CONTROL_STATUS), text_x, card_y + m.dp(14.0), m.dp(19.0), t.pal.text, None);
     c.text_top(&f.body, &parts.join(" · "), text_x, card_y + m.dp(43.0), m.dp(15.0), t.pal.subtitle, None);
     // The notifications, newest first, as cards of the same kind as the
@@ -3690,20 +3694,29 @@ pub fn control(cx: &Ctx) -> Frame {
     // right; the list scrolls under the card stack.
     let notice_label_y = card_y + card_h + m.dp(20.0);
     let notice_top = notice_label_y + m.dp(27.0);
-    let notice_bottom = m.h as f32 - m.dp(16.0);
+    let notice_bottom = panel_bottom - m.dp(16.0);
     let notice_view_h = (notice_bottom - notice_top).max(0.0);
     let row_h = m.dp(crate::app::NOTICE_CARD_DP);
     let gap = m.dp(crate::app::NOTICE_GAP_DP);
     let delete_w = m.dp(crate::app::NOTICE_DELETE_DP);
-    let row_w = right - left;
+    let row_w = card_right - card_left;
     let count = s.notices.len();
     let content_h = if count == 0 { 0.0 } else { count as f32 * (row_h + gap) - gap };
     let max_scroll = (content_h - notice_view_h).max(0.0);
     let scroll = s.notice_scroll.clamp(0.0, max_scroll);
-    c.text_top(&f.heading, l.among("通知", "通知", "Notifications"), content_x, notice_label_y, m.dp(16.0), t.pal.text, None);
+    let clear_size = m.dp(30.0);
+    let mut label_x = card_left;
+    if count > 0 {
+        let cy = notice_label_y + m.dp(9.0);
+        c.fill_circle(card_left + clear_size / 2.0, cy, clear_size / 2.0, RED);
+        icons::glyph(&mut c, Icon::Wipe, card_left + clear_size / 2.0, cy, clear_size * 0.5, white);
+        out.push(Hit { rect: Rect::new(card_left, cy - clear_size / 2.0, clear_size, clear_size), action: Action::ClearNotices });
+        label_x += clear_size + m.dp(10.0);
+    }
+    c.text_top(&f.heading, l.among("通知", "通知", "Notifications"), label_x, notice_label_y, m.dp(16.0), t.pal.text, None);
     let mut notice_rect = None;
     if count == 0 {
-        c.text_top(&f.body, l.among("暂无通知", "暫無通知", "No notifications"), content_x, notice_top, m.dp(15.0), t.pal.subtitle, None);
+        c.text_top(&f.body, l.among("暂无通知", "暫無通知", "No notifications"), card_left, notice_top, m.dp(15.0), t.pal.subtitle, None);
     } else if notice_view_h > 0.0 {
         let mut list = Canvas::new(row_w.ceil().max(1.0) as u32, notice_view_h.ceil().max(1.0) as u32);
         for (i, text) in s.notices.iter().enumerate() {
@@ -3722,7 +3735,7 @@ pub fn control(cx: &Ctx) -> Frame {
             let icon_side = m.dp(40.0);
             let ix = x + m.dp(18.0);
             list.fill_round_rect(ix, top + (row_h - icon_side) / 2.0, icon_side, icon_side, m.dp(12.0), t.pal.accent);
-            icons::glyph(&mut list, Icon::Log, ix + icon_side / 2.0, top + row_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
+            icons::glyph(&mut list, Icon::Bell, ix + icon_side / 2.0, top + row_h / 2.0, icon_side * 0.5, Rgba::rgb(0xff, 0xff, 0xff));
             let text_x = ix + icon_side + m.dp(16.0);
             let text_w = (row_w - m.dp(18.0) - icon_side - m.dp(16.0) - m.dp(14.0)).max(1.0);
             let px = m.dp(16.0);
@@ -3744,25 +3757,25 @@ pub fn control(cx: &Ctx) -> Frame {
             let vis_start = sy.max(notice_top);
             let vis_end = (sy + row_h).min(notice_top + notice_view_h);
             if vis_end > vis_start {
-                let card_right = if open { right - delete_w } else { right };
+                let hit_right = if open { card_right - delete_w } else { card_right };
                 out.push(Hit {
-                    rect: Rect::new(left, vis_start, card_right - left, vis_end - vis_start),
+                    rect: Rect::new(card_left, vis_start, hit_right - card_left, vis_end - vis_start),
                     action: Action::NoticeRow(i),
                 });
                 if open {
                     out.push(Hit {
-                        rect: Rect::new(right - delete_w, vis_start, delete_w, vis_end - vis_start),
+                        rect: Rect::new(card_right - delete_w, vis_start, delete_w, vis_end - vis_start),
                         action: Action::NoticeDelete(i),
                     });
                 }
             }
         }
-        c.lay(&list, left.round() as i32, notice_top.round() as i32, 1.0);
-        notice_rect = Some(Rect::new(left, notice_top, row_w, notice_view_h));
+        c.lay(&list, card_left.round() as i32, notice_top.round() as i32, 1.0);
+        notice_rect = Some(Rect::new(card_left, notice_top, row_w, notice_view_h));
     }
-    // The overlay runs to the foot of the panel; what lies below its edge is
-    // not drawn.
-    let end = m.h;
+    // The overlay ends ten dp above the foot, with rounded lower corners;
+    // what lies below its edge is the page under.
+    let end = panel_bottom.round() as u32;
     // The shape of the sheet, for the compose to frost what lies under it:
     // the glass shows the page below blurred, not its words.
     let sheet = Some(Rect::new(left, panel_top, right - left, panel_h));

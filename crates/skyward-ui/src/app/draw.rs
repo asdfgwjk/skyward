@@ -71,6 +71,7 @@ impl App {
         let battery = info.battery.as_ref();
         Bar {
             clock,
+            notice: !self.state.notices.is_empty(),
             battery: battery.map(|b| (b.level, b.charging().then_some(if b.quick { Bolt::Quick } else { Bolt::Charging }))),
             wlan: self.wlan_mark(),
             cell: self.cellular_mark(),
@@ -351,6 +352,16 @@ impl App {
         let charge = self.charging.as_ref().map_or(0.0, |c| c.shown.level(now));
         if charge < 1.0 {
             self.compose_page(out, f, info, clock, now);
+            // A new notification comes as a heads-up banner under the status
+            // bar; the same words stay in the control center's list. The
+            // panel itself shows that list, so it gets no banner over its
+            // own clock.
+            if !matches!(self.screen(), Screen::Control | Screen::Lock)
+                && let Some((text, _)) = &self.toast
+            {
+                let t = self.full_theme();
+                widgets::toast(out, &t, f, text, self.state.record.on);
+            }
         }
         if charge > 0.0 {
             self.compose_charging(out, f, info, charge, now);

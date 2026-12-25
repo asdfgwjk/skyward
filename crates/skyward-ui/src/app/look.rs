@@ -524,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_is_now_a_notification_in_the_control_center() {
+    fn a_notification_pops_up_and_stays_in_the_control_center() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.state.data = Data::Open;
@@ -535,7 +535,8 @@ mod tests {
         let m = &t.m;
         let px = |c: &Canvas, x: usize, y: usize| c.data[(y * W as usize + x) * 4..(y * W as usize + x) * 4 + 3].to_vec();
         let top = px(&out, W as usize / 2, (m.status_cy + m.dp(28.0) + m.dp(10.0)) as usize);
-        assert!(top.iter().any(|&c| c > 150), "no prompt is left at the top of the page: {top:?}");
+        assert!(top.iter().all(|&c| c < 60), "the heads-up notification is at the top: {top:?}");
+        assert!(app.bar("12:00", &i).notice, "the status bar carries the notification mark");
         assert_eq!(app.state.notices, ["已卸载"], "the words are kept as a notification");
         app.act(Action::Open(Screen::Control), 0);
         let mut center = Canvas::new(W, H);

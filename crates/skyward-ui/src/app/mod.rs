@@ -461,6 +461,8 @@ pub enum Action {
     NoticeRow(usize),
     /// Delete the control center's notification at this place.
     NoticeDelete(usize),
+    /// Remove all the control center's notifications.
+    ClearNotices,
     Theme {
         dark: bool,
     },

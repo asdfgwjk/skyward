@@ -298,6 +298,27 @@ mod tests {
     }
 
     #[test]
+    fn clearing_all_notifications_empties_the_list_and_the_badge() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.say("one", 0);
+        app.say("two", 1);
+        assert!(app.bar("12:00", &i).notice, "the status bar knows there is a notification");
+        app.act(Action::Open(Screen::Control), 0);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::ClearNotices), "the clear-all button is in the header");
+        tap(&mut app, &f, &i, Action::ClearNotices);
+        assert!(app.state.notices.is_empty(), "all notifications are gone");
+        assert!(!app.bar("12:00", &i).notice, "the status-bar mark goes with them");
+        assert!(app.toast.is_none());
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let frame = app.frame(&f, &i);
+        assert!(frame.notice_rect.is_none(), "the list is gone");
+        assert!(!frame.hits.iter().any(|h| h.action == Action::ClearNotices), "the clear-all button is gone too");
+    }
+
+    #[test]
     fn notification_rows_scroll_when_they_do_not_fit() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
@@ -536,9 +557,12 @@ mod tests {
         }
         let row = W as usize * 4;
         let line = |c: &Canvas, y: usize| c.data[y * row..(y + 1) * row].to_vec();
-        assert_eq!(app.height as usize, H as usize, "the panel reaches the foot of the screen");
-        let foot = H as usize - 40;
-        assert_ne!(line(&over, foot), line(&plain, foot), "the panel covers the page at the foot");
+        // The control center is laid out at 480 dpi: its ten-dp gap is 30
+        // pixels of this panel, whatever the pages' own density.
+        let gap = 30usize;
+        assert_eq!(app.height as usize, H as usize - gap, "the panel leaves ten dp at the foot");
+        let foot = H as usize - gap - 40;
+        assert_ne!(line(&over, foot), line(&plain, foot), "the panel covers the page above its foot");
     }
 
     #[test]
