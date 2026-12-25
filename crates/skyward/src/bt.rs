@@ -498,7 +498,7 @@ impl Bridge {
 /// Make a pseudo-terminal, put the kernel's HCI UART line discipline on
 /// its other end with the plain H4 protocol, and keep both ends open.
 fn open_hci_uart() -> Result<(File, File)> {
-    let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK) };
+    let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
     if master < 0 {
         return Err(io::Error::last_os_error()).context("open a pseudo-terminal");
     }
@@ -520,7 +520,7 @@ fn open_hci_uart() -> Result<(File, File)> {
     let slave = OpenOptions::new()
         .read(true)
         .write(true)
-        .custom_flags(libc::O_NOCTTY)
+        .custom_flags(libc::O_NOCTTY | libc::O_CLOEXEC)
         .open(&name)
         .with_context(|| format!("open {name}"))?;
 
