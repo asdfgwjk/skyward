@@ -11,7 +11,7 @@ use skyward_binder::status::{self, Refusal};
 use skyward_config::DeviceConfig;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,12 +58,19 @@ const HCI_ACL: u8 = 0x02;
 const HCI_SCO: u8 = 0x03;
 const HCI_EVENT: u8 = 0x04;
 const HCI_ISO: u8 = 0x05;
-const HCI_VENDOR: u8 = 0xff;
+
+/// The H4 protocol of the kernel's HCI UART line discipline. The bridge
+/// gives it a pseudo-terminal, so the kernel makes hci0 without hci_vhci.
+const N_HCI: libc::c_int = 15;
+const TIOCSETD: libc::c_int = 0x5423;
+const HCIUARTSETPROTO: libc::c_int = 0x4004_55c8;
+const HCI_UART_H4: libc::c_ulong = 0;
 
 /// Bringing up an HCI device, as BlueZ's `hciconfig up` does it.
 const AF_BLUETOOTH: libc::c_int = 31;
 const BTPROTO_HCI: libc::c_int = 1;
 const HCIDEVUP: libc::c_int = 0x4004_48c9;
+const HCIDEVDOWN: libc::c_int = 0x4004_48ca;
 
 #[derive(Clone, Copy)]
 pub enum Command {
@@ -170,7 +177,7 @@ impl Controller {
         let required = ["rfkill".to_string(), "bluetooth".to_string(), "hci_uart".to_string(), "btqca".to_string()];
         skyward_modules::load(&dirs, &required).context("load the Bluetooth HCI modules")?;
         // The vendor power driver and the codecs the vendor HAL expects.
-        for name in ["btpower", "btfmcodec", "btfm_slim_codec", "radio-i2c-rtc6226-qca", "hci_vhci"] {
+        for name in ["btpower", "btfmcodec", "btfm_slim_codec", "radio-i2c-rtc6226-qca"] {
             if let Err(e) = skyward_modules::load(&dirs, &[name.to_string()]) {
                 note(&format!("bluetooth module {name} was not loaded: {e:#}"));
             }
@@ -349,6 +356,7 @@ struct Bridge {
     hci: u16,
     stop: Arc<AtomicBool>,
     file: Arc<File>,
+    slave: File,
     reader: Option<thread::JoinHandle<()>>,
     writer: Option<thread::JoinHandle<()>>,
 }
@@ -357,14 +365,9 @@ impl Bridge {
     /// Open the virtual HCI driver, create its HCI device, read the id the
     /// driver gives it, and start carrying packets in both directions.
     fn start(packets: Receiver<Vec<u8>>, active: Arc<AtomicBool>) -> Result<Self> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open("/dev/vhci")
-            .context("open /dev/vhci (is the hci_vhci driver there?)")?;
+        let (file, slave) = open_hci_uart()?;
         let file = Arc::new(file);
-        let hci = create_vhci(&file)?;
+        let hci = wait_for_hci()?;
         let stop = Arc::new(AtomicBool::new(false));
 
         let read = {
@@ -379,27 +382,34 @@ impl Bridge {
         };
         active.store(true, Ordering::Release);
         note(&format!("the virtual HCI device is hci{hci}"));
-        Ok(Self { hci, stop, file, reader: Some(read), writer: Some(write) })
+        Ok(Self { hci, stop, file, slave, reader: Some(read), writer: Some(write) })
     }
 
     /// Bring the HCI device up the way a Bluetooth daemon does. This makes
     /// the kernel HCI core send its setup commands through the bridge.
     fn bring_up(&self) -> Result<()> {
+        self.change(HCIDEVUP).with_context(|| format!("bring hci{} up", self.hci))
+    }
+
+    fn change(&self, request: libc::c_int) -> Result<()> {
         let fd = unsafe { libc::socket(AF_BLUETOOTH, libc::SOCK_RAW, BTPROTO_HCI) };
         if fd < 0 {
             return Err(io::Error::last_os_error()).context("make an HCI socket");
         }
-        let outcome = unsafe { libc::ioctl(fd, HCIDEVUP, self.hci as libc::c_int) };
+        let outcome = unsafe { libc::ioctl(fd, request, self.hci as libc::c_int) };
         let error = io::Error::last_os_error();
         unsafe { libc::close(fd) };
         match outcome {
             0 => Ok(()),
             _ if error.raw_os_error() == Some(libc::EALREADY) => Ok(()),
-            _ => Err(error).with_context(|| format!("bring hci{} up", self.hci)),
+            _ => Err(error).context("set the HCI device state"),
         }
     }
 
     fn stop(mut self) {
+        // Let the kernel close the HCI device while the bridge still
+        // carries its commands and events.
+        let _ = self.change(HCIDEVDOWN);
         self.stop.store(true, Ordering::Release);
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
@@ -407,38 +417,75 @@ impl Bridge {
         if let Some(writer) = self.writer.take() {
             let _ = writer.join();
         }
+        drop(self.slave);
         drop(self.file);
     }
 }
 
-/// Ask the virtual HCI driver for a device and return the id it assigned.
-fn create_vhci(file: &File) -> Result<u16> {
-    let mut out: &File = file;
-    out.write_all(&[HCI_VENDOR, 0]).context("create the virtual HCI device")?;
-    let deadline = Instant::now() + Duration::from_secs(3);
+/// Make a pseudo-terminal, put the kernel's HCI UART line discipline on
+/// its other end with the plain H4 protocol, and keep both ends open.
+fn open_hci_uart() -> Result<(File, File)> {
+    let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_NONBLOCK) };
+    if master < 0 {
+        return Err(io::Error::last_os_error()).context("open a pseudo-terminal");
+    }
+    let master = unsafe { File::from_raw_fd(master) };
+    if unsafe { libc::grantpt(master.as_raw_fd()) } != 0 {
+        return Err(io::Error::last_os_error()).context("grant the pseudo-terminal");
+    }
+    if unsafe { libc::unlockpt(master.as_raw_fd()) } != 0 {
+        return Err(io::Error::last_os_error()).context("unlock the pseudo-terminal");
+    }
+    let mut name = [0u8; 128];
+    if unsafe { libc::ptsname_r(master.as_raw_fd(), name.as_mut_ptr().cast(), name.len()) } != 0 {
+        return Err(io::Error::last_os_error()).context("name the pseudo-terminal");
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(name.as_ptr().cast()) }
+        .to_str()
+        .context("the pseudo-terminal's name is not text")?
+        .to_string();
+    let slave = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOCTTY)
+        .open(&name)
+        .with_context(|| format!("open {name}"))?;
+
+    let mut termios: libc::termios = unsafe { std::mem::zeroed() };
+    if unsafe { libc::tcgetattr(slave.as_raw_fd(), &mut termios) } != 0 {
+        return Err(io::Error::last_os_error()).context("read the terminal settings");
+    }
+    unsafe { libc::cfmakeraw(&mut termios) };
+    if unsafe { libc::tcsetattr(slave.as_raw_fd(), libc::TCSANOW, &termios) } != 0 {
+        return Err(io::Error::last_os_error()).context("make the terminal raw");
+    }
+    let discipline = N_HCI;
+    if unsafe { libc::ioctl(slave.as_raw_fd(), TIOCSETD, &discipline) } < 0 {
+        return Err(io::Error::last_os_error()).context("set the N_HCI line discipline");
+    }
+    if unsafe { libc::ioctl(slave.as_raw_fd(), HCIUARTSETPROTO, HCI_UART_H4) } < 0 {
+        return Err(io::Error::last_os_error()).context("set the H4 HCI protocol");
+    }
+    note(&format!("{name} carries H4 for the kernel HCI core"));
+    Ok((master, slave))
+}
+
+fn wait_for_hci() -> Result<u16> {
+    let until = Instant::now() + Duration::from_secs(3);
     loop {
-        let mut poll = libc::pollfd { fd: file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        let ready = unsafe { libc::poll(&mut poll, 1, 50) };
-        if ready > 0 && poll.revents & libc::POLLIN != 0 {
-            let mut buf = [0u8; 16];
-            let mut input: &File = file;
-            let count = match input.read(&mut buf) {
-                Ok(count) => count,
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => 0,
-                Err(e) => return Err(e).context("read the virtual HCI device's answer"),
-            };
-            if count >= 4 && buf[0] == HCI_VENDOR {
-                return Ok(u16::from_le_bytes([buf[2], buf[3]]));
-            }
-        } else if ready < 0 {
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error).context("wait for the virtual HCI device");
+        if let Ok(entries) = fs::read_dir("/sys/class/bluetooth") {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else { continue };
+                if let Some(number) = name.strip_prefix("hci").and_then(|n| n.parse::<u16>().ok()) {
+                    return Ok(number);
+                }
             }
         }
-        if Instant::now() >= deadline {
-            bail!("the virtual HCI driver made no HCI device");
+        if Instant::now() >= until {
+            bail!("the H4 HCI protocol made no HCI device");
         }
+        thread::sleep(Duration::from_millis(20));
     }
 }
 
