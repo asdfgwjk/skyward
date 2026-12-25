@@ -2395,9 +2395,9 @@ impl<'a> Pages<'a> {
                 browser::Event::Phase(phase) => self.app.browser_phase(phase),
                 browser::Event::Status { progress, can_back, can_forward, uri, error } => {
                     if let Some(msg) = &error {
-                        self.app.report(msg, now);
+                        let _ = skyward_sys::kmsg(&format!("browser load error: {msg}"));
                     }
-                    self.app.browser_status(progress, can_back, can_forward, uri, error);
+                    self.app.browser_status(progress, can_back, can_forward, uri, error, now);
                 }
                 browser::Event::Frame(rgba) => {
                     if let Some(skipped) = latest_frame.replace(rgba) {
@@ -2410,9 +2410,13 @@ impl<'a> Pages<'a> {
                     self.app.browser_download_progress(id, &name, percent, received_kib, total_kib);
                 }
                 browser::Event::DownloadFinished { id, name } => self.app.browser_download_finished(id, &name, now),
-                browser::Event::DownloadFailed { id, error } => self.app.browser_download_failed(id, &error, now),
+                browser::Event::DownloadFailed { id, error } => {
+                    let _ = skyward_sys::kmsg(&format!("browser download failed: {error}"));
+                    self.app.browser_download_failed(id, &error, now);
+                }
                 browser::Event::DownloadCancelled { id, name } => self.app.browser_download_cancelled(id, &name, now),
                 browser::Event::Failed(why) => {
+                    let _ = skyward_sys::kmsg(&format!("browser stopped: {why}"));
                     self.app.browser_failed(why);
                     stop_worker = true;
                 }
@@ -4689,7 +4693,10 @@ impl Pages<'_> {
                 let zoom = self.app.state.browser_zoom_percent;
                 match browser::Worker::start(data_open, self.servers.clone(), zoom) {
                     Ok(w) => self.browser = Some(w),
-                    Err(e) => self.app.browser_failed(format!("{e:#}")),
+                    Err(e) => {
+                        let _ = skyward_sys::kmsg(&format!("browser did not start: {e:#}"));
+                        self.app.browser_failed(format!("{e:#}"));
+                    }
                 }
             }
             Effect::StopBrowser => {

@@ -17,6 +17,103 @@ pub const BROWSER_MINIMIZE_SWIPE_DP: f32 = 64.0;
 /// The steps the browser settings page offers for the default page zoom.
 pub const BROWSER_ZOOM_STEPS: [u32; 8] = [50, 75, 100, 125, 150, 200, 250, 300];
 
+/// The GStreamer/WebKit error strings that reach the browser's page and
+/// notifications, in the two Chinese forms. Other languages keep the
+/// runtime's own words.
+fn known_browser_error(lower: &str) -> Option<(&'static str, &'static str)> {
+    if lower.contains("load request cancelled") {
+        Some(("加载请求已取消", "載入要求已取消"))
+    } else if lower.contains("frame load interrupted") {
+        Some(("页面加载已中断", "頁面載入已中斷"))
+    } else if lower.contains("browser process stopped")
+        || lower.contains("web process")
+        || lower.contains("network process")
+    {
+        Some(("浏览器进程已停止", "瀏覽器程序已停止"))
+    } else if lower.contains("timed out") || lower.contains("timeout") {
+        Some(("请求超时", "請求逾時"))
+    } else if lower.contains("certificate") || lower.contains("ssl") || lower.contains("tls") {
+        Some(("安全证书错误", "安全憑證錯誤"))
+    } else if lower.contains("not responding") {
+        Some(("服务器无响应", "伺服器沒有回應"))
+    } else if lower.contains("could not connect")
+        || lower.contains("couldn't connect")
+        || lower.contains("connection")
+        || lower.contains("network")
+        || lower.contains("server")
+        || lower.contains("dns")
+    {
+        Some(("网络连接失败", "網路連線失敗"))
+    } else if lower.contains("blocked by") {
+        Some(("页面已被拦截", "頁面已被攔截"))
+    } else if lower.contains("not found") {
+        Some(("页面不存在", "頁面不存在"))
+    } else if lower.contains("can’t be shown") || lower.contains("can't be shown") {
+        Some(("无法打开该网址", "無法開啟此網址"))
+    } else if lower.contains("cancel") {
+        Some(("加载已取消", "載入已取消"))
+    } else if lower.contains("load failed") || lower.contains("loading failed") || lower.contains("unable to load") {
+        Some(("页面加载失败", "頁面載入失敗"))
+    } else if lower.contains("failed") || lower.contains("error") || lower.contains("unable") || lower.contains("interrupted") {
+        Some(("页面加载失败", "頁面載入失敗"))
+    } else {
+        None
+    }
+}
+
+fn chinese_or_original(lang: Lang, hans: &'static str, hant: &'static str, original: &str) -> String {
+    match lang {
+        Lang::Hans => hans.to_string(),
+        Lang::Hant => hant.to_string(),
+        _ => original.to_string(),
+    }
+}
+
+/// A page load error shown to the reader: its technical cause stays in the
+/// kernel log, while the browser notification is Chinese in Chinese.
+fn browser_load_error(lang: Lang, error: &str) -> String {
+    if !matches!(lang, Lang::Hans | Lang::Hant) {
+        return error.to_string();
+    }
+    let lower = error.to_ascii_lowercase();
+    let (hans, hant) = known_browser_error(&lower).unwrap_or(("页面加载失败", "頁面載入失敗"));
+    chinese_or_original(lang, hans, hant, error)
+}
+
+fn browser_start_error(lang: Lang, error: &str) -> String {
+    if !matches!(lang, Lang::Hans | Lang::Hant) {
+        return error.to_string();
+    }
+    let lower = error.to_ascii_lowercase();
+    let (hans, hant) = known_browser_error(&lower).unwrap_or(("无法启动浏览器", "無法啟動瀏覽器"));
+    chinese_or_original(lang, hans, hant, error)
+}
+
+fn browser_download_error(lang: Lang, error: &str) -> String {
+    if !matches!(lang, Lang::Hans | Lang::Hant) {
+        return error.to_string();
+    }
+    let lower = error.to_ascii_lowercase();
+    let (hans, hant) = if lower.contains("cancel") {
+        ("已取消", "已取消")
+    } else if lower.contains("timed out") || lower.contains("timeout") {
+        ("请求超时", "請求逾時")
+    } else if lower.contains("certificate") || lower.contains("ssl") || lower.contains("tls") {
+        ("安全证书错误", "安全憑證錯誤")
+    } else if lower.contains("not found") {
+        ("文件不存在", "檔案不存在")
+    } else if lower.contains("network") || lower.contains("connection") || lower.contains("server") || lower.contains("dns") {
+        ("网络连接失败", "網路連線失敗")
+    } else if lower.contains("http") {
+        ("服务器返回错误", "伺服器回傳錯誤")
+    } else if lower.contains("failed") || lower.contains("error") || lower.contains("unable") {
+        ("下载未能完成", "下載未能完成")
+    } else {
+        ("未知错误", "未知錯誤")
+    };
+    chinese_or_original(lang, hans, hant, error)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub enum BrowserPhase {
     #[default]
@@ -200,7 +297,11 @@ impl App {
         }
     }
 
-    pub fn browser_status(&mut self, progress: u8, can_back: bool, can_forward: bool, uri: String, error: Option<String>) {
+    pub fn browser_status(&mut self, progress: u8, can_back: bool, can_forward: bool, uri: String, error: Option<String>, now: u64) {
+        let error = error.map(|error| browser_load_error(self.state.lang, &error));
+        if let Some(error) = &error {
+            self.report(error, now);
+        }
         let visit = (error.is_none() && (uri.starts_with("http://") || uri.starts_with("https://"))).then(|| uri.clone());
         let b = &mut self.state.browser;
         b.phase = BrowserPhase::Ready;
@@ -304,6 +405,7 @@ impl App {
     }
 
     pub fn browser_failed(&mut self, why: String) {
+        let why = browser_start_error(self.state.lang, &why);
         self.state.browser.phase = BrowserPhase::Failed(why);
         if self.screen() == Screen::BrowserPage {
             self.refresh();
@@ -388,10 +490,11 @@ impl App {
     }
 
     pub fn browser_download_failed(&mut self, id: u32, error: &str, now: u64) {
+        let error = browser_download_error(self.state.lang, error);
         let entry = self.upsert_download(id, "");
-        entry.status = BrowserDownloadStatus::Failed(error.to_string());
+        entry.status = BrowserDownloadStatus::Failed(error.clone());
         self.refresh_download_views();
-        self.say(&texts::browser::download_failed(self.state.lang, error), now);
+        self.say(&texts::browser::download_failed(self.state.lang, &error), now);
     }
 
     pub fn browser_download_cancelled(&mut self, id: u32, name: &str, now: u64) {
@@ -577,6 +680,28 @@ mod tests {
     }
 
     #[test]
+    fn browser_errors_are_chinese_in_the_chinese_ui() {
+        let (f, i) = (fonts(), info());
+        let mut app = ready_browser(&f, &i);
+        app.state.lang = Lang::Hans;
+        app.browser_status(0, false, false, String::new(), Some("Load request cancelled".into()), 0);
+        assert_eq!(app.state.notices[0].text, "加载请求已取消");
+        assert_eq!(app.state.browser.error.as_deref(), Some("加载请求已取消"));
+        app.browser_status(0, false, false, String::new(), Some("Some unknown load problem".into()), 1);
+        assert_eq!(app.state.notices[0].text, "页面加载失败");
+        app.browser_download_failed(7, "The request timed out.", 2);
+        assert_eq!(app.state.notices[0].text, "下载失败：请求超时");
+        app.browser_failed("Browser process stopped.".into());
+        assert_eq!(app.state.browser.phase, BrowserPhase::Failed("浏览器进程已停止".into()));
+        app.state.lang = Lang::Hant;
+        app.browser_status(0, false, false, String::new(), Some("Load request cancelled".into()), 3);
+        assert_eq!(app.state.notices[0].text, "載入要求已取消");
+        app.state.lang = Lang::En;
+        app.browser_status(0, false, false, String::new(), Some("Load request cancelled".into()), 4);
+        assert_eq!(app.state.notices[0].text, "Load request cancelled");
+    }
+
+    #[test]
     fn browser_menu_bookmarks_history_and_saved_pages_follow_the_wpe_browser() {
         let (f, i) = (fonts(), info());
         let mut app = ready_browser(&f, &i);
@@ -589,7 +714,7 @@ mod tests {
         assert_eq!(app.state.browser_bookmarks, ["https://example.com"]);
         assert!(!app.state.browser.menu);
 
-        app.browser_status(0, false, false, "https://example.org/path".into(), None);
+        app.browser_status(0, false, false, "https://example.org/path".into(), None, 0);
         assert_eq!(app.state.browser_history[0], "https://example.org/path");
 
         // The saved lists are full pages and a bookmark loads and returns to the browser.

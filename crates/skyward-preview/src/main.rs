@@ -318,8 +318,8 @@ fn main() -> Result<()> {
                 "已保存",
                 "恢复 data 分区或内部存储需先完成「解密」",
                 "已替换 2 处",
-                "Load request cancelled",
-                "Load request cancelled",
+                "加载请求已取消",
+                "加载请求已取消",
             ] {
                 app.say(text, 0);
             }
