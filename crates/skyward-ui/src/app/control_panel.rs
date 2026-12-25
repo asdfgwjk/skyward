@@ -276,6 +276,7 @@ mod tests {
     fn notifications_show_in_the_panel_and_delete_from_the_right() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.lang = Lang::En;
         app.state.data = Data::Open;
         app.say("first notice", 0);
         app.say("second notice", 1);
@@ -304,6 +305,7 @@ mod tests {
     fn repeated_notifications_are_one_row_with_their_count() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.lang = Lang::En;
         app.state.data = Data::Open;
         app.say("Load request cancelled", 0);
         app.say("other notice", 1);
@@ -322,6 +324,7 @@ mod tests {
     fn clearing_all_notifications_empties_the_list_and_the_badge() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.lang = Lang::En;
         app.state.data = Data::Open;
         app.say("one", 0);
         app.say("two", 1);
@@ -343,6 +346,7 @@ mod tests {
     fn notification_rows_scroll_when_they_do_not_fit() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.lang = Lang::En;
         app.state.data = Data::Open;
         for at in 0..20 {
             app.say(&format!("notice {at}"), at);

@@ -809,7 +809,7 @@ mod tests {
         for (refused, why) in [
             (FolderRefused::Taken, "该文件夹中已有\"run.sh\""),
             (FolderRefused::ReadOnly, "此位置为只读，无法新建文件"),
-            (FolderRefused::Failed("make /sdcard/run.sh: No space left on device (os error 28)".into()), "新建文件失败：make /sdcard/run.sh: No space left on device (os error 28)"),
+            (FolderRefused::Failed("make /sdcard/run.sh: No space left on device (os error 28)".into()), "新建文件失败：空间不足"),
         ] {
             app.toast = None;
             app.file_made(&f, Err(refused), 0);

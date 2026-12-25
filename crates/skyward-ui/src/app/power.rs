@@ -334,9 +334,9 @@ mod tests {
         app.screenshot_saved(Ok(Shot::Held), 0);
         assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("截图已暂存，解密后存入相册"));
         app.screenshot_saved(Err("No space left on device".into()), 0);
-        assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("截图保存失败：No space left on device"));
+        assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("截图保存失败：空间不足"));
         app.screenshots_not_kept("Read-only file system", 0);
-        assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("暂存的截图未能存入相册：Read-only file system"));
+        assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("暂存的截图未能存入相册：文件系统只读"));
     }
 
     /// With the default two minutes, when the panel dims and when it goes

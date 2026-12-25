@@ -1218,15 +1218,16 @@ impl App {
     }
 
     pub fn say(&mut self, text: &str, now: u64) {
+        let text = notice_text::localize(self.state.lang, text);
         if let Some(at) = self.state.notices.iter().position(|n| n.text == text) {
             let mut notice = self.state.notices.remove(at);
             notice.count = notice.count.saturating_add(1);
             self.state.notices.insert(0, notice);
         } else {
-            self.state.notices.insert(0, Notice::new(text));
+            self.state.notices.insert(0, Notice::new(&text));
         }
         self.state.notice_open = None;
-        self.toast = Some((text.to_string(), now + TOAST_MS));
+        self.toast = Some((text, now + TOAST_MS));
         self.dirty = true;
     }
 }

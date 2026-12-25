@@ -351,7 +351,7 @@ mod tests {
         assert!(!keys_shown(&mut app, &f, &i), "nothing more is taken while it is checked");
         app.unlock_failed(NotUnlocked::Failed("KeyMint is not running".into()), 0);
         assert!(keys_shown(&mut app, &f, &i), "not opened, it is asked for again");
-        assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("KeyMint is not running"), "with why, as the failure says itself");
+        assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("KeyMint 未运行"), "with why, as the failure says itself");
         assert_eq!((app.deadline(0), app.state.turned_down), (Some(TOAST_MS), None));
         app.data_waiting(None);
         assert_eq!(app.state.data, Data::Open);

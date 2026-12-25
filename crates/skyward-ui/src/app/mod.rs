@@ -61,6 +61,7 @@ mod manager;
 mod modules;
 mod mount;
 mod nav;
+mod notice_text;
 mod power;
 mod power_menu;
 mod popup;

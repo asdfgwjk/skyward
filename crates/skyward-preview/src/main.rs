@@ -265,6 +265,28 @@ fn main() -> Result<()> {
             preview_theme(&mut app, false);
             app.state.dual_boot = true;
             app.state.wlan = Some(Wlan::default());
+            for text in [
+                "读取失败：open /sdcard/a.bin: Permission denied (os error 13)",
+                "截图保存失败：No space left on device",
+                "检查更新失败，当前无线网络无法访问互联网：could not reach example.org",
+                "KeyMint is not running",
+                "Load request cancelled",
+                "Load request cancelled",
+            ] {
+                app.say(text, 0);
+            }
+            app.open_over(Screen::Control);
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            let path = out.join("12-all-chinese-notifications-light.png");
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        {
+            let mut app = opened(Screen::Home, w, h, ppd);
+            preview_theme(&mut app, false);
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
             app.state.home_group = Some(HomeGroupId::More);
             app.refresh();
             let mut canvas = Canvas::new(w, h);

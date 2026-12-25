@@ -200,7 +200,7 @@ mod tests {
         app.mode_set(0o4757, Ok(0o757), 0);
         assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("该位置不支持修改权限"), "a filesystem that kept none of it");
         app.mode_set(0o755, Err("give /sdcard/a.zip the permissions 0755: Read-only file system (os error 30)".into()), 0);
-        assert!(app.toast.as_ref().is_some_and(|t| t.0.starts_with("修改权限失败：give /sdcard/a.zip")), "{:?}", app.toast);
+        assert!(app.toast.as_ref().is_some_and(|t| t.0.starts_with("修改权限失败：文件系统只读")), "{:?}", app.toast);
         assert_eq!(app.state.file.as_ref().unwrap().mode, 0o040_757, "as it last was");
         tap_back(&mut app, &f, &i, 0);
         tap_back(&mut app, &f, &i, 0);
@@ -253,7 +253,7 @@ mod tests {
         let saving = vec![Effect::SaveText { path: "/data/adb/run.sh".into(), bytes: b"X \t\necho hi\n".to_vec() }];
         assert_eq!(tap(&mut app, &f, &i, Action::SaveText), saving);
         app.text_saved(Err("rename /data/adb/.run.sh.0.saving to /data/adb/run.sh: Read-only file system (os error 30)".into()), 0);
-        assert!(toast(&app).is_some_and(|t| t.starts_with("保存失败：rename")), "{:?}", app.toast);
+        assert!(toast(&app).is_some_and(|t| t.starts_with("保存失败：文件系统只读")), "{:?}", app.toast);
         assert_eq!(app.frame(&f, &i).second, Some(save), "still to save");
         assert_eq!(tap(&mut app, &f, &i, Action::SaveText), saving);
         app.text_saved(Ok(()), 0);
@@ -309,7 +309,7 @@ mod tests {
         assert_eq!(app.screen(), Screen::Unsaved, "the page stays until it hears how that went");
         app.text_saved(Err("write /tmp/.a.txt.0.saving: No space left on device (os error 28)".into()), 3000);
         assert_eq!(app.screen(), Screen::Unsaved, "a file that could not be saved is not left");
-        assert!(toast(&app).is_some_and(|t| t.starts_with("保存失败：write")), "{:?}", app.toast);
+        assert!(toast(&app).is_some_and(|t| t.starts_with("保存失败：空间不足")), "{:?}", app.toast);
         assert!(ed(&app).changed());
         assert_eq!(tap(&mut app, &f, &i, Action::LeaveEditor { save: true }), saving);
         app.text_saved(Ok(()), 4000);
@@ -345,7 +345,7 @@ mod tests {
             assert_eq!(toast(&app), Some(said));
         }
         app.text_opened(&f, "/sdcard/a.bin".into(), Err("open /sdcard/a.bin: Permission denied (os error 13)".into()), 0);
-        assert_eq!(toast(&app), Some("读取失败：open /sdcard/a.bin: Permission denied (os error 13)"));
+        assert_eq!(toast(&app), Some("读取失败：权限不足"));
         assert_eq!(app.state.editor, None);
     }
 
