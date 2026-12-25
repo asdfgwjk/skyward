@@ -3561,7 +3561,7 @@ pub fn control(cx: &Ctx) -> Frame {
     // sliders and the phone's state.
     let panel_top = top + clock_px + m.dp(4.0) + m.sub_px + m.dp(14.0);
     let side = m.dp(56.0);
-    let label = m.sub_px * 1.05;
+    let label = m.dp(12.0);
     let pitch = side + label + m.dp(14.0);
     let shown = shown_tiles(s);
     let rows = shown.len().div_ceil(4) as f32;
@@ -3635,16 +3635,13 @@ pub fn control(cx: &Ctx) -> Frame {
         out.push(Hit { rect: hit, action });
     };
     for tile in &shown {
-        let (on, mut name) = match tile.id {
+        let (on, name) = match tile.id {
             "wlan" => (s.wlan.as_ref().is_some_and(|w| w.power == Power::On), tile_name(l, tile.id).to_string()),
             "transfer" => (s.file_transfer, tile_name(l, tile.id).to_string()),
             "record" => (s.record.on, tile_name(l, tile.id).to_string()),
             "cellular" => (matches!(s.cellular, Cellular::On(_) | Cellular::Starting), tile_name(l, tile.id).to_string()),
             _ => (false, tile_name(l, tile.id).to_string()),
         };
-        if on {
-            name.push_str(l.among(" · 已开", " · 已開", " · On"));
-        }
         place(&mut c, tile, on, &name, &mut out);
     }
     // The brightness and the vibration, as two capsules side by side.

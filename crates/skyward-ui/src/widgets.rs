@@ -3067,7 +3067,7 @@ pub fn about_specs_card(
     let (card_x, right) = (m.margin, m.w as f32 - m.margin);
     let x = card_x + m.inner;
     let width = right - m.inner - x;
-    let (title_px, value_px, label_px) = (m.dp(20.0), m.dp(18.0), m.sub_px);
+    let (title_px, value_px, label_px) = (m.dp(20.0), m.dp(16.0), m.sub_px);
     let (title_pitch, value_pitch, item_gap, bottom_pad) = (m.dp(26.0), m.dp(24.0), m.dp(18.0), m.dp(20.0));
     let title_lines = if title.is_empty() { Vec::new() } else { wrap(c, &f.heading, title, title_px, width) };
     let subtitle_lines = match subtitle.filter(|s| !s.is_empty()) {
