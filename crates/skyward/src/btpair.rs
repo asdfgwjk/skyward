@@ -1,7 +1,7 @@
 //! Driving BlueZ's bluetoothctl for the pairing page.
 //!
-//! Bluetoothctl uses the pair command's own agent (NoInputNoOutput), so a
-//! device that takes Just Works or asks its user to confirm can be paired
+//! Bluetoothctl uses its built-in auto agent, so a device that takes Just
+//! Works, numeric comparison or an authorization prompt can be paired
 //! without a prompt on the recovery. It is run in non-interactive mode: one
 //! command per process, and the result is read from its output.
 
@@ -109,19 +109,27 @@ fn pair(address: &str) -> Result<bool> {
     // stock systems set it while pairing is under way; doing the same makes
     // the phone's side of a Just Works pair happier.
     let _ = run(&["--timeout", "3", "pairable", "on"]);
-    let out = run(&["--agent", "NoInputNoOutput", "--timeout", "25", "pair", address])?;
+    let out = run(&["--agent", "auto", "--timeout", "40", "pair", address])?;
     let answer = text(&out);
     let paired = answer.contains("Pairing successful")
         || answer.contains("AlreadyExists")
         || answer.contains("Already paired")
         || answer.to_ascii_lowercase().contains("already paired");
     if !paired {
-        let why = answer.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("bluetoothctl pair failed");
+        let _ = skyward_sys::kmsg(&format!("bluetoothctl pair {address}: {}", answer.replace('\n', " | ")));
+        let lines: Vec<&str> = answer.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let why = lines
+            .iter()
+            .rev()
+            .find(|l| l.contains("Failed") || l.contains("failed") || l.contains("Error") || l.contains("error") || l.contains("not available"))
+            .or_else(|| lines.last())
+            .copied()
+            .unwrap_or("bluetoothctl pair failed");
         bail!("{why}");
     }
 
     let _ = run(&["--timeout", "5", "trust", address]);
-    let out = run(&["--timeout", "15", "connect", address])?;
+    let out = run(&["--timeout", "20", "connect", address])?;
     let answer = text(&out);
     Ok(answer.contains("Connection successful") || answer.contains("Already Connected"))
 }

@@ -45,7 +45,6 @@ mod bluetooth;
 mod cellular;
 mod browser;
 pub use browser::*;
-pub use bluetooth::*;
 mod decrypt;
 mod draw;
 mod editing;
