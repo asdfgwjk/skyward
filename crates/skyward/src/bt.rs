@@ -166,10 +166,24 @@ fn install_firmware() -> Result<()> {
     let mut copied = 0usize;
     let at = Path::new(FIRMWARE_AT);
     fs::create_dir_all(at).with_context(|| format!("make {}", at.display()))?;
-    let mounted = skyward_block::mount::mount_ro(
-        &Path::new(skyward_block::BY_NAME).join(BLUETOOTH_PARTITION),
-        at,
-    );
+    // This partition is one per slot; `/by-name/bluetooth` itself is not
+    // there. The phone's own table says which slot's is mounted, and that
+    // table's slot select is what resolves it to bluetooth_a or _b.
+    let mounted = (|| -> Result<&'static str> {
+        let device = match skyward_block::fstab::partition(BLUETOOTH_PARTITION)? {
+            Some(entry) => skyward_block::fstab::device(&entry)?,
+            None => {
+                let suffix = skyward_block::slot_suffix()?.unwrap_or_default();
+                let by_name = Path::new(skyward_block::BY_NAME).join(format!("{BLUETOOTH_PARTITION}{suffix}"));
+                if !by_name.exists() {
+                    bail!("the phone has no {} partition", by_name.display());
+                }
+                by_name.to_string_lossy().into_owned()
+            }
+        };
+        note(&format!("the Bluetooth firmware device is {device}"));
+        skyward_block::mount::mount_ro(Path::new(&device), at)
+    })();
     match &mounted {
         Ok(fs) => note(&format!("the Bluetooth firmware partition is mounted as {fs}")),
         Err(e) => note(&format!("the Bluetooth firmware partition did not mount: {e:#}")),
