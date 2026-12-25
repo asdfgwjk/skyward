@@ -296,6 +296,44 @@ fn main() -> Result<()> {
             println!("wrote {}", path.display());
         }
         {
+            let mut app = opened(Screen::Home, w, h, ppd);
+            preview_theme(&mut app, false);
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
+            app.state.home_group = Some(HomeGroupId::More);
+            app.refresh();
+            app.open_over(Screen::Control);
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            let path = out.join("09-control-over-more-tools-light.png");
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        {
+            let mut app = opened(Screen::Home, w, h, ppd);
+            preview_theme(&mut app, false);
+            app.state.dual_boot = true;
+            app.state.wlan = Some(Wlan::default());
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            let hit = app
+                .frame(&fonts, &info)
+                .hits
+                .iter()
+                .find(|h| h.action == Action::Open(Screen::Settings))
+                .expect("the More tools group shows Settings")
+                .rect
+                .centre();
+            app.touch(Touch::Down(hit.0, hit.1), &fonts, 0);
+            app.touch(Touch::Up, &fonts, 0);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            app.open_over(Screen::Control);
+            app.compose(&mut canvas, &fonts, &info, "23:46", 0);
+            let path = out.join("09-control-over-settings-card-light.png");
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        {
             let mut app = opened(Screen::BrowserPage, w, h, ppd);
             preview_theme(&mut app, false);
             app.state.browser.menu = true;

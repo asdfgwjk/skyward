@@ -463,7 +463,7 @@ impl App {
     /// from an edge is under way. On wide landscape tablets in root view,
     /// composes the navigation sidebar on the left and the detail pane on
     /// the right before overlaying the full-width status bar and toast.
-    fn compose_page(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, clock: &str, now: u64) {
+    pub(super) fn compose_page(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, clock: &str, now: u64) {
         if self.toast.as_ref().is_some_and(|m| now >= m.1) {
             self.toast = None;
         }
@@ -475,7 +475,7 @@ impl App {
             return;
         }
         if self.screen() == Screen::Control && self.control_under.is_some() {
-            self.compose_control_panel(out, f, info);
+            self.compose_control_panel(out, f, info, clock, now);
             return;
         }
         if self.split_active() {

@@ -455,17 +455,17 @@ mod tests {
     }
 
     #[test]
-    fn the_control_center_puts_the_home_popup_away() {
+    fn the_control_center_keeps_the_home_popup_under_it() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
         assert!(app.frame(&f, &i).menu.is_some());
         app.open_over(Screen::Control);
         app.reveal_control(0.0);
-        assert!(app.state.home_group.is_none(), "pulling the sheet down closes the pop-up");
+        assert!(app.state.home_group.is_some(), "the pop-up stays under the sheet");
         app.close_over();
-        assert!(app.frame(&f, &i).menu.is_none(), "the pop-up does not come back when the sheet goes");
         assert_eq!(app.screen(), Screen::Home);
+        assert!(app.frame(&f, &i).menu.is_some(), "the pop-up is back when the sheet goes");
     }
 
     #[test]

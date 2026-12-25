@@ -29,11 +29,9 @@ impl App {
         if self.screen() == Screen::Control {
             return;
         }
-        // Pop-ups belong to the page under the sheet; going back from the
-        // sheet is not a reason for them to appear again.
-        self.state.home_group = None;
-        self.forget_home_return();
-        self.close_menu();
+        // The page under the panel keeps its pop-ups: the More tools card,
+        // a page card and its menus stay as they stood and come back when
+        // the panel goes.
         self.control_under = Some((self.screen(), self.top().1));
         self.control_under_canvas = None;
         self.control_under_blurred = None;
@@ -125,33 +123,18 @@ impl App {
     /// Draw the page under the panel, then the panel itself, cut under the
     /// phone's state with both bottom corners rounded. A finger can have
     /// carried the panel up, and the page under shows below it.
-    pub(super) fn compose_control_panel(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo) {
+    pub(super) fn compose_control_panel(&mut self, out: &mut Canvas, f: &Fonts, info: &DeviceInfo, clock: &str, now: u64) {
         let t = self.theme();
         let m = t.m;
-        if self.control_under_canvas.is_none()
-            && let Some((under, scroll)) = self.control_under
-        {
-            // Drawn whole: a band leaves the wallpaper, a picture of the
-            // whole screen, black under the sheet while the panel is
-            // dragged open. It shows the page as it stood, at the scroll it
-            // had: pulling the panel down does not carry the page with it.
-            let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
-            let frame = pages::render(under, &cx);
-            // The page's own colour under its drawing: a page whose field the
-            // compose draws (the hero glow) leaves its canvas clear, and
-            // without this the glass would show black where the page is.
+        if self.control_under_canvas.is_none() && self.control_under.is_some() && self.stack.len() > 1 {
+            // Draw the page under the panel as it stood: its card, its
+            // home pop-up or its page menu, not the bare page laid out
+            // full-screen. Pop the panel for one ordinary compose, then put
+            // it back.
+            let control = self.stack.pop().expect("the panel stands over a page");
             let mut canvas = Canvas::new(m.w, self.h);
-            canvas.fill_rect(0.0, 0.0, m.w as f32, self.h as f32, frame.bg);
-            let row = m.w as usize * 4;
-            let first = scroll.round().max(0.0) as usize;
-            let rows = self.h as usize;
-            for y in 0..rows {
-                let from = (first + y) * row;
-                if from + row > frame.canvas.data.len() {
-                    break;
-                }
-                canvas.data[y * row..y * row + row].copy_from_slice(&frame.canvas.data[from..from + row]);
-            }
+            self.compose_page(&mut canvas, f, info, clock, now);
+            self.stack.push(control);
             self.control_under_blurred = Some(blur_canvas(&canvas, m.dp(18.0) as u32));
             self.control_under_canvas = Some(canvas);
         }
@@ -295,6 +278,50 @@ mod tests {
     /// Whether `line`, as drawn, is `blurred` darkened by the shade's dim.
     fn is_dimmed_blurred(line: &[u8], blurred: &[u8]) -> bool {
         line.chunks(4).zip(blurred.chunks(4)).all(|(got, was)| (0..3).all(|k| (f32::from(got[k]) - f32::from(was[k]) * CONTROL_KEEP).abs() <= 3.0))
+    }
+
+    #[test]
+    fn a_home_popup_stays_under_the_panel_and_comes_back() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.act(Action::HomeGroup(crate::app::HomeGroupId::More), 0);
+        let mut before = Canvas::new(W, H);
+        app.compose(&mut before, &f, &i, "12:00", 0);
+        app.act(Action::Open(Screen::Control), 0);
+        assert!(app.state.home_group.is_some(), "the More tools pop-up stays");
+        let mut over = Canvas::new(W, H);
+        app.compose(&mut over, &f, &i, "12:00", 0);
+        let under = app.control_under_canvas.as_ref().expect("the pop-up is drawn under the panel");
+        assert_eq!(under.data, before.data, "the page under is the pop-up, not the bare home page");
+        app.close_over();
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.state.home_group.is_some(), "the pop-up is still open");
+        let mut after = Canvas::new(W, H);
+        app.compose(&mut after, &f, &i, "12:00", 0);
+        assert_eq!(after.data, before.data, "the pop-up returns as it was");
+    }
+
+    #[test]
+    fn a_page_card_stays_a_card_under_the_panel() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        tap(&mut app, &f, &i, Action::Open(Screen::Settings));
+        assert!(app.sheet_card().is_some(), "the settings page is a card");
+        let mut before = Canvas::new(W, H);
+        app.compose(&mut before, &f, &i, "12:00", 0);
+        app.act(Action::Open(Screen::Control), 0);
+        let mut over = Canvas::new(W, H);
+        app.compose(&mut over, &f, &i, "12:00", 0);
+        let under = app.control_under_canvas.as_ref().expect("the card is drawn under the panel");
+        assert_eq!(under.data, before.data, "the card stays a card under the panel");
+        app.close_over();
+        assert_eq!(app.screen(), Screen::Settings);
+        assert!(app.sheet_card().is_some(), "the card is still a card");
+        let mut after = Canvas::new(W, H);
+        app.compose(&mut after, &f, &i, "12:00", 0);
+        assert_eq!(after.data, before.data, "the card returns as it was");
     }
 
     #[test]
