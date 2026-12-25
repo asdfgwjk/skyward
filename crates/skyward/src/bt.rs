@@ -14,6 +14,7 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -37,6 +38,11 @@ const THERMAL_PROGRAM: &str = "/vendor/bin/hw/android.hardware.thermal-service.q
 const HAL_SERVICE: &str = "android.hardware.bluetooth.IBluetoothHci/default";
 const HAL_INTERFACE: &str = "android.hardware.bluetooth.IBluetoothHci";
 const CALLBACK_INTERFACE: &str = "android.hardware.bluetooth.IBluetoothHciCallbacks";
+const DBUS_PROGRAM: &str = "/usr/bin/dbus-daemon";
+const BLUEZ_PROGRAM: &str = "/usr/libexec/bluetooth/bluetoothd";
+const DBUS_CONFIG: &str = "/skyward/bluez/dbus.conf";
+const DBUS_SOCKET: &str = "/run/dbus/system_bus_socket";
+const DBUS_SEND: &str = "/usr/bin/dbus-send";
 
 /// The methods of IBluetoothHci, in the order it declares them, and of
 /// IBluetoothHciCallbacks.
@@ -150,8 +156,14 @@ impl Controller {
                 false
             }
         };
+        if let Err(e) = start_bluez() {
+            note(&format!("the BlueZ daemons did not start: {e:#}"));
+            bridge.stop();
+            let _ = close_hal();
+            return Err(e);
+        }
         self.bridge = Some(bridge);
-        Ok(if up { "hci0 is up".into() } else { "hci0 was created".into() })
+        Ok(if up { "hci0 is up; BlueZ is running".into() } else { "hci0 was created; BlueZ is running".into() })
     }
 
     fn disable(&mut self) -> Result<String> {
@@ -312,27 +324,31 @@ impl Object<Binder> for Callbacks {
 /// boot was the change made in r228; keeping it off the boot path leaves
 /// the key services and data decryption as they were.
 fn start_hal() -> Result<()> {
-    start_program(THERMAL_PROGRAM, "vendor thermal HAL")?;
-    start_program(HAL_PROGRAM, "vendor Bluetooth HAL")
+    start_program(THERMAL_PROGRAM, &[], "vendor thermal HAL", android_libraries())?;
+    start_program(HAL_PROGRAM, &[], "vendor Bluetooth HAL", android_libraries())
 }
 
-/// Start one of the phone's own services for this experiment. The service
-/// runs as root with no supplementary groups, so it needs no group the
-/// recovery's vendor/odm account files may not carry.
-fn start_program(path: &str, what: &str) -> Result<()> {
-    if crate::services::running(path).is_some() {
-        note(&format!("the {what} service is already running"));
-        return Ok(());
-    }
+fn android_libraries() -> Vec<String> {
     let mut libraries: Vec<String> = vec!["/system/lib64".into(), "/vendor/lib64".into(), "/vendor/lib64/hw".into()];
     if let Some(bundle) = crate::secure::libraries_or_none() {
         libraries.push(bundle.to_string_lossy().into_owned());
     }
     libraries.push("/mnt/system/system/lib64".into());
     libraries.push("/mnt/system/system/lib64/bootstrap".into());
+    libraries
+}
+
+/// Start one of the phone's own services for this experiment. The service
+/// runs as root with no supplementary groups, so it needs no group the
+/// recovery's vendor/odm account files may not carry.
+fn start_program(path: &str, args: &[&str], what: &str, libraries: Vec<String>) -> Result<()> {
+    if crate::services::running(path).is_some() {
+        note(&format!("the {what} service is already running"));
+        return Ok(());
+    }
     let service = skyward_config::Service {
         path: path.to_string(),
-        args: Vec::new(),
+        args: args.iter().map(|word| word.to_string()).collect(),
         libraries,
         oneshot: false,
         ready_property: None,
@@ -348,6 +364,56 @@ fn start_program(path: &str, what: &str) -> Result<()> {
     crate::services::start(&[skyward_programs::secure::Started::from(service)], None).with_context(|| format!("start the {what}"))?;
     note(&format!("the {what} service was started"));
     Ok(())
+}
+
+/// Start the system bus and the BlueZ daemon after hci0 exists. The
+/// Debian BlueZ programs run on the bundle's own glibc and libraries, so
+/// their services get no library path of the recovery's.
+fn start_bluez() -> Result<()> {
+    for dir in ["/run/dbus", "/run/udev", "/var/run", "/var/lib/bluetooth"] {
+        fs::create_dir_all(dir).with_context(|| format!("make {dir}"))?;
+    }
+    start_program(DBUS_PROGRAM, &[&format!("--config-file={DBUS_CONFIG}"), "--nofork", "--nopidfile"], "D-Bus daemon", Vec::new())?;
+    let until = Instant::now() + Duration::from_secs(3);
+    while !Path::new(DBUS_SOCKET).exists() {
+        if Instant::now() >= until {
+            bail!("the D-Bus daemon did not make {DBUS_SOCKET}");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    note("the system D-Bus is listening");
+
+    start_program(BLUEZ_PROGRAM, &["--nodetach"], "BlueZ daemon", Vec::new())?;
+    let until = Instant::now() + Duration::from_secs(5);
+    let mut last = String::new();
+    loop {
+        let answer = ProcessCommand::new(DBUS_SEND)
+            .args([
+                "--system",
+                "--print-reply",
+                "--dest=org.freedesktop.DBus",
+                "/",
+                "org.freedesktop.DBus.NameHasOwner",
+                "string:org.bluez",
+            ])
+            .output();
+        match answer {
+            Ok(out) if out.status.success() => {
+                if String::from_utf8_lossy(&out.stdout).contains("boolean true") {
+                    note("the BlueZ daemon owns org.bluez");
+                    return Ok(());
+                }
+            }
+            Ok(out) => {
+                last = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            }
+            Err(e) => last = e.to_string(),
+        }
+        if Instant::now() >= until {
+            bail!("the BlueZ daemon did not take org.bluez on the system bus: {last}");
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// A kernel HCI device whose packets are carried by the vendor HAL, and

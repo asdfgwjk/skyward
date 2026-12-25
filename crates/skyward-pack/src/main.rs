@@ -2,8 +2,9 @@ use anyhow::{ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use sha2::{Digest, Sha256};
 use skyward_config::ramdisk as paths;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 mod avb;
@@ -77,6 +78,12 @@ enum Cmd {
         /// `system/bin/7z:7zz`.
         #[arg(long = "also-link", value_name = "RAMDISK:TARGET")]
         also_link: Vec<String>,
+        /// A host directory to put under a ramdisk folder, keeping each
+        /// file's mode: `host-dir:ramdisk-folder`. The folder may be empty
+        /// to put the tree at the root. Links are followed and written as
+        /// the files they point to.
+        #[arg(long = "also-tree", value_name = "HOST:RAMDISK")]
+        also_tree: Vec<String>,
         /// A file to leave as the base image has it, whatever this build
         /// would write there: building on another recovery, its own init
         /// rules or MTP rules stay. `--keep prop.default`, for instance.
@@ -144,7 +151,7 @@ fn main() -> Result<()> {
             img.kernel = BootImage::read(&kernel)?.kernel;
             write(&out, &img, &img.to_bytes()?)
         }
-        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, also, also_link, keep, without: removed, out } => {
+        Cmd::Recovery { stock, binary, system_init, config, font, mono, mono_license, also, also_link, also_tree, keep, without: removed, out } => {
             let size = partition_size(&stock)?;
             let mut img = BootImage::read(&stock)?;
             let mut rd = Ramdisk::decode(&img.ramdisk)?;
@@ -200,6 +207,32 @@ fn main() -> Result<()> {
                 let data = std::fs::read(&host).with_context(|| format!("read {}", host.display()))?;
                 println!("also {} ({} bytes) at {path} {mode:o}", host.display(), data.len());
                 put(&mut rd, &path, mode, data)?;
+            }
+            for spec in &also_tree {
+                let (host, folder) = spec.split_once(':').with_context(|| format!("{spec} is not HOST:RAMDISK"))?;
+                let host = Path::new(host);
+                let folder = folder.trim_matches('/');
+                if folder.split('/').any(|part| part == "..") {
+                    anyhow::bail!("{spec}: the ramdisk folder must stay inside the ramdisk");
+                }
+                let mut pending = vec![(host.to_path_buf(), folder.to_string())];
+                while let Some((dir, prefix)) = pending.pop() {
+                    for entry in fs::read_dir(&dir).with_context(|| format!("read {}", dir.display()))? {
+                        let entry = entry?;
+                        let path = entry.path();
+                        let meta = fs::metadata(&path).with_context(|| format!("stat {}", path.display()))?;
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        let target = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+                        if meta.is_dir() {
+                            pending.push((path, target));
+                        } else {
+                            let mode = (meta.permissions().mode() & 0o777) as u32;
+                            let data = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+                            println!("also tree {} ({} bytes) at {target} {mode:o}", path.display(), data.len());
+                            put(&mut rd, &target, mode, data)?;
+                        }
+                    }
+                }
             }
             for spec in &also_link {
                 let (path, target) = parse_also_link(spec)?;

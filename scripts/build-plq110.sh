@@ -190,6 +190,11 @@ set -- recovery \
     --also resources/cellular/skyward-qmi:system/bin/skyward-qmi:0755 \
     --also resources/cellular/skyward-radio:system/bin/skyward-radio:0755 \
     --out "$OUT"
+# The Debian BlueZ and D-Bus userland for the Bluetooth stack, with the
+# libc it was built against, under /lib and /usr of the ramdisk.
+if [ -d resources/bluez/root ]; then
+    set -- "$@" --also-tree "resources/bluez/root:"
+fi
 # A real 7-Zip some install scripts call, where the one to carry is given.
 if [ -n "${SEVEN_ZIP:-}" ]; then
     [ -f "$SEVEN_ZIP" ] || die "SEVEN_ZIP=$SEVEN_ZIP is not a file"
