@@ -196,7 +196,9 @@ impl Controller {
         let required = ["rfkill".to_string(), "bluetooth".to_string(), "hci_uart".to_string(), "btqca".to_string()];
         skyward_modules::load(&dirs, &required).context("load the Bluetooth HCI modules")?;
         // The vendor power driver and the codecs the vendor HAL expects.
-        for name in ["btpower", "btfmcodec", "btfm_slim_codec", "radio-i2c-rtc6226-qca"] {
+        // rfcomm is what BlueZ uses to listen for Object Push; it is optional
+        // because a kernel may have it built in, or not have it at all.
+        for name in ["btpower", "btfmcodec", "btfm_slim_codec", "radio-i2c-rtc6226-qca", "rfcomm", "bnep"] {
             if let Err(e) = skyward_modules::load(&dirs, &[name.to_string()]) {
                 note(&format!("bluetooth module {name} was not loaded: {e:#}"));
             }
