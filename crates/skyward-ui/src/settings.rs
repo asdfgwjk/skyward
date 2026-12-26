@@ -443,11 +443,9 @@ impl Settings {
         if (0.2..=1.0).contains(&self.card_opacity) {
             state.card_opacity = self.card_opacity;
         }
-        state.auto_root = match self.auto_root.as_str() {
-            "kernelsu" => 1,
-            "magisk" => 2,
-            _ => 0,
-        };
+        // The Root manager app is not built into this recovery; no automatic
+        // root patch is kept from an older settings file.
+        state.auto_root = 0;
         if (0.0..=1.0).contains(&self.vibration) {
             state.vibration = self.vibration;
         }

@@ -224,8 +224,8 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.state.data = Data::Open;
         app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
-        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
-        assert_eq!(app.screen(), Screen::Root);
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Avb));
+        assert_eq!(app.screen(), Screen::Avb);
         assert!(app.state.home_group.is_some(), "the page stands over the popup");
         app.tick(0);
         press(&mut app, Key::Power, 1000);
@@ -233,7 +233,7 @@ mod tests {
         assert!(app.key(Key::Power, 3000).is_empty());
         assert_eq!(app.screen(), Screen::Lock);
         app.act(Action::Back, 4000);
-        assert_eq!(app.screen(), Screen::Root, "unlocking returns to the option page, not the popup");
+        assert_eq!(app.screen(), Screen::Avb, "unlocking returns to the option page, not the popup");
         assert!(app.state.home_group.is_some(), "the popup is still behind the page");
     }
 

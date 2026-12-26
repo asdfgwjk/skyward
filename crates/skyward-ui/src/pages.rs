@@ -126,7 +126,6 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "mount", icon: Icon::Mount, color: PURPLE, action: TileAction::Screen(Screen::Mount) },
     Tile { id: "settings", icon: Icon::Gear, color: SLATE, action: TileAction::Screen(Screen::Settings) },
     Tile { id: "apps", icon: Icon::Layers, color: SLATE, action: TileAction::Screen(Screen::DataApps) },
-    Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
     Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Record },
     Tile { id: "bt", icon: Icon::Bluetooth, color: BLUE, action: TileAction::Screen(Screen::Bluetooth) },
@@ -6418,7 +6417,7 @@ pub fn bluetooth_device(cx: &Ctx) -> Frame {
         Row::new(l.among("状态", "狀態", "State")).subtitle(&status).trail(Trail::None),
     ];
     let list = widgets::list(&mut c, t, f, top, &facts);
-    let mut y = list.bottom;
+    let mut y = list.bottom + t.m.card_gap;
     let connect = if device.connected {
         Row::new(l.among("断开连接", "中斷連線", "Disconnect")).icon(BLUE, Icon::Bluetooth)
     } else {
