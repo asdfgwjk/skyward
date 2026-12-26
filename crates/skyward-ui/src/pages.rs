@@ -6315,7 +6315,7 @@ pub fn bluetooth(cx: &Ctx) -> Frame {
         Row::new(l.among("蓝牙开关", "藍牙開關", "Bluetooth switch")).icon(BLUE, Icon::Bluetooth).trail(Trail::Switch(s.bluetooth_on)),
     ]);
     out.extend(hits(&power.rows, &[Action::Toggle(Switch::Bluetooth)]));
-    let mut y = power.bottom;
+    let mut y = power.bottom + t.m.card_gap;
 
     if s.bluetooth_busy {
         y = widgets::footnote(&mut c, t, f, y, l.among("正在开启蓝牙…", "正在開啟藍牙…", "Turning Bluetooth on…"));
@@ -6444,18 +6444,23 @@ fn bluetooth_rows(t: &Theme, f: &Fonts, s: &State, y: f32, hint: &str) -> Rows {
     let l = s.lang;
     let mut probe = Canvas::band(t.m.w, 1, 0..1, 0..t.m.w, t.pal.bg);
     let mut edges = Vec::with_capacity(s.bluetooth_devices.len() + 2);
-    edges.push(y);
+    // The virtual list carries every row in a canvas of its own. Its edges
+    // must be whole pixels or accumulating fractions can leave a one-pixel
+    // page-coloured seam between two card rows.
+    edges.push(y.round());
     if s.bluetooth_devices.is_empty() {
         let row = Row::new(l.among("没有发现设备", "沒有發現裝置", "No devices found")).trail(Trail::None);
-        edges.push(edges.last().copied().unwrap_or(y) + widgets::row_height(&probe, t, f, &row));
+        let height = widgets::row_height(&probe, t, f, &row);
+        edges.push((edges.last().copied().unwrap_or(y) + height).round());
     } else {
         for d in &s.bluetooth_devices {
             let row = bluetooth_device_row(d, l, t.pal.accent);
-            edges.push(edges.last().copied().unwrap_or(y) + widgets::row_height(&probe, t, f, &row));
+            let height = widgets::row_height(&probe, t, f, &row);
+            edges.push((edges.last().copied().unwrap_or(y) + height).round());
         }
     }
     let bottom = widgets::footnote(&mut probe, t, f, 0.0, hint).ceil();
-    edges.push(edges.last().copied().unwrap_or(y) + bottom);
+    edges.push((edges.last().copied().unwrap_or(y) + bottom).round());
     Rows { edges, action: Some(Action::BluetoothTap) }
 }
 

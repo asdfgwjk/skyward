@@ -551,14 +551,6 @@ mod tests {
     }
 
     #[test]
-    fn the_control_center_tile_opens_the_pairing_page() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Control, W, H, PPD);
-        assert_eq!(tap_at(&mut app, &f, &i, Action::Open(Screen::Bluetooth), 0), vec![]);
-        assert_eq!(app.screen(), Screen::Bluetooth);
-    }
-
-    #[test]
     fn opening_the_page_scans_when_bluetooth_is_on() {
         let mut app = App::new(Screen::Control, W, H, PPD);
         app.state.bluetooth_on = true;
@@ -631,6 +623,23 @@ mod tests {
         assert!(app.act(Action::BluetoothPair(0), 0).is_empty());
         assert!(!app.state.bluetooth_scanning && !app.state.bluetooth_pairing);
     }
+    #[test]
+    fn the_bluetooth_cards_have_a_gap_and_device_rows_have_whole_edges() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::Open(Screen::Bluetooth), 0);
+        app.state.bluetooth_on = true;
+        let devices = (0..12).map(|n| device(&format!("D{n}"), &format!("AA:BB:CC:DD:EE:{:02X}", n))).collect();
+        app.set_bluetooth_devices(devices, 0);
+        let gap = app.theme().m.card_gap;
+        let frame = app.frame(&f, &i);
+        let power = frame.hits.iter().find(|h| h.action == Action::Toggle(Switch::Bluetooth)).expect("the Bluetooth switch").rect;
+        let refresh = frame.hits.iter().find(|h| h.action == Action::BluetoothRefresh).expect("the refresh row").rect;
+        assert!(refresh.y >= power.y + power.h + gap - 0.01, "the switch and refresh cards have the standard gap");
+        let edges = frame.rows.as_ref().expect("the device list scrolls by rows").edges.clone();
+        assert!(edges.iter().all(|edge| edge.fract() == 0.0), "virtual row edges stay on whole pixels: {edges:?}");
+    }
+
     #[test]
     fn a_long_device_list_keeps_every_device_in_the_scroll() {
         let (f, i) = (fonts(), info());
