@@ -28,6 +28,9 @@ pub struct Frame {
     pub pattern: Option<(f32, f32, f32)>,
     /// The colour of the page itself, past the canvas and under the bar.
     pub bg: Rgba,
+    /// The canvas holds only the cards of a page whose wallpaper is painted
+    /// at the screen's own position behind them, and keeps its clear pixels.
+    pub fixed_wallpaper: bool,
     /// A list too long to draw whole: its rows are drawn as they scroll
     /// into view, below the canvas's content and past its end.
     pub rows: Option<Rows>,
@@ -237,6 +240,7 @@ impl Frame {
             hero: None,
             pattern: None,
             bg: t.pal.bg,
+            fixed_wallpaper: false,
             rows: None,
             pinned: None,
             fold: None,

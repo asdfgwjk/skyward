@@ -250,6 +250,19 @@ impl Theme {
         }
     }
 
+    /// The status bar's inks over the dark home wallpapers: a light theme
+    /// keeps its light cards, but its dark status bar would vanish on them.
+    pub fn over_home_wallpaper(&self) -> Theme {
+        if self.dark {
+            return *self;
+        }
+        let dark = palette(ThemeKind::Obsidian);
+        let mut t = *self;
+        t.pal.status = dark.status;
+        t.pal.battery = dark.battery;
+        t
+    }
+
     /// This theme with every card as it shows behind a row held down.
     pub fn pressed(&self) -> Theme {
         let mut t = *self;

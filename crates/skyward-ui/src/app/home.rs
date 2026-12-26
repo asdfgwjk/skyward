@@ -501,6 +501,23 @@ mod tests {
     }
 
     #[test]
+    fn the_home_wallpaper_stays_full_screen_as_the_page_scrolls() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wallpaper = 3;
+        app.refresh();
+        let full = app.frame(&f, &i).canvas.h;
+        assert!(full > H, "the home page scrolls past one screen");
+        app.top_mut().1 = (full - H) as f32;
+        let mut out = Canvas::new(W, H);
+        app.compose(&mut out, &f, &i, "12:00", 0);
+        // The margin at the top and bottom is the wallpaper, not the light
+        // page colour that used to show once the first screen had passed.
+        assert!(grey_at(&out, 2.0, H as f32 - 2.0) < 100, "the wallpaper reaches the bottom of the screen");
+        assert!(grey_at(&out, 2.0, 2.0) < 100, "the wallpaper shows behind the status bar");
+    }
+
+    #[test]
     fn the_home_wallpaper_is_chosen_and_kept() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Theme, W, H, PPD);

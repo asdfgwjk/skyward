@@ -1744,7 +1744,7 @@ fn battery_states(f: &Fonts, t: &Theme) -> Canvas {
     for (k, &battery) in states.iter().enumerate() {
         let mut bar = Canvas::new(t.m.w, row);
         bar.clear(t.pal.bg);
-        widgets::status_bar(&mut bar, t, f, &Bar { clock: CLOCK, notice: false, battery: Some(battery), wlan: None, cell: None, cell_speed: None, data: None, slot: None, temp: None }, t.pal.status);
+        widgets::status_bar(&mut bar, t, f, &Bar { clock: CLOCK, notice: false, battery: Some(battery), wlan: None, cell: None, cell_speed: None, data: None, slot: None, temp: None, bluetooth: None }, t.pal.status);
         sheet.put(&bar, (row as usize * k) as i32);
     }
     sheet
@@ -2096,8 +2096,21 @@ fn whole_page(app: &mut App, f: &Fonts, info: &DeviceInfo) -> Canvas {
     let bar = app.bar(CLOCK, info);
     let frame = app.whole_frame(f, info);
     let mut c = Canvas::new(frame.canvas.w, frame.height(&t) as u32);
-    c.clear(frame.bg);
-    c.put(&frame.canvas, 0);
+    if frame.fixed_wallpaper {
+        // A whole long page shows the fixed screen wallpaper repeated down
+        // it, which is what the screen shows at each scroll position.
+        let mut wallpaper = Canvas::new(frame.canvas.w, t.m.h);
+        pages::paint_wallpaper(&mut wallpaper, &t, state.wallpaper);
+        let mut at = 0u32;
+        while at < c.h {
+            c.put(&wallpaper, at as i32);
+            at += t.m.h;
+        }
+        c.lay_rows(&frame.canvas, 0, frame.canvas.h as i32, 0, 1.0);
+    } else {
+        c.clear(frame.bg);
+        c.put(&frame.canvas, 0);
+    }
     if let Some(fold) = &frame.fold {
         fold.draw(&mut c, &t, &widgets::search_words(&t, f, fold.bar, fold.hint), 0.0);
     }
@@ -2115,7 +2128,8 @@ fn whole_page(app: &mut App, f: &Fonts, info: &DeviceInfo) -> Canvas {
     if let Some(d) = &frame.dock {
         c.put(&d.canvas, (c.h - d.canvas.h) as i32);
     }
-    widgets::status_bar(&mut c, &t, f, &bar, t.pal.status);
+    let status_t = if screen == Screen::Home && state.wallpaper != 0 { t.over_home_wallpaper() } else { t };
+    widgets::status_bar(&mut c, &status_t, f, &bar, status_t.pal.status);
     if let Some(menu) = &frame.menu {
         c.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
     }

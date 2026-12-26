@@ -571,6 +571,50 @@ impl Canvas {
         }
     }
 
+    /// Lay the rows `from..to` of `layer` on this canvas with the first of
+    /// them at `y`, blending as [`Canvas::lay`] does. The layer may hold
+    /// only the band of itself the page drew: its held rows and columns are
+    /// the ones laid. A page whose background is painted at the screen
+    /// rather than in its tall canvas uses this to let that background show
+    /// through the canvas's clear pixels.
+    pub fn lay_rows(&mut self, layer: &Canvas, from: i32, to: i32, y: i32, alpha: f32) {
+        assert_eq!(layer.w, self.w, "the rows span the canvas");
+        assert!(self.whole(), "rows are laid on a whole canvas");
+        if alpha <= 0.0 {
+            return;
+        }
+        let (held_from, held_to) = (layer.held().start as i32, layer.held().end as i32);
+        let (from, to) = (from.max(held_from).max(0), to.min(held_to).min(layer.h as i32));
+        if from >= to || layer.cols().is_empty() {
+            return;
+        }
+        let (left, right) = (layer.cols().start, layer.cols().end);
+        let width = (right - left) as usize;
+        let strength = (alpha * 256.0).round() as u32;
+        let (first, last) = self.rows(y, y + (to - from));
+        for py in first..last {
+            let sy = (from + (py - y)) as usize;
+            let src = &layer.data[layer.at(left as i32, sy as i32)..layer.at(left as i32, sy as i32) + width * 4];
+            let start = self.at(left as i32, py);
+            let dst = &mut self.data[start..start + src.len()];
+            if src.as_chunks::<4>().0.iter().fold(255, |all, s| all & s[3]) == 255 {
+                for (s, d) in src.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<4>().0) {
+                    *d = mix(*d, *s, strength);
+                }
+                continue;
+            }
+            for (s, d) in src.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<4>().0) {
+                if s[3] == 0 {
+                    continue;
+                }
+                let a = ((s[3] as u32 + (s[3] as u32 >> 7)) * strength) >> 8;
+                for k in 0..3 {
+                    d[k] = ((s[k] as u32 * a + d[k] as u32 * (256 - a) + 128) >> 8) as u8;
+                }
+            }
+        }
+    }
+
     /// Where `layer` was laid with its top-left corner at (`x`, `y`), show
     /// `now` instead, `level` of the way: as if `now` had been laid there
     /// over what `layer` covered. `now` is as big as `layer` and covers

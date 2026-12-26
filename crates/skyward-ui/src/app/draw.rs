@@ -315,6 +315,17 @@ impl App {
         top.1 = top.1.clamp(0.0, max);
     }
 
+    /// The status bar's inks over the home page: a light theme keeps its
+    /// light cards, but the home wallpapers are dark, so the bar goes light
+    /// on them.
+    fn status_theme(&self, t: &Theme) -> Theme {
+        if self.screen() == Screen::Home && self.state.wallpaper != 0 {
+            t.over_home_wallpaper()
+        } else {
+            *t
+        }
+    }
+
     /// Draw what the panel shows now: the page, the charging screen over it
     /// while a cable has just gone in, both as dark as the content stands
     /// as the panel goes off or comes up.
@@ -549,7 +560,8 @@ impl App {
         // top: the status bar goes with the page under it. A page's pop-up
         // is under the status bar, as the home pop-up's card is.
         if self.screen() != Screen::Control {
-            widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+            let status_t = self.status_theme(&t);
+            widgets::status_bar(out, &status_t, f, &self.bar(clock, info), status_t.pal.status);
         }
         // The edge-swipe cue over the home page's pop-up lies above its
         // dimmed page and card, as the gesture is above the page.
@@ -559,7 +571,8 @@ impl App {
         if self.shrink.is_some() {
             self.compose_shrink(out, now);
             if self.shrink.is_some() {
-                widgets::status_bar(out, &t, f, &self.bar(clock, info), t.pal.status);
+                let status_t = self.status_theme(&t);
+                widgets::status_bar(out, &status_t, f, &self.bar(clock, info), status_t.pal.status);
             }
         }
         // The prompt is above the page pop-up, the back cue and a shrink,
@@ -948,6 +961,15 @@ impl App {
             art.author.draw_scaled(out, 0.0, 0.0, 1.0 - 0.1 * v, t.hero.version, 1.0 - v);
             let l = ((scroll - range) / m.dp(ABOUT_LOGO_FADE_DP)).clamp(0.0, 1.0);
             glow::ink_wordmark(out, &field, &glow.look().ink, &art.wordmark, 1.0 - 0.1 * l, 1.0 - l, fade, dither);
+        } else if frame.fixed_wallpaper {
+            // The home wallpaper stands at the screen, not in the tall page:
+            // its cards scroll over it and its clear pixels show it around
+            // them and in the margin below the content.
+            pages::paint_wallpaper(out, t, self.state.wallpaper);
+            let from = offset.max(0.0) as i32;
+            let y = (-offset).max(0.0) as i32;
+            out.lay_rows(&frame.canvas, from, from + (out.h as i32 - y), y, 1.0);
+            press_row(out);
         } else {
             // The page rows on screen above a long list's rows, those rows,
             // and the page colour past the ends; every pixel is written

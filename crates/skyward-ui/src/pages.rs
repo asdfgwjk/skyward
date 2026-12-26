@@ -405,6 +405,15 @@ fn long_page(cx: &Ctx) -> Canvas {
     sheet(cx, cx.t.m.h * 3, cx.t.pal.bg)
 }
 
+/// The same long page with a clear background, for the home page whose
+/// wallpaper is painted at the screen behind its scrolling cards.
+fn clear_long_page(cx: &Ctx) -> Canvas {
+    let w = cx.t.m.w;
+    let h = cx.t.m.h * 3;
+    let Band { rows, cols } = cx.band.unwrap_or(Band { rows: (0, h), cols: (0, w) });
+    Canvas::band(w, h, rows.0..rows.1, cols.0..cols.1, Rgba { r: 0, g: 0, b: 0, a: 0 })
+}
+
 /// A rectangle of `w` × `h` centred on (`cx`, `cy`).
 fn rect_centred(cx: f32, cy: f32, w: f32, h: f32) -> Rect {
     Rect::new(cx - w / 2.0, cy - h / 2.0, w, h)
@@ -1287,8 +1296,8 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         return home_split(cx, active);
     }
     let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
-    let mut c = long_page(cx);
-    paint_wallpaper(&mut c, &t, cx.state.wallpaper);
+    let fixed_wallpaper = cx.state.wallpaper != 0;
+    let mut c = if fixed_wallpaper { clear_long_page(cx) } else { long_page(cx) };
     let mut out = Vec::new();
     // No home title setting any more: the cards start right under the
     // status bar.
@@ -1714,8 +1723,22 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     frame.header = head;
     frame.back = false;
     frame.fold = None;
+    frame.fixed_wallpaper = fixed_wallpaper;
+    if fixed_wallpaper {
+        frame.bg = home_wallpaper_base(cx.state.wallpaper);
+    }
     frame.menu = menu;
     frame
+}
+
+/// The base colour of one of the home wallpapers, behind its art.
+fn home_wallpaper_base(which: u8) -> Rgba {
+    match which {
+        1 => Rgba::rgb(0x0b, 0x14, 0x20),
+        2 => Rgba::rgb(0x0b, 0x0d, 0x14),
+        3 => Rgba::rgb(0x0b, 0x0b, 0x0d),
+        _ => Rgba::rgb(0x0b, 0x0b, 0x0d),
+    }
 }
 
 /// The entries the home page draws itself, so the "More tools" list keeps
@@ -9338,9 +9361,9 @@ fn wallpaper_ridge_layer(c: &mut Canvas, x0: f32, y0: f32, w: f32, h: f32, pts: 
     }
 }
 
-/// The wallpaper behind the home page. Drawn before the home cards; the cards
-/// stay opaque, so the pattern is visible around them and in the top margin.
-fn paint_wallpaper(c: &mut Canvas, t: &Theme, which: u8) {
+/// The home page's wallpaper at the screen's size: the base and art of the
+/// chosen preset. The home page paints it behind its scrolling cards.
+pub fn paint_wallpaper(c: &mut Canvas, t: &Theme, which: u8) {
     if which == 0 {
         return;
     }
