@@ -238,6 +238,12 @@ impl App {
                 self.refresh();
                 return Vec::new();
             }
+            Action::Back
+                if self.state.bluetooth_prompt.is_some()
+                    && matches!(self.screen(), Screen::BluetoothPrompt | Screen::BluetoothPromptInput) =>
+            {
+                return self.bluetooth_prompt_cancel(now);
+            }
             Action::Back | Action::CloseSearch => return self.back(now),
             Action::Theme { dark } => {
                 let kind = if dark {
@@ -1215,7 +1221,18 @@ impl App {
                         self.state.folder_mut(screen).leave(scroll);
                         return vec![Effect::ReadPlace(place, path)];
                     }
-                    FileKind::File | FileKind::Link { folder: false, .. } => return self.install_file(place, path, entry.size, now),
+                    FileKind::File | FileKind::Link { folder: false, .. } => {
+                        if let Some(address) = self.state.bluetooth_send_to.clone() {
+                            if self.state.bluetooth_sending {
+                                return Vec::new();
+                            }
+                            self.state.bluetooth_sending = true;
+                            self.state.bluetooth_error = None;
+                            self.refresh();
+                            return vec![Effect::BluetoothSend { address, path }];
+                        }
+                        return self.install_file(place, path, entry.size, now);
+                    }
                     FileKind::Special => unreachable!("a place lists no special files"),
                 }
             }
@@ -1288,11 +1305,19 @@ impl App {
             }
             Action::Rescan => return vec![Effect::ScanWlan],
             Action::BluetoothScan => return self.bluetooth_scan(),
+            Action::BluetoothRefresh => return self.bluetooth_refresh(),
+            Action::BluetoothMute => return self.bluetooth_mute(),
+            Action::BluetoothMedia(action) => return self.bluetooth_media_action(action),
             Action::BluetoothPair(at) => return self.bluetooth_pair(at),
             Action::BluetoothTap(at) => return self.bluetooth_tap(at),
             Action::BluetoothConnect => return self.bluetooth_job(BluetoothJob::Connect),
             Action::BluetoothDisconnect => return self.bluetooth_job(BluetoothJob::Disconnect),
             Action::BluetoothRename => return self.bluetooth_rename_start(),
+            Action::BluetoothPromptConfirm(yes) => return self.bluetooth_prompt_confirm(yes, now),
+            Action::BluetoothPromptCancel => return self.bluetooth_prompt_cancel(now),
+            Action::BluetoothOpenFiles => return self.bluetooth_open_files(now),
+            Action::BluetoothRefreshFiles => return self.bluetooth_refresh_files(),
+            Action::BluetoothSendFile => return self.bluetooth_send_start(now),
             Action::AddNetwork => {
                 self.state.adding = Some(Adding { name: String::new(), security: Security::Open, field: Field::Name, choosing: false });
                 self.state.password.clear();
@@ -1669,7 +1694,7 @@ impl App {
         match self.screen() {
             Screen::Search => &mut self.state.search,
             Screen::Decrypt => &mut self.state.code,
-            Screen::Rename | Screen::NewFolder | Screen::NewFile | Screen::BluetoothRename => &mut self.state.new_name,
+            Screen::Rename | Screen::NewFolder | Screen::NewFile | Screen::BluetoothRename | Screen::BluetoothPromptInput => &mut self.state.new_name,
             Screen::WlanPassword => &mut self.state.password,
             Screen::WlanAdd => {
                 let a = self.state.adding.as_mut().expect("the page adds a network");
@@ -1856,6 +1881,7 @@ impl App {
                     let name = self.state.new_name.clone();
                     return self.bluetooth_rename_submit(name, now);
                 }
+                Screen::BluetoothPromptInput => return self.bluetooth_prompt_submit(now),
                 // So is the name of a folder or a file to make, which the
                 // folder shown must not list already.
                 screen @ (Screen::NewFolder | Screen::NewFile) => {

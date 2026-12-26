@@ -41,6 +41,7 @@ impl App {
         self.state.bluetooth_pairing = false;
         self.state.bluetooth_devices = devices;
         self.state.bluetooth_error = result.as_ref().err().cloned();
+        self.clear_bluetooth_prompt(now);
         let l = self.state.lang;
         let text = match result {
             Ok(true) => l.among(
@@ -65,13 +66,104 @@ impl App {
         }
     }
 
-    /// Keep what the background query found: the connected devices and the
-    /// battery a connected audio device reports. A reply that arrives after
-    /// Bluetooth went off is dropped.
-    pub fn set_bluetooth_status(&mut self, connected: Vec<BluetoothDevice>, battery: Option<u8>) {
+    /// The BlueZ pairing agent asked for a PIN, a passkey, or a yes/no
+    /// confirmation. Open the page that takes the answer.
+    pub fn bluetooth_pair_prompt(&mut self, name: String, prompt: BluetoothPrompt) {
+        let input = matches!(prompt, BluetoothPrompt::Pin | BluetoothPrompt::Passkey);
+        if input {
+            self.state.new_name.clear();
+            self.state.caret = 0;
+            self.state.layer = if matches!(prompt, BluetoothPrompt::Passkey) { Layer::Digits } else { Layer::Letters };
+        }
+        self.state.bluetooth_prompt = Some(prompt);
+        self.state.bluetooth_prompt_name = name;
+        let target = if input { Screen::BluetoothPromptInput } else { Screen::BluetoothPrompt };
+        if self.screen() == target {
+            self.refresh();
+        } else {
+            self.open(target);
+        }
+    }
+
+    /// Close the pairing prompt page, if it is open.
+    pub(super) fn clear_bluetooth_prompt(&mut self, now: u64) {
+        self.state.bluetooth_prompt = None;
+        self.state.bluetooth_prompt_name.clear();
+        if matches!(self.screen(), Screen::BluetoothPrompt | Screen::BluetoothPromptInput) {
+            self.state.typing = false;
+            self.back(now);
+        }
+    }
+
+    /// Answer a yes/no confirmation from the pairing agent.
+    pub(super) fn bluetooth_prompt_confirm(&mut self, yes: bool, now: u64) -> Vec<Effect> {
+        if !matches!(self.state.bluetooth_prompt, Some(BluetoothPrompt::Confirm(_) | BluetoothPrompt::Authorize)) {
+            return Vec::new();
+        }
+        self.bluetooth_pair_answer(if yes { "yes".into() } else { "no".into() }, now)
+    }
+
+    /// Refuse the prompt that is open.
+    pub(super) fn bluetooth_prompt_cancel(&mut self, now: u64) -> Vec<Effect> {
+        if self.state.bluetooth_prompt.is_none() {
+            return Vec::new();
+        }
+        self.bluetooth_pair_answer("no".into(), now)
+    }
+
+    /// Take the PIN or passkey typed on the prompt's input page.
+    pub(super) fn bluetooth_prompt_submit(&mut self, now: u64) -> Vec<Effect> {
+        let Some(prompt) = self.state.bluetooth_prompt.clone() else { return Vec::new() };
+        let answer = self.state.new_name.trim().to_string();
+        match prompt {
+            BluetoothPrompt::Pin if answer.is_empty() => {
+                self.say(self.state.lang.among("请输入 PIN 码。", "請輸入 PIN 碼。", "Enter the PIN code."), now);
+                return Vec::new();
+            }
+            BluetoothPrompt::Passkey => {
+                if answer.is_empty() || !answer.bytes().all(|b| b.is_ascii_digit()) || answer.parse::<u32>().map_or(true, |n| n > 999_999) {
+                    self.say(self.state.lang.among("请输入 0 到 999999 的数字配对码。", "請輸入 0 到 999999 的數字配對碼。", "Enter a passkey from 0 to 999999."), now);
+                    return Vec::new();
+                }
+            }
+            BluetoothPrompt::Confirm(_) | BluetoothPrompt::Authorize => return Vec::new(),
+            BluetoothPrompt::Pin => {}
+        }
+        self.bluetooth_pair_answer(answer, now)
+    }
+
+    fn bluetooth_pair_answer(&mut self, answer: String, now: u64) -> Vec<Effect> {
+        self.clear_bluetooth_prompt(now);
+        vec![Effect::BluetoothPairAnswer { answer }]
+    }
+
+    /// Keep what the background query found: the connected devices, whether
+    /// any offers audio, and the audio device's battery, volume and mute
+    /// state. A reply that arrives after Bluetooth went off is dropped.
+    pub fn set_bluetooth_status(
+        &mut self,
+        connected: Vec<BluetoothDevice>,
+        battery: Option<u8>,
+        audio: bool,
+        volume: Option<u8>,
+        muted: bool,
+        media: Option<String>,
+    ) {
         let connected = if self.state.bluetooth_on { connected } else { Vec::new() };
         let battery = battery.filter(|_| self.state.bluetooth_on).map(|level| level.min(100));
-        let before = (self.state.bluetooth_connected.clone(), self.state.bluetooth_battery, self.state.bluetooth_devices.clone());
+        let audio = audio && self.state.bluetooth_on;
+        let volume = volume.filter(|_| audio).map(|level| level.min(100) as f32 / 100.0);
+        let muted = muted && audio;
+        let media = media.filter(|_| audio);
+        let before = (
+            self.state.bluetooth_connected.clone(),
+            self.state.bluetooth_battery,
+            self.state.bluetooth_audio,
+            self.state.bluetooth_volume,
+            self.state.bluetooth_muted,
+            self.state.bluetooth_media.clone(),
+            self.state.bluetooth_devices.clone(),
+        );
         let known = self.state.bluetooth_devices.clone();
         for device in &mut self.state.bluetooth_devices {
             match connected.iter().find(|c| c.address == device.address) {
@@ -93,7 +185,21 @@ impl App {
         }
         self.state.bluetooth_connected = connected;
         self.state.bluetooth_battery = battery;
-        if before != (self.state.bluetooth_connected.clone(), self.state.bluetooth_battery, self.state.bluetooth_devices.clone()) {
+        self.state.bluetooth_audio = audio;
+        self.state.bluetooth_volume = volume;
+        self.state.bluetooth_muted = muted;
+        self.state.bluetooth_media = media;
+        if before
+            != (
+                self.state.bluetooth_connected.clone(),
+                self.state.bluetooth_battery,
+                self.state.bluetooth_audio,
+                self.state.bluetooth_volume,
+                self.state.bluetooth_muted,
+                self.state.bluetooth_media.clone(),
+                self.state.bluetooth_devices.clone(),
+            )
+        {
             self.refresh();
         }
     }
@@ -188,6 +294,91 @@ impl App {
         vec![Effect::BluetoothRename { address: device.address, name: device.name, alias: name }]
     }
 
+    /// The files OBEX Object Push received, as the page shows them.
+    pub fn set_bluetooth_files(&mut self, files: Result<Vec<BluetoothFile>, String>) {
+        self.state.bluetooth_files = Some(files);
+        if self.screen() == Screen::BluetoothFiles {
+            self.refresh();
+        }
+    }
+
+    /// Begin a file to send over OBEX Object Push, choosing it from internal
+    /// storage.
+    pub(super) fn bluetooth_send_start(&mut self, now: u64) -> Vec<Effect> {
+        if !self.can_act_on_bluetooth() || self.state.bluetooth_sending {
+            return Vec::new();
+        }
+        let Some(device) = self.opened_bluetooth_device().cloned() else { return Vec::new() };
+        if !self.state.data.storage_open() {
+            self.say(self.state.lang.among("请先打开数据分区。", "請先開啟資料分區。", "Open the data partition first."), now);
+            return Vec::new();
+        }
+        self.state.bluetooth_send_to = Some(device.address);
+        self.state.bluetooth_sending = false;
+        let screen = Screen::Choose(Place::Storage);
+        self.state.folder_mut(screen).reset("/sdcard");
+        self.open(screen);
+        vec![Effect::ReadPlace(Place::Storage, "/sdcard".into())]
+    }
+
+    /// The OBEX send finished. Success or failure, the chooser closes; a
+    /// failure is shown as a message.
+    pub fn bluetooth_send_done(&mut self, result: Result<(), String>, now: u64) {
+        self.state.bluetooth_sending = false;
+        let l = self.state.lang;
+        let text = match result {
+            Ok(()) => l.among("蓝牙文件发送完成。", "藍牙檔案傳送完成。", "The Bluetooth file was sent.").to_string(),
+            Err(why) => l.among(format!("蓝牙文件发送失败：{why}"), format!("藍牙檔案傳送失敗：{why}"), format!("The Bluetooth file was not sent: {why}")),
+        };
+        self.report(&text, now);
+        if self.screen() == Screen::Choose(Place::Storage) {
+            // Leaving a nested folder with Back would climb instead of
+            // closing the chooser, so put its folder at the root first.
+            self.state.folder_mut(Screen::Choose(Place::Storage)).reset("/sdcard");
+            self.state.bluetooth_send_to = None;
+            self.back(now);
+        } else {
+            self.state.bluetooth_send_to = None;
+        }
+        self.refresh();
+    }
+
+    /// Read the files OBEX Object Push received again.
+    pub(super) fn bluetooth_refresh_files(&mut self) -> Vec<Effect> {
+        if !self.state.data.storage_open() {
+            return Vec::new();
+        }
+        vec![Effect::ReadBluetoothFiles]
+    }
+
+    /// Open the page listing the received files.
+    pub(super) fn bluetooth_open_files(&mut self, now: u64) -> Vec<Effect> {
+        if !self.state.data.storage_open() {
+            self.say(self.state.lang.among("请先打开数据分区。", "請先開啟資料分區。", "Open the data partition first."), now);
+            return Vec::new();
+        }
+        self.state.bluetooth_files = None;
+        self.open(Screen::BluetoothFiles);
+        vec![Effect::ReadBluetoothFiles]
+    }
+
+    /// A volume or mute command finished. A failure is kept for the page to
+    /// show; success leaves the optimistic value until the next status query.
+    pub fn bluetooth_audio_done(&mut self, result: Result<(), String>, now: u64) {
+        if let Err(why) = result {
+            self.state.bluetooth_error = Some(why.clone());
+            let text = self.state.lang.among(
+                format!("蓝牙音频操作失败：{why}"),
+                format!("藍牙音訊操作失敗：{why}"),
+                format!("Bluetooth audio operation failed: {why}"),
+            );
+            self.report(&text, now);
+        }
+        if self.screen() == Screen::Bluetooth {
+            self.refresh();
+        }
+    }
+
     /// The worker answered connect, disconnect, forget or rename.
     pub fn bluetooth_device_done(
         &mut self,
@@ -229,6 +420,48 @@ impl App {
             }
         }
         self.refresh();
+    }
+
+    /// Ask for the current device states without starting another scan.
+    pub(super) fn bluetooth_refresh(&mut self) -> Vec<Effect> {
+        if !self.state.bluetooth_on || self.state.bluetooth_busy || self.state.bluetooth_scanning || self.state.bluetooth_pairing || self.state.bluetooth_acting {
+            return Vec::new();
+        }
+        self.state.bluetooth_error = None;
+        vec![Effect::BluetoothRefresh]
+    }
+
+    /// Turn the connected audio device's mute switch over.
+    pub(super) fn bluetooth_mute(&mut self) -> Vec<Effect> {
+        if !self.can_act_on_bluetooth() || !self.state.bluetooth_audio {
+            return Vec::new();
+        }
+        let muted = !self.state.bluetooth_muted;
+        self.state.bluetooth_muted = muted;
+        self.state.bluetooth_error = None;
+        self.refresh();
+        vec![Effect::BluetoothMute { muted }]
+    }
+
+    /// Ask the remote AVRCP player to play, pause, or skip.
+    pub(super) fn bluetooth_media_action(&mut self, action: BluetoothMediaAction) -> Vec<Effect> {
+        if !self.can_act_on_bluetooth() || self.state.bluetooth_media.is_none() {
+            return Vec::new();
+        }
+        vec![Effect::BluetoothMedia { action }]
+    }
+
+    /// A remote media command finished, with the playback state that followed.
+    pub fn bluetooth_media_done(&mut self, result: Result<(), String>, media: Option<String>, now: u64) {
+        self.state.bluetooth_media = media.filter(|_| self.state.bluetooth_on && self.state.bluetooth_audio);
+        if let Err(why) = result {
+            self.state.bluetooth_error = Some(why.clone());
+            let l = self.state.lang;
+            self.report(&l.among(format!("蓝牙媒体控制失败：{why}"), format!("藍牙媒體控制失敗：{why}"), format!("Bluetooth media control failed: {why}")), now);
+        }
+        if self.screen() == Screen::Bluetooth {
+            self.refresh();
+        }
     }
 
     /// Begin the page's scan, unless Bluetooth is off or another request is
@@ -374,12 +607,94 @@ mod tests {
         app.state.bluetooth_on = true;
         let connected = BluetoothDevice { connected: true, ..known("Phone", "AA:BB:CC:DD:EE:FF") };
         app.set_bluetooth_devices(vec![known("Phone", "AA:BB:CC:DD:EE:FF")], 0);
-        app.set_bluetooth_status(vec![connected.clone()], Some(72));
+        app.set_bluetooth_status(vec![connected.clone()], Some(72), true, Some(72), false, None);
         assert_eq!(app.state.bluetooth_connected, vec![connected]);
         assert!(app.state.bluetooth_devices[0].connected);
         app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
         let frame = app.frame.as_ref().expect("the page made a frame");
         assert!(frame.hits.iter().any(|hit| hit.action == Action::BluetoothTap(0)), "the connected card opens the device page");
+    }
+
+    #[test]
+    fn connected_audio_shows_its_volume_and_mute() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        let connected = BluetoothDevice { connected: true, ..known("Phone", "AA:BB:CC:DD:EE:FF") };
+        app.set_bluetooth_devices(vec![known("Phone", "AA:BB:CC:DD:EE:FF")], 0);
+        app.set_bluetooth_status(vec![connected], Some(72), true, Some(60), false, None);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let frame = app.frame.as_ref().expect("the page made a frame");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::Slider(Slider::BluetoothVolume)));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::BluetoothMute));
+    }
+
+    #[test]
+    fn a_pairing_confirmation_answers_yes_or_no() {
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        app.state.bluetooth_pairing = true;
+        app.bluetooth_pair_prompt("Phone".into(), BluetoothPrompt::Confirm(123456));
+        assert_eq!(app.screen(), Screen::BluetoothPrompt);
+        assert_eq!(app.act(Action::BluetoothPromptConfirm(true), 0), vec![Effect::BluetoothPairAnswer { answer: "yes".into() }]);
+        assert_eq!(app.screen(), Screen::Bluetooth);
+        app.bluetooth_pair_prompt("Phone".into(), BluetoothPrompt::Authorize);
+        assert_eq!(app.act(Action::BluetoothPromptConfirm(false), 0), vec![Effect::BluetoothPairAnswer { answer: "no".into() }]);
+    }
+
+    #[test]
+    fn a_pairing_pin_is_typed_and_returned() {
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        app.state.bluetooth_pairing = true;
+        app.bluetooth_pair_prompt("Phone".into(), BluetoothPrompt::Pin);
+        assert_eq!(app.screen(), Screen::BluetoothPromptInput);
+        app.state.new_name = "1234".into();
+        assert_eq!(app.act(Action::Type(Cap::Enter), 0), vec![Effect::BluetoothPairAnswer { answer: "1234".into() }]);
+        assert_eq!(app.screen(), Screen::Bluetooth);
+    }
+
+    #[test]
+    fn a_pairing_prompt_can_be_refused_with_back() {
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        app.state.bluetooth_pairing = true;
+        app.bluetooth_pair_prompt("Phone".into(), BluetoothPrompt::Passkey);
+        assert_eq!(app.act(Action::Back, 0), vec![Effect::BluetoothPairAnswer { answer: "no".into() }]);
+    }
+
+    #[test]
+    fn sending_a_file_opens_the_chooser_in_send_mode() {
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        app.state.data = Data::Open;
+        app.set_bluetooth_devices(vec![known("Phone", "AA:BB:CC:DD:EE:FF")], 0);
+        app.act(Action::BluetoothTap(0), 0);
+        assert_eq!(app.screen(), Screen::BluetoothDevice);
+        assert_eq!(
+            app.act(Action::BluetoothSendFile, 0),
+            vec![Effect::ReadPlace(Place::Storage, "/sdcard".into())]
+        );
+        assert_eq!(app.screen(), Screen::Choose(Place::Storage));
+        assert_eq!(app.state.bluetooth_send_to.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+    }
+
+    #[test]
+    fn remote_avrcp_controls_play_pause_and_skip() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        let connected = BluetoothDevice { connected: true, ..known("Phone", "AA:BB:CC:DD:EE:FF") };
+        app.set_bluetooth_devices(vec![known("Phone", "AA:BB:CC:DD:EE:FF")], 0);
+        app.set_bluetooth_status(vec![connected], None, true, None, false, Some("playing".into()));
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let frame = app.frame.as_ref().expect("the page made a frame");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::BluetoothMedia(BluetoothMediaAction::Pause)));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::BluetoothMedia(BluetoothMediaAction::Next)));
+        assert_eq!(
+            app.act(Action::BluetoothMedia(BluetoothMediaAction::Pause), 0),
+            vec![Effect::BluetoothMedia { action: BluetoothMediaAction::Pause }]
+        );
     }
 
     #[test]
@@ -389,10 +704,12 @@ mod tests {
         assert_eq!(app.bar("12:00", &info).bluetooth, None, "off");
         app.state.bluetooth_on = true;
         assert_eq!(app.bar("12:00", &info).bluetooth, Some(BluetoothMark::On), "on");
-        app.set_bluetooth_status(vec![BluetoothDevice { connected: true, ..known("Phone", "AA:BB:CC:DD:EE:FF") }], Some(72));
+        app.set_bluetooth_status(vec![BluetoothDevice { connected: true, ..known("Phone", "AA:BB:CC:DD:EE:FF") }], Some(72), true, Some(72), false, None);
         assert_eq!(app.bar("12:00", &info).bluetooth, Some(BluetoothMark::Battery(72)));
+        app.set_bluetooth_status(vec![BluetoothDevice { connected: true, ..known("Phone", "AA:BB:CC:DD:EE:FF") }], None, true, Some(40), false, None);
+        assert_eq!(app.bar("12:00", &info).bluetooth, Some(BluetoothMark::Connected));
         app.state.bluetooth_on = false;
-        app.set_bluetooth_status(vec![known("Phone", "AA:BB:CC:DD:EE:FF")], Some(72));
+        app.set_bluetooth_status(vec![known("Phone", "AA:BB:CC:DD:EE:FF")], Some(72), false, None, false, None);
         assert_eq!(app.bar("12:00", &info).bluetooth, None, "a late query is dropped");
     }
 

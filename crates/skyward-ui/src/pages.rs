@@ -1,5 +1,5 @@
 use crate::app::{
-    ADDABLE, Action, BACKUP_PARTS, BackupAt, BackupEnd,
+    ADDABLE, Action, BACKUP_PARTS, BackupAt, BackupEnd, BluetoothMediaAction,
     BackupField, BackupJob, BootKind, BrowserDownloadStatus, BrowserPhase, Check, ClashChoice, FRAME_HEIGHT, FRAME_WIDTH,
     Confirm, Cellular, DATA_PART, DATA_PARTITION, DOWNLOADS, Damage,
     Data, Dock, DownloadEnd, Entry, EraseStop,
@@ -301,6 +301,9 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Bluetooth => bluetooth(cx),
         Screen::BluetoothDevice => bluetooth_device(cx),
         Screen::BluetoothRename => bluetooth_rename(cx),
+        Screen::BluetoothPrompt => bluetooth_prompt(cx),
+        Screen::BluetoothPromptInput => bluetooth_prompt_input(cx),
+        Screen::BluetoothFiles => bluetooth_files(cx),
         Screen::WlanPassword => wlan_password(cx),
         Screen::WlanNetwork => wlan_network(cx),
         Screen::WlanAdd => wlan_add(cx),
@@ -6324,6 +6327,14 @@ pub fn bluetooth(cx: &Ctx) -> Frame {
     if let Some(why) = &s.bluetooth_error {
         y = widgets::footnote(&mut c, t, f, y, why);
     }
+    let refresh = widgets::list(&mut c, t, f, y, &[
+        Row::new(l.among("刷新设备状态", "重新整理裝置狀態", "Refresh device states"))
+            .icon(BLUE, Icon::Restore)
+            .subtitle(l.among("不重新扫描", "不重新掃描", "Without scanning again")),
+    ]);
+    out.extend(hits(&refresh.rows, &[Action::BluetoothRefresh]));
+    y = refresh.bottom + t.m.card_gap;
+
     if s.bluetooth_pairing {
         y = widgets::footnote(&mut c, t, f, y, l.among("正在配对…", "正在配對…", "Pairing…"));
     } else if s.bluetooth_scanning {
@@ -6344,6 +6355,64 @@ pub fn bluetooth(cx: &Ctx) -> Frame {
         out.extend(hits(&list.rows, &actions));
         y = list.bottom;
     }
+
+    if s.bluetooth_audio
+        && let Some(volume) = s.bluetooth_volume
+    {
+        y = widgets::section(&mut c, t, f, y, l.among("音频", "音訊", "Audio"));
+        let mute = Row::new(l.among("静音", "靜音", "Mute"))
+            .icon(BLUE, Icon::BluetoothHeadset)
+            .trail(Trail::Switch(s.bluetooth_muted));
+        let card = widgets::slider_card(
+            &mut c,
+            t,
+            f,
+            y,
+            Caption::Volume,
+            l.among("音量", "音量", "Volume"),
+            volume,
+            Some(mute),
+        );
+        out.push(Hit { rect: card.track, action: Action::Slider(Slider::BluetoothVolume) });
+        if let Some(rect) = card.below {
+            out.push(Hit { rect, action: Action::BluetoothMute });
+        }
+        y = card.bottom + t.m.card_gap;
+    }
+
+    if let Some(status) = &s.bluetooth_media {
+        y = widgets::section(&mut c, t, f, y, l.among("媒体控制", "媒體控制", "Media controls"));
+        let playing = status == "playing";
+        let state = match status.as_str() {
+            "playing" => l.among("播放中", "播放中", "Playing"),
+            "paused" => l.among("已暂停", "已暫停", "Paused"),
+            "stopped" => l.among("已停止", "已停止", "Stopped"),
+            other => other,
+        };
+        y = widgets::footnote(&mut c, t, f, y, state);
+        let rows = [
+            Row::new(if playing { l.among("暂停", "暫停", "Pause") } else { l.among("播放", "播放", "Play") })
+                .icon(BLUE, Icon::Bluetooth),
+            Row::new(l.among("上一首", "上一首", "Previous")).icon(BLUE, Icon::Bluetooth),
+            Row::new(l.among("下一首", "下一首", "Next")).icon(BLUE, Icon::Bluetooth),
+        ];
+        let acts = [
+            Action::BluetoothMedia(if playing { BluetoothMediaAction::Pause } else { BluetoothMediaAction::Play }),
+            Action::BluetoothMedia(BluetoothMediaAction::Previous),
+            Action::BluetoothMedia(BluetoothMediaAction::Next),
+        ];
+        let list = widgets::list(&mut c, t, f, y, &rows);
+        out.extend(hits(&list.rows, &acts));
+        y = list.bottom + t.m.card_gap;
+    }
+
+    let received = widgets::list(&mut c, t, f, y, &[
+        Row::new(l.among("接收的文件", "接收的檔案", "Received files"))
+            .icon(BLUE, Icon::Folder)
+            .subtitle(l.among("OBEX Object Push", "OBEX Object Push", "OBEX Object Push")),
+    ]);
+    out.extend(hits(&received.rows, &[Action::BluetoothOpenFiles]));
+    y = received.bottom + t.m.card_gap;
 
     let scan = if s.bluetooth_scanning {
         l.among("扫描中", "掃描中", "Scanning")
@@ -6423,9 +6492,20 @@ pub fn bluetooth_device(cx: &Ctx) -> Frame {
     } else {
         Row::new(l.among("连接", "連線", "Connect")).icon(BLUE, Icon::Bluetooth)
     };
-    let actions = vec![connect, Row::new(l.among("重命名", "重新命名", "Rename")).icon(BLUE, Icon::Bluetooth)];
+    let actions = vec![
+        connect,
+        Row::new(l.among("重命名", "重新命名", "Rename")).icon(BLUE, Icon::Bluetooth),
+        Row::new(l.among("发送文件", "傳送檔案", "Send file")).icon(BLUE, Icon::Folder),
+    ];
     let list = widgets::list(&mut c, t, f, y, &actions);
-    out.extend(hits(&list.rows, &[if device.connected { Action::BluetoothDisconnect } else { Action::BluetoothConnect }, Action::BluetoothRename]));
+    out.extend(hits(
+        &list.rows,
+        &[
+            if device.connected { Action::BluetoothDisconnect } else { Action::BluetoothConnect },
+            Action::BluetoothRename,
+            Action::BluetoothSendFile,
+        ],
+    ));
     y = list.bottom;
     if s.bluetooth_acting {
         y = widgets::footnote(&mut c, t, f, y, l.among("正在处理蓝牙设备…", "正在處理藍牙裝置…", "Working on the Bluetooth device…"));
@@ -6452,6 +6532,121 @@ pub fn bluetooth_rename(cx: &Ctx) -> Frame {
     Frame {
         caret: Some(caret),
         ..Frame::new(t, c, out, l.among("重命名蓝牙设备", "重新命名藍牙裝置", "Rename Bluetooth device"), top)
+    }
+}
+
+/// The files OBEX Object Push received into `/sdcard/Bluetooth`.
+pub fn bluetooth_files(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let title = l.among("接收的文件", "接收的檔案", "Received files");
+    let mut out = Vec::new();
+    let refresh = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.among("刷新", "重新整理", "Refresh")).icon(BLUE, Icon::Restore),
+    ]);
+    out.extend(hits(&refresh.rows, &[Action::BluetoothRefreshFiles]));
+    let mut y = refresh.bottom + t.m.card_gap;
+    y = match &s.bluetooth_files {
+        None => widgets::footnote(&mut c, t, f, y, l.among("正在读取…", "正在讀取…", "Reading…")),
+        Some(Err(why)) => widgets::footnote(&mut c, t, f, y, why),
+        Some(Ok(files)) if files.is_empty() => {
+            widgets::footnote(&mut c, t, f, y, l.among("还没有通过蓝牙接收到文件。", "還沒有透過藍牙接收到檔案。", "No files have arrived over Bluetooth yet."))
+        }
+        Some(Ok(files)) => {
+            let sizes: Vec<String> = files.iter().map(|file| fmt::bytes(file.size)).collect();
+            let rows: Vec<Row> = files
+                .iter()
+                .zip(&sizes)
+                .map(|(file, size)| Row::new(&file.name).icon(BLUE, Icon::Folder).subtitle(size).trail(Trail::None))
+                .collect();
+            widgets::list(&mut c, t, f, y, &rows).bottom
+        }
+    };
+    y = widgets::footnote(&mut c, t, f, y, l.among("文件保存在 /sdcard/Bluetooth。", "檔案儲存在 /sdcard/Bluetooth。", "Files are kept in /sdcard/Bluetooth."));
+    Frame::new(t, fit(c, t, y), out, title, top)
+}
+
+/// A yes/no question from the BlueZ pairing agent, with the passkey the
+/// phone and headset show when there is one.
+pub fn bluetooth_prompt(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let Some(prompt) = &s.bluetooth_prompt else {
+        let y = widgets::footnote(&mut c, t, f, top, l.among("没有待回答的蓝牙配对请求。", "沒有待回答的藍牙配對請求。", "There is no Bluetooth pairing request waiting."));
+        return Frame::new(t, fit(c, t, y), Vec::new(), l.among("蓝牙配对", "藍牙配對", "Bluetooth pairing"), top);
+    };
+    let device = if s.bluetooth_prompt_name.trim().is_empty() {
+        l.among("蓝牙设备", "藍牙裝置", "Bluetooth device").to_string()
+    } else {
+        s.bluetooth_prompt_name.clone()
+    };
+    let (title, question, passkey) = match prompt {
+        crate::app::BluetoothPrompt::Confirm(passkey) => (
+            l.among("确认蓝牙配对", "確認藍牙配對", "Confirm Bluetooth pairing"),
+            l.among(
+                "请确认这台设备上显示的配对码与上面的配对码一致。",
+                "請確認這台裝置上顯示的配對碼與上面的配對碼一致。",
+                "Check that the passkey on the device matches the one above.",
+            ),
+            Some(format!("{passkey:06}")),
+        ),
+        crate::app::BluetoothPrompt::Authorize => (
+            l.among("允许蓝牙配对", "允許藍牙配對", "Allow Bluetooth pairing"),
+            l.among("允许这台设备与恢复系统配对吗？", "允許這台裝置與復原系統配對嗎？", "Allow this device to pair with the recovery?"),
+            None,
+        ),
+        _ => (
+            l.among("蓝牙配对", "藍牙配對", "Bluetooth pairing"),
+            l.among("请回答这个配对请求。", "請回答這個配對請求。", "Answer this pairing request."),
+            None,
+        ),
+    };
+    let facts = vec![Row::new(l.among("设备", "裝置", "Device")).subtitle(&device).trail(Trail::None)];
+    let list = widgets::list(&mut c, t, f, top, &facts);
+    let mut y = list.bottom + t.m.card_gap;
+    if let Some(passkey) = passkey {
+        let code = widgets::list(&mut c, t, f, y, &[
+            Row::new(l.among("配对码", "配對碼", "Passkey")).subtitle(&passkey).trail(Trail::None),
+        ]);
+        y = code.bottom + t.m.card_gap;
+    }
+    y = widgets::footnote(&mut c, t, f, y, question);
+    let actions = [
+        Row::new(l.among("确认", "確認", "Confirm")).icon(BLUE, Icon::Bluetooth),
+        Row::new(l.among("拒绝", "拒絕", "Reject")).icon(RED, Icon::Bluetooth),
+    ];
+    let list = widgets::list(&mut c, t, f, y, &actions);
+    let out = hits(&list.rows, &[Action::BluetoothPromptConfirm(true), Action::BluetoothPromptConfirm(false)]);
+    Frame::new(t, fit(c, t, list.bottom), out, title, top)
+}
+
+/// The PIN or passkey the pairing agent asked for, typed on the keyboard.
+pub fn bluetooth_prompt_input(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let (title, hint, label) = match s.bluetooth_prompt {
+        Some(crate::app::BluetoothPrompt::Passkey) => (
+            l.among("输入配对码", "輸入配對碼", "Enter passkey"),
+            l.among("输入设备上显示的 0 到 999999 的数字配对码。", "輸入裝置上顯示的 0 到 999999 的數字配對碼。", "Enter the numeric passkey from 0 to 999999 shown on the device."),
+            l.among("配对码", "配對碼", "Passkey"),
+        ),
+        _ => (
+            l.among("输入 PIN", "輸入 PIN", "Enter PIN"),
+            l.among("输入配对的 PIN 码。", "輸入配對的 PIN 碼。", "Enter the pairing PIN code."),
+            l.among("PIN 码", "PIN 碼", "PIN code"),
+        ),
+    };
+    let y = widgets::section(&mut c, t, f, top, label);
+    let (y, caret) = widgets::text_field(&mut c, t, f, y, &s.new_name);
+    widgets::footnote(&mut c, t, f, y, hint);
+    keyboard_hits(&mut c, t, f, s, l.pick(texts::common::DONE), &mut out);
+    Frame {
+        caret: Some(caret),
+        ..Frame::new(t, c, out, title, top)
     }
 }
 
@@ -7922,7 +8117,12 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
         _ => None,
     };
     let empty = l.pick(texts::choose::NONE);
-    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), place_root(place), absent, empty, Action::ChooseEntry, l.pick(texts::choose::TITLE))
+    let title = if s.bluetooth_send_to.is_some() {
+        l.among("选择要发送的文件", "選擇要傳送的檔案", "Choose a file to send")
+    } else {
+        l.pick(texts::choose::TITLE)
+    };
+    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), place_root(place), absent, empty, Action::ChooseEntry, title)
 }
 
 /// A place's folders and the `.ko` modules in them, to choose one as

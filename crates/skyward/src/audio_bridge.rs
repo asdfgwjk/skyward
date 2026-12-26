@@ -7,6 +7,7 @@
 //! stream; when BlueALSA has a connected A2DP source PCM, it forwards the
 //! fixed 48 kHz stereo S16LE audio there, and otherwise drains it silently.
 
+use anyhow::{Context, Result, bail};
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::io::FromRawFd;
@@ -135,7 +136,7 @@ struct A2dp {
 }
 
 /// One BlueALSA PCM the daemon lists.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct PcmInfo {
     path: String,
     transport: Option<String>,
@@ -143,6 +144,8 @@ struct PcmInfo {
     format: Option<String>,
     channels: Option<u32>,
     rate: Option<u32>,
+    volume: Option<u8>,
+    muted: Option<bool>,
 }
 
 impl PcmInfo {
@@ -154,23 +157,34 @@ impl PcmInfo {
             "Format" => self.format = Some(value.to_string()),
             "Channels" => self.channels = value.parse().ok(),
             "Sampling" => self.rate = value.split_whitespace().next().and_then(|n| n.parse().ok()),
+            "Volume" => self.volume = volume_percent(value),
+            "Muted" => self.muted = Some(value.to_ascii_lowercase().contains("true")),
             _ => {}
         }
     }
 
-    fn into_pcm(self) -> Option<(String, u32)> {
+    fn playable(&self) -> bool {
         let source = self.transport.as_deref() == Some("A2DP-source");
         let sink = self.mode.as_deref() == Some("sink");
         let format = self.format.as_deref() == Some("S16_LE");
         let channels = self.channels == Some(BROWSER_CHANNELS);
-        let rate = self.rate?;
-        (source && sink && format && channels && (rate == 44_100 || rate == BROWSER_RATE))
-            .then_some((self.path, rate))
+        let rate = self.rate.unwrap_or(0);
+        source && sink && format && channels && (rate == 44_100 || rate == BROWSER_RATE)
     }
 }
 
+/// BlueALSA prints the A2DP volume as `L: 127 R: 127`; take the louder
+/// channel and scale it to a percentage.
+fn volume_percent(value: &str) -> Option<u8> {
+    let raw = value
+        .split(|ch: char| !ch.is_ascii_digit())
+        .filter_map(|part| part.parse::<u16>().ok())
+        .max()?;
+    Some(((raw.min(127) * 100 + 127 / 2) / 127) as u8)
+}
+
 /// Find a connected A2DP source PCM and its sample rate.
-fn a2dp_pcm() -> Option<(String, u32)> {
+fn selected_pcm() -> Option<PcmInfo> {
     let out = Command::new(BLUEALSA_CLI)
         .args(["-v", "list-pcms"])
         .env("LD_LIBRARY_PATH", DEBIAN_LIBS)
@@ -186,7 +200,7 @@ fn a2dp_pcm() -> Option<(String, u32)> {
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with("/org/bluealsa/") {
-            if let Some(pcm) = current.take().and_then(PcmInfo::into_pcm)
+            if let Some(pcm) = current.take().filter(PcmInfo::playable)
                 && picked.is_none()
             {
                 picked = Some(pcm);
@@ -198,12 +212,44 @@ fn a2dp_pcm() -> Option<(String, u32)> {
             info.note(key.trim(), value);
         }
     }
-    if let Some(pcm) = current.and_then(PcmInfo::into_pcm)
-        && picked.is_none()
-    {
-        picked = Some(pcm);
+    picked.or_else(|| current.filter(PcmInfo::playable))
+}
+
+pub(crate) fn a2dp_pcm() -> Option<(String, u32)> {
+    selected_pcm().and_then(|pcm| Some((pcm.path, pcm.rate?)))
+}
+
+/// The connected A2DP source's current volume, as a percentage, and mute.
+pub(crate) fn volume_state() -> Option<(u8, bool)> {
+    let pcm = selected_pcm()?;
+    Some((pcm.volume?, pcm.muted.unwrap_or(false)))
+}
+
+fn audio_cli(args: &[&str]) -> Result<()> {
+    let out = Command::new(BLUEALSA_CLI)
+        .args(args)
+        .env("LD_LIBRARY_PATH", DEBIAN_LIBS)
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("run bluealsa-cli {}", args.join(" ")))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        bail!("bluealsa-cli {} failed: {}", args.join(" "), why);
     }
-    picked
+    Ok(())
+}
+
+/// Set the connected A2DP source's volume, from 0 to 100%.
+pub(crate) fn set_volume(percent: u8) -> Result<()> {
+    let (path, _) = a2dp_pcm().context("no connected A2DP source PCM")?;
+    let raw = ((percent.min(100) as u16 * 127 + 50) / 100) as u16;
+    audio_cli(&["volume", &path, &raw.to_string()])
+}
+
+/// Mute or unmute the connected A2DP source.
+pub(crate) fn set_mute(muted: bool) -> Result<()> {
+    let (path, _) = a2dp_pcm().context("no connected A2DP source PCM")?;
+    audio_cli(&["mute", &path, if muted { "on" } else { "off" }])
 }
 
 impl A2dp {

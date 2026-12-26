@@ -70,6 +70,9 @@ pub enum Icon {
     /// Bluetooth is connected to an audio device whose battery is at this
     /// tenth: a headset beside a ring filled to the stock level.
     BluetoothBattery(u8),
+    /// Bluetooth is connected to an audio device that reports no battery:
+    /// a headset without the battery ring.
+    BluetoothHeadset,
     /// A battery, as the stock Settings' battery shows it.
     Battery,
     /// Two phones, the one behind showing round the one in front.
@@ -264,6 +267,13 @@ static BT_BATTERY_LEVELS: [&[Part]; 10] = [
 fn bluetooth_battery(level: u8) -> &'static [Part] {
     BT_BATTERY_LEVELS[level.min(9) as usize]
 }
+
+/// The headset the battery drawable pairs with the ring, without the ring.
+const BT_HEADSET: &[Part] = &[
+    add(Shape::EvenOdd(BT_EAR_RIGHT)),
+    add(Shape::EvenOdd(BT_EAR_LEFT)),
+    add(Shape::Fill(BT_EAR_BOTTOM)),
+];
 
 const WLAN: &[Part] = &[add(Shape::Fill(
     "M11.305,19.161C11.117,18.97 11.023,18.874 10.981,18.739C10.948,18.635 10.949,18.477 10.983,18.374C11.028,18.239 11.104,18.164 11.256,18.014\
@@ -565,6 +575,7 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Wlan => (WLAN, 1.0),
         Icon::Bluetooth => (BLUETOOTH, 1.0),
         Icon::BluetoothBattery(level) => (bluetooth_battery(level), 1.0),
+        Icon::BluetoothHeadset => (BT_HEADSET, 1.0),
         Icon::Battery => (BATTERY, 1.0),
         Icon::Systems => (SYSTEMS, 1.0),
         Icon::KernelSu => (KERNEL_SU, 1.0),

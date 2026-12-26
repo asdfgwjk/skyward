@@ -316,6 +316,7 @@ impl App {
                     fx.push(Effect::ReadPlace(place, up));
                     return false;
                 }
+                self.state.bluetooth_send_to = None;
             }
             Screen::FileInfo => {
                 self.state.file = None;

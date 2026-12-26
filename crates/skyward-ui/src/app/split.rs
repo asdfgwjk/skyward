@@ -70,6 +70,9 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::Bluetooth
         | Screen::BluetoothDevice
         | Screen::BluetoothRename
+        | Screen::BluetoothPrompt
+        | Screen::BluetoothPromptInput
+        | Screen::BluetoothFiles
         | Screen::ChooseKo(_) => Some(Screen::Advanced),
         Screen::Control | Screen::Tiles => Some(Screen::Control),
         Screen::Settings

@@ -85,6 +85,7 @@ impl App {
             temp: battery.and_then(|b| b.temp),
             bluetooth: self.state.bluetooth_on.then(|| match self.state.bluetooth_battery {
                 Some(level) => BluetoothMark::Battery(level),
+                None if self.state.bluetooth_audio => BluetoothMark::Connected,
                 None => BluetoothMark::On,
             }),
         }
@@ -1207,6 +1208,11 @@ impl App {
                 self.state.bluetooth_pairing = false;
                 self.state.bluetooth_battery = None;
                 self.state.bluetooth_connected.clear();
+                self.state.bluetooth_audio = false;
+                self.state.bluetooth_volume = None;
+                self.state.bluetooth_muted = false;
+                self.state.bluetooth_media = None;
+                self.clear_bluetooth_prompt(now);
             }
         }
         let l = self.state.lang;
@@ -1319,6 +1325,9 @@ mod tests {
             Screen::Bluetooth,
             Screen::BluetoothDevice,
             Screen::BluetoothRename,
+            Screen::BluetoothPrompt,
+            Screen::BluetoothPromptInput,
+            Screen::BluetoothFiles,
             Screen::Language,
             Screen::TimeZone,
             Screen::TimeZones(Region::Asia),

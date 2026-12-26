@@ -1,17 +1,19 @@
 //! Driving BlueZ's bluetoothctl for the pairing page.
 //!
-//! Bluetoothctl uses its built-in auto agent, so a device that takes Just
-//! Works, numeric comparison or an authorization prompt can be paired
-//! without a prompt on the recovery. It is run in non-interactive mode: one
-//! command per process, and the result is read from its output.
+//! Pairing runs bluetoothctl interactively with its KeyboardDisplay agent so
+//! numeric confirmation, legacy PIN codes and passkeys can be answered on the
+//! recovery's screen. Other bluetoothctl jobs run once per process.
 
 use anyhow::{Context, Result, bail};
-use std::process::{Command as ProcessCommand, Output, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{ChildStdin, Command as ProcessCommand, Output, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
+use std::time::{Duration, Instant};
 
 const BLUETOOTHCTL: &str = "/usr/bin/bluetoothctl";
 const DBUS_SEND: &str = "/usr/bin/dbus-send";
+const OBEXCTL: &str = "/system/bin/obexctl";
 const GLIBC: &str = "/usr/lib/aarch64-linux-gnu";
 
 #[derive(Clone, Debug)]
@@ -34,22 +36,60 @@ pub enum DeviceAction {
 
 pub enum Command {
     Scan,
+    /// Read the devices again without starting a scan.
+    Devices,
     Pair { address: String, name: String },
+    /// Answer the prompt the running pairing agent is waiting on.
+    PairAnswer { answer: String },
     /// Ask which connected device reports a battery and how full it is.
     Status,
     /// Connect, disconnect, remove or rename one device.
     Device { address: String, name: String, action: DeviceAction, alias: Option<String> },
+    /// Set the connected A2DP source's volume.
+    Volume { percent: u8 },
+    /// Mute or unmute the connected A2DP source.
+    Mute { muted: bool },
+    /// Send one file over OBEX Object Push.
+    SendFile { address: String, path: String },
+    /// Control the remote AVRCP media player.
+    Media { action: MediaAction },
     /// Forget which devices were connected before the power change.
     Reset,
+}
+
+/// What a remote AVRCP player can be asked to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaAction {
+    Play,
+    Pause,
+    Next,
+    Previous,
+}
+
+/// Questions the BlueZ agent asks while pairing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Prompt {
+    Pin,
+    Passkey,
+    Confirm(u32),
+    Authorize,
 }
 
 pub enum Outcome {
     Devices(Vec<Device>),
     ScanFailed(String),
     PairDone { name: String, result: Result<bool, String>, devices: Vec<Device> },
-    /// The connected devices, and the audio device's battery when BlueZ has
-    /// one.
-    Status { connected: Vec<Device>, battery: Option<u8> },
+    /// The pairing agent is waiting for this prompt's answer.
+    PairPrompt { name: String, prompt: Prompt },
+    /// The connected devices, whether any is an audio device, and the audio
+    /// device's battery, volume and mute state where BlueALSA knows them.
+    Status { connected: Vec<Device>, battery: Option<u8>, audio: bool, volume: Option<u8>, muted: bool, media: Option<String> },
+    /// A remote AVRCP media command finished, with the state that followed.
+    MediaDone { result: Result<(), String>, media: Option<String> },
+    /// A volume or mute command finished.
+    AudioDone { result: Result<(), String> },
+    /// An OBEX file transfer finished.
+    SendDone { result: Result<(), String> },
     /// One device action finished; the devices are refreshed for the list.
     DeviceDone { address: String, name: String, action: DeviceAction, result: Result<(), String>, devices: Vec<Device> },
 }
@@ -70,22 +110,53 @@ impl Worker {
                 // has just come back is asked to connect its profiles,
                 // which gives the A2DP source its transport again.
                 let mut connected_before: Vec<String> = Vec::new();
+                // The channel the running pairing thread listens on for the
+                // answer to the prompt it showed.
+                let mut answer_tx: Option<Sender<String>> = None;
                 while let Ok(command) = queue.recv() {
                     let outcome = match command {
                         Command::Scan => match scan() {
                             Ok(devices) => Outcome::Devices(devices),
                             Err(e) => Outcome::ScanFailed(format!("{e:#}")),
                         },
+                        Command::Devices => match devices() {
+                            Ok(devices) => Outcome::Devices(devices),
+                            Err(e) => Outcome::ScanFailed(format!("{e:#}")),
+                        },
                         Command::Pair { address, name } => {
-                            let result = pair(&address).map_err(|e| format!("{e:#}"));
-                            let devices = devices().unwrap_or_default();
-                            Outcome::PairDone { name, result, devices }
+                            // A new pairing replaces one whose prompt was still
+                            // open, and clears it before the new agent starts.
+                            drop(answer_tx.take());
+                            let (answers_tx, answers_rx) = mpsc::channel::<String>();
+                            answer_tx = Some(answers_tx);
+                            let out = out_tx.clone();
+                            let thread_name = name.clone();
+                            thread::Builder::new()
+                                .name("bluetooth-pair".into())
+                                .spawn(move || {
+                                    let result = pair_interactive(&address, &thread_name, &out, &answers_rx)
+                                        .map_err(|e| format!("{e:#}"));
+                                    let devices = devices().unwrap_or_default();
+                                    let _ = out.send(Outcome::PairDone { name: thread_name, result, devices });
+                                })
+                                .ok();
+                            continue;
+                        }
+                        Command::PairAnswer { answer } => {
+                            if let Some(tx) = &answer_tx {
+                                let _ = tx.send(answer);
+                            }
+                            continue;
                         }
                         Command::Status => {
                             let report = status();
                             let outcome = Outcome::Status {
                                 connected: report.connected.clone(),
                                 battery: report.battery,
+                                audio: !report.audio.is_empty(),
+                                volume: report.volume,
+                                muted: report.muted,
+                                media: report.media,
                             };
                             if out_tx.send(outcome).is_err() {
                                 break;
@@ -103,6 +174,20 @@ impl Worker {
                             }
                             continue;
                         }
+                        Command::Volume { percent } => Outcome::AudioDone {
+                            result: crate::audio_bridge::set_volume(percent).map_err(|e| format!("{e:#}")),
+                        },
+                        Command::Mute { muted } => Outcome::AudioDone {
+                            result: crate::audio_bridge::set_mute(muted).map_err(|e| format!("{e:#}")),
+                        },
+                        Command::SendFile { address, path } => Outcome::SendDone {
+                            result: send_file(&address, &path).map_err(|e| format!("{e:#}")),
+                        },
+                        Command::Media { action } => {
+                            let result = media_control(action).map_err(|e| format!("{e:#}"));
+                            let media = remote_player().map(|(_, status)| status);
+                            Outcome::MediaDone { result, media }
+                        }
                         Command::Device { address, name, action, alias } => {
                             let result = match action {
                                 DeviceAction::Connect => connect_device(&address),
@@ -115,6 +200,7 @@ impl Worker {
                             Outcome::DeviceDone { address, name, action, result, devices }
                         }
                         Command::Reset => {
+                            drop(answer_tx.take());
                             connected_before.clear();
                             continue;
                         }
@@ -200,6 +286,9 @@ struct StatusReport {
     connected: Vec<Device>,
     battery: Option<u8>,
     audio: Vec<String>,
+    volume: Option<u8>,
+    muted: bool,
+    media: Option<String>,
 }
 
 fn status() -> StatusReport {
@@ -228,7 +317,67 @@ fn status() -> StatusReport {
             connected: true,
         });
     }
-    StatusReport { connected, battery, audio }
+    let (volume, muted) = if audio.is_empty() {
+        (None, false)
+    } else {
+        crate::audio_bridge::volume_state().map(|(volume, muted)| (Some(volume), muted)).unwrap_or((None, false))
+    };
+    let media = if connected.is_empty() { None } else { remote_player().map(|(_, status)| status) };
+    StatusReport { connected, battery, audio, volume, muted, media }
+}
+
+fn remote_player() -> Option<(String, String)> {
+    let devices = device_lines(Some("Connected")).ok()?;
+    for (address, _) in devices {
+        let device = address.replace(':', "_");
+        for index in 0..3 {
+            let path = format!("/org/bluez/hci0/dev_{device}/player{index}");
+            let out = ProcessCommand::new(DBUS_SEND)
+                .args([
+                    "--system",
+                    "--print-reply",
+                    "--dest=org.bluez",
+                    &path,
+                    "org.freedesktop.DBus.Properties.Get",
+                    "string:org.bluez.MediaPlayer1",
+                    "string:Status",
+                ])
+                .env("LD_LIBRARY_PATH", GLIBC)
+                .stdin(Stdio::null())
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                continue;
+            }
+            let answer = text(&out);
+            for status in ["playing", "paused", "stopped"] {
+                if answer.contains(&format!("\"{status}\"")) {
+                    return Some((path, status.to_string()));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn media_control(action: MediaAction) -> Result<()> {
+    let (path, _) = remote_player().context("no remote AVRCP media player")?;
+    let method = match action {
+        MediaAction::Play => "Play",
+        MediaAction::Pause => "Pause",
+        MediaAction::Next => "Next",
+        MediaAction::Previous => "Previous",
+    };
+    let out = ProcessCommand::new(DBUS_SEND)
+        .args(["--system", "--print-reply", "--dest=org.bluez", &path, &format!("org.bluez.MediaPlayer1.{method}")])
+        .env("LD_LIBRARY_PATH", GLIBC)
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("control the remote media player with {method}"))?;
+    if !out.status.success() {
+        bail!("{}", useful_line(&text(&out)).unwrap_or_else(|| "BlueZ refused the media command".into()));
+    }
+    Ok(())
 }
 
 fn is_audio(info: &str) -> bool {
@@ -236,37 +385,410 @@ fn is_audio(info: &str) -> bool {
     info.contains("audio sink") || info.contains("audio source") || info.contains("0000110b") || info.contains("0000110a")
 }
 
-fn pair(address: &str) -> Result<bool> {
-    // Outgoing pairing does not require the adapter to be pairable, but the
-    // stock systems set it while pairing is under way; doing the same makes
-    // the phone's side of a Just Works pair happier.
-    let _ = run(&["--timeout", "3", "pairable", "on"]);
-    let out = run(&["--agent", "auto", "--timeout", "40", "pair", address])?;
-    let answer = text(&out);
-    let mut paired = answer.contains("Pairing successful")
-        || answer.contains("AlreadyExists")
-        || answer.contains("Already paired")
-        || answer.to_ascii_lowercase().contains("already paired");
-    // The pair command can end on an event line while the bond is already
-    // in place. Ask the device itself before treating that as a failure.
-    if !paired {
-        paired = is_paired(address);
+#[derive(Clone, Copy)]
+enum AgentPrompt {
+    Pin,
+    Passkey,
+    Confirm(u32),
+    Authorize,
+    AuthorizeService,
+}
+
+/// The prompt at the end of what bluetoothctl has printed, if one is waiting
+/// for an answer. The KeyboardDisplay agent prints these through readline,
+/// so they are recognized before any newline.
+fn take_prompt(buffer: &str) -> Option<AgentPrompt> {
+    if buffer.contains("Enter PIN code:") {
+        return Some(AgentPrompt::Pin);
     }
-    if !paired {
-        let _ = skyward_sys::kmsg(&format!("bluetoothctl pair {address}: {}", answer.replace('\n', " | ")));
-        let lines: Vec<&str> = answer.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-        let why = lines
-            .iter()
-            .rev()
-            .find(|l| l.contains("Failed") || l.contains("failed") || l.contains("Error") || l.contains("error") || l.contains("not available"))
-            .or_else(|| lines.last())
-            .copied()
-            .unwrap_or("bluetoothctl pair failed");
-        bail!("{why}");
+    if buffer.contains("Enter passkey (number in 0-999999):") {
+        return Some(AgentPrompt::Passkey);
+    }
+    if let Some(rest) = buffer.split_once("Confirm passkey ").map(|(_, rest)| rest) {
+        if let Some((digits, _)) = rest.split_once("(yes/no):") {
+            let digits: String = digits.chars().filter(|ch| ch.is_ascii_digit()).collect();
+            if let Ok(passkey) = digits.parse::<u32>() {
+                return Some(AgentPrompt::Confirm(passkey));
+            }
+        }
+    }
+    if buffer.contains("Accept pairing (yes/no):") {
+        return Some(AgentPrompt::Authorize);
+    }
+    if buffer.split_once("Authorize service ").is_some_and(|(_, rest)| rest.contains("(yes/no):")) {
+        return Some(AgentPrompt::AuthorizeService);
+    }
+    None
+}
+
+fn failure_line(buffer: &str) -> Option<String> {
+    buffer
+        .lines()
+        .map(str::trim)
+        .find(|line| {
+            line.contains("Failed to pair")
+                || line.contains("AuthenticationFailed")
+                || line.contains("AuthenticationRejected")
+                || line.contains("AuthenticationCanceled")
+                || line.contains("not available")
+        })
+        .map(str::to_string)
+}
+
+fn starts_pairing(buffer: &str) -> bool {
+    let lower = buffer.to_ascii_lowercase();
+    lower.contains("pairing successful") || lower.contains("alreadyexists") || lower.contains("already paired")
+}
+
+/// Pair with bluetoothctl's interactive KeyboardDisplay agent. The agent's
+/// questions are sent to the UI; their answers come back over `answers`.
+fn pair_interactive(address: &str, name: &str, out: &Sender<Outcome>, answers: &Receiver<String>) -> Result<bool> {
+    let mut child = ProcessCommand::new(BLUETOOTHCTL)
+        .args(["--agent", "KeyboardDisplay"])
+        .env("LD_LIBRARY_PATH", GLIBC)
+        .env("TERM", "xterm-256color")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("start bluetoothctl for pairing {address}"))?;
+    let mut stdin = child.stdin.take().context("bluetoothctl has no input")?;
+    let stdout = child.stdout.take().context("bluetoothctl has no output")?;
+    let stderr = child.stderr.take();
+    let (data_tx, data_rx) = mpsc::channel::<Vec<u8>>();
+    thread::Builder::new()
+        .name("bluetooth-pair-out".into())
+        .spawn(move || {
+            let mut stdout = stdout;
+            let mut buffer = [0u8; 2048];
+            loop {
+                match stdout.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if data_tx.send(buffer[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        })
+        .context("start the bluetoothctl output reader")?;
+    if let Some(stderr) = stderr {
+        let _ = thread::Builder::new().name("bluetooth-pair-err".into()).spawn(move || {
+            let mut stderr = stderr;
+            let mut sink = [0u8; 512];
+            while let Ok(n) = stderr.read(&mut sink) {
+                if n == 0 {
+                    break;
+                }
+            }
+        });
     }
 
+    let result = pair_session(&mut stdin, &data_rx, answers, out, address, name);
+    let _ = child.kill();
+    let _ = child.wait();
+    let paired = match result {
+        Ok(()) => true,
+        Err(e) if is_paired(address) => {
+            let _ = skyward_sys::kmsg(&format!("Bluetooth pairing {address}: {e:#}; the bond is present"));
+            true
+        }
+        Err(e) => return Err(e),
+    };
+    if !paired {
+        return Ok(false);
+    }
     let _ = run(&["--timeout", "5", "trust", address]);
-    connect_only(address)
+    match connect_only(address) {
+        Ok(connected) => Ok(connected),
+        Err(e) => {
+            let _ = skyward_sys::kmsg(&format!("Bluetooth pair {address}: the bond is made but connect failed: {e:#}"));
+            Ok(false)
+        }
+    }
+}
+
+fn pair_session(
+    stdin: &mut ChildStdin,
+    data: &Receiver<Vec<u8>>,
+    answers: &Receiver<String>,
+    out: &Sender<Outcome>,
+    address: &str,
+    name: &str,
+) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let mut buffer = String::new();
+    let mut registered = false;
+    let ready_until = Instant::now() + Duration::from_secs(12);
+    let mut alive = true;
+    while Instant::now() < ready_until {
+        if buffer.contains("Agent registered") || buffer.contains("Agent is already registered") {
+            registered = true;
+            break;
+        }
+        if buffer.contains("Failed to register agent") {
+            bail!("the Bluetooth pairing agent was refused");
+        }
+        if !alive {
+            break;
+        }
+        alive = pump(data, &mut buffer);
+    }
+    if !registered {
+        bail!("the Bluetooth pairing agent did not register");
+    }
+    buffer.clear();
+    write!(stdin, "default-agent\n").context("make the pairing agent the default")?;
+    let _ = stdin.flush();
+    let default_until = Instant::now() + Duration::from_secs(5);
+    loop {
+        if buffer.contains("Default agent request successful") {
+            break;
+        }
+        if buffer.contains("Failed to request default agent") || buffer.contains("No agent is registered") {
+            bail!("the Bluetooth pairing agent was not made the default");
+        }
+        if !alive {
+            bail!("bluetoothctl ended before the pairing agent was ready");
+        }
+        if Instant::now() >= default_until {
+            bail!("the Bluetooth pairing agent was not made the default");
+        }
+        alive = pump(data, &mut buffer);
+    }
+    buffer.clear();
+    write!(stdin, "pairable on\npair {address}\n").context("send the pairing commands")?;
+    let _ = stdin.flush();
+
+    alive = true;
+    loop {
+        if let Some(prompt) = take_prompt(&buffer) {
+            buffer.clear();
+            if matches!(prompt, AgentPrompt::AuthorizeService) {
+                write!(stdin, "yes\n").context("answer the service authorization")?;
+                let _ = stdin.flush();
+                continue;
+            }
+            let shown = match prompt {
+                AgentPrompt::Pin => Prompt::Pin,
+                AgentPrompt::Passkey => Prompt::Passkey,
+                AgentPrompt::Confirm(passkey) => Prompt::Confirm(passkey),
+                AgentPrompt::Authorize => Prompt::Authorize,
+                AgentPrompt::AuthorizeService => unreachable!(),
+            };
+            out.send(Outcome::PairPrompt { name: name.to_string(), prompt: shown })
+                .context("give the pairing prompt to the page")?;
+            let answer = match answers.recv_timeout(Duration::from_secs(120)) {
+                Ok(answer) => answer,
+                Err(RecvTimeoutError::Timeout) => {
+                    let _ = write!(stdin, "no\n");
+                    let _ = stdin.flush();
+                    bail!("no answer came to the Bluetooth pairing prompt");
+                }
+                Err(RecvTimeoutError::Disconnected) => bail!("the Bluetooth pairing prompt was closed"),
+            };
+            let answer = answer.replace(['\r', '\n'], "");
+            write!(stdin, "{answer}\n").context("answer the pairing prompt")?;
+            let _ = stdin.flush();
+            continue;
+        }
+        if starts_pairing(&buffer) {
+            return Ok(());
+        }
+        if let Some(why) = failure_line(&buffer) {
+            let _ = skyward_sys::kmsg(&format!("bluetoothctl pair {address}: {}", buffer.replace('\n', " | ")));
+            bail!("{why}");
+        }
+        if !alive {
+            bail!("bluetoothctl ended before the pairing finished");
+        }
+        if Instant::now() >= deadline {
+            bail!("the Bluetooth pairing timed out");
+        }
+        alive = pump(data, &mut buffer);
+    }
+}
+
+fn pump(data: &Receiver<Vec<u8>>, buffer: &mut String) -> bool {
+    match data.recv_timeout(Duration::from_millis(200)) {
+        Ok(chunk) => {
+            buffer.push_str(&String::from_utf8_lossy(&chunk));
+            true
+        }
+        Err(RecvTimeoutError::Timeout) => true,
+        Err(RecvTimeoutError::Disconnected) => false,
+    }
+}
+
+
+fn obex_shell_quote(path: &str) -> String {
+    format!("'{}'", path.replace('\'', "'\\''"))
+}
+
+fn obex_transfer_status(path: &str) -> Result<String> {
+    let out = ProcessCommand::new(DBUS_SEND)
+        .args([
+            "--system",
+            "--print-reply",
+            "--dest=org.bluez.obex",
+            path,
+            "org.freedesktop.DBus.Properties.Get",
+            "string:org.bluez.obex.Transfer1",
+            "string:Status",
+        ])
+        .env("LD_LIBRARY_PATH", GLIBC)
+        .stdin(Stdio::null())
+        .output()
+        .context("ask OBEX about the transfer")?;
+    if !out.status.success() {
+        bail!("{}", useful_line(&text(&out)).unwrap_or_else(|| "OBEX refused the status query".into()));
+    }
+    let answer = text(&out);
+    for state in ["complete", "error", "queued", "active", "suspended"] {
+        if answer.contains(&format!("\"{state}\"")) {
+            return Ok(state.to_string());
+        }
+    }
+    bail!("unknown OBEX transfer status: {}", answer.trim());
+}
+
+fn remove_obex_session(transfer: &str) {
+    let Some((session, _)) = transfer.rsplit_once("/transfer") else { return };
+    let _ = ProcessCommand::new(DBUS_SEND)
+        .args([
+            "--system",
+            "--print-reply",
+            "--dest=org.bluez.obex",
+            "/org/bluez/obex",
+            "org.bluez.obex.Client1.RemoveSession",
+            &format!("objpath:{session}"),
+        ])
+        .env("LD_LIBRARY_PATH", GLIBC)
+        .stdin(Stdio::null())
+        .output();
+}
+
+fn send_file(address: &str, path: &str) -> Result<()> {
+    let mut child = ProcessCommand::new(OBEXCTL)
+        .env("LD_LIBRARY_PATH", GLIBC)
+        .env("TERM", "xterm-256color")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("start obexctl to send {path}"))?;
+    let mut stdin = child.stdin.take().context("obexctl has no input")?;
+    let stdout = child.stdout.take().context("obexctl has no output")?;
+    let (line_tx, line_rx) = mpsc::channel::<String>();
+    thread::Builder::new()
+        .name("bluetooth-obex-out".into())
+        .spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines() {
+                match line {
+                    Ok(line) => {
+                        if line_tx.send(line).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        })
+        .context("start the obexctl reader")?;
+
+    let result = send_file_session(&mut stdin, &line_rx, address, path);
+    let _ = child.kill();
+    let _ = child.wait();
+    result
+}
+
+fn send_file_session(
+    stdin: &mut ChildStdin,
+    lines: &Receiver<String>,
+    address: &str,
+    path: &str,
+) -> Result<()> {
+    write!(stdin, "connect {address}\n").context("ask OBEX to connect")?;
+    let _ = stdin.flush();
+    let until = Instant::now() + Duration::from_secs(35);
+    let mut failure = None;
+    let mut connected = false;
+    while Instant::now() < until {
+        match lines.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => {
+                if line.contains("Connection successful") {
+                    connected = true;
+                    break;
+                }
+                if line.contains("Failed to connect") || line.contains("Client proxy not available") {
+                    failure = Some(line.trim().to_string());
+                    break;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                failure = Some("obexctl ended before the session opened".into());
+                break;
+            }
+        }
+    }
+    if !connected {
+        bail!("{}", failure.unwrap_or_else(|| "the OBEX session did not open".into()));
+    }
+
+    write!(stdin, "send {}\n", obex_shell_quote(path)).context("ask OBEX to send the file")?;
+    let _ = stdin.flush();
+    let until = Instant::now() + Duration::from_secs(35);
+    let mut transfer = None;
+    failure = None;
+    while Instant::now() < until {
+        match lines.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => {
+                let line = line.trim();
+                if let Some(path) = line.strip_prefix("Transfer ") {
+                    transfer = Some(path.to_string());
+                    break;
+                }
+                if line.contains("Failed to send")
+                    || line.contains("Command not supported")
+                    || line.contains("Session not available")
+                {
+                    failure = Some(line.to_string());
+                    break;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                failure = Some("obexctl ended before the transfer started".into());
+                break;
+            }
+        }
+    }
+    let Some(transfer) = transfer else {
+        bail!("{}", failure.unwrap_or_else(|| "OBEX did not start the transfer".into()));
+    };
+
+    let until = Instant::now() + Duration::from_secs(180);
+    loop {
+        match obex_transfer_status(&transfer)? {
+            state if state == "complete" => break,
+            state if state == "error" => {
+                remove_obex_session(&transfer);
+                bail!("the OBEX transfer ended in error");
+            }
+            _ => {}
+        }
+        if Instant::now() >= until {
+            remove_obex_session(&transfer);
+            bail!("the OBEX transfer timed out");
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+    remove_obex_session(&transfer);
+    Ok(())
 }
 
 fn connect_only(address: &str) -> Result<bool> {

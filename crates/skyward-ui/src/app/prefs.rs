@@ -20,6 +20,8 @@ pub enum Slider {
     Brightness,
     /// How strongly the motor taps.
     Vibration,
+    /// The volume of the connected Bluetooth audio device.
+    BluetoothVolume,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -445,6 +447,7 @@ impl App {
             Slider::WallpaperPanX => self.state.wallpaper_pan_x,
             Slider::WallpaperPanY => self.state.wallpaper_pan_y,
             Slider::CardOpacity => (self.state.card_opacity - 0.2) / 0.8,
+            Slider::BluetoothVolume => self.state.bluetooth_volume.unwrap_or(0.0),
         }
     }
 
@@ -461,6 +464,11 @@ impl App {
             Slider::WallpaperPanY => self.state.wallpaper_pan_y = level,
             Slider::WallpaperZoom => self.state.wallpaper_zoom = 1.0 + level * 3.0,
             Slider::CardOpacity => self.state.card_opacity = 0.2 + level * 0.8,
+            Slider::BluetoothVolume => {
+                if let Some(volume) = self.state.bluetooth_volume.as_mut() {
+                    *volume = level;
+                }
+            }
         }
         let value = level;
         if let Some(fr) = self.frame.as_mut() {

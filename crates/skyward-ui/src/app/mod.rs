@@ -351,6 +351,13 @@ pub enum Screen {
     BluetoothDevice,
     /// A new name for the Bluetooth device whose page is open.
     BluetoothRename,
+    /// A confirmation from the Bluetooth pairing agent, with the passkey to
+    /// compare when it gives one.
+    BluetoothPrompt,
+    /// The PIN or passkey the Bluetooth pairing agent asked for.
+    BluetoothPromptInput,
+    /// The files OBEX Object Push received.
+    BluetoothFiles,
 }
 
 /// How the file manager orders its list.
@@ -422,6 +429,25 @@ pub enum BluetoothJob {
     Disconnect,
     Forget,
     Rename,
+}
+
+/// What the remote AVRCP media player can be asked to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BluetoothMediaAction {
+    Play,
+    Pause,
+    Next,
+    Previous,
+}
+
+/// A prompt the BlueZ pairing agent raised: a legacy PIN, a passkey, or a
+/// yes/no question with the passkey the phone shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BluetoothPrompt {
+    Pin,
+    Passkey,
+    Confirm(u32),
+    Authorize,
 }
 
 /// What the direct QMI helper last reported about the two SIMs and the data
@@ -743,6 +769,10 @@ pub enum Action {
     Rescan,
     /// Look for Bluetooth devices, and pair one of them.
     BluetoothScan,
+    /// Ask BlueZ for the current devices without starting a scan.
+    BluetoothRefresh,
+    /// Turn the connected audio device's mute switch over.
+    BluetoothMute,
     /// Pair the device at this place in the pairing page's list.
     BluetoothPair(usize),
     /// Touch a Bluetooth device: pair it, or open the page of one already
@@ -753,6 +783,18 @@ pub enum Action {
     BluetoothDisconnect,
     /// Rename the Bluetooth device whose page is open.
     BluetoothRename,
+    /// Answer a yes/no Bluetooth pairing confirmation.
+    BluetoothPromptConfirm(bool),
+    /// Refuse the pairing prompt that is open.
+    BluetoothPromptCancel,
+    /// Ask the remote AVRCP media player to play, pause, or skip.
+    BluetoothMedia(BluetoothMediaAction),
+    /// Open the files OBEX Object Push has received.
+    BluetoothOpenFiles,
+    /// Read the received files again.
+    BluetoothRefreshFiles,
+    /// Choose a local file to send to the Bluetooth device whose page is open.
+    BluetoothSendFile,
     /// Open the page that adds a network by hand.
     AddNetwork,
     /// Open the page that sets the address by hand.
@@ -939,11 +981,25 @@ pub enum Effect {
     Bluetooth(bool),
     /// Look for Bluetooth devices, and pair one of them.
     BluetoothScan,
+    /// Ask BlueZ for the current device states without scanning.
+    BluetoothRefresh,
+    /// Set the connected audio device's volume, from 0 to 100.
+    BluetoothVolume { percent: u8 },
+    /// Mute or unmute the connected audio device.
+    BluetoothMute { muted: bool },
     BluetoothPair { address: String, name: String },
     BluetoothConnect { address: String, name: String },
     BluetoothDisconnect { address: String, name: String },
     BluetoothForget { address: String, name: String },
     BluetoothRename { address: String, name: String, alias: String },
+    /// Answer the pairing agent with a PIN, passkey, or yes/no.
+    BluetoothPairAnswer { answer: String },
+    /// Read the OBEX Object Push received files.
+    ReadBluetoothFiles,
+    /// Control the remote AVRCP media player.
+    BluetoothMedia { action: BluetoothMediaAction },
+    /// Send a file by OBEX Object Push to a device.
+    BluetoothSend { address: String, path: String },
     /// Apply a SIM data switch after the app changed it.
     CellularData,
     /// Power one SIM card slot on or off while the baseband runs.

@@ -48,6 +48,7 @@ const OBEXD_PROGRAM: &str = "/usr/lib/bluetooth/obexd";
 const OBEXD_LIBRARIES: &str = "/skyward/bluez/musl/lib";
 const OBEXD_ROOT: &str = "/sdcard/Bluetooth";
 const BLUEALSA_PROGRAM: &str = "/usr/bin/bluealsa";
+const BLUEALSA_APLAY_PROGRAM: &str = "/usr/bin/bluealsa-aplay";
 const BLUEALSA_LIBRARIES: &str = "/usr/lib/aarch64-linux-gnu";
 const BLUEALSA_STATE: &str = "/var/lib/bluealsa";
 
@@ -174,6 +175,8 @@ impl Controller {
         }
         if let Err(e) = start_bluealsa() {
             note(&format!("the BlueALSA audio daemon did not start: {e:#}"));
+        } else if let Err(e) = start_bluealsa_player() {
+            note(&format!("the BlueALSA A2DP receiver did not start: {e:#}"));
         }
         self.bridge = Some(bridge);
         Ok(if up { "hci0 is up; BlueZ is running".into() } else { "hci0 was created; BlueZ is running".into() })
@@ -381,13 +384,14 @@ fn start_program(path: &str, args: &[&str], what: &str, libraries: Vec<String>) 
     Ok(())
 }
 
-/// Start BlueALSA's A2DP source, which registers the A2DP endpoint with
-/// BlueZ and lets the browser audio bridge write PCM to a paired headset.
+/// Start BlueALSA's A2DP source and sink, which registers both A2DP
+/// endpoints with BlueZ. The browser audio bridge writes PCM to the source;
+/// a phone can stream to the sink.
 fn start_bluealsa() -> Result<()> {
     fs::create_dir_all(BLUEALSA_STATE).with_context(|| format!("make {BLUEALSA_STATE}"))?;
     start_program(
         BLUEALSA_PROGRAM,
-        &["--loglevel=info", "-p", "a2dp-source", "-c", "sbc"],
+        &["--loglevel=info", "-p", "a2dp-source", "-p", "a2dp-sink", "-c", "sbc"],
         "BlueALSA daemon",
         vec![BLUEALSA_LIBRARIES.to_string()],
     )?;
@@ -420,6 +424,22 @@ fn start_bluealsa() -> Result<()> {
         }
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Play A2DP sink PCM on the local ALSA device. Without a sound card the
+/// sink endpoint is still registered, but the phone's audio has nowhere to
+/// go; the note says so instead of starting a player that can only fail.
+fn start_bluealsa_player() -> Result<()> {
+    if !Path::new("/dev/snd").exists() {
+        note("there is no /dev/snd; A2DP sink audio will not be played locally");
+        return Ok(());
+    }
+    start_program(
+        BLUEALSA_APLAY_PROGRAM,
+        &["--loglevel=info", "--pcm=default"],
+        "BlueALSA A2DP receiver",
+        vec![BLUEALSA_LIBRARIES.to_string()],
+    )
 }
 
 /// Start the OBEX Object Push server for receiving files. It uses the

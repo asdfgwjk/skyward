@@ -131,7 +131,8 @@ impl App {
                         | Slider::WallpaperZoom
                         | Slider::WallpaperPanX
                         | Slider::WallpaperPanY
-                        | Slider::CardOpacity => None,
+                        | Slider::CardOpacity
+                        | Slider::BluetoothVolume => None,
                     };
                     if let Some(said) = said {
                         self.say(l.pick(said), now);
@@ -184,6 +185,13 @@ impl App {
                 self.set_level(&self.theme(), which, rect, level);
                 if which == Slider::Vibration && self.state.vibrate {
                     return vec![Effect::Haptic];
+                }
+                if which == Slider::BluetoothVolume && self.state.bluetooth_audio {
+                    if let Some(volume) = self.state.bluetooth_volume {
+                        return vec![Effect::BluetoothVolume {
+                            percent: (volume * 100.0).round().clamp(0.0, 100.0) as u8,
+                        }];
+                    }
                 }
             }
             return Vec::new();

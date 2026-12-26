@@ -278,11 +278,12 @@ pub struct Bar<'a> {
     pub bluetooth: Option<BluetoothMark>,
 }
 
-/// What the status bar shows of Bluetooth: just the power, or the battery a
-/// connected headset reports.
+/// What the status bar shows of Bluetooth: just the power, a connected
+/// audio device, or the battery that headset reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BluetoothMark {
     On,
+    Connected,
     Battery(u8),
 }
 
@@ -368,6 +369,7 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
         let right = marks_right - gap;
         let icon = match mark {
             BluetoothMark::On => Icon::Bluetooth,
+            BluetoothMark::Connected => Icon::BluetoothHeadset,
             BluetoothMark::Battery(level) => Icon::BluetoothBattery(level / 10),
         };
         icons::glyph(c, icon, right - size / 2.0, cy, size, ink);
@@ -2457,6 +2459,8 @@ pub enum Caption {
     Sun,
     /// A phone between the lines of its shaking.
     Vibrate,
+    /// The Bluetooth audio volume.
+    Volume,
 }
 
 /// Card with a monochrome icon caption, a slider, and an optional row below.
@@ -2485,6 +2489,7 @@ pub fn slider_card(c: &mut Canvas, t: &Theme, f: &Fonts, top: f32, caption: Capt
                 c.line(scx + ux * m.dp(8.3), lcy + uy * m.dp(8.3), scx + ux * m.dp(8.9), lcy + uy * m.dp(8.9), m.dp(2.0), t.pal.mono_icon);
             }
         }
+        Caption::Volume => icons::glyph(c, Icon::BluetoothHeadset, scx, lcy, m.dp(19.0), t.pal.mono_icon),
         Caption::Vibrate => {
             c.stroke_round_rect(scx - m.dp(4.3), lcy - m.dp(7.7), m.dp(8.6), m.dp(15.4), m.dp(2.2), m.dp(2.0), t.pal.mono_icon);
             for side in [-1.0f32, 1.0] {

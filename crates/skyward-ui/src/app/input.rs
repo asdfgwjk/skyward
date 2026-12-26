@@ -723,6 +723,13 @@ impl App {
                 // Let go, the strength slider taps the motor as strongly as
                 // it was left at.
                 Drag::Slider(Slider::Vibration, _) if self.state.vibrate => fx.push(Effect::Haptic),
+                Drag::Slider(Slider::BluetoothVolume, _) if self.state.bluetooth_audio => {
+                    if let Some(volume) = self.state.bluetooth_volume {
+                        fx.push(Effect::BluetoothVolume {
+                            percent: (volume * 100.0).round().clamp(0.0, 100.0) as u8,
+                        });
+                    }
+                }
                 _ => {}
                 }
             },
