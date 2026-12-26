@@ -11,12 +11,25 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
 const BLUETOOTHCTL: &str = "/usr/bin/bluetoothctl";
+const DBUS_SEND: &str = "/usr/bin/dbus-send";
 const GLIBC: &str = "/usr/lib/aarch64-linux-gnu";
 
 #[derive(Clone, Debug)]
 pub struct Device {
     pub address: String,
     pub name: String,
+    pub paired: bool,
+    pub trusted: bool,
+    pub connected: bool,
+}
+
+/// What the device page asks of one device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceAction {
+    Connect,
+    Disconnect,
+    Forget,
+    Rename,
 }
 
 pub enum Command {
@@ -24,14 +37,21 @@ pub enum Command {
     Pair { address: String, name: String },
     /// Ask which connected device reports a battery and how full it is.
     Status,
+    /// Connect, disconnect, remove or rename one device.
+    Device { address: String, name: String, action: DeviceAction, alias: Option<String> },
+    /// Forget which devices were connected before the power change.
+    Reset,
 }
 
 pub enum Outcome {
     Devices(Vec<Device>),
     ScanFailed(String),
     PairDone { name: String, result: Result<bool, String>, devices: Vec<Device> },
-    /// The connected audio device's battery, when BlueZ has one.
-    Status { battery: Option<u8> },
+    /// The connected devices, and the audio device's battery when BlueZ has
+    /// one.
+    Status { connected: Vec<Device>, battery: Option<u8> },
+    /// One device action finished; the devices are refreshed for the list.
+    DeviceDone { address: String, name: String, action: DeviceAction, result: Result<(), String>, devices: Vec<Device> },
 }
 
 pub struct Worker {
@@ -46,6 +66,10 @@ impl Worker {
         thread::Builder::new()
             .name("bluetooth-pairing".into())
             .spawn(move || {
+                // The last Status showed these addresses. A headset that
+                // has just come back is asked to connect its profiles,
+                // which gives the A2DP source its transport again.
+                let mut connected_before: Vec<String> = Vec::new();
                 while let Ok(command) = queue.recv() {
                     let outcome = match command {
                         Command::Scan => match scan() {
@@ -57,7 +81,43 @@ impl Worker {
                             let devices = devices().unwrap_or_default();
                             Outcome::PairDone { name, result, devices }
                         }
-                        Command::Status => Outcome::Status { battery: connected_battery() },
+                        Command::Status => {
+                            let report = status();
+                            let outcome = Outcome::Status {
+                                connected: report.connected.clone(),
+                                battery: report.battery,
+                            };
+                            if out_tx.send(outcome).is_err() {
+                                break;
+                            }
+                            let fresh: Vec<String> = report
+                                .audio
+                                .iter()
+                                .filter(|address| !connected_before.contains(address))
+                                .cloned()
+                                .collect();
+                            connected_before = report.connected.iter().map(|d| d.address.clone()).collect();
+                            for address in fresh {
+                                let _ = skyward_sys::kmsg(&format!("Bluetooth auto-connect {address}"));
+                                let _ = connect_only(&address);
+                            }
+                            continue;
+                        }
+                        Command::Device { address, name, action, alias } => {
+                            let result = match action {
+                                DeviceAction::Connect => connect_device(&address),
+                                DeviceAction::Disconnect => disconnect_device(&address),
+                                DeviceAction::Forget => forget_device(&address),
+                                DeviceAction::Rename => rename_device(&address, alias.as_deref().unwrap_or("")),
+                            }
+                            .map_err(|e| format!("{e:#}"));
+                            let devices = devices().unwrap_or_default();
+                            Outcome::DeviceDone { address, name, action, result, devices }
+                        }
+                        Command::Reset => {
+                            connected_before.clear();
+                            continue;
+                        }
                     };
                     if out_tx.send(outcome).is_err() {
                         break;
@@ -85,12 +145,35 @@ fn scan() -> Result<Vec<Device>> {
 }
 
 fn devices() -> Result<Vec<Device>> {
-    let out = run(&["--timeout", "5", "devices"])?;
+    let all = device_lines(None)?;
+    let paired = addresses(Some("Paired"));
+    let trusted = addresses(Some("Trusted"));
+    let connected = addresses(Some("Connected"));
+    Ok(all
+        .into_iter()
+        .map(|(address, name)| Device {
+            paired: paired.contains(&address),
+            trusted: trusted.contains(&address),
+            connected: connected.contains(&address),
+            address,
+            name,
+        })
+        .collect())
+}
+
+/// The devices `bluetoothctl devices` lists, filtered by a Device1
+/// property when `filter` is given, in the order it prints them.
+fn device_lines(filter: Option<&str>) -> Result<Vec<(String, String)>> {
+    let mut args = vec!["--timeout", "5", "devices"];
+    if let Some(filter) = filter {
+        args.push(filter);
+    }
+    let out = run(&args)?;
     let text = text(&out);
     if !out.status.success() && text.trim().is_empty() {
         bail!("bluetoothctl devices failed");
     }
-    let mut devices = Vec::new();
+    let mut devices: Vec<(String, String)> = Vec::new();
     for line in text.lines() {
         let line = line.trim();
         let Some(rest) = line.strip_prefix("Device ") else { continue };
@@ -101,12 +184,56 @@ fn devices() -> Result<Vec<Device>> {
         if address.len() != 17 || !address.as_bytes().iter().enumerate().all(|(i, b)| if i % 3 == 2 { *b == b':' } else { b.is_ascii_hexdigit() }) {
             continue;
         }
-        if devices.iter().any(|d: &Device| d.address == address) {
+        if devices.iter().any(|(seen, _)| seen == address) {
             continue;
         }
-        devices.push(Device { address: address.to_string(), name: name.to_string() });
+        devices.push((address.to_string(), name.to_string()));
     }
     Ok(devices)
+}
+
+fn addresses(filter: Option<&str>) -> Vec<String> {
+    device_lines(filter).map(|devices| devices.into_iter().map(|(address, _)| address).collect()).unwrap_or_default()
+}
+
+struct StatusReport {
+    connected: Vec<Device>,
+    battery: Option<u8>,
+    audio: Vec<String>,
+}
+
+fn status() -> StatusReport {
+    let lines = device_lines(Some("Connected")).unwrap_or_default();
+    let mut connected = Vec::new();
+    let mut audio = Vec::new();
+    let mut battery = None;
+    for (address, name) in lines {
+        let Ok(info) = run(&["--timeout", "3", "info", &address]) else {
+            connected.push(Device { address, name, paired: false, trusted: false, connected: true });
+            continue;
+        };
+        let info = text(&info);
+        if battery.is_none() {
+            battery = battery_percent(&info);
+        }
+        if is_audio(&info) {
+            audio.push(address.clone());
+        }
+        let field = |key: &str| info.lines().any(|line| line.trim() == format!("{key}: yes"));
+        connected.push(Device {
+            address,
+            name,
+            paired: field("Paired"),
+            trusted: field("Trusted"),
+            connected: true,
+        });
+    }
+    StatusReport { connected, battery, audio }
+}
+
+fn is_audio(info: &str) -> bool {
+    let info = info.to_ascii_lowercase();
+    info.contains("audio sink") || info.contains("audio source") || info.contains("0000110b") || info.contains("0000110a")
 }
 
 fn pair(address: &str) -> Result<bool> {
@@ -139,27 +266,77 @@ fn pair(address: &str) -> Result<bool> {
     }
 
     let _ = run(&["--timeout", "5", "trust", address]);
+    connect_only(address)
+}
+
+fn connect_only(address: &str) -> Result<bool> {
     let out = run(&["--timeout", "20", "connect", address])?;
     let answer = text(&out);
     Ok(answer.contains("Connection successful") || answer.contains("Already Connected"))
 }
 
-fn connected_battery() -> Option<u8> {
-    let out = run(&["--timeout", "3", "devices", "Connected"]).ok()?;
-    let listed = text(&out);
-    for line in listed.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("Device ") else { continue };
-        let Some((address, _)) = rest.split_once(' ') else { continue };
-        if address.len() != 17 {
-            continue;
-        }
-        let Ok(info) = run(&["--timeout", "3", "info", address]) else { continue };
-        if let Some(percent) = battery_percent(&text(&info)) {
-            return Some(percent);
-        }
+fn connect_device(address: &str) -> Result<()> {
+    let _ = run(&["--timeout", "5", "trust", address]);
+    if connect_only(address)? {
+        Ok(())
+    } else {
+        bail!("the headset did not connect")
     }
-    None
+}
+
+fn disconnect_device(address: &str) -> Result<()> {
+    let out = run(&["--timeout", "20", "disconnect", address])?;
+    let answer = text(&out);
+    if !out.status.success() {
+        bail!("{}", useful_line(&answer).unwrap_or_else(|| "the headset did not disconnect".into()));
+    }
+    Ok(())
+}
+
+fn forget_device(address: &str) -> Result<()> {
+    let out = run(&["--timeout", "5", "remove", address])?;
+    let answer = text(&out);
+    if !out.status.success() {
+        bail!("{}", useful_line(&answer).unwrap_or_else(|| "BlueZ would not remove it".into()));
+    }
+    Ok(())
+}
+
+fn rename_device(address: &str, name: &str) -> Result<()> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("a device needs a name");
+    }
+    let path = format!("/org/bluez/hci0/dev_{}", address.replace(':', "_"));
+    let out = ProcessCommand::new(DBUS_SEND)
+        .args([
+            "--system",
+            "--print-reply",
+            "--dest=org.bluez",
+            &path,
+            "org.freedesktop.DBus.Properties.Set",
+            "string:org.bluez.Device1",
+            "string:Alias",
+            &format!("variant:string:{name}"),
+        ])
+        .env("LD_LIBRARY_PATH", GLIBC)
+        .stdin(Stdio::null())
+        .output()
+        .context("rename the Bluetooth device")?;
+    let answer = text(&out);
+    if !out.status.success() {
+        bail!("{}", useful_line(&answer).unwrap_or_else(|| "BlueZ refused the new name".into()));
+    }
+    Ok(())
+}
+
+fn useful_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .find(|line| line.contains("Failed") || line.contains("failed") || line.contains("Error") || line.contains("error") || line.contains("not available"))
+        .or_else(|| text.lines().map(str::trim).filter(|line| !line.is_empty()).last())
+        .map(str::to_string)
 }
 
 /// BlueZ prints the battery as `0x64 (100)` in recent releases and as a

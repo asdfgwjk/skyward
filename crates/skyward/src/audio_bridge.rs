@@ -14,6 +14,7 @@ use std::os::unix::net::UnixListener;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::OnceLock;
 use std::thread;
+use std::time::{Duration, Instant};
 
 /// The name AERA's `autoaudiosink` connects to, in the abstract namespace.
 const SOCKET_NAME: &[u8] = b"aera-browser-audio-v1";
@@ -57,16 +58,25 @@ fn serve() {
                 // from holding the next one out.
                 if let Err(e) = thread::Builder::new().name("browser-audio-pcm".into()).spawn(move || {
                     let mut sink = A2dp::open();
+                    // If no headset was connected when the video started,
+                    // or the headset dropped and came back, look for its
+                    // PCM again while the stream continues.
+                    let mut retry_at = Instant::now() + Duration::from_secs(2);
                     let mut buffer = [0u8; 8192];
                     loop {
                         match client.read(&mut buffer) {
                             Ok(0) => break,
                             Ok(n) => {
+                                if sink.is_none() && Instant::now() >= retry_at {
+                                    sink = A2dp::open();
+                                    retry_at = Instant::now() + Duration::from_secs(2);
+                                }
                                 if let Some(a2dp) = sink.as_mut()
                                     && !a2dp.write(&buffer[..n])
                                 {
                                     let _ = skyward_sys::kmsg("browser audio: the A2DP stream ended");
                                     sink = None;
+                                    retry_at = Instant::now() + Duration::from_secs(2);
                                 }
                             }
                             Err(e) if e.kind() == ErrorKind::Interrupted => {}

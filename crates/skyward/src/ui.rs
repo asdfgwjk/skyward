@@ -48,7 +48,7 @@ use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
-    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, BluetoothDevice, BrowserCmd, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
+    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, BluetoothDevice, BluetoothJob, BrowserCmd, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
     FileRow, FileTask, FolderRefused, FsAction, FsRow, Have,
     Held, Keep, LeftOut, LeftOutWhy, LogSources,
     ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys,
@@ -74,7 +74,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The pairing page's devices, as the pages hold them.
 fn ui_devices(devices: Vec<btpair::Device>) -> Vec<BluetoothDevice> {
-    devices.into_iter().map(|d| BluetoothDevice { name: d.name, address: d.address }).collect()
+    devices
+        .into_iter()
+        .map(|d| BluetoothDevice {
+            name: d.name,
+            address: d.address,
+            paired: d.paired,
+            trusted: d.trusted,
+            connected: d.connected,
+        })
+        .collect()
 }
 
 /// How long init may take to hand the USB port to another function: the
@@ -2274,6 +2283,10 @@ impl<'a> Pages<'a> {
         if let Some(worker) = &self.bluetooth {
             while let Some(outcome) = worker.poll() {
                 self.app.bluetooth_done(outcome.on, outcome.result, now);
+                if let Some(pairing) = &self.btpair {
+                    pairing.send(btpair::Command::Reset).ok();
+                }
+                self.bt_status_at = None;
             }
         }
         if !self.app.state.bluetooth_on {
@@ -2294,11 +2307,22 @@ impl<'a> Pages<'a> {
                         self.app.bluetooth_pair_done(name, result, ui_devices(devices), now);
                         self.bt_status_at = None;
                     }
-                    btpair::Outcome::Status { battery } => {
+                    btpair::Outcome::Status { connected, battery } => {
                         if battery != self.app.state.bluetooth_battery {
                             skyward_sys::kmsg(&format!("Bluetooth battery: {battery:?}")).ok();
                         }
-                        self.app.set_bluetooth_battery(battery);
+                        self.app.set_bluetooth_status(ui_devices(connected), battery);
+                    }
+                    btpair::Outcome::DeviceDone { address, name, action, result, devices } => {
+                        let job = match action {
+                            btpair::DeviceAction::Connect => BluetoothJob::Connect,
+                            btpair::DeviceAction::Disconnect => BluetoothJob::Disconnect,
+                            btpair::DeviceAction::Forget => BluetoothJob::Forget,
+                            btpair::DeviceAction::Rename => BluetoothJob::Rename,
+                        };
+                        skyward_sys::kmsg(&format!("Bluetooth device {name}: {result:?}")).ok();
+                        self.app.bluetooth_device_done(address, name, job, result, ui_devices(devices), now);
+                        self.bt_status_at = None;
                     }
                 }
             }
@@ -4874,6 +4898,22 @@ impl Pages<'_> {
             Effect::BluetoothPair { address, name } => {
                 let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
                 worker.send(btpair::Command::Pair { address, name })?;
+            }
+            Effect::BluetoothConnect { address, name } => {
+                let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
+                worker.send(btpair::Command::Device { address, name, action: btpair::DeviceAction::Connect, alias: None })?;
+            }
+            Effect::BluetoothDisconnect { address, name } => {
+                let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
+                worker.send(btpair::Command::Device { address, name, action: btpair::DeviceAction::Disconnect, alias: None })?;
+            }
+            Effect::BluetoothForget { address, name } => {
+                let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
+                worker.send(btpair::Command::Device { address, name, action: btpair::DeviceAction::Forget, alias: None })?;
+            }
+            Effect::BluetoothRename { address, name, alias } => {
+                let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
+                worker.send(btpair::Command::Device { address, name, action: btpair::DeviceAction::Rename, alias: Some(alias) })?;
             }
             Effect::Wlan(on) => wlan_worker(&self.wlan)?.send(if on { wlan::Command::On } else { wlan::Command::Off }),
             Effect::ScanWlan => {

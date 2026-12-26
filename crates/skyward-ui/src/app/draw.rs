@@ -1206,6 +1206,7 @@ impl App {
                 self.state.bluetooth_scanning = false;
                 self.state.bluetooth_pairing = false;
                 self.state.bluetooth_battery = None;
+                self.state.bluetooth_connected.clear();
             }
         }
         let l = self.state.lang;
@@ -1316,6 +1317,8 @@ mod tests {
             Screen::Files,
             Screen::Terminal,
             Screen::Bluetooth,
+            Screen::BluetoothDevice,
+            Screen::BluetoothRename,
             Screen::Language,
             Screen::TimeZone,
             Screen::TimeZones(Region::Asia),

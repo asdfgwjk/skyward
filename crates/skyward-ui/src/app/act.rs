@@ -1289,6 +1289,10 @@ impl App {
             Action::Rescan => return vec![Effect::ScanWlan],
             Action::BluetoothScan => return self.bluetooth_scan(),
             Action::BluetoothPair(at) => return self.bluetooth_pair(at),
+            Action::BluetoothTap(at) => return self.bluetooth_tap(at),
+            Action::BluetoothConnect => return self.bluetooth_job(BluetoothJob::Connect),
+            Action::BluetoothDisconnect => return self.bluetooth_job(BluetoothJob::Disconnect),
+            Action::BluetoothRename => return self.bluetooth_rename_start(),
             Action::AddNetwork => {
                 self.state.adding = Some(Adding { name: String::new(), security: Security::Open, field: Field::Name, choosing: false });
                 self.state.password.clear();
@@ -1665,7 +1669,7 @@ impl App {
         match self.screen() {
             Screen::Search => &mut self.state.search,
             Screen::Decrypt => &mut self.state.code,
-            Screen::Rename | Screen::NewFolder | Screen::NewFile => &mut self.state.new_name,
+            Screen::Rename | Screen::NewFolder | Screen::NewFile | Screen::BluetoothRename => &mut self.state.new_name,
             Screen::WlanPassword => &mut self.state.password,
             Screen::WlanAdd => {
                 let a = self.state.adding.as_mut().expect("the page adds a network");
@@ -1848,6 +1852,10 @@ impl App {
                         _ => return vec![Effect::Rename { path: self.entry_path(), name }],
                     }
                 }
+                Screen::BluetoothRename => {
+                    let name = self.state.new_name.clone();
+                    return self.bluetooth_rename_submit(name, now);
+                }
                 // So is the name of a folder or a file to make, which the
                 // folder shown must not list already.
                 screen @ (Screen::NewFolder | Screen::NewFile) => {
@@ -1984,6 +1992,7 @@ impl App {
         let (l, mut fx) = (self.state.lang, Vec::new());
         match which {
             Confirm::Record => return self.act(Action::RecordToggle, now),
+            Confirm::BluetoothForget => fx.extend(self.bluetooth_job(BluetoothJob::Forget)),
             Confirm::AppRemove => match &self.state.app_open {
                 Some(app) if app.system => self.say(l.among("系统应用，不能这样卸载", "系統應用程式，不能這樣卸載", "A system app: not removed here"), now),
                 Some(app) => {

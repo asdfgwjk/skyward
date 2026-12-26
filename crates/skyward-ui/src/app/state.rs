@@ -53,6 +53,9 @@ impl Notice {
 pub struct BluetoothDevice {
     pub name: String,
     pub address: String,
+    pub paired: bool,
+    pub trusted: bool,
+    pub connected: bool,
 }
 
 /// Choices the pages show and the user changes, and where installing
@@ -231,6 +234,12 @@ pub struct State {
     /// The battery a connected Bluetooth audio device reports, when BlueZ
     /// has one to give.
     pub bluetooth_battery: Option<u8>,
+    /// The devices BlueZ reports as connected, with their current names.
+    pub bluetooth_connected: Vec<BluetoothDevice>,
+    /// The device whose page is open.
+    pub bluetooth_selected: Option<String>,
+    /// A connect, disconnect, forget or rename request under way.
+    pub bluetooth_acting: bool,
     /// Whether the WLAN joins the saved networks it finds in reach.
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
@@ -592,6 +601,9 @@ impl Default for State {
             bluetooth_pairing: false,
             bluetooth_error: None,
             bluetooth_battery: None,
+            bluetooth_connected: Vec::new(),
+            bluetooth_selected: None,
+            bluetooth_acting: false,
             wlan_auto: true,
             wlan_remember: true,
             static_on: false,

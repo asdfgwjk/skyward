@@ -347,6 +347,10 @@ pub enum Screen {
     Cellular,
     /// The Bluetooth pairing page: its switch, the scan and the devices.
     Bluetooth,
+    /// One Bluetooth device's state and what can be done with it.
+    BluetoothDevice,
+    /// A new name for the Bluetooth device whose page is open.
+    BluetoothRename,
 }
 
 /// How the file manager orders its list.
@@ -407,6 +411,17 @@ pub enum Confirm {
     Magisk,
     /// Take the application the app page shows away.
     AppRemove,
+    /// Forget the Bluetooth device whose page is open.
+    BluetoothForget,
+}
+
+/// What the Bluetooth device page asked its worker to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BluetoothJob {
+    Connect,
+    Disconnect,
+    Forget,
+    Rename,
 }
 
 /// What the direct QMI helper last reported about the two SIMs and the data
@@ -730,6 +745,14 @@ pub enum Action {
     BluetoothScan,
     /// Pair the device at this place in the pairing page's list.
     BluetoothPair(usize),
+    /// Touch a Bluetooth device: pair it, or open the page of one already
+    /// known.
+    BluetoothTap(usize),
+    /// Connect or disconnect the Bluetooth device whose page is open.
+    BluetoothConnect,
+    BluetoothDisconnect,
+    /// Rename the Bluetooth device whose page is open.
+    BluetoothRename,
     /// Open the page that adds a network by hand.
     AddNetwork,
     /// Open the page that sets the address by hand.
@@ -917,6 +940,10 @@ pub enum Effect {
     /// Look for Bluetooth devices, and pair one of them.
     BluetoothScan,
     BluetoothPair { address: String, name: String },
+    BluetoothConnect { address: String, name: String },
+    BluetoothDisconnect { address: String, name: String },
+    BluetoothForget { address: String, name: String },
+    BluetoothRename { address: String, name: String, alias: String },
     /// Apply a SIM data switch after the app changed it.
     CellularData,
     /// Power one SIM card slot on or off while the baseband runs.
