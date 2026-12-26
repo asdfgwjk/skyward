@@ -301,7 +301,7 @@ pub struct State {
     /// instead of the built-in payloads.
     pub kernel_su_online: bool,
     /// Which upstream KernelSU channel the online fetch takes its release
-    /// from: 0 KernelSU, 1 SukiSU-Ultra, 2 KernelSU-Next.
+    /// from: 0 KernelSU, 1 FinaSU.
     pub kernel_su_channel: usize,
     /// Writing KernelSU, or how it last ended.
     pub kernel_su_job: Option<KernelSuJob>,

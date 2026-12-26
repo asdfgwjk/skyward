@@ -583,12 +583,12 @@ mod tests {
     #[test]
     fn the_ksu_page_takes_a_channel() {
         let mut app = App::new(Screen::KernelSu, W, H, PPD);
+        app.act(Action::PickKernelSuChannel(1), 0);
+        assert_eq!(app.state.kernel_su_channel, 1, "the page keeps the channel chosen");
         app.act(Action::PickKernelSuChannel(2), 0);
-        assert_eq!(app.state.kernel_su_channel, 2, "the page keeps the channel chosen");
-        app.act(Action::PickKernelSuChannel(3), 0);
-        assert_eq!(app.state.kernel_su_channel, 3, "FinaSU is the fourth channel");
+        assert_eq!(app.state.kernel_su_channel, 1, "a channel that is not there is left alone");
         app.act(Action::PickKernelSuChannel(9), 0);
-        assert_eq!(app.state.kernel_su_channel, 3, "a channel that is not there is left alone");
+        assert_eq!(app.state.kernel_su_channel, 1, "and another one too");
     }
 
     #[test]

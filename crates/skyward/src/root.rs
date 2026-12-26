@@ -376,11 +376,9 @@ impl Payload {
 }
 
 /// The upstream channels a KernelSU release is taken from, as the pages
-/// offer them: the official build, SukiSU-Ultra, KernelSU-Next and FinaSU.
-const KERNELSU_CHANNELS: [&str; 4] = [
+/// offer them: the official build and FinaSU.
+const KERNELSU_CHANNELS: [&str; 2] = [
     "https://api.github.com/repos/tiann/KernelSU/releases/latest",
-    "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest",
-    "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/releases/latest",
     "https://api.github.com/repos/LyraVoid/FinaSU/releases/latest",
 ];
 

@@ -3129,8 +3129,8 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
     let mut y = widgets::info_card(&mut c, t, f, top, &facts);
     y += t.m.dp(10.0);
     // The channel the online fetch takes its release from.
-    let channel_names = ["KernelSU", "SukiSU-Ultra", "KernelSU-Next", "FinaSU"];
-    let channel_repos = ["tiann/KernelSU", "SukiSU-Nova/SukiSU-Nova", "KernelSU-Next/KernelSU-Next", "LyraVoid/FinaSU"];
+    let channel_names = ["KernelSU", "FinaSU"];
+    let channel_repos = ["tiann/KernelSU", "LyraVoid/FinaSU"];
     let channel_rows: Vec<Row> = channel_names
         .iter()
         .zip(channel_repos)
@@ -3141,8 +3141,6 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
     out.extend(hits(&channel_list.rows, &[
         Action::PickKernelSuChannel(0),
         Action::PickKernelSuChannel(1),
-        Action::PickKernelSuChannel(2),
-        Action::PickKernelSuChannel(3),
     ]));
     y = channel_list.bottom + t.m.card_gap;
     let kmi_value = picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());

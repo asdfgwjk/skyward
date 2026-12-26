@@ -807,7 +807,7 @@ impl App {
                 }
             }
             Action::PickKernelSuChannel(at) => {
-                if at < 4 {
+                if at < 2 {
                     self.state.kernel_su_channel = at;
                     self.refresh();
                 }
