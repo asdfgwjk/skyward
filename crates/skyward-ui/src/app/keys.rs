@@ -171,12 +171,40 @@ impl App {
     /// down the page or up it, or moves a slider that takes the keys, the
     /// strength slider tapping the motor as strongly as it was moved to.
     pub(super) fn volume(&mut self, down: bool, now: u64) -> Vec<Effect> {
-        // A keypad up holds the page where it is.
-        if self.state.typing {
-            return Vec::new();
-        }
         let pane = self.focus_pane();
         if self.pane_frame(pane).is_none() {
+            return Vec::new();
+        }
+        // A connected audio device makes these the phone's volume keys,
+        // whatever page is open; a slider the keys were deliberately handed
+        // to still takes them while it is being adjusted.
+        if self.state.bluetooth_audio
+            && !self.adjusting
+            && let Some(volume) = self.state.bluetooth_volume
+        {
+            let level = (volume + if down { -SLIDER_STEP } else { SLIDER_STEP }).clamp(0.0, 1.0);
+            if level == volume {
+                return Vec::new();
+            }
+            let track = self.frame.as_ref().and_then(|frame| {
+                frame
+                    .hits
+                    .iter()
+                    .find(|hit| hit.action == Action::Slider(Slider::BluetoothVolume))
+                    .map(|hit| hit.rect)
+            });
+            if let Some(track) = track {
+                self.set_level(&self.theme(), Slider::BluetoothVolume, track, level);
+            } else {
+                self.state.bluetooth_volume = Some(level);
+                self.dirty = true;
+            }
+            return vec![Effect::BluetoothVolume {
+                percent: (level * 100.0).round().clamp(0.0, 100.0) as u8,
+            }];
+        }
+        // A keypad up holds the page where it is.
+        if self.state.typing {
             return Vec::new();
         }
         if self.adjusting {
@@ -490,6 +518,31 @@ mod tests {
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Search))));
         assert!(app.light(0.0).is_some(), "lit before any key is pressed");
         assert!(app.take_dirty(), "and shown");
+    }
+
+    #[test]
+    fn volume_keys_move_a_connected_audio_device_without_lighting_controls() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.bluetooth_on = true;
+        let headset = BluetoothDevice {
+            name: "Headset".into(),
+            address: "AA:BB:CC:DD:EE:FF".into(),
+            paired: true,
+            trusted: true,
+            connected: true,
+        };
+        app.set_bluetooth_status(vec![headset], Some(72), true, Some(50), false, None);
+        app.frame(&f, &i);
+        assert_eq!(
+            press(&mut app, Key::VolumeUp, 0),
+            vec![Effect::BluetoothVolume { percent: 60 }],
+            "the volume key changes the headset's volume"
+        );
+        assert_eq!(app.state.bluetooth_volume, Some(0.6));
+        assert!(!app.keys, "it does not light a control on the page");
+        assert_eq!(press(&mut app, Key::VolumeDown, 1000), vec![Effect::BluetoothVolume { percent: 50 }]);
+        assert_eq!(app.state.bluetooth_volume, Some(0.5));
     }
 
     #[test]

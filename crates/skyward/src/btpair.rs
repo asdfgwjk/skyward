@@ -230,7 +230,30 @@ impl Worker {
                             thread::Builder::new()
                                 .name("bluetooth-reconnect".into())
                                 .spawn(move || {
-                                    let result = connect_device(&address).map_err(|e| format!("{e:#}"));
+                                    // Without a pairing in this recovery a connection
+                                    // attempt can only wait out its timeout, and it
+                                    // would keep the radio busy while the user scans.
+                                    // BlueZ may still be loading its devices at
+                                    // power-on, hence the second look.
+                                    let paired = is_paired(&address) || {
+                                        thread::sleep(Duration::from_secs(2));
+                                        is_paired(&address)
+                                    };
+                                    let result = if paired {
+                                        let mut result = connect_device(&address).map_err(|e| format!("{e:#}"));
+                                        // A miss at power-on can be the headset
+                                        // still settling; retry while it is paired.
+                                        for _ in 0..2 {
+                                            if result.is_ok() {
+                                                break;
+                                            }
+                                            thread::sleep(Duration::from_secs(5));
+                                            result = connect_device(&address).map_err(|e| format!("{e:#}"));
+                                        }
+                                        result
+                                    } else {
+                                        Err("the headset is not paired in this recovery".into())
+                                    };
                                     let _ = out.send(Outcome::ReconnectDone { address, result });
                                 })
                                 .ok();

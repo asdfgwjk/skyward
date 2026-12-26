@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// Where the controller firmware lives in the installed system. Its files
 /// are under `image/` on the Bluetooth partition.
@@ -61,7 +61,12 @@ const BLUEZ_STORAGE: &str = "/mnt/vendor/persist/skyward/bluetooth";
 /// Android's classic pairing records. The recovery has no Android Bluetooth
 /// stack of its own, but the user's already-paired headset can be handed to
 /// BlueZ instead of making them pair it again in recovery.
-const ANDROID_BT_CONFIGS: [&str; 2] = ["/data/misc/bluedroid/bt_config.conf", "/data/misc/bluetooth/bt_config.conf"];
+const ANDROID_BT_CONFIGS: [&str; 4] = [
+    "/data/misc/bluetooth/bt_config.conf",
+    "/data/misc/bluedroid/bt_config.conf",
+    "/data/misc/bluetooth/bt_config.bak",
+    "/data/misc/bluedroid/bt_config.bak",
+];
 /// The controller address BlueZ uses for its storage directory.
 const HCI0_ADDRESS: &str = "/sys/class/bluetooth/hci0/address";
 
@@ -407,7 +412,20 @@ fn start_bluealsa() -> Result<()> {
     fs::create_dir_all(BLUEALSA_STATE).with_context(|| format!("make {BLUEALSA_STATE}"))?;
     start_program(
         BLUEALSA_PROGRAM,
-        &["--loglevel=info", "-p", "a2dp-source", "-p", "a2dp-sink", "-c", "sbc"],
+        &[
+            "--loglevel=info",
+            "-p",
+            "a2dp-source",
+            "-p",
+            "a2dp-sink",
+            "-p",
+            "hfp-ag",
+            "-c",
+            "sbc",
+            "-c",
+            "cvsd",
+            "--xapl-resp-name=iPhone",
+        ],
         "BlueALSA daemon",
         vec![BLUEALSA_LIBRARIES.to_string()],
     )?;
@@ -922,12 +940,15 @@ struct AndroidPairing {
     link_key: String,
     link_key_type: i32,
     pin_length: i32,
+    /// When the Android config file was last written.
+    modified: u64,
 }
 
 /// Hand Android's classic pairings to BlueZ. The phone's Android Bluetooth
 /// store keeps the link key under the device address; a headset paired
 /// there can then be listed and reconnected from recovery without another
-/// pairing. Devices already paired in recovery are left alone.
+/// pairing. A recovery pairing that is newer than Android's record is kept;
+/// Android's record wins when it has been written more recently.
 fn import_android_pairings() -> Result<()> {
     let Some((android_adapter, pairings)) = read_android_pairings() else {
         note("Android's Bluetooth pairing config held no readable classic pairing; only recovery pairings are available");
@@ -942,19 +963,35 @@ fn import_android_pairings() -> Result<()> {
         ));
         return Ok(());
     }
-    let Some(adapter) = controller.or(android_adapter) else {
+    let Some(adapter) = controller.clone().or_else(|| android_adapter.clone()) else {
+        note("Android Bluetooth pairings not imported: no local adapter address was found");
         return Ok(());
     };
     let root = Path::new("/var/lib/bluetooth").join(&adapter);
     fs::create_dir_all(&root).with_context(|| format!("make {}", root.display()))?;
-    let mut imported = 0usize;
+    let stored = stored_addresses(&root);
+    note(&format!(
+        "Bluetooth adapter {adapter} (hci0 {}, Android {}); recovery store: {} device(s) [{}]",
+        controller.as_deref().unwrap_or("?"),
+        android_adapter.as_deref().unwrap_or("?"),
+        stored.len(),
+        stored.join(",")
+    ));
+    let (mut created, mut updated, mut kept) = (0usize, 0usize, 0usize);
+    let pairings_len = pairings.len();
     for pairing in pairings {
         let directory = root.join(&pairing.address);
         let info = directory.join("info");
-        // Do not overwrite a recovery pairing or device cache that BlueZ
-        // already has. A cache entry without a link key can be filled in.
-        if info.exists() {
-            if fs::read_to_string(&info).is_ok_and(|text| text.contains("[LinkKey]")) {
+        let existing = fs::read_to_string(&info).ok();
+        if let Some(existing) = &existing
+            && let Some(existing_key) = info_link_key(existing)
+        {
+            if existing_key.eq_ignore_ascii_case(&pairing.link_key) {
+                kept += 1;
+                continue;
+            }
+            if pairing.modified <= modified_seconds(&info) {
+                kept += 1;
                 continue;
             }
         }
@@ -979,33 +1016,67 @@ fn import_android_pairings() -> Result<()> {
         fs::write(&temporary, text).with_context(|| format!("write {}", temporary.display()))?;
         let _ = fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600));
         fs::rename(&temporary, &info).with_context(|| format!("install {}", info.display()))?;
-        imported += 1;
+        if existing.is_some() {
+            updated += 1;
+        } else {
+            created += 1;
+        }
     }
-    if imported > 0 {
-        note(&format!("Bluetooth imported {imported} classic pairing(s) from Android"));
+    if created + updated > 0 {
+        note(&format!("Bluetooth imported {created} new and updated {updated} classic pairing(s) from Android"));
+    } else if kept > 0 {
+        note(&format!("Bluetooth Android pairings: {kept}/{pairings_len} already current in the recovery store"));
     }
     Ok(())
 }
 
-/// Read the first Android Bluetooth config that holds a classic pairing.
+/// Read every readable Android Bluetooth config, using the newest record of
+/// each address across the current and backup copies. The Android 15/16
+/// location is `/data/misc/bluetooth`; older Android versions keep the same
+/// file under `/data/misc/bluedroid`.
 fn read_android_pairings() -> Option<(Option<String>, Vec<AndroidPairing>)> {
+    let mut adapter: Option<(u64, String)> = None;
+    let mut chosen: HashMap<String, AndroidPairing> = HashMap::new();
     for path in ANDROID_BT_CONFIGS {
         let Ok(bytes) = fs::read(path) else {
             continue;
         };
+        let modified = modified_seconds(Path::new(path));
         let text = String::from_utf8_lossy(&bytes);
-        let (adapter, pairings) = parse_android_pairings(&text);
+        let (file_adapter, pairings) = parse_android_pairings(&text, modified);
+        if let Some(address) = file_adapter
+            && adapter.as_ref().is_none_or(|(at, _)| modified > *at)
+        {
+            adapter = Some((modified, address));
+        }
         if !pairings.is_empty() {
-            return Some((adapter, pairings));
+            let listed = pairings
+                .iter()
+                .map(|pairing| format!("{} ({})", pairing.address, pairing.name.as_deref().unwrap_or("")))
+                .collect::<Vec<_>>()
+                .join(", ");
+            note(&format!("Android Bluetooth config {path}: {} classic pairing(s): {listed}", pairings.len()));
+        }
+        for pairing in pairings {
+            let replace = chosen.get(&pairing.address).is_none_or(|current| pairing.modified > current.modified);
+            if replace {
+                chosen.insert(pairing.address.clone(), pairing);
+            }
         }
     }
-    None
+    if chosen.is_empty() {
+        return None;
+    }
+    let mut pairings: Vec<_> = chosen.into_values().collect();
+    pairings.sort_by(|a, b| a.address.cmp(&b.address));
+    Some((adapter.map(|(_, address)| address), pairings))
 }
 
 /// Parse the ini-like `bt_config.conf` AOSP/ColorOS keep under
-/// `/data/misc/bluedroid`. Device sections are named by the remote address;
-/// classic pairings carry a `LinkKey`. LE-only records are left alone.
-fn parse_android_pairings(text: &str) -> (Option<String>, Vec<AndroidPairing>) {
+/// `/data/misc/{bluedroid,bluetooth}`. Device sections are named by the
+/// remote address; classic pairings carry a `LinkKey`. LE-only records are
+/// left alone.
+fn parse_android_pairings(text: &str, modified: u64) -> (Option<String>, Vec<AndroidPairing>) {
     let mut adapter = None;
     let mut pairings = Vec::new();
     let mut section: Option<String> = None;
@@ -1033,6 +1104,7 @@ fn parse_android_pairings(text: &str) -> (Option<String>, Vec<AndroidPairing>) {
                     .or_else(|| fields.get("PinLength"))
                     .and_then(|value| parse_config_int(value))
                     .unwrap_or(0) as i32,
+                modified,
             });
         }
         fields.clear();
@@ -1053,6 +1125,53 @@ fn parse_android_pairings(text: &str) -> (Option<String>, Vec<AndroidPairing>) {
     }
     finish(&section, &mut fields, &mut adapter, &mut pairings);
     (adapter, pairings)
+}
+
+/// The remote addresses whose storage directories already exist.
+fn stored_addresses(root: &Path) -> Vec<String> {
+    let mut addresses = Vec::new();
+    let Ok(entries) = fs::read_dir(root) else {
+        return addresses;
+    };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && let Some(name) = entry.file_name().to_str()
+            && let Some(address) = normalize_mac(name)
+        {
+            addresses.push(address);
+        }
+    }
+    addresses.sort();
+    addresses
+}
+
+/// When a file was last written, in whole seconds since the Unix epoch.
+fn modified_seconds(path: &Path) -> u64 {
+    fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|age| age.as_secs())
+        .unwrap_or(0)
+}
+
+/// The link key in a BlueZ `info` file, if it has one.
+fn info_link_key(text: &str) -> Option<String> {
+    let mut in_link_key = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            in_link_key = line.eq_ignore_ascii_case("[LinkKey]");
+            continue;
+        }
+        if in_link_key
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim().eq_ignore_ascii_case("Key")
+        {
+            return normalize_link_key(value);
+        }
+    }
+    None
 }
 
 fn clean_config_text(text: &str) -> String {

@@ -1240,29 +1240,25 @@ impl App {
             }
         }
         let l = self.state.lang;
+        // Successful power changes are shown by the switch itself; only a
+        // failure needs a notice. The start used to leave a notice in the
+        // control centre at every boot.
         let text = match (on, result) {
-            (true, Ok(hci)) => l.among(
-                format!("蓝牙控制器已启动（实验）：{hci}"),
-                format!("藍牙控制器已啟動（實驗）：{hci}"),
-                format!("Bluetooth controller started (experimental): {hci}"),
-            ),
-            (true, Err(why)) => l.among(
+            (true, Ok(_)) | (false, Ok(_)) => None,
+            (true, Err(why)) => Some(l.among(
                 format!("蓝牙控制器启动失败：{why}"),
                 format!("藍牙控制器啟動失敗：{why}"),
                 format!("Bluetooth controller failed to start: {why}"),
-            ),
-            (false, Ok(_)) => l.among(
-                "蓝牙控制器已关闭".to_string(),
-                "藍牙控制器已關閉".to_string(),
-                "Bluetooth controller is off".to_string(),
-            ),
-            (false, Err(why)) => l.among(
+            )),
+            (false, Err(why)) => Some(l.among(
                 format!("蓝牙控制器关闭失败：{why}"),
                 format!("藍牙控制器關閉失敗：{why}"),
                 format!("Bluetooth controller failed to stop: {why}"),
-            ),
+            )),
         };
-        self.report(&text, now);
+        if let Some(text) = text {
+            self.report(&text, now);
+        }
     }
 
     /// The screenshot [`Effect::Screenshot`] asked for went where `saved`

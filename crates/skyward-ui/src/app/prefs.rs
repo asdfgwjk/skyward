@@ -854,8 +854,13 @@ mod control_tests {
         app.bluetooth_done(true, Ok("hci0 00:11:22:33:44:55".into()), 3000);
         assert!(!app.state.bluetooth_busy);
         assert!(app.state.bluetooth_on, "a started controller leaves the switch on");
+        assert!(app.state.notices.is_empty(), "a successful start is not a notice");
+        app.bluetooth_done(false, Ok(String::new()), 3500);
+        assert!(!app.state.bluetooth_on, "a stopped controller leaves the switch off");
+        assert!(app.state.notices.is_empty(), "a successful stop is not a notice either");
         app.bluetooth_done(false, Err("no rfkill switch".into()), 4000);
         assert!(app.state.bluetooth_on, "a failed stop leaves the switch where it was");
+        assert_eq!(app.state.notices.len(), 1, "a failure still says what happened");
     }
 
     #[test]
