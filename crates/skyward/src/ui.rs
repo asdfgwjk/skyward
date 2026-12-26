@@ -2284,7 +2284,10 @@ impl<'a> Pages<'a> {
         // rather than waiting for a tap on its switch.
         if !self.fastboot && self.app.state.bluetooth_on {
             self.app.state.bluetooth_busy = true;
-            self.bluetooth.as_ref().context("the Bluetooth controller worker is not running")?.send(bt::Command::On)?;
+            self.bluetooth
+                .as_ref()
+                .context("the Bluetooth controller worker is not running")?
+                .send(bt::Command::On { target: self.app.state.bluetooth_last.clone() })?;
         }
         self.scanned_at = Instant::now();
         self.app.state.update_server = cfg.update.is_some();
@@ -2373,6 +2376,11 @@ impl<'a> Pages<'a> {
                     }
                     btpair::Outcome::PairDone { name, result, devices } => {
                         skyward_sys::kmsg(&format!("Bluetooth pair {name}: {result:?}")).ok();
+                        if result.is_ok()
+                            && let Err(e) = bt::keep_current_pairings()
+                        {
+                            skyward_sys::kmsg(&format!("Bluetooth pairings could not be kept: {e:#}")).ok();
+                        }
                         self.app.bluetooth_pair_done(name, result, ui_devices(devices), now);
                         self.bt_status_at = None;
                     }
@@ -2424,8 +2432,15 @@ impl<'a> Pages<'a> {
                     }
                     btpair::Outcome::ReconnectDone { address, result } => {
                         match &result {
-                            Ok(()) => skyward_sys::kmsg(&format!("Bluetooth reconnected {address}")).ok(),
-                            Err(why) => skyward_sys::kmsg(&format!("Bluetooth reconnect failed for {address}: {why}")).ok(),
+                            Ok(()) => {
+                                skyward_sys::kmsg(&format!("Bluetooth reconnected {address}")).ok();
+                                if let Err(e) = bt::keep_current_pairings() {
+                                    skyward_sys::kmsg(&format!("Bluetooth pairings could not be kept: {e:#}")).ok();
+                                }
+                            }
+                            Err(why) => {
+                                skyward_sys::kmsg(&format!("Bluetooth reconnect failed for {address}: {why}")).ok();
+                            }
                         };
                         self.bt_status_at = None;
                     }
@@ -2437,6 +2452,12 @@ impl<'a> Pages<'a> {
                             btpair::DeviceAction::Rename => BluetoothJob::Rename,
                         };
                         skyward_sys::kmsg(&format!("Bluetooth device {name}: {result:?}")).ok();
+                        if result.is_ok()
+                            && matches!(job, BluetoothJob::Connect)
+                            && let Err(e) = bt::keep_current_pairings()
+                        {
+                            skyward_sys::kmsg(&format!("Bluetooth pairings could not be kept: {e:#}")).ok();
+                        }
                         self.app.bluetooth_device_done(address, name, job, result, ui_devices(devices), now);
                         self.bt_status_at = None;
                     }
@@ -5007,7 +5028,12 @@ impl Pages<'_> {
             }
             Effect::Bluetooth(on) => {
                 let worker = self.bluetooth.as_ref().context("the Bluetooth controller worker is not running")?;
-                worker.send(if on { bt::Command::On } else { bt::Command::Off })?;
+                let command = if on {
+                    bt::Command::On { target: self.app.state.bluetooth_last.clone() }
+                } else {
+                    bt::Command::Off
+                };
+                worker.send(command)?;
             }
             Effect::BluetoothScan => {
                 let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
@@ -5092,6 +5118,9 @@ impl Pages<'_> {
             Effect::StopDownload => self.downloader.as_ref().context("there is no download to stop")?.stop(),
             Effect::CheckSkyward => {
                 ensure!(self.skyward_checker.is_none(), "GitHub is being asked already");
+                // Without WLAN, the cellular data call's DNS is the one
+                // GitHub has to be asked through.
+                self.sync_cellular_dns()?;
                 let probe = cfg.wlan.as_ref().context("the phone's WLAN is not brought up")?.probe.clone();
                 let repo = cfg
                     .update
@@ -5116,6 +5145,7 @@ impl Pages<'_> {
             Effect::UpdateSkyward(build) => {
                 ensure!(self.skyward_updater.is_none(), "Skyward is being updated already");
                 ensure!(self.installer.is_none(), "an installer is running already");
+                self.sync_cellular_dns()?;
                 skyward_sys::kmsg(&format!("updating Skyward to {}", build.name))?;
                 let path = Path::new(skyward_sys::RUN).join(&build.name);
                 let task = updates::Task::UpdateSkyward { build, codename: cfg.device.codename.clone(), path };

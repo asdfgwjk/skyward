@@ -623,6 +623,7 @@ current_version = "Current version"
 online = "Online update"
 # What downloading or checking for updates needs first.
 wlan_first = "Connect to Wi-Fi first"
+network_first = "Connect to a network first"
 checking = "Checking for updates"
 check = "Check for updates"
 none_known = "The server knows of no system update for this phone."

@@ -378,6 +378,13 @@ impl App {
                 let t = self.full_theme();
                 widgets::toast(out, &t, f, text, self.state.record.on);
             }
+            if self.state.bluetooth_audio
+                && self.volume_hud_until.is_some_and(|until| now < until)
+                && let Some(level) = self.state.bluetooth_volume
+            {
+                let t = self.full_theme();
+                widgets::volume_bar(out, &t, f, level);
+            }
         }
         if charge > 0.0 {
             self.compose_charging(out, f, info, charge, now);

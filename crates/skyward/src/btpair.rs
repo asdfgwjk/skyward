@@ -233,20 +233,26 @@ impl Worker {
                             thread::Builder::new()
                                 .name("bluetooth-reconnect".into())
                                 .spawn(move || {
-                                    // Without a pairing in this recovery a connection
-                                    // attempt can only wait out its timeout, and it
-                                    // would keep the radio busy while the user scans.
-                                    // BlueZ may still be loading its devices at
-                                    // power-on, hence the second look.
-                                    let paired = is_paired(&address) || {
+                                    // A missing key need not mean the headset is
+                                    // unreachable: one that no longer advertises
+                                    // may still answer a page to the address
+                                    // recovery remembers. Keep a target entry for
+                                    // that case and try it directly, while the
+                                    // controller may still hold the bond. BlueZ
+                                    // may still be loading at power-on, hence the
+                                    // second look.
+                                    let mut state = link_state(&address);
+                                    if !state.known {
                                         thread::sleep(Duration::from_secs(2));
-                                        is_paired(&address)
-                                    };
-                                    let result = if paired {
+                                        state = link_state(&address);
+                                    }
+                                    let result = if state.known {
                                         let mut result = connect_device(&address).map_err(|e| format!("{e:#}"));
                                         // A miss at power-on can be the headset
-                                        // still settling; retry while it is paired.
-                                        for _ in 0..2 {
+                                        // still settling; retry when this recovery
+                                        // really has its pairing.
+                                        let retries = if state.paired { 2 } else { 0 };
+                                        for _ in 0..retries {
                                             if result.is_ok() {
                                                 break;
                                             }
@@ -255,7 +261,7 @@ impl Worker {
                                         }
                                         result
                                     } else {
-                                        Err("the headset is not paired in this recovery".into())
+                                        Err("the headset is not known in this recovery".into())
                                     };
                                     let _ = out.send(Outcome::ReconnectDone { address, result });
                                 })
@@ -1032,6 +1038,23 @@ fn is_paired(address: &str) -> bool {
     run(&["--timeout", "5", "info", address])
         .map(|out| text(&out).contains("Paired: yes"))
         .unwrap_or(false)
+}
+
+/// Whether BlueZ has an entry for `address`, and whether it carries a
+/// pairing key. A remembered target may be present without one.
+struct LinkState {
+    known: bool,
+    paired: bool,
+}
+
+fn link_state(address: &str) -> LinkState {
+    run(&["--timeout", "5", "info", address])
+        .map(|out| {
+            let text = text(&out);
+            let known = text.lines().any(|line| line.trim_start().starts_with("Device ")) && !text.contains("not available");
+            LinkState { known, paired: text.contains("Paired: yes") }
+        })
+        .unwrap_or(LinkState { known: false, paired: false })
 }
 
 fn run(args: &[&str]) -> Result<Output> {

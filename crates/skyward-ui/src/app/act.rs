@@ -1440,7 +1440,7 @@ impl App {
             }
             // Asking takes a network, which the WLAN page joins.
             Action::CheckSkyward => {
-                if !self.state.online() {
+                if !self.state.skyward_online() {
                     self.open(Screen::Wlan);
                     return self.arrive_at(Screen::Wlan);
                 }
@@ -1454,7 +1454,7 @@ impl App {
             // write too, so one waits for the other.
             Action::UpdateSkyward => {
                 let build = self.state.skyward_newest().and_then(|n| n.build.clone()).expect("the update is offered for the newest release's build");
-                if !self.state.online() {
+                if !self.state.skyward_online() {
                     self.open(Screen::Wlan);
                     return self.arrive_at(Screen::Wlan);
                 }

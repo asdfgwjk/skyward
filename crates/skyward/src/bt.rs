@@ -11,7 +11,7 @@ use skyward_binder::service;
 use skyward_binder::status::{self, Refusal};
 use skyward_config::DeviceConfig;
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, FileTimes, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
@@ -58,6 +58,10 @@ const BLUEALSA_STATE: &str = "/var/lib/bluealsa";
 /// every reboot; the persist partition is small, permanent and available
 /// before the data partition.
 const BLUEZ_STORAGE: &str = "/mnt/vendor/persist/skyward/bluetooth";
+/// A separate copy of the pairings, keyed only by device address. The
+/// remembered target is restored into the current adapter directory, so a
+/// store that did not survive can still be recovered.
+const BLUEZ_BACKUP: &str = "/mnt/vendor/persist/skyward/bluetooth-backup";
 /// Android's classic pairing records. The recovery has no Android Bluetooth
 /// stack of its own, but the user's already-paired headset can be handed to
 /// BlueZ instead of making them pair it again in recovery.
@@ -104,9 +108,11 @@ const BTPROTO_HCI: libc::c_int = 1;
 const HCIDEVUP: libc::c_int = 0x4004_48c9;
 const HCIDEVDOWN: libc::c_int = 0x4004_48ca;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum Command {
-    On,
+    /// Bring the controller up. `target` is the audio device last used, so
+    /// the store can keep a connectable entry for it when discovery is off.
+    On { target: Option<String> },
     Off,
 }
 
@@ -129,8 +135,11 @@ impl Worker {
         thread::Builder::new().name("bluetooth".into()).spawn(move || {
             let mut controller = Controller { cfg, bridge: None };
             while let Ok(command) = asked.recv() {
-                let on = matches!(command, Command::On);
-                let result = if on { controller.enable() } else { controller.disable() }.map_err(|e| format!("{e:#}"));
+                let (on, result) = match command {
+                    Command::On { target } => (true, controller.enable(target)),
+                    Command::Off => (false, controller.disable()),
+                };
+                let result = result.map_err(|e| format!("{e:#}"));
                 match &result {
                     Ok(what) => note(&format!("Bluetooth switch {} succeeded: {what}", if on { "on" } else { "off" })),
                     Err(e) => note(&format!("Bluetooth switch {} failed: {e}", if on { "on" } else { "off" })),
@@ -158,7 +167,7 @@ struct Controller {
 }
 
 impl Controller {
-    fn enable(&mut self) -> Result<String> {
+    fn enable(&mut self, target: Option<String>) -> Result<String> {
         install_firmware()?;
         self.load_modules()?;
         start_hal()?;
@@ -182,7 +191,7 @@ impl Controller {
                 false
             }
         };
-        if let Err(e) = start_bluez() {
+        if let Err(e) = start_bluez(target.as_deref()) {
             note(&format!("the BlueZ daemons did not start: {e:#}"));
             bridge.stop();
             let _ = close_hal();
@@ -551,6 +560,7 @@ fn prepare_bluez_storage() -> Result<()> {
     match fs::symlink_metadata(link) {
         Ok(meta) if meta.file_type().is_symlink() => {
             if fs::read_link(link).ok().as_deref() == Some(store) {
+                note("Bluetooth pairings are kept on persist");
                 return Ok(());
             }
             fs::remove_file(link).with_context(|| format!("replace {}", link.display()))?;
@@ -571,6 +581,8 @@ fn prepare_bluez_storage() -> Result<()> {
     if let Err(e) = symlink(store, link) {
         skyward_sys::kmsg(&format!("Bluetooth pairings stay in the ramdisk: {e:#}")).ok();
         fs::create_dir_all(link).with_context(|| format!("make {}", link.display()))?;
+    } else {
+        note("Bluetooth pairings are kept on persist");
     }
     Ok(())
 }
@@ -578,13 +590,43 @@ fn prepare_bluez_storage() -> Result<()> {
 /// Start the system bus and the BlueZ daemon after hci0 exists. The
 /// Debian BlueZ programs run on the bundle's own glibc and libraries, so
 /// their services get no library path of the recovery's.
-fn start_bluez() -> Result<()> {
+fn start_bluez(target: Option<&str>) -> Result<()> {
     for dir in ["/run/dbus", "/run/udev", "/var/run", "/var/lib"] {
         fs::create_dir_all(dir).with_context(|| format!("make {dir}"))?;
     }
     prepare_bluez_storage()?;
+    let controller = local_adapter_address();
+    let store_root = Path::new("/var/lib/bluetooth");
+    if let Some(adapter) = controller.as_deref() {
+        match restore_pairings(store_root, adapter, target) {
+            Ok(restored) if restored > 0 => note(&format!(
+                "Bluetooth restored {restored} pairing(s) from the backup or an older adapter directory"
+            )),
+            Ok(_) => {}
+            Err(e) => note(&format!("Bluetooth pairings could not be restored: {e:#}")),
+        }
+    }
     if let Err(e) = import_android_pairings() {
         note(&format!("Android Bluetooth pairings were not imported: {e:#}"));
+    }
+    if let Some(adapter) = controller.as_deref() {
+        if let Err(e) = ensure_target_entry(store_root, adapter, target) {
+            note(&format!("Bluetooth remembered target could not be kept: {e:#}"));
+        }
+        if let Some(target) = target.and_then(normalize_mac) {
+            let info = store_root.join(adapter).join(&target).join("info");
+            let state = if info_has_link_key(&info) {
+                "paired"
+            } else if info.exists() {
+                "remembered, without a link key"
+            } else {
+                "missing from the store"
+            };
+            note(&format!("Bluetooth remembered target {target} on adapter {adapter}: {state}"));
+        }
+    }
+    if let Err(e) = keep_current_pairings() {
+        note(&format!("Bluetooth pairings could not be copied to the backup store: {e:#}"));
     }
     let bluez_libraries = vec!["/usr/lib/aarch64-linux-gnu".to_string()];
     start_program(
@@ -1034,14 +1076,69 @@ fn import_android_pairings() -> Result<()> {
 /// each address across the current and backup copies. The Android 15/16
 /// location is `/data/misc/bluetooth`; older Android versions keep the same
 /// file under `/data/misc/bluedroid`.
+fn android_config_paths() -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = ANDROID_BT_CONFIGS.iter().map(PathBuf::from).collect();
+    for directory in ["/data/misc/bluetooth", "/data/misc/bluedroid"] {
+        let Ok(entries) = fs::read_dir(directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("bt_config") || name.ends_with(".encrypted") || name.ends_with(".encrypted-checksum") {
+                continue;
+            }
+            let path = entry.path();
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort_by_key(|path| std::cmp::Reverse(modified_seconds(path)));
+    paths
+}
+
+/// The name Android knows the remembered target by, even where its link
+/// key is absent or encrypted and cannot be imported.
+fn android_target_name(target: &str) -> Option<String> {
+    for path in android_config_paths() {
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let mut in_target = false;
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(section) = line.strip_prefix('[').and_then(|line| line.strip_suffix(']')) {
+                in_target = normalize_mac(section).as_deref() == Some(target);
+                continue;
+            }
+            if in_target
+                && let Some((key, value)) = line.split_once('=')
+                && key.trim().eq_ignore_ascii_case("Name")
+            {
+                let name = clean_config_text(value);
+                if !name.is_empty() {
+                    return Some(name);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn read_android_pairings() -> Option<(Option<String>, Vec<AndroidPairing>)> {
     let mut adapter: Option<(u64, String)> = None;
     let mut chosen: HashMap<String, AndroidPairing> = HashMap::new();
-    for path in ANDROID_BT_CONFIGS {
-        let Ok(bytes) = fs::read(path) else {
-            continue;
+    for path in android_config_paths() {
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                note(&format!("Android Bluetooth config {} could not be read: {e:#}", path.display()));
+                continue;
+            }
         };
-        let modified = modified_seconds(Path::new(path));
+        let modified = modified_seconds(&path);
         let text = String::from_utf8_lossy(&bytes);
         let (file_adapter, pairings) = parse_android_pairings(&text, modified);
         if let Some(address) = file_adapter
@@ -1055,7 +1152,7 @@ fn read_android_pairings() -> Option<(Option<String>, Vec<AndroidPairing>)> {
                 .map(|pairing| format!("{} ({})", pairing.address, pairing.name.as_deref().unwrap_or("")))
                 .collect::<Vec<_>>()
                 .join(", ");
-            note(&format!("Android Bluetooth config {path}: {} classic pairing(s): {listed}", pairings.len()));
+            note(&format!("Android Bluetooth config {}: {} classic pairing(s): {listed}", path.display(), pairings.len()));
         }
         for pairing in pairings {
             let replace = chosen.get(&pairing.address).is_none_or(|current| pairing.modified > current.modified);
@@ -1125,6 +1222,158 @@ fn parse_android_pairings(text: &str, modified: u64) -> (Option<String>, Vec<And
     }
     finish(&section, &mut fields, &mut adapter, &mut pairings);
     (adapter, pairings)
+}
+
+/// The addresses of the adapter directories under BlueZ's storage root.
+fn adapter_directories(root: &Path) -> Vec<String> {
+    let mut addresses = Vec::new();
+    let Ok(entries) = fs::read_dir(root) else {
+        return addresses;
+    };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && let Some(name) = entry.file_name().to_str()
+            && let Some(address) = normalize_mac(name)
+        {
+            addresses.push(address);
+        }
+    }
+    addresses.sort();
+    addresses
+}
+
+/// The controller's address while it is up.
+fn local_adapter_address() -> Option<String> {
+    fs::read_to_string(HCI0_ADDRESS).ok().and_then(|text| normalize_mac(&text))
+}
+
+fn info_has_link_key(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| info_link_key(&text).is_some())
+}
+
+/// Copy one device's `info` under a new directory with BlueZ's own modes.
+fn copy_device_info(from: &Path, to: &Path) -> Result<()> {
+    let directory = to.parent().context("a device info file has no directory")?;
+    fs::create_dir_all(directory).with_context(|| format!("make {}", directory.display()))?;
+    let _ = fs::set_permissions(directory, fs::Permissions::from_mode(0o700));
+    let text = fs::read(from).with_context(|| format!("read {}", from.display()))?;
+    fs::write(to, text).with_context(|| format!("write {}", to.display()))?;
+    let _ = fs::set_permissions(to, fs::Permissions::from_mode(0o600));
+    // Keep the age of the record, so a newer Android record can still
+    // replace an old restored key on the next import.
+    if let Ok(modified) = fs::metadata(from).and_then(|meta| meta.modified())
+        && let Ok(file) = OpenOptions::new().write(true).open(to)
+    {
+        let _ = file.set_times(FileTimes::new().set_modified(modified));
+    }
+    Ok(())
+}
+
+/// Keep a fixed-address copy of every link key that is in the BlueZ store.
+/// The BlueZ store itself normally lives on persist; this second copy can
+/// restore the remembered target when the first store did not survive.
+pub(crate) fn keep_current_pairings() -> Result<usize> {
+    let root = Path::new("/var/lib/bluetooth");
+    let backup = Path::new(BLUEZ_BACKUP);
+    let mut best: HashMap<String, (u64, PathBuf)> = HashMap::new();
+    for adapter in adapter_directories(root) {
+        let store = root.join(&adapter);
+        let Ok(entries) = fs::read_dir(&store) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let Some(device) = entry.file_name().to_str().and_then(normalize_mac) else {
+                continue;
+            };
+            let info = entry.path().join("info");
+            if !info_has_link_key(&info) {
+                continue;
+            }
+            let modified = modified_seconds(&info);
+            if best.get(&device).is_none_or(|(last, _)| modified > *last) {
+                best.insert(device, (modified, info));
+            }
+        }
+    }
+    if best.is_empty() {
+        return Ok(0);
+    }
+    fs::create_dir_all(backup).with_context(|| format!("make {}", backup.display()))?;
+    let mut kept = 0;
+    for (device, (_, from)) in best {
+        let to = backup.join(&device).join("info");
+        copy_device_info(&from, &to)?;
+        kept += 1;
+    }
+    Ok(kept)
+}
+
+/// Restore the remembered target's pairing for `adapter` from the
+/// fixed-address backup and from adapter directories left by a different
+/// local address. A target that already has a key in the current directory
+/// is left alone.
+fn restore_pairings(root: &Path, adapter: &str, target: Option<&str>) -> Result<usize> {
+    let Some(target) = target.and_then(normalize_mac) else {
+        return Ok(0);
+    };
+    let backup = Path::new(BLUEZ_BACKUP);
+    let mut best: Option<(u64, PathBuf)> = None;
+    let mut add = |info: PathBuf| {
+        if !info_has_link_key(&info) {
+            return;
+        }
+        let modified = modified_seconds(&info);
+        if best.as_ref().is_none_or(|(last, _)| modified > *last) {
+            best = Some((modified, info));
+        }
+    };
+    add(backup.join(&target).join("info"));
+    for other in adapter_directories(root) {
+        if other != adapter {
+            add(root.join(&other).join(&target).join("info"));
+        }
+    }
+    let Some((_, from)) = best else {
+        return Ok(0);
+    };
+    let to = root.join(&adapter).join(&target).join("info");
+    if info_has_link_key(&to) {
+        return Ok(0);
+    }
+    copy_device_info(&from, &to)?;
+    Ok(1)
+}
+
+/// BlueZ only lists devices that exist in its store. If recovery remembers
+/// an audio device whose pairing is gone, keep an entry for its address so
+/// it is still visible and BlueZ can page it directly; some headsets answer
+/// a page while they are no longer discoverable. It stays untrusted so a
+/// tap on the row opens the pairing flow if the direct page does not work.
+fn ensure_target_entry(root: &Path, adapter: &str, target: Option<&str>) -> Result<bool> {
+    let Some(target) = target.and_then(normalize_mac) else {
+        return Ok(false);
+    };
+    if target == "00:00:00:00:00:00" {
+        return Ok(false);
+    }
+    let directory = root.join(adapter).join(&target);
+    let info = directory.join("info");
+    if info.exists() {
+        return Ok(false);
+    }
+    fs::create_dir_all(&directory).with_context(|| format!("make {}", directory.display()))?;
+    let _ = fs::set_permissions(&directory, fs::Permissions::from_mode(0o700));
+    let name = android_target_name(&target).unwrap_or_else(|| target.clone());
+    let text = format!(
+        "[General]\nName={name}\nAlias={name}\nSupportedTechnologies=BR/EDR\nTrusted=false\nBlocked=false\n"
+    );
+    fs::write(&info, text).with_context(|| format!("write {}", info.display()))?;
+    let _ = fs::set_permissions(&info, fs::Permissions::from_mode(0o600));
+    note(&format!("Bluetooth remembered target {target} has no stored pairing; keeping it for a direct page reconnect"));
+    Ok(true)
 }
 
 /// The remote addresses whose storage directories already exist.

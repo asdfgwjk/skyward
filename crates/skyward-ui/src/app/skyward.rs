@@ -149,6 +149,25 @@ mod tests {
     }
 
     #[test]
+    fn the_skyward_update_page_can_check_over_cellular_data() {
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        // The WLAN hardware is present, but it is off and has no joined
+        // network. A live cellular data call is enough for Skyward's own
+        // updater.
+        app.state.wlan = Some(Wlan::default());
+        app.state.cellular_link = CellularLink {
+            connected: true,
+            data_on: true,
+            ..Default::default()
+        };
+        app.state.recovery_partitions = true;
+        app.refresh();
+        assert!(!app.state.online(), "the stock updater still asks for WLAN");
+        assert!(app.state.skyward_online(), "the Skyward updater may use the data call");
+        assert_eq!(app.act(Action::Open(Screen::SkywardUpdate), 0), vec![Effect::CheckSkyward]);
+    }
+
+    #[test]
     fn the_skyward_page_asks_github_as_it_opens_once_a_network_is_joined() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);

@@ -7761,8 +7761,8 @@ fn skyward_online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
         SkywardCheck::Answered(n) => n,
         other => {
             let mut row = Row::new(l.pick(texts::update::CHECK));
-            if !s.online() {
-                row = row.subtitle(l.pick(texts::update::WLAN_FIRST));
+            if !s.skyward_online() {
+                row = row.subtitle(l.pick(texts::update::NETWORK_FIRST));
             }
             let check = widgets::list(c, t, f, y, &[row]);
             out.extend(hits(&check.rows, &[Action::CheckSkyward]));
@@ -7835,8 +7835,8 @@ fn skyward_online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
                 None => {}
             }
             let mut row = Row::new(l.pick(texts::skyward_update::DOWNLOAD_AND_UPDATE));
-            if !s.online() {
-                row = row.subtitle(l.pick(texts::update::WLAN_FIRST));
+            if !s.skyward_online() {
+                row = row.subtitle(l.pick(texts::update::NETWORK_FIRST));
             }
             let update = widgets::list(c, t, f, y + gap, &[row]);
             out.extend(hits(&update.rows, &[Action::UpdateSkyward]));

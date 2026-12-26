@@ -890,6 +890,12 @@ impl State {
         matches!(&self.wlan, Some(Wlan { joined: Some(j), .. }) if matches!(j.stage, Joining::Connected(_)))
     }
 
+    /// Whether Skyward's own update may use the network: joined to WLAN,
+    /// or carrying data on the cellular link when WLAN is not joined.
+    pub fn skyward_online(&self) -> bool {
+        self.online() || (self.cellular_link.connected && self.cellular_link.data_on)
+    }
+
     /// The newest system the update server told of.
     pub fn newest(&self) -> Option<&Release> {
         match &self.check {

@@ -1364,6 +1364,8 @@ enum Press {
 }
 
 const TOAST_MS: u64 = 2000;
+/// How long the Bluetooth volume bar stays on screen after a volume key.
+const VOLUME_HUD_MS: u64 = 1500;
 /// How long a text field's cursor shows and then hides, as the stock
 /// fields blink it.
 const BLINK_MS: u64 = 500;
@@ -2000,6 +2002,8 @@ pub struct App {
     /// The About page field's dither, made for the screen once.
     dither: Option<glow::Dither>,
     toast: Option<(String, u64)>,
+    /// Until when the Bluetooth volume bar stays up after a volume key.
+    volume_hud_until: Option<u64>,
     /// When a pattern the secure hardware turned down, still showing on
     /// the decrypt page's grid, is wiped from it.
     pattern_wipe: Option<u64>,
@@ -2177,6 +2181,7 @@ impl App {
             leaving_saved: false,
             dither: None,
             toast: None,
+            volume_hud_until: None,
             pattern_wipe: None,
             drag: Drag::Idle,
             field: None,
@@ -2606,7 +2611,19 @@ impl App {
             if key == Key::Power && !self.keys && now >= pair { at + POWER_MENU_MS } else { pair }
         });
         let sidebar = self.split.as_ref().filter(|_| self.split_active()).and_then(|sp| sp.has_deadline(now));
-        [self.toast.as_ref().map(|t| t.1), easing, self.idle_due(), held, repeat, blink, darkens, chord, sidebar, self.lock_deadline()]
+        [
+            self.toast.as_ref().map(|t| t.1),
+            self.volume_hud_until,
+            easing,
+            self.idle_due(),
+            held,
+            repeat,
+            blink,
+            darkens,
+            chord,
+            sidebar,
+            self.lock_deadline(),
+        ]
             .into_iter()
             .flatten()
             .min()
@@ -2757,6 +2774,10 @@ impl App {
         }
         if self.toast.as_ref().is_some_and(|m| now >= m.1) {
             self.toast = None;
+            self.dirty = true;
+        }
+        if self.volume_hud_until.is_some_and(|until| now >= until) {
+            self.volume_hud_until = None;
             self.dirty = true;
         }
         self.tick_lock(now);

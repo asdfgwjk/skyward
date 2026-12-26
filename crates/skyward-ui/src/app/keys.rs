@@ -183,6 +183,8 @@ impl App {
             && let Some(volume) = self.state.bluetooth_volume
         {
             let level = (volume + if down { -SLIDER_STEP } else { SLIDER_STEP }).clamp(0.0, 1.0);
+            self.volume_hud_until = Some(now + VOLUME_HUD_MS);
+            self.dirty = true;
             if level == volume {
                 return Vec::new();
             }
@@ -542,9 +544,13 @@ mod tests {
             "the volume key changes the headset's volume"
         );
         assert_eq!(app.state.bluetooth_volume, Some(0.6));
+        assert_eq!(app.volume_hud_until, Some(VOLUME_HUD_MS));
         assert!(!app.keys, "it does not light a control on the page");
         assert_eq!(press(&mut app, Key::VolumeDown, 1000), vec![Effect::BluetoothVolume { percent: 50 }]);
         assert_eq!(app.state.bluetooth_volume, Some(0.5));
+        assert_eq!(app.volume_hud_until, Some(1000 + VOLUME_HUD_MS));
+        app.tick(1001 + VOLUME_HUD_MS);
+        assert!(app.volume_hud_until.is_none(), "the bar leaves after a moment");
     }
 
     #[test]

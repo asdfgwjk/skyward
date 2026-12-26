@@ -378,8 +378,16 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
     // and the battery.
     if let Some(mark) = bar.bluetooth {
         let size = m.dp(BLUETOOTH_DP);
-        let advance = m.dp(BLUETOOTH_ADVANCE_DP);
-        let right = left - m.dp(BLUETOOTH_GAP_DP);
+        // The rune's ink is much narrower than the headset's. Its slot is
+        // tightened so it does not float between the lock and the signal;
+        // the headset gets a small gap so it does not touch the signal.
+        let (advance, gap) = match mark {
+            BluetoothMark::On => (m.dp(BLUETOOTH_ON_ADVANCE_DP), m.dp(BLUETOOTH_ON_GAP_DP)),
+            BluetoothMark::Connected | BluetoothMark::Battery(_) => {
+                (m.dp(BLUETOOTH_ADVANCE_DP), m.dp(BLUETOOTH_GAP_DP))
+            }
+        };
+        let right = left - gap;
         let icon = match mark {
             BluetoothMark::On => Icon::Bluetooth,
             BluetoothMark::Connected => Icon::BluetoothHeadset,
@@ -414,11 +422,14 @@ const MARK_GAP_DP: f32 = 4.33;
 
 /// The Bluetooth headset and its battery, as the stock bar gives it, in dp.
 const BLUETOOTH_DP: f32 = 18.0;
-/// The rune's ink is narrower than its icon box, so its layout slot is
-/// narrower than that box and its gaps are done away with; otherwise the
-/// mark floats between the network and the lock.
+/// The headset slot. The headset is close to the signal; this gap moves it
+/// left so its ring and ears keep clear of the 5G label.
 const BLUETOOTH_ADVANCE_DP: f32 = 16.0;
-const BLUETOOTH_GAP_DP: f32 = 0.0;
+const BLUETOOTH_GAP_DP: f32 = 2.0;
+/// The rune's ink is narrower than its icon box. Its slot and gaps are
+/// tightened so its sides do not look wider than the other marks.
+const BLUETOOTH_ON_ADVANCE_DP: f32 = 12.0;
+const BLUETOOTH_ON_GAP_DP: f32 = 0.0;
 
 /// How far the battery moves toward the screen edge, leaving the network
 /// marks where they were so the SIM signal has more room.
@@ -1138,6 +1149,34 @@ pub fn toast(c: &mut Canvas, t: &Theme, f: &Fonts, text: &str, under_pill: bool)
     for (k, line) in lines.iter().enumerate() {
         c.text_vc(&f.heading, line, x + side, y + line_h / 2.0 + m.sub_pitch * k as f32, px, Rgba::rgb(255, 255, 255), None);
     }
+}
+
+/// The Bluetooth volume bar: a dark capsule at the right edge with the
+/// connected headset, a filled track and the percentage. It is drawn while
+/// the volume keys are moving the audio device, so the page's own slider
+/// does not have to be in view.
+pub fn volume_bar(c: &mut Canvas, t: &Theme, f: &Fonts, level: f32) {
+    let m = &t.m;
+    let panel_w = m.dp(58.0);
+    let panel_h = m.dp(192.0);
+    let x = m.w as f32 - m.margin - panel_w;
+    let y = (m.h as f32 - panel_h) / 2.0;
+    c.fill_round_rect(x, y, panel_w, panel_h, panel_w / 2.0, Rgba::rgb(28, 28, 30).with_alpha(235));
+    let cx = x + panel_w / 2.0;
+    let white = Rgba::rgb(255, 255, 255);
+    icons::glyph(c, Icon::BluetoothHeadset, cx, y + m.dp(32.0), m.dp(22.0), white);
+    let track_w = m.dp(12.0);
+    let track_h = m.dp(96.0);
+    let track_x = cx - track_w / 2.0;
+    let track_y = y + m.dp(56.0);
+    c.fill_round_rect(track_x, track_y, track_w, track_h, track_w / 2.0, white.with_alpha(48));
+    let level = level.clamp(0.0, 1.0);
+    if level > 0.0 {
+        let fill_h = track_h * level;
+        c.fill_round_rect(track_x, track_y + track_h - fill_h, track_w, fill_h, (track_w / 2.0).min(fill_h / 2.0), t.pal.accent);
+    }
+    let label = format!("{}%", (level * 100.0).round() as u8);
+    c.text_center(&f.value, &label, cx, y + panel_h - m.dp(22.0), m.dp(14.0), white);
 }
 
 /// A text centred on `cx`, on as many lines as it takes in `max_w`, the
@@ -4099,7 +4138,7 @@ mod tests {
         let cy = t.m.status_cy as u32;
         let at = |x: u32, y: u32| c.data[((y * 1200 + x) * 4) as usize] > 60;
         assert!(at(1131, cy), "the cellular signal is the rightmost mark");
-        assert!(at(1059, cy), "the Bluetooth mark stands to its left, with its slot tightened");
+        assert!(at(1065, cy), "the Bluetooth mark stands to its left, with its slot tightened");
     }
 
     #[test]
@@ -4517,4 +4556,44 @@ mod tests {
             assert!(small.is_empty(), "too long for their place in {l:?}: {small:?}");
         }
     }
+    #[test]
+    fn the_bluetooth_volume_bar_fills_to_the_level_shown() {
+        let t = Theme::dark(1200, 2608, 3.0);
+        let f = crate::font::bundled();
+        let mut c = Canvas::filled(1200, 2608, t.pal.bg);
+        volume_bar(&mut c, &t, &f, 0.5);
+        let m = &t.m;
+        let x = (m.w as f32 - m.margin - m.dp(58.0) + m.dp(29.0)) as u32;
+        let y = ((m.h as f32 - m.dp(192.0)) / 2.0 + m.dp(56.0) + m.dp(96.0) - m.dp(12.0)) as u32;
+        let i = ((y * c.w + x) * 4) as usize;
+        assert_eq!(Rgba::rgb(c.data[i], c.data[i + 1], c.data[i + 2]), t.pal.accent, "the lower half is filled");
+    }
+
+    #[test]
+    fn the_connected_bluetooth_mark_stands_left_of_the_rune() {
+        let t = Theme::dark(1200, 2608, 3.0);
+        let f = crate::font::bundled();
+        let right_of = |mark| {
+            let mut c = Canvas::filled(1200, 160, t.pal.bg);
+            let bar = Bar {
+                clock: "01:27",
+                notice: false,
+                battery: None,
+                wlan: None,
+                cell: None,
+                cell_speed: None,
+                data: None,
+                slot: None,
+                temp: None,
+                bluetooth: Some(mark),
+            };
+            status_bar(&mut c, &t, &f, &bar, t.pal.status);
+            ink_box(&c, Rect::new(800.0, 0.0, 400.0, 160.0), |p| p[0] > 60).2
+        };
+        assert!(
+            right_of(BluetoothMark::Connected) < right_of(BluetoothMark::On) - 1.0,
+            "the connected icon moves left of the rune, away from the signal"
+        );
+    }
+
 }
