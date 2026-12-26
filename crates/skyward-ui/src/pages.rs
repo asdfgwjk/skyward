@@ -6451,9 +6451,9 @@ pub fn bluetooth(cx: &Ctx) -> Frame {
     y = below;
 
     let hint = l.among(
-        "点按未配对的设备开始配对；已配对的设备可以打开设备页。",
-        "點按未配對的裝置開始配對；已配對的裝置可以開啟裝置頁。",
-        "Tap an unpaired device to pair it; a paired device opens its page.",
+        "点按未配对的设备开始配对；已配对的设备可以打开设备页。若耳机已配对其他手机，请长按耳机进入配对模式后再扫描。",
+        "點按未配對的裝置開始配對；已配對的裝置可以開啟裝置頁。若耳機已配對其他手機，請長按耳機進入配對模式後再掃描。",
+        "Tap an unpaired device to pair it; a paired device opens its page. If the headset is paired with another phone, enter pairing mode before scanning.",
     );
     let rows = bluetooth_rows(t, f, s, y, hint);
     Frame { rows: Some(rows), ..Frame::new(t, c, out, title, top) }
@@ -8359,9 +8359,9 @@ pub fn row(screen: Screen, cx: &Ctx, i: usize, c: &mut Canvas) {
                     cx.f,
                     0.0,
                     cx.state.lang.among(
-                        "点按未配对的设备开始配对；已配对的设备可以打开设备页。",
-                        "點按未配對的裝置開始配對；已配對的裝置可以開啟裝置頁。",
-                        "Tap an unpaired device to pair it; a paired device opens its page.",
+                        "点按未配对的设备开始配对；已配对的设备可以打开设备页。若耳机已配对其他手机，请长按耳机进入配对模式后再扫描。",
+                        "點按未配對的裝置開始配對；已配對的裝置可以開啟裝置頁。若耳機已配對其他手機，請長按耳機進入配對模式後再掃描。",
+                        "Tap an unpaired device to pair it; a paired device opens its page. If the headset is paired with another phone, enter pairing mode before scanning.",
                     ),
                 );
             }

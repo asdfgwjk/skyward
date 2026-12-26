@@ -36,7 +36,9 @@ pub enum DeviceAction {
 }
 
 pub enum Command {
-    Scan,
+    /// Scan, and if the last audio device is remembered, scan a second
+    /// round when it has not appeared yet.
+    Scan { target: Option<String> },
     /// Read the devices again without starting a scan.
     Devices,
     Pair { address: String, name: String },
@@ -129,7 +131,7 @@ impl Worker {
                 let mut answer_tx: Option<Sender<String>> = None;
                 while let Ok(command) = queue.recv() {
                     let outcome = match command {
-                        Command::Scan => match scan() {
+                        Command::Scan { target } => match scan(target.as_deref()) {
                             Ok(devices) => Outcome::Devices(devices),
                             Err(e) => Outcome::ScanFailed(format!("{e:#}")),
                         },
@@ -220,10 +222,20 @@ impl Worker {
                             let devices = devices().unwrap_or_default();
                             Outcome::DeviceDone { address, name, action, result, devices }
                         }
-                        Command::Reconnect { address } => Outcome::ReconnectDone {
-                            address: address.clone(),
-                            result: connect_device(&address).map_err(|e| format!("{e:#}")),
-                        },
+                        Command::Reconnect { address } => {
+                            // Reconnecting at power-on can take a while and
+                            // must not hold up a scan the user asks for. It
+                            // runs beside the worker as pairing does.
+                            let out = out_tx.clone();
+                            thread::Builder::new()
+                                .name("bluetooth-reconnect".into())
+                                .spawn(move || {
+                                    let result = connect_device(&address).map_err(|e| format!("{e:#}"));
+                                    let _ = out.send(Outcome::ReconnectDone { address, result });
+                                })
+                                .ok();
+                            continue;
+                        }
                         Command::Reset => {
                             drop(answer_tx.take());
                             connected_before.clear();
@@ -248,12 +260,29 @@ impl Worker {
     }
 }
 
-fn scan() -> Result<Vec<Device>> {
+fn scan(target: Option<&str>) -> Result<Vec<Device>> {
     // --timeout makes the non-interactive command end even when the scan
-    // would otherwise stay on. Five seconds is enough for a headset that is
-    // in pairing mode, and a shorter wait makes the page useful sooner.
-    let _ = run(&["--timeout", "5", "scan", "on"])?;
-    devices()
+    // would otherwise stay on. Five seconds is enough for most headsets; a
+    // second round is taken when the last audio device still has not shown
+    // up, so a slower headset is not lost to the shorter first scan.
+    let target = target.map(str::to_ascii_lowercase);
+    let mut found = Vec::new();
+    for pass in 1..=2 {
+        let _ = run(&["--timeout", "5", "scan", "on"])?;
+        found = devices()?;
+        let hit = target.as_deref().is_none_or(|address| {
+            found.iter().any(|device| device.address.eq_ignore_ascii_case(address))
+        });
+        let _ = skyward_sys::kmsg(&format!(
+            "Bluetooth scan pass {pass}: {} devices; last target {}",
+            found.len(),
+            if hit { "found" } else { "missing" }
+        ));
+        if hit {
+            return Ok(found);
+        }
+    }
+    Ok(found)
 }
 
 fn devices() -> Result<Vec<Device>> {
@@ -861,7 +890,7 @@ fn send_file_session(
 }
 
 fn connect_only(address: &str) -> Result<bool> {
-    let out = run(&["--timeout", "15", "connect", address])?;
+    let out = run(&["--timeout", "20", "connect", address])?;
     let answer = text(&out);
     Ok(answer.contains("Connection successful") || answer.contains("Already Connected"))
 }

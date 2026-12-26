@@ -5009,7 +5009,7 @@ impl Pages<'_> {
             }
             Effect::BluetoothScan => {
                 let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
-                worker.send(btpair::Command::Scan)?;
+                worker.send(btpair::Command::Scan { target: self.app.state.bluetooth_last.clone() })?;
             }
             Effect::BluetoothRefresh => {
                 let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
