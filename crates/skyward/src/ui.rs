@@ -104,6 +104,8 @@ fn ui_devices(devices: Vec<btpair::Device>) -> Vec<BluetoothDevice> {
             paired: d.paired,
             trusted: d.trusted,
             connected: d.connected,
+            contacts: d.contacts,
+            messages: d.messages,
         })
         .collect()
 }

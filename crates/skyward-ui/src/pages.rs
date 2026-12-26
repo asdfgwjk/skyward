@@ -6525,24 +6525,28 @@ pub fn bluetooth_device(cx: &Ctx) -> Frame {
     } else {
         Row::new(l.among("连接", "連線", "Connect")).icon(BLUE, Icon::Bluetooth)
     };
-    let actions = vec![
+    let mut actions = vec![
         connect,
         Row::new(l.among("重命名", "重新命名", "Rename")).icon(BLUE, Icon::Bluetooth),
         Row::new(l.among("发送文件", "傳送檔案", "Send file")).icon(BLUE, Icon::Folder),
-        Row::new(l.among("联系人（PBAP）", "聯絡人（PBAP）", "Contacts (PBAP)")).icon(BLUE, Icon::Phone),
-        Row::new(l.among("短信（MAP）", "簡訊（MAP）", "Messages (MAP)")).icon(BLUE, Icon::Log),
     ];
+    let mut actions_hits = vec![
+        if device.connected { Action::BluetoothDisconnect } else { Action::BluetoothConnect },
+        Action::BluetoothRename,
+        Action::BluetoothSendFile,
+    ];
+    // PBAP and MAP are phone services; a headset has neither. Only offer
+    // the entries when the device actually advertises them.
+    if device.contacts {
+        actions.push(Row::new(l.among("联系人（PBAP）", "聯絡人（PBAP）", "Contacts (PBAP)")).icon(BLUE, Icon::Phone));
+        actions_hits.push(Action::BluetoothReadContacts);
+    }
+    if device.messages {
+        actions.push(Row::new(l.among("短信（MAP）", "簡訊（MAP）", "Messages (MAP)")).icon(BLUE, Icon::Log));
+        actions_hits.push(Action::BluetoothReadMessages);
+    }
     let list = widgets::list(&mut c, t, f, y, &actions);
-    out.extend(hits(
-        &list.rows,
-        &[
-            if device.connected { Action::BluetoothDisconnect } else { Action::BluetoothConnect },
-            Action::BluetoothRename,
-            Action::BluetoothSendFile,
-            Action::BluetoothReadContacts,
-            Action::BluetoothReadMessages,
-        ],
-    ));
+    out.extend(hits(&list.rows, &actions_hits));
     y = list.bottom;
     if s.bluetooth_acting {
         y = widgets::footnote(&mut c, t, f, y, l.among("正在处理蓝牙设备…", "正在處理藍牙裝置…", "Working on the Bluetooth device…"));

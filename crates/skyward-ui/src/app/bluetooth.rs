@@ -3,9 +3,28 @@
 use super::*;
 
 impl App {
+    /// A scan or an action replaces the device list with freshly queried
+    /// rows. Keep what the last status learnt about the remote's PBAP/MAP
+    /// services for addresses that were already known.
+    fn keep_bluetooth_services(&self, devices: &mut [BluetoothDevice]) {
+        for device in devices {
+            let known = self
+                .state
+                .bluetooth_devices
+                .iter()
+                .find(|known| known.address == device.address)
+                .or_else(|| self.state.bluetooth_connected.iter().find(|known| known.address == device.address));
+            if let Some(known) = known {
+                device.contacts = known.contacts;
+                device.messages = known.messages;
+            }
+        }
+    }
+
     /// The devices the pairing page's last scan found, or the ones already
     /// known when the page opened.
-    pub fn set_bluetooth_devices(&mut self, devices: Vec<BluetoothDevice>, now: u64) {
+    pub fn set_bluetooth_devices(&mut self, mut devices: Vec<BluetoothDevice>, now: u64) {
+        self.keep_bluetooth_services(&mut devices);
         self.state.bluetooth_devices = devices;
         self.state.bluetooth_scanning = false;
         self.state.bluetooth_error = None;
@@ -35,9 +54,10 @@ impl App {
         &mut self,
         name: String,
         result: Result<bool, String>,
-        devices: Vec<BluetoothDevice>,
+        mut devices: Vec<BluetoothDevice>,
         now: u64,
     ) {
+        self.keep_bluetooth_services(&mut devices);
         self.state.bluetooth_pairing = false;
         self.state.bluetooth_devices = devices;
         self.state.bluetooth_error = result.as_ref().err().cloned();
@@ -171,6 +191,8 @@ impl App {
                     device.connected = found.connected;
                     device.paired = found.paired;
                     device.trusted = found.trusted;
+                    device.contacts = found.contacts;
+                    device.messages = found.messages;
                     if !found.name.trim().is_empty() {
                         device.name = found.name.clone();
                     }
@@ -446,9 +468,10 @@ impl App {
         name: String,
         job: BluetoothJob,
         result: Result<(), String>,
-        devices: Vec<BluetoothDevice>,
+        mut devices: Vec<BluetoothDevice>,
         now: u64,
     ) {
+        self.keep_bluetooth_services(&mut devices);
         self.state.bluetooth_acting = false;
         self.state.bluetooth_devices = devices;
         self.state.bluetooth_error = result.as_ref().err().cloned();
@@ -561,11 +584,27 @@ mod tests {
     use crate::app::testing::*;
 
     fn device(name: &str, address: &str) -> BluetoothDevice {
-        BluetoothDevice { name: name.into(), address: address.into(), paired: false, trusted: false, connected: false }
+        BluetoothDevice {
+            name: name.into(),
+            address: address.into(),
+            paired: false,
+            trusted: false,
+            connected: false,
+            contacts: false,
+            messages: false,
+        }
     }
 
     fn known(name: &str, address: &str) -> BluetoothDevice {
-        BluetoothDevice { name: name.into(), address: address.into(), paired: true, trusted: true, connected: false }
+        BluetoothDevice {
+            name: name.into(),
+            address: address.into(),
+            paired: true,
+            trusted: true,
+            connected: false,
+            contacts: true,
+            messages: true,
+        }
     }
 
     #[test]
@@ -776,6 +815,10 @@ mod tests {
         app.set_bluetooth_devices(vec![known("Phone", "AA:BB:CC:DD:EE:FF")], 0);
         app.act(Action::BluetoothTap(0), 0);
         assert_eq!(app.screen(), Screen::BluetoothDevice);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let frame = app.frame.as_ref().expect("the page made a frame");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::BluetoothReadContacts));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::BluetoothReadMessages));
         assert_eq!(
             app.act(Action::BluetoothReadContacts, 0),
             vec![Effect::ReadBluetoothContacts { address: "AA:BB:CC:DD:EE:FF".into() }]
@@ -790,6 +833,40 @@ mod tests {
         assert_eq!(app.screen(), Screen::BluetoothMessages);
         app.set_bluetooth_messages(Ok(vec!["/telecom/msg/inbox\t/org/bluez/obex/client/session1/message1\tHello\tAlice\t2026-01-01T10:00:00".into()]));
         app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+    }
+
+    #[test]
+    fn a_headset_without_pbap_or_map_does_not_offer_those_entries() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        let mut headset = known("Baseus Bass BP1 Pro", "7C:AF:A0:C6:23:81");
+        headset.contacts = false;
+        headset.messages = false;
+        app.set_bluetooth_devices(vec![headset], 0);
+        app.act(Action::BluetoothTap(0), 0);
+        assert_eq!(app.screen(), Screen::BluetoothDevice);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let frame = app.frame.as_ref().expect("the page made a frame");
+        assert!(
+            frame.hits.iter().any(|hit| hit.action == Action::BluetoothConnect),
+            "connecting and the other actions stay"
+        );
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::BluetoothReadContacts));
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::BluetoothReadMessages));
+    }
+
+    #[test]
+    fn a_rescan_keeps_the_services_known_for_a_phone() {
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        app.set_bluetooth_devices(vec![known("Phone", "AA:BB:CC:DD:EE:FF")], 0);
+        let mut fresh = device("Phone", "AA:BB:CC:DD:EE:FF");
+        fresh.paired = true;
+        fresh.trusted = true;
+        app.set_bluetooth_devices(vec![fresh], 1);
+        assert!(app.state.bluetooth_devices[0].contacts);
+        assert!(app.state.bluetooth_devices[0].messages);
     }
 
     #[test]

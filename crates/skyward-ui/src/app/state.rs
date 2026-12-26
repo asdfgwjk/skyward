@@ -56,6 +56,8 @@ pub struct BluetoothDevice {
     pub paired: bool,
     pub trusted: bool,
     pub connected: bool,
+    pub contacts: bool,
+    pub messages: bool,
 }
 
 /// A file received by OBEX Object Push.

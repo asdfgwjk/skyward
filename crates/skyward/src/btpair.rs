@@ -24,6 +24,9 @@ pub struct Device {
     pub paired: bool,
     pub trusted: bool,
     pub connected: bool,
+    /// The remote advertises the PBAP phonebook server and/or MAP message server.
+    pub contacts: bool,
+    pub messages: bool,
 }
 
 /// What the device page asks of one device.
@@ -336,6 +339,8 @@ fn devices() -> Result<Vec<Device>> {
             paired: paired.contains(&address),
             trusted: trusted.contains(&address),
             connected: connected.contains(&address),
+            contacts: false,
+            messages: false,
             address,
             name,
         })
@@ -393,7 +398,7 @@ fn status() -> StatusReport {
     let mut battery = None;
     for (address, name) in lines {
         let Ok(info) = run(&["--timeout", "3", "info", &address]) else {
-            connected.push(Device { address, name, paired: false, trusted: false, connected: true });
+            connected.push(Device { address, name, paired: false, trusted: false, connected: true, contacts: false, messages: false });
             continue;
         };
         let info = text(&info);
@@ -404,12 +409,16 @@ fn status() -> StatusReport {
             audio.push(address.clone());
         }
         let field = |key: &str| info.lines().any(|line| line.trim() == format!("{key}: yes"));
+        let contacts = has_contacts(&info);
+        let messages = has_messages(&info);
         connected.push(Device {
             address,
             name,
             paired: field("Paired"),
             trusted: field("Trusted"),
             connected: true,
+            contacts,
+            messages,
         });
     }
     let (volume, muted) = if audio.is_empty() {
@@ -487,6 +496,20 @@ fn media_control(action: MediaAction) -> Result<()> {
 fn is_audio(info: &str) -> bool {
     let info = info.to_ascii_lowercase();
     info.contains("audio sink") || info.contains("audio source") || info.contains("0000110b") || info.contains("0000110a")
+}
+
+/// The remote offers the PBAP phonebook server (PSE) that the contacts page
+/// reads. A plain headset does not.
+fn has_contacts(info: &str) -> bool {
+    let info = info.to_ascii_lowercase();
+    info.contains("phonebook access") || info.contains("0000112f")
+}
+
+/// The remote offers the MAP message server (MSE) that the messages page
+/// reads. A plain headset does not.
+fn has_messages(info: &str) -> bool {
+    let info = info.to_ascii_lowercase();
+    info.contains("message access") || info.contains("00001132")
 }
 
 #[derive(Clone, Copy)]
