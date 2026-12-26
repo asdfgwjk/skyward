@@ -36,8 +36,8 @@ pub enum DeviceAction {
 }
 
 pub enum Command {
-    /// Scan, and if the last audio device is remembered, scan a second
-    /// round when it has not appeared yet.
+    /// Scan, and if the last audio device is remembered, retry on its
+    /// classic and LE bearers when it has not appeared yet.
     Scan { target: Option<String> },
     /// Read the devices again without starting a scan.
     Devices,
@@ -262,19 +262,22 @@ impl Worker {
 
 fn scan(target: Option<&str>) -> Result<Vec<Device>> {
     // --timeout makes the non-interactive command end even when the scan
-    // would otherwise stay on. Five seconds is enough for most headsets; a
-    // second round is taken when the last audio device still has not shown
-    // up, so a slower headset is not lost to the shorter first scan.
+    // would otherwise stay on. The auto scan first sees both bearers. If the
+    // remembered audio device is still missing, ask for a classic inquiry
+    // and then an LE-only scan: a classic headset often advertises its LE
+    // side under another address, and the auto interleaving can miss the
+    // classic address that its audio link needs.
     let target = target.map(str::to_ascii_lowercase);
     let mut found = Vec::new();
-    for pass in 1..=2 {
-        let _ = run(&["--timeout", "5", "scan", "on"])?;
+    for (pass, mode) in ["on", "bredr", "le"].into_iter().enumerate() {
+        let _ = run(&["--timeout", "5", "scan", mode])?;
         found = devices()?;
         let hit = target.as_deref().is_none_or(|address| {
             found.iter().any(|device| device.address.eq_ignore_ascii_case(address))
         });
         let _ = skyward_sys::kmsg(&format!(
-            "Bluetooth scan pass {pass}: {} devices; last target {}",
+            "Bluetooth scan pass {} ({mode}): {} devices; last target {}",
+            pass + 1,
             found.len(),
             if hit { "found" } else { "missing" }
         ));

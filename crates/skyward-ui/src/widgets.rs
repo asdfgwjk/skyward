@@ -378,14 +378,15 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
     // and the battery.
     if let Some(mark) = bar.bluetooth {
         let size = m.dp(BLUETOOTH_DP);
-        let right = left - gap;
+        let advance = m.dp(BLUETOOTH_ADVANCE_DP);
+        let right = left - m.dp(BLUETOOTH_GAP_DP);
         let icon = match mark {
             BluetoothMark::On => Icon::Bluetooth,
             BluetoothMark::Connected => Icon::BluetoothHeadset,
             BluetoothMark::Battery(level) => Icon::BluetoothBattery(level / 10),
         };
-        icons::glyph(c, icon, right - size / 2.0, cy, size, ink);
-        left = right - size;
+        icons::glyph(c, icon, right - advance / 2.0, cy, size, ink);
+        left = right - advance;
     }
     if let Some(open) = bar.data {
         let (art, ox, oy, w) = lock_mark(t, open, left - gap, cy, ink);
@@ -413,6 +414,11 @@ const MARK_GAP_DP: f32 = 4.33;
 
 /// The Bluetooth headset and its battery, as the stock bar gives it, in dp.
 const BLUETOOTH_DP: f32 = 18.0;
+/// The rune's ink is narrower than its icon box, so its layout slot is
+/// narrower than that box and its gaps are done away with; otherwise the
+/// mark floats between the network and the lock.
+const BLUETOOTH_ADVANCE_DP: f32 = 16.0;
+const BLUETOOTH_GAP_DP: f32 = 0.0;
 
 /// How far the battery moves toward the screen edge, leaving the network
 /// marks where they were so the SIM signal has more room.
@@ -4093,7 +4099,7 @@ mod tests {
         let cy = t.m.status_cy as u32;
         let at = |x: u32, y: u32| c.data[((y * 1200 + x) * 4) as usize] > 60;
         assert!(at(1131, cy), "the cellular signal is the rightmost mark");
-        assert!(at(1043, cy), "the Bluetooth mark stands to its left");
+        assert!(at(1059, cy), "the Bluetooth mark stands to its left, with its slot tightened");
     }
 
     #[test]

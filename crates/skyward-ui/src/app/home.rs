@@ -483,15 +483,23 @@ mod tests {
             frame.hits.iter().any(|h| h.action == Action::HomeGroup(HomeGroupId::More)),
             "the rest opens from the more-tools tile"
         );
+        assert!(
+            frame.hits.iter().any(|h| h.action == Action::Open(Screen::BrowserPage)),
+            "the browser tile is still on the page itself"
+        );
         app.act(Action::HomeGroup(HomeGroupId::More), 0);
         let frame = app.frame(&f, &i);
         let menu = frame.menu.as_ref().expect("the more-tools tile opens as a pop-up");
-        for entry in [Entry::Root, Entry::Files, Entry::Browser, Entry::Modules] {
+        for entry in [Entry::Root, Entry::Files, Entry::Modules] {
             assert!(
                 menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(entry)),
                 "the pop-up lists {entry:?}"
             );
         }
+        assert!(
+            !menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(Entry::Browser)),
+            "the pop-up no longer repeats the direct browser tile"
+        );
     }
 
     #[test]

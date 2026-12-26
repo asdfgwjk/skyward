@@ -1750,6 +1750,7 @@ fn home_on_page(entry: Entry) -> bool {
             | Entry::Backup
             | Entry::Restore
             | Entry::Reboot
+            | Entry::Browser
             | Entry::Mount
             | Entry::Decrypt
             | Entry::Advanced

@@ -10,10 +10,11 @@ use skyward_binder::serve::{Object, Objects};
 use skyward_binder::service;
 use skyward_binder::status::{self, Refusal};
 use skyward_config::DeviceConfig;
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::{OpenOptionsExt, symlink};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,6 +58,12 @@ const BLUEALSA_STATE: &str = "/var/lib/bluealsa";
 /// every reboot; the persist partition is small, permanent and available
 /// before the data partition.
 const BLUEZ_STORAGE: &str = "/mnt/vendor/persist/skyward/bluetooth";
+/// Android's classic pairing records. The recovery has no Android Bluetooth
+/// stack of its own, but the user's already-paired headset can be handed to
+/// BlueZ instead of making them pair it again in recovery.
+const ANDROID_BT_CONFIGS: [&str; 2] = ["/data/misc/bluedroid/bt_config.conf", "/data/misc/bluetooth/bt_config.conf"];
+/// The controller address BlueZ uses for its storage directory.
+const HCI0_ADDRESS: &str = "/sys/class/bluetooth/hci0/address";
 
 /// The methods of IBluetoothHci, in the order it declares them, and of
 /// IBluetoothHciCallbacks.
@@ -558,6 +565,9 @@ fn start_bluez() -> Result<()> {
         fs::create_dir_all(dir).with_context(|| format!("make {dir}"))?;
     }
     prepare_bluez_storage()?;
+    if let Err(e) = import_android_pairings() {
+        note(&format!("Android Bluetooth pairings were not imported: {e:#}"));
+    }
     let bluez_libraries = vec!["/usr/lib/aarch64-linux-gnu".to_string()];
     start_program(
         DBUS_PROGRAM,
@@ -901,6 +911,180 @@ fn close_hal() -> Result<()> {
     status::ok(&mut reply.read()).context("the Bluetooth HAL refused close")?;
     note("the vendor Bluetooth HAL closed the controller");
     Ok(())
+}
+
+/// One classic pairing read from Android's Bluetooth configuration.
+#[derive(Debug, PartialEq, Eq)]
+struct AndroidPairing {
+    address: String,
+    name: Option<String>,
+    class: Option<u32>,
+    link_key: String,
+    link_key_type: i32,
+    pin_length: i32,
+}
+
+/// Hand Android's classic pairings to BlueZ. The phone's Android Bluetooth
+/// store keeps the link key under the device address; a headset paired
+/// there can then be listed and reconnected from recovery without another
+/// pairing. Devices already paired in recovery are left alone.
+fn import_android_pairings() -> Result<()> {
+    let Some((android_adapter, pairings)) = read_android_pairings() else {
+        note("Android's Bluetooth pairing config held no readable classic pairing; only recovery pairings are available");
+        return Ok(());
+    };
+    let controller = fs::read_to_string(HCI0_ADDRESS).ok().and_then(|text| normalize_mac(&text));
+    if let (Some(android), Some(controller)) = (&android_adapter, &controller)
+        && android != controller
+    {
+        note(&format!(
+            "Android Bluetooth pairings not imported: Android adapter {android} differs from hci0 {controller}"
+        ));
+        return Ok(());
+    }
+    let Some(adapter) = controller.or(android_adapter) else {
+        return Ok(());
+    };
+    let root = Path::new("/var/lib/bluetooth").join(&adapter);
+    fs::create_dir_all(&root).with_context(|| format!("make {}", root.display()))?;
+    let mut imported = 0usize;
+    for pairing in pairings {
+        let directory = root.join(&pairing.address);
+        let info = directory.join("info");
+        // Do not overwrite a recovery pairing or device cache that BlueZ
+        // already has. A cache entry without a link key can be filled in.
+        if info.exists() {
+            if fs::read_to_string(&info).is_ok_and(|text| text.contains("[LinkKey]")) {
+                continue;
+            }
+        }
+        fs::create_dir_all(&directory).with_context(|| format!("make {}", directory.display()))?;
+        let _ = fs::set_permissions(&directory, fs::Permissions::from_mode(0o700));
+        let name = pairing.name.as_deref().unwrap_or(&pairing.address);
+        let mut text = String::new();
+        text.push_str("[General]\n");
+        text.push_str(&format!("Name={name}\n"));
+        text.push_str(&format!("Alias={name}\n"));
+        if let Some(class) = pairing.class {
+            text.push_str(&format!("Class=0x{class:06X}\n"));
+        }
+        text.push_str("SupportedTechnologies=BR/EDR\n");
+        text.push_str("Trusted=true\n");
+        text.push_str("Blocked=false\n");
+        text.push_str("[LinkKey]\n");
+        text.push_str(&format!("Key=0x{}\n", pairing.link_key));
+        text.push_str(&format!("Type={}\n", pairing.link_key_type));
+        text.push_str(&format!("PINLength={}\n", pairing.pin_length));
+        let temporary = directory.join("info.import");
+        fs::write(&temporary, text).with_context(|| format!("write {}", temporary.display()))?;
+        let _ = fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600));
+        fs::rename(&temporary, &info).with_context(|| format!("install {}", info.display()))?;
+        imported += 1;
+    }
+    if imported > 0 {
+        note(&format!("Bluetooth imported {imported} classic pairing(s) from Android"));
+    }
+    Ok(())
+}
+
+/// Read the first Android Bluetooth config that holds a classic pairing.
+fn read_android_pairings() -> Option<(Option<String>, Vec<AndroidPairing>)> {
+    for path in ANDROID_BT_CONFIGS {
+        let Ok(bytes) = fs::read(path) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let (adapter, pairings) = parse_android_pairings(&text);
+        if !pairings.is_empty() {
+            return Some((adapter, pairings));
+        }
+    }
+    None
+}
+
+/// Parse the ini-like `bt_config.conf` AOSP/ColorOS keep under
+/// `/data/misc/bluedroid`. Device sections are named by the remote address;
+/// classic pairings carry a `LinkKey`. LE-only records are left alone.
+fn parse_android_pairings(text: &str) -> (Option<String>, Vec<AndroidPairing>) {
+    let mut adapter = None;
+    let mut pairings = Vec::new();
+    let mut section: Option<String> = None;
+    let mut fields: HashMap<String, String> = HashMap::new();
+    let finish = |section: &Option<String>, fields: &mut HashMap<String, String>, adapter: &mut Option<String>, pairings: &mut Vec<AndroidPairing>| {
+        let Some(name) = section.as_deref() else {
+            fields.clear();
+            return;
+        };
+        if name.eq_ignore_ascii_case("Adapter") {
+            if let Some(address) = fields.get("Address").and_then(|value| normalize_mac(value)) {
+                *adapter = Some(address);
+            }
+        } else if let Some(address) = normalize_mac(name)
+            && let Some(link_key) = fields.get("LinkKey").and_then(|value| normalize_link_key(value))
+        {
+            pairings.push(AndroidPairing {
+                address,
+                name: fields.get("Name").map(|value| clean_config_text(value)).filter(|value| !value.is_empty()),
+                class: fields.get("DevClass").and_then(|value| parse_config_int(value)),
+                link_key,
+                link_key_type: fields.get("LinkKeyType").and_then(|value| parse_config_int(value)).unwrap_or(4) as i32,
+                pin_length: fields
+                    .get("LinkKeyPinLength")
+                    .or_else(|| fields.get("PinLength"))
+                    .and_then(|value| parse_config_int(value))
+                    .unwrap_or(0) as i32,
+            });
+        }
+        fields.clear();
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('[').and_then(|line| line.strip_suffix(']')) {
+            finish(&section, &mut fields, &mut adapter, &mut pairings);
+            section = Some(name.trim().to_string());
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            fields.insert(key.trim().to_string(), value.trim().trim_matches('"').to_string());
+        }
+    }
+    finish(&section, &mut fields, &mut adapter, &mut pairings);
+    (adapter, pairings)
+}
+
+fn clean_config_text(text: &str) -> String {
+    text.trim().trim_matches('"').chars().filter(|c| !c.is_control()).collect()
+}
+
+fn parse_config_int(text: &str) -> Option<u32> {
+    let text = text.trim();
+    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        u32::from_str_radix(hex, 16).ok()
+    } else {
+        text.parse().ok()
+    }
+}
+
+fn normalize_mac(text: &str) -> Option<String> {
+    let hex: String = text.chars().filter(|c| !matches!(c, ':' | '-' | ' ' | '\t')).collect();
+    if hex.len() != 12 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let hex = hex.to_ascii_uppercase();
+    Some((0..6).map(|i| &hex[i * 2..i * 2 + 2]).collect::<Vec<_>>().join(":"))
+}
+
+fn normalize_link_key(text: &str) -> Option<String> {
+    let text = text.trim().trim_matches('"');
+    let text = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")).unwrap_or(text);
+    let hex: String = text.chars().filter(|c| !matches!(c, ':' | '-' | ' ' | '\t')).collect();
+    if hex.len() != 32 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(hex.to_ascii_uppercase())
 }
 
 fn note(text: &str) {
