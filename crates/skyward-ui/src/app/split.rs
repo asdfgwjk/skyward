@@ -1023,11 +1023,11 @@ mod tests {
         // Step down Sidebar to its last item (Root); verify off-screen scroll behavior as well.
         for ms in 1..=30u64 {
             press(&mut app, Key::VolumeDown, 120 + ms * 10);
-            if app.focus_pane() == Pane::Sidebar && app.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Avb))) {
+            if app.focus_pane() == Pane::Sidebar && app.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Root))) {
                 break;
             }
         }
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Avb))));
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Root))));
         app.tick(3000);
         let tb_scroll = app.split.as_ref().unwrap().scroll;
 
@@ -1054,7 +1054,7 @@ mod tests {
             }
         }
         assert_eq!(app.focus_pane(), Pane::Sidebar);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Avb))));
+        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::Open(Screen::Root))));
 
         // Navigate back up to Settings in Sidebar and activate it with Power.
         for ms in 1..=20u64 {
@@ -1132,7 +1132,7 @@ mod tests {
         for ms in 1..=60u64 {
             press(&mut short, Key::VolumeDown, ms * 10);
             if short.focus_pane() == Pane::Sidebar
-                && short.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Avb)))
+                && short.lit().map(|s| s.stop) == Some(Stop::Hit(Action::Open(Screen::Root)))
             {
                 break;
             }
@@ -1141,7 +1141,7 @@ mod tests {
         short.compose(&mut short_out, &f, &i, "12:00", 3000);
         assert_eq!(
             lit(&mut short, &f, &i),
-            Some(Stop::Hit(Action::Open(Screen::Avb)))
+            Some(Stop::Hit(Action::Open(Screen::Root)))
         );
         let reboot = short.lit().unwrap();
         let scroll = short.split.as_ref().unwrap().scroll;

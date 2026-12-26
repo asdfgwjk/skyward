@@ -21,6 +21,44 @@ const MAGISK_MANIFEST: &str = "magisk.conf";
 const KERNELSU_WORK: &str = "/tmp/skyward-kernelsu";
 const MAGISK_WORK: &str = "/tmp/skyward-magisk";
 
+/// The ramdisk entries KernelSU and Magisk add to a boot image.
+const KERNELSU_ENTRIES: [&str; 2] = ["kernelsu.ko", "ksu_config"];
+const MAGISK_ENTRIES: [&str; 2] = [".backup/.magisk", "overlay.d/sbin/magisk.xz"];
+
+/// Whether the boot image of the current slot has any of `entries` in its
+/// ramdisk; none when neither boot nor init_boot could be read. A system
+/// update can bring a stock boot image while the record and /data/adb of
+/// the old root stay behind, so what the image carries is the truth.
+fn root_in_image(entries: &[&str], slot: Option<Slot>) -> Option<bool> {
+    let suffix = match slot {
+        Some(slot) => slot.suffix(),
+        None => suffix_of(None).ok()?,
+    };
+    let mut checked = false;
+    for name in ["boot", "init_boot"] {
+        let path = Path::new(skyward_block::BY_NAME).join(format!("{name}{suffix}"));
+        let Ok(mut file) = File::open(&path) else { continue };
+        let Ok(found) = skyward_install::image::ramdisk_holds(&mut file, |entry| entries.contains(&entry)) else {
+            continue;
+        };
+        checked = true;
+        if found {
+            return Some(true);
+        }
+    }
+    checked.then_some(false)
+}
+
+/// Whether a manager is installed as its record says, with the folder it
+/// keeps in /data/adb standing in where there is no record. Only for a boot
+/// image that could not be read.
+fn recorded_or_in_data(manifest: &str, folder: &str) -> bool {
+    match fs::read_to_string(Path::new(ROOT_DIR).join(manifest)) {
+        Ok(text) => field(&text, "restored").as_deref() != Some("1"),
+        Err(_) => Path::new(folder).exists(),
+    }
+}
+
 pub enum Task {
     InstallKernelSu { kmi: String, slot: Option<Slot>, module: Option<String> },
     InstallKernelSuLatest { kmi: String, slot: Option<Slot>, servers: Servers, module: Option<String>, channel: usize },
@@ -100,10 +138,8 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
     let record = fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)).ok();
     let built_in = kernel_kernelsu();
     let installed = built_in
-        || match &record {
-            Some(text) => field(text, "restored").as_deref() != Some("1"),
-            None => Path::new("/data/adb/ksu").exists(),
-        };
+        || root_in_image(&KERNELSU_ENTRIES, info.slot)
+            .unwrap_or_else(|| recorded_or_in_data(KERNELSU_MANIFEST, "/data/adb/ksu"));
     let has_backup = record.as_deref().is_some_and(backup_present);
     let backup_target = record.as_deref().and_then(recorded_target);
     let version = installed.then(read_version).flatten();
@@ -178,10 +214,8 @@ pub fn magisk_status(info: &skyward_info::DeviceInfo) -> Result<MagiskStatus, St
     let suffix = info.slot.map(Slot::suffix).unwrap_or("");
     let target = magisk_target_name(suffix).to_string();
     let record = fs::read_to_string(Path::new(ROOT_DIR).join(MAGISK_MANIFEST)).ok();
-    let installed = match &record {
-        Some(text) => field(text, "restored").as_deref() != Some("1"),
-        None => Path::new("/data/adb/magisk").exists(),
-    };
+    let installed = root_in_image(&MAGISK_ENTRIES, info.slot)
+        .unwrap_or_else(|| recorded_or_in_data(MAGISK_MANIFEST, "/data/adb/magisk"));
     let has_backup = record.as_deref().is_some_and(backup_present);
     let backup_target = record.as_deref().and_then(recorded_target);
     let version = if installed {
@@ -217,16 +251,11 @@ fn apatch_installed() -> bool {
 }
 
 pub fn installed_root() -> Option<InstalledRoot> {
-    let kernel_su = fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)).ok();
-    let kernel_su = match &kernel_su {
-        Some(text) => field(text, "restored").as_deref() != Some("1"),
-        None => Path::new("/data/adb/ksu").exists(),
-    };
-    let magisk = fs::read_to_string(Path::new(ROOT_DIR).join(MAGISK_MANIFEST)).ok();
-    let magisk = match &magisk {
-        Some(text) => field(text, "restored").as_deref() != Some("1"),
-        None => Path::new("/data/adb/magisk").exists(),
-    };
+    let kernel_su = kernel_kernelsu()
+        || root_in_image(&KERNELSU_ENTRIES, None)
+            .unwrap_or_else(|| recorded_or_in_data(KERNELSU_MANIFEST, "/data/adb/ksu"));
+    let magisk = root_in_image(&MAGISK_ENTRIES, None)
+        .unwrap_or_else(|| recorded_or_in_data(MAGISK_MANIFEST, "/data/adb/magisk"));
     let apatch = apatch_installed();
     match (kernel_su, magisk, apatch) {
         (true, ..) => Some(InstalledRoot::KernelSu),

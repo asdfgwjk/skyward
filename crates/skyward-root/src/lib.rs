@@ -1,6 +1,6 @@
-//! KernelSU's payloads are not carried in this image: the Root manager app is
-//! hidden. The KMI metadata is kept so the hidden manager code still builds;
-//! no LKM or `ksud` bytes are embedded.
+//! The KernelSU payload the PLQ110 recovery may write: the android15-6.6
+//! LKM, and `ksud`, which puts it into a boot image. The other KMI modules
+//! KernelSU ships were removed from this image; the phone's kernel is 6.6.
 //!
 //! The modules are KernelSU's own, from one release, and are redistributed
 //! under its licence beside them. Nothing here runs on the host: the bytes
@@ -62,18 +62,19 @@ macro_rules! kmi {
             android: $android,
             kernel: $kernel,
             target: Target::$target,
-            module: &[],
+            module: include_bytes!(concat!("../assets/kernelsu/", $file)),
         }
     };
 }
 
-/// The one KMI the hidden Root manager would name, for the PLQ110's Android 15
-/// and kernel 6.6; its module bytes are not carried.
-pub static KMIS: &[Kmi] = &[kmi!("android15-6.6", 15, "6.6", InitBoot, "lkm-aarch64-android15-6.6_kernelsu.ko")];
+/// The single LKM in this image, for the PLQ110's Android 15 / kernel 6.6.
+pub static KMIS: &[Kmi] = &[
+    kmi!("android15-6.6", 15, "6.6", InitBoot, "lkm-aarch64-android15-6.6_kernelsu.ko"),
+];
 
-/// `ksud` is not carried in this image.
+/// `ksud` for the phone, which patches a boot image with one of [`KMIS`].
 pub fn ksud() -> &'static [u8] {
-    &[]
+    include_bytes!("../assets/kernelsu/ksud-aarch64-linux-android")
 }
 
 /// The manager is not carried with the recovery: its 14 MB would not fit
@@ -156,14 +157,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_hidden_root_manager_carries_no_payloads() {
+    fn every_kmi_is_a_distinct_elf_module_with_its_own_partition() {
         assert_eq!(KMIS.len(), 1);
         for (i, k) in KMIS.iter().enumerate() {
-            assert!(k.module.is_empty(), "{} carries no payload in this image", k.id);
+            assert!(k.module.starts_with(b"\x7fELF"), "{} is an ELF module", k.id);
             assert_eq!(k.target, Target::for_kernel(k.kernel).unwrap());
             assert!(KMIS[..i].iter().all(|other| other.id != k.id), "{} is named once", k.id);
         }
-        assert!(ksud().is_empty(), "ksud is not carried in this image");
+        assert!(ksud().starts_with(b"\x7fELF"), "ksud is the phone's own program");
         assert!(manager().is_none(), "the manager is taken from storage");
         assert!(magisk().is_none(), "Magisk's payloads are taken from storage");
     }

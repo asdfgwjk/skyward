@@ -27,6 +27,7 @@ pub enum Entry {
     Browser,
     Update,
     Avb,
+    Root,
     Advanced,
     Settings,
     Reboot,
@@ -56,6 +57,7 @@ impl Entry {
             Entry::Browser => "browser",
             Entry::Update => "update",
             Entry::Avb => "avb",
+            Entry::Root => "root",
             Entry::Advanced => "advanced",
             Entry::Settings => "settings",
             Entry::Reboot => "reboot",
@@ -85,6 +87,7 @@ impl Entry {
             "browser" => Entry::Browser,
             "update" => Entry::Update,
             "avb" => Entry::Avb,
+            "root" => Entry::Root,
             "advanced" => Entry::Advanced,
             "settings" => Entry::Settings,
             "reboot" => Entry::Reboot,
@@ -117,6 +120,7 @@ impl Entry {
             Entry::Browser => Screen::BrowserPage,
             Entry::Update => Screen::Update,
             Entry::Avb => Screen::Avb,
+            Entry::Root => Screen::Root,
             Entry::Advanced => Screen::Advanced,
             Entry::Settings => Screen::Settings,
             Entry::Reboot => Screen::Reboot,
@@ -151,6 +155,7 @@ impl Entry {
             Entry::Tasks => l.among("任务", "任務", "Tasks"),
             Entry::Update => l.pick(texts::page::UPDATE),
             Entry::Avb => l.pick(texts::page::AVB),
+            Entry::Root => l.pick(texts::page::ROOT_MANAGER),
             Entry::Advanced => l.pick(texts::page::ADVANCED),
             Entry::Settings => l.pick(texts::page::SETTINGS),
             Entry::Reboot => l.pick(texts::page::REBOOT),
@@ -180,6 +185,7 @@ impl Entry {
             Entry::Tasks => Icon::Clock,
             Entry::Update => Icon::Install,
             Entry::Avb => Icon::Shield,
+            Entry::Root => Icon::Shield,
             Entry::Advanced => Icon::More,
             Entry::Settings => Icon::Gear,
             Entry::Reboot => Icon::Power,
@@ -201,7 +207,7 @@ impl Entry {
             Entry::Record => GREEN,
             Entry::Tasks => GREEN,
             Entry::Fetch | Entry::Browser => BLUE,
-            Entry::Avb => GREEN,
+            Entry::Avb | Entry::Root => GREEN,
             Entry::Settings => SLATE,
             Entry::Reboot => ORANGE,
         }
@@ -250,7 +256,7 @@ pub fn default_sections() -> Vec<Section> {
     vec![
         Section::of("@install", &[Entry::Install, Entry::Backup, Entry::Restore, Entry::Mount, Entry::Decrypt]),
         Section::of("@tools", &[Entry::Tasks, Entry::Files, Entry::Modules, Entry::Partitions, Entry::Usb, Entry::Logs, Entry::Serve, Entry::Fetch, Entry::Browser, Entry::DataApps, Entry::ImageBackup, Entry::Record]),
-        Section::of("@system", &[Entry::Update, Entry::Avb, Entry::Advanced]),
+        Section::of("@system", &[Entry::Update, Entry::Avb, Entry::Root, Entry::Advanced]),
         Section::of("@settings", &[Entry::Settings, Entry::Reboot, Entry::Wipe, Entry::SkywardUpdate]),
     ]
 }
@@ -297,16 +303,16 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         let frame = app.frame(&f, &i);
-        assert!(frame.hits.iter().all(|h| h.action != Action::Open(Screen::Avb)), "a home group starts closed");
+        assert!(frame.hits.iter().all(|h| h.action != Action::Open(Screen::Root)), "a home group starts closed");
         assert!(frame.hits.iter().any(|h| h.action == Action::HomeGroup(HomeGroupId::More)), "the more-tools tile is on the page");
         app.act(Action::HomeGroup(HomeGroupId::More), 0);
         let frame = app.frame(&f, &i);
         let menu = frame.menu.as_ref().expect("the group opens as a pop-up");
-        assert!(menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(Entry::Avb)), "the pop-up lists the entries the home page does not draw itself");
+        assert!(menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(Entry::Root)), "the pop-up lists the entries the home page does not draw itself");
         let mut out = crate::canvas::Canvas::new(W, H);
         app.compose(&mut out, &f, &i, "12:00", 0);
-        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Avb));
-        assert_eq!(app.screen(), Screen::Avb);
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
+        assert_eq!(app.screen(), Screen::Root);
         assert!(app.state.home_group.is_some(), "picking an entry keeps the group open");
         app.act(Action::Back, 0);
         assert_eq!(app.screen(), Screen::Home);
@@ -340,8 +346,8 @@ mod tests {
         let mut out = crate::canvas::Canvas::new(W, H);
         app.compose(&mut out, &f, &i, "12:00", 0);
         app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
-        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Avb));
-        assert_eq!((app.screen(), app.state.home_group.is_some()), (Screen::Avb, true));
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
+        assert_eq!((app.screen(), app.state.home_group.is_some()), (Screen::Root, true));
         assert!(app.home_return.is_some(), "the tile the page came from is remembered");
         app.compose(&mut out, &f, &i, "12:00", 1000);
         app.act(Action::Back, 1000);
@@ -374,7 +380,7 @@ mod tests {
         let mut out = crate::canvas::Canvas::new(W, H);
         app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
         app.compose(&mut out, &f, &i, "12:00", 0);
-        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Avb));
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
         app.compose(&mut out, &f, &i, "12:00", 1000);
         let y = H as f32 / 2.0;
         app.touch(Touch::Down(10.0, y), &f, 1000);
@@ -480,7 +486,7 @@ mod tests {
         app.act(Action::HomeGroup(HomeGroupId::More), 0);
         let frame = app.frame(&f, &i);
         let menu = frame.menu.as_ref().expect("the more-tools tile opens as a pop-up");
-        for entry in [Entry::Avb, Entry::Files, Entry::Browser, Entry::Modules] {
+        for entry in [Entry::Root, Entry::Files, Entry::Browser, Entry::Modules] {
             assert!(
                 menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(entry)),
                 "the pop-up lists {entry:?}"

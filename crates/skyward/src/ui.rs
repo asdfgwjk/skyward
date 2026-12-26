@@ -2445,6 +2445,7 @@ impl<'a> Pages<'a> {
             && !self.app.state.bluetooth_busy
             && !self.app.state.bluetooth_scanning
             && !self.app.state.bluetooth_pairing
+            && !self.app.state.bluetooth_acting
             && self.bt_status_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(10))
             && let Some(worker) = &self.btpair
             && worker.send(btpair::Command::Status).is_ok()

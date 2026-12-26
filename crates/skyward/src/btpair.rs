@@ -4,7 +4,7 @@
 //! numeric confirmation, legacy PIN codes and passkeys can be answered on the
 //! recovery's screen. Other bluetoothctl jobs run once per process.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{ChildStdin, Command as ProcessCommand, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -250,16 +250,31 @@ impl Worker {
 
 fn scan() -> Result<Vec<Device>> {
     // --timeout makes the non-interactive command end even when the scan
-    // would otherwise stay on.
-    let _ = run(&["--timeout", "8", "scan", "on"])?;
+    // would otherwise stay on. Five seconds is enough for a headset that is
+    // in pairing mode, and a shorter wait makes the page useful sooner.
+    let _ = run(&["--timeout", "5", "scan", "on"])?;
     devices()
 }
 
 fn devices() -> Result<Vec<Device>> {
-    let all = device_lines(None)?;
-    let paired = addresses(Some("Paired"));
-    let trusted = addresses(Some("Trusted"));
-    let connected = addresses(Some("Connected"));
+    // Each filter is its own bluetoothctl process. They read the same BlueZ
+    // cache, so ask all four at once rather than waiting for four startups
+    // in a row.
+    let (all, paired, trusted, connected) = std::thread::scope(|scope| {
+        let all = scope.spawn(|| device_lines(None));
+        let paired = scope.spawn(|| addresses(Some("Paired")));
+        let trusted = scope.spawn(|| addresses(Some("Trusted")));
+        let connected = scope.spawn(|| addresses(Some("Connected")));
+        let all = all
+            .join()
+            .map_err(|_| anyhow!("the Bluetooth device query did not finish"))
+            .and_then(|lines| lines);
+        let paired = paired.join().unwrap_or_default();
+        let trusted = trusted.join().unwrap_or_default();
+        let connected = connected.join().unwrap_or_default();
+        (all, paired, trusted, connected)
+    });
+    let all = all?;
     Ok(all
         .into_iter()
         .map(|(address, name)| Device {
@@ -347,13 +362,22 @@ fn status() -> StatusReport {
     } else {
         crate::audio_bridge::volume_state().map(|(volume, muted)| (Some(volume), muted)).unwrap_or((None, false))
     };
-    let media = if connected.is_empty() { None } else { remote_player().map(|(_, status)| status) };
+    let media = if connected.is_empty() {
+        None
+    } else {
+        let addresses: Vec<String> = connected.iter().map(|device| device.address.clone()).collect();
+        remote_player_for(&addresses).map(|(_, status)| status)
+    };
     StatusReport { connected, battery, audio, volume, muted, media }
 }
 
 fn remote_player() -> Option<(String, String)> {
-    let devices = device_lines(Some("Connected")).ok()?;
-    for (address, _) in devices {
+    let addresses: Vec<String> = device_lines(Some("Connected")).ok()?.into_iter().map(|(address, _)| address).collect();
+    remote_player_for(&addresses)
+}
+
+fn remote_player_for(addresses: &[String]) -> Option<(String, String)> {
+    for address in addresses {
         let device = address.replace(':', "_");
         for index in 0..3 {
             let path = format!("/org/bluez/hci0/dev_{device}/player{index}");
@@ -837,13 +861,15 @@ fn send_file_session(
 }
 
 fn connect_only(address: &str) -> Result<bool> {
-    let out = run(&["--timeout", "20", "connect", address])?;
+    let out = run(&["--timeout", "15", "connect", address])?;
     let answer = text(&out);
     Ok(answer.contains("Connection successful") || answer.contains("Already Connected"))
 }
 
 fn connect_device(address: &str) -> Result<()> {
-    let _ = run(&["--timeout", "5", "trust", address]);
+    // Pairing already trusts the device. Trusting it again before every
+    // connection cost another bluetoothctl startup before the headset was
+    // even asked to connect.
     if connect_only(address)? {
         Ok(())
     } else {

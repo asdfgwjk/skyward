@@ -214,10 +214,10 @@ fn half() -> f32 {
 
 /// A section of the home page as its file keeps it: a name and the entries
 /// The tiles every control center starts with, in the order the pages
-/// offer them: the first thirteen, the rest waiting in the tile editing to
+/// offer them: the first fourteen, the rest waiting in the tile editing to
 /// be added.
 fn every_tile() -> Vec<String> {
-    crate::pages::TILES.iter().take(13).map(|tile| tile.id.to_string()).collect()
+    crate::pages::TILES.iter().take(14).map(|tile| tile.id.to_string()).collect()
 }
 
 /// The install page's options.
@@ -345,7 +345,7 @@ impl Settings {
             record_fps: state.record.fps,
             record_format: state.record.format,
             tiles: state.tiles.clone(),
-            tile_schema: 1,
+            tile_schema: 2,
             tile_colors: state.tile_colors.clone(),
             wallpaper_dir: state.wallpaper_dir.clone(),
             wallpaper_file: state.wallpaper_file.clone(),
@@ -463,9 +463,11 @@ impl Settings {
         if (0.2..=1.0).contains(&self.card_opacity) {
             state.card_opacity = self.card_opacity;
         }
-        // The Root manager app is not built into this recovery; no automatic
-        // root patch is kept from an older settings file.
-        state.auto_root = 0;
+        state.auto_root = match self.auto_root.as_str() {
+            "kernelsu" => 1,
+            "magisk" => 2,
+            _ => 0,
+        };
         if (0.0..=1.0).contains(&self.vibration) {
             state.vibration = self.vibration;
         }
@@ -508,7 +510,7 @@ impl Settings {
         state.accent = self.accent.map(|[r, g, b]| (r, g, b));
         if tiles.is_empty() {
             // A list this version does not know, such as one kept before the
-            // tiles were renamed, starts again from the thirteen it starts with.
+            // tiles were renamed, starts again from the fourteen it starts with.
             tiles = every_tile();
         }
         // One older file gets the experimental Bluetooth tile once, in the
@@ -517,6 +519,13 @@ impl Settings {
         if self.tile_schema < 1 && !tiles.iter().any(|id| id == "bt") {
             let at = crate::pages::TILES.iter().position(|t| t.id == "bt").unwrap_or(tiles.len());
             tiles.insert(at.min(tiles.len()), "bt".to_string());
+        }
+        // The Root manager tile came back after the Bluetooth tile; add it
+        // once to a list kept while it was hidden, as with the Bluetooth
+        // tile above.
+        if self.tile_schema < 2 && !tiles.iter().any(|id| id == "root") {
+            let at = crate::pages::TILES.iter().position(|t| t.id == "root").unwrap_or(tiles.len());
+            tiles.insert(at.min(tiles.len()), "root".to_string());
         }
         state.tiles = tiles;
         state.check_signature = self.install.check_signature;
@@ -835,10 +844,27 @@ mod tests {
 
         let mut chosen = Settings::default();
         chosen.tiles.retain(|id| id != "bt");
-        chosen.tile_schema = 1;
+        chosen.tile_schema = 2;
         let mut state = State::default();
         chosen.apply(&mut state);
         assert!(!state.tiles.iter().any(|id| id == "bt"), "removing it later is respected");
+    }
+
+    #[test]
+    fn the_root_tile_is_offered_to_an_old_tile_list_once() {
+        let mut old = Settings::default();
+        old.tiles.retain(|id| id != "root");
+        old.tile_schema = 1;
+        let mut state = State::default();
+        old.apply(&mut state);
+        assert!(state.tiles.iter().any(|id| id == "root"), "an older file gains the Root tile once");
+
+        let mut chosen = Settings::default();
+        chosen.tiles.retain(|id| id != "root");
+        chosen.tile_schema = 2;
+        let mut state = State::default();
+        chosen.apply(&mut state);
+        assert!(!state.tiles.iter().any(|id| id == "root"), "removing it later is respected");
     }
 
     #[test]

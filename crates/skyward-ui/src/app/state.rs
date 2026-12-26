@@ -548,7 +548,7 @@ impl Default for State {
     fn default() -> Self {
         State {
             lang: Lang::Hans,
-            tiles: crate::pages::TILES.iter().take(13).map(|tile| tile.id.to_string()).collect(),
+            tiles: crate::pages::TILES.iter().take(14).map(|tile| tile.id.to_string()).collect(),
             tile_colors: Vec::new(),
             notices: Vec::new(),
             notice_open: None,
