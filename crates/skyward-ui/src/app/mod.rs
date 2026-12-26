@@ -358,6 +358,10 @@ pub enum Screen {
     BluetoothPromptInput,
     /// The files OBEX Object Push received.
     BluetoothFiles,
+    /// The phone's contacts, read through PBAP.
+    BluetoothContacts,
+    /// The phone's messages, read through MAP.
+    BluetoothMessages,
 }
 
 /// How the file manager orders its list.
@@ -795,6 +799,10 @@ pub enum Action {
     BluetoothRefreshFiles,
     /// Choose a local file to send to the Bluetooth device whose page is open.
     BluetoothSendFile,
+    /// Read the phone's contacts over PBAP.
+    BluetoothReadContacts,
+    /// Read the phone's messages over MAP.
+    BluetoothReadMessages,
     /// Open the page that adds a network by hand.
     AddNetwork,
     /// Open the page that sets the address by hand.
@@ -1000,6 +1008,10 @@ pub enum Effect {
     BluetoothMedia { action: BluetoothMediaAction },
     /// Send a file by OBEX Object Push to a device.
     BluetoothSend { address: String, path: String },
+    /// Read a phone's contacts over PBAP.
+    ReadBluetoothContacts { address: String },
+    /// Read a phone's messages over MAP.
+    ReadBluetoothMessages { address: String },
     /// Apply a SIM data switch after the app changed it.
     CellularData,
     /// Power one SIM card slot on or off while the baseband runs.

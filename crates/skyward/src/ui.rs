@@ -2288,6 +2288,38 @@ impl<'a> Pages<'a> {
     /// for something to happen, and what happened is taken in. What the work
     /// under way told comes first, so a touch acts on the page as it now
     /// stands.
+    /// Turn the media buttons a headset sent into the browser's keyboard.
+    /// The AVRCP player writes one small file per button press so a burst of
+    /// presses is not lost while the browser is busy.
+    fn forward_avrcp(&mut self) -> Result<()> {
+        let folder = "/skyward/run/avrcp-media";
+        let Ok(entries) = fs::read_dir(folder) else { return Ok(()) };
+        let mut files: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+            .map(|entry| entry.path())
+            .collect();
+        files.sort();
+        for file in files {
+            let command = fs::read_to_string(&file).unwrap_or_default();
+            let _ = fs::remove_file(&file);
+            for line in command.lines() {
+                let command = line.trim();
+                let key = match command {
+                    "play" | "pause" | "stop" | "toggle" => 32,
+                    "next" => 'N' as u32,
+                    "previous" => 'P' as u32,
+                    _ => continue,
+                };
+                if let Some(browser) = &self.browser {
+                    browser.send(BrowserCmd::Key(key));
+                    skyward_sys::kmsg(&format!("the headset sent {command}; the browser got key {key}")).ok();
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn turn(&mut self, sleeper: &Sleeper, uevents: &uevent::Listener) -> Result<()> {
         let now = monotonic_ms();
         if self.leave_at.is_some_and(|at| now >= at) {
@@ -2356,6 +2388,18 @@ impl<'a> Pages<'a> {
                         }
                         self.app.bluetooth_send_done(result, now);
                     }
+                    btpair::Outcome::ContactsDone { result } => {
+                        if let Err(why) = &result {
+                            skyward_sys::kmsg(&format!("Bluetooth PBAP read failed: {why}")).ok();
+                        }
+                        self.app.set_bluetooth_contacts(result);
+                    }
+                    btpair::Outcome::MessagesDone { result } => {
+                        if let Err(why) = &result {
+                            skyward_sys::kmsg(&format!("Bluetooth MAP read failed: {why}")).ok();
+                        }
+                        self.app.set_bluetooth_messages(result);
+                    }
                     btpair::Outcome::AudioDone { result } => {
                         if let Err(why) = &result {
                             skyward_sys::kmsg(&format!("Bluetooth audio operation failed: {why}")).ok();
@@ -2387,6 +2431,7 @@ impl<'a> Pages<'a> {
             self.bt_status_at = Some(Instant::now());
         }
         self.take_readings(now)?;
+        self.forward_avrcp()?;
         // The boot animation starts the cellular worker before /data opens.
         // Tell it when that happens, and cover requests that do not start
         // the worker during the animation.
@@ -4983,6 +5028,14 @@ impl Pages<'_> {
             Effect::BluetoothSend { address, path } => {
                 let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
                 worker.send(btpair::Command::SendFile { address, path })?;
+            }
+            Effect::ReadBluetoothContacts { address } => {
+                let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
+                worker.send(btpair::Command::Contacts { address })?;
+            }
+            Effect::ReadBluetoothMessages { address } => {
+                let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
+                worker.send(btpair::Command::Messages { address })?;
             }
             Effect::BluetoothConnect { address, name } => {
                 let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;

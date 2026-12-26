@@ -262,6 +262,9 @@ pub struct State {
     pub bluetooth_muted: bool,
     /// The remote AVRCP player's playback state, when BlueZ exposes one.
     pub bluetooth_media: Option<String>,
+    /// The phone's contacts and messages, read through PBAP and MAP.
+    pub bluetooth_contacts: Option<Result<Vec<String>, String>>,
+    pub bluetooth_messages: Option<Result<Vec<String>, String>>,
     /// Whether the WLAN joins the saved networks it finds in reach.
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
@@ -635,6 +638,8 @@ impl Default for State {
             bluetooth_volume: None,
             bluetooth_muted: false,
             bluetooth_media: None,
+            bluetooth_contacts: None,
+            bluetooth_messages: None,
             wlan_auto: true,
             wlan_remember: true,
             static_on: false,

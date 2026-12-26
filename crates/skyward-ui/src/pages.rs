@@ -304,6 +304,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::BluetoothPrompt => bluetooth_prompt(cx),
         Screen::BluetoothPromptInput => bluetooth_prompt_input(cx),
         Screen::BluetoothFiles => bluetooth_files(cx),
+        Screen::BluetoothContacts => bluetooth_contacts(cx),
+        Screen::BluetoothMessages => bluetooth_messages(cx),
         Screen::WlanPassword => wlan_password(cx),
         Screen::WlanNetwork => wlan_network(cx),
         Screen::WlanAdd => wlan_add(cx),
@@ -6496,6 +6498,8 @@ pub fn bluetooth_device(cx: &Ctx) -> Frame {
         connect,
         Row::new(l.among("重命名", "重新命名", "Rename")).icon(BLUE, Icon::Bluetooth),
         Row::new(l.among("发送文件", "傳送檔案", "Send file")).icon(BLUE, Icon::Folder),
+        Row::new(l.among("联系人（PBAP）", "聯絡人（PBAP）", "Contacts (PBAP)")).icon(BLUE, Icon::Phone),
+        Row::new(l.among("短信（MAP）", "簡訊（MAP）", "Messages (MAP)")).icon(BLUE, Icon::Log),
     ];
     let list = widgets::list(&mut c, t, f, y, &actions);
     out.extend(hits(
@@ -6504,6 +6508,8 @@ pub fn bluetooth_device(cx: &Ctx) -> Frame {
             if device.connected { Action::BluetoothDisconnect } else { Action::BluetoothConnect },
             Action::BluetoothRename,
             Action::BluetoothSendFile,
+            Action::BluetoothReadContacts,
+            Action::BluetoothReadMessages,
         ],
     ));
     y = list.bottom;
@@ -6565,6 +6571,87 @@ pub fn bluetooth_files(cx: &Ctx) -> Frame {
     };
     y = widgets::footnote(&mut c, t, f, y, l.among("文件保存在 /sdcard/Bluetooth。", "檔案儲存在 /sdcard/Bluetooth。", "Files are kept in /sdcard/Bluetooth."));
     Frame::new(t, fit(c, t, y), out, title, top)
+}
+
+/// The phone's contacts, as the PBAP helper printed them.
+pub fn bluetooth_contacts(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let title = l.among("联系人", "聯絡人", "Contacts");
+    let mut out = Vec::new();
+    let refresh = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.among("重新读取", "重新讀取", "Read again")).icon(BLUE, Icon::Restore),
+    ]);
+    out.extend(hits(&refresh.rows, &[Action::BluetoothReadContacts]));
+    let mut y = refresh.bottom + t.m.card_gap;
+    y = match &s.bluetooth_contacts {
+        None => widgets::footnote(&mut c, t, f, y, l.among("正在读取手机联系人…", "正在讀取手機聯絡人…", "Reading phone contacts…")),
+        Some(Err(why)) => widgets::footnote(&mut c, t, f, y, why),
+        Some(Ok(lines)) if lines.is_empty() => widgets::footnote(&mut c, t, f, y, l.among("手机没有返回联系人。", "手機沒有傳回聯絡人。", "The phone returned no contacts.")),
+        Some(Ok(lines)) => {
+            let parsed: Vec<(&str, &str)> = lines.iter().map(|line| line.split_once('\t').unwrap_or((line.as_str(), ""))).collect();
+            let rows: Vec<Row> = parsed
+                .iter()
+                .map(|(name, handle)| Row::new(*name).icon(BLUE, Icon::Phone).subtitle(handle).trail(Trail::None))
+                .collect();
+            let list = widgets::list(&mut c, t, f, y, &rows);
+            y = list.bottom;
+            widgets::footnote(&mut c, t, f, y, l.among("从手机电话簿读取。", "從手機電話簿讀取。", "Read from the phone's phonebook."))
+        }
+    };
+    Frame::new(t, fit(c, t, y), out, title.to_string(), top)
+}
+
+/// The phone's messages, as the MAP helper printed them.
+pub fn bluetooth_messages(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let title = l.among("短信", "簡訊", "Messages");
+    let mut out = Vec::new();
+    let refresh = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.among("重新读取", "重新讀取", "Read again")).icon(BLUE, Icon::Restore),
+    ]);
+    out.extend(hits(&refresh.rows, &[Action::BluetoothReadMessages]));
+    let mut y = refresh.bottom + t.m.card_gap;
+    y = match &s.bluetooth_messages {
+        None => widgets::footnote(&mut c, t, f, y, l.among("正在读取手机短信…", "正在讀取手機簡訊…", "Reading phone messages…")),
+        Some(Err(why)) => widgets::footnote(&mut c, t, f, y, why),
+        Some(Ok(lines)) if lines.is_empty() => widgets::footnote(&mut c, t, f, y, l.among("手机没有返回短信。", "手機沒有傳回簡訊。", "The phone returned no messages.")),
+        Some(Ok(lines)) => {
+            let mut titles: Vec<String> = Vec::new();
+            let mut subtitles: Vec<String> = Vec::new();
+            for line in lines {
+                let fields: Vec<&str> = line.splitn(5, '\t').collect();
+                let folder_path = fields.first().copied().unwrap_or("");
+                let folder = folder_path.rsplit('/').next().unwrap_or(folder_path);
+                let subject = fields.get(2).copied().unwrap_or("");
+                let sender = fields.get(3).copied().unwrap_or("");
+                let stamp = fields.get(4).copied().unwrap_or("");
+                let title = if subject.is_empty() { sender.to_string() } else { subject.to_string() };
+                titles.push(title);
+                let mut subtitle = folder.to_string();
+                if !sender.is_empty() {
+                    subtitle.push_str(" · ");
+                    subtitle.push_str(sender);
+                }
+                if !stamp.is_empty() {
+                    subtitle.push_str(" · ");
+                    subtitle.push_str(stamp);
+                }
+                subtitles.push(subtitle);
+            }
+            let rows: Vec<Row> = titles
+                .iter()
+                .zip(&subtitles)
+                .map(|(title, subtitle)| Row::new(title).icon(BLUE, Icon::Log).subtitle(subtitle).trail(Trail::None))
+                .collect();
+            let list = widgets::list(&mut c, t, f, y, &rows);
+            widgets::footnote(&mut c, t, f, list.bottom, l.among("显示短信主题、发件人和时间。", "顯示簡訊主旨、寄件人和時間。", "Shows message subject, sender and time."))
+        }
+    };
+    Frame::new(t, fit(c, t, y), out, title.to_string(), top)
 }
 
 /// A yes/no question from the BlueZ pairing agent, with the passkey the

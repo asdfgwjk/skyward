@@ -1212,6 +1212,8 @@ impl App {
                 self.state.bluetooth_volume = None;
                 self.state.bluetooth_muted = false;
                 self.state.bluetooth_media = None;
+                self.state.bluetooth_contacts = None;
+                self.state.bluetooth_messages = None;
                 self.clear_bluetooth_prompt(now);
             }
         }
@@ -1328,6 +1330,8 @@ mod tests {
             Screen::BluetoothPrompt,
             Screen::BluetoothPromptInput,
             Screen::BluetoothFiles,
+            Screen::BluetoothContacts,
+            Screen::BluetoothMessages,
             Screen::Language,
             Screen::TimeZone,
             Screen::TimeZones(Region::Asia),

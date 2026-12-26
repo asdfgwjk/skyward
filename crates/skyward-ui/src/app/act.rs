@@ -1318,6 +1318,8 @@ impl App {
             Action::BluetoothOpenFiles => return self.bluetooth_open_files(now),
             Action::BluetoothRefreshFiles => return self.bluetooth_refresh_files(),
             Action::BluetoothSendFile => return self.bluetooth_send_start(now),
+            Action::BluetoothReadContacts => return self.bluetooth_read_contacts(now),
+            Action::BluetoothReadMessages => return self.bluetooth_read_messages(now),
             Action::AddNetwork => {
                 self.state.adding = Some(Adding { name: String::new(), security: Security::Open, field: Field::Name, choosing: false });
                 self.state.password.clear();

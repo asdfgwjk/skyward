@@ -351,6 +351,54 @@ impl App {
         vec![Effect::ReadBluetoothFiles]
     }
 
+    /// Read the phone's contacts over PBAP and open the page that lists
+    /// them.
+    pub(super) fn bluetooth_read_contacts(&mut self, now: u64) -> Vec<Effect> {
+        if !self.can_act_on_bluetooth() {
+            return Vec::new();
+        }
+        let Some(address) = self.state.bluetooth_selected.clone() else {
+            self.say(self.state.lang.among("请先打开一个蓝牙设备。", "請先開啟一個藍牙裝置。", "Open a Bluetooth device first."), now);
+            return Vec::new();
+        };
+        self.state.bluetooth_contacts = None;
+        if self.screen() != Screen::BluetoothContacts {
+            self.open(Screen::BluetoothContacts);
+        }
+        vec![Effect::ReadBluetoothContacts { address }]
+    }
+
+    /// Read the phone's messages over MAP and open the page that lists them.
+    pub(super) fn bluetooth_read_messages(&mut self, now: u64) -> Vec<Effect> {
+        if !self.can_act_on_bluetooth() {
+            return Vec::new();
+        }
+        let Some(address) = self.state.bluetooth_selected.clone() else {
+            self.say(self.state.lang.among("请先打开一个蓝牙设备。", "請先開啟一個藍牙裝置。", "Open a Bluetooth device first."), now);
+            return Vec::new();
+        };
+        self.state.bluetooth_messages = None;
+        if self.screen() != Screen::BluetoothMessages {
+            self.open(Screen::BluetoothMessages);
+        }
+        vec![Effect::ReadBluetoothMessages { address }]
+    }
+
+    /// Keep what the PBAP/MAP helper returned.
+    pub fn set_bluetooth_contacts(&mut self, result: Result<Vec<String>, String>) {
+        self.state.bluetooth_contacts = Some(result);
+        if self.screen() == Screen::BluetoothContacts {
+            self.refresh();
+        }
+    }
+
+    pub fn set_bluetooth_messages(&mut self, result: Result<Vec<String>, String>) {
+        self.state.bluetooth_messages = Some(result);
+        if self.screen() == Screen::BluetoothMessages {
+            self.refresh();
+        }
+    }
+
     /// Open the page listing the received files.
     pub(super) fn bluetooth_open_files(&mut self, now: u64) -> Vec<Effect> {
         if !self.state.data.storage_open() {
@@ -677,6 +725,30 @@ mod tests {
         );
         assert_eq!(app.screen(), Screen::Choose(Place::Storage));
         assert_eq!(app.state.bluetooth_send_to.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+    }
+
+    #[test]
+    fn contacts_and_messages_open_their_pages_from_a_device() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        app.set_bluetooth_devices(vec![known("Phone", "AA:BB:CC:DD:EE:FF")], 0);
+        app.act(Action::BluetoothTap(0), 0);
+        assert_eq!(app.screen(), Screen::BluetoothDevice);
+        assert_eq!(
+            app.act(Action::BluetoothReadContacts, 0),
+            vec![Effect::ReadBluetoothContacts { address: "AA:BB:CC:DD:EE:FF".into() }]
+        );
+        assert_eq!(app.screen(), Screen::BluetoothContacts);
+        assert!(app.state.bluetooth_contacts.is_none());
+        app.set_bluetooth_contacts(Ok(vec!["Alice\t1.vcf".into(), "Bob\t2.vcf".into()]));
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+
+        app.back(0);
+        assert_eq!(app.act(Action::BluetoothReadMessages, 0), vec![Effect::ReadBluetoothMessages { address: "AA:BB:CC:DD:EE:FF".into() }]);
+        assert_eq!(app.screen(), Screen::BluetoothMessages);
+        app.set_bluetooth_messages(Ok(vec!["/telecom/msg/inbox\t/org/bluez/obex/client/session1/message1\tHello\tAlice\t2026-01-01T10:00:00".into()]));
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
     }
 
     #[test]

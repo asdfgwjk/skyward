@@ -49,6 +49,7 @@ const OBEXD_LIBRARIES: &str = "/skyward/bluez/musl/lib";
 const OBEXD_ROOT: &str = "/sdcard/Bluetooth";
 const BLUEALSA_PROGRAM: &str = "/usr/bin/bluealsa";
 const BLUEALSA_APLAY_PROGRAM: &str = "/usr/bin/bluealsa-aplay";
+const AVRCP_PLAYER_PROGRAM: &str = "/usr/bin/skyward-avrcp-player";
 const BLUEALSA_LIBRARIES: &str = "/usr/lib/aarch64-linux-gnu";
 const BLUEALSA_STATE: &str = "/var/lib/bluealsa";
 
@@ -169,6 +170,9 @@ impl Controller {
             bridge.stop();
             let _ = close_hal();
             return Err(e);
+        }
+        if let Err(e) = start_avrcp_player() {
+            note(&format!("the AVRCP media player did not start: {e:#}"));
         }
         if let Err(e) = start_obexd() {
             note(&format!("the OBEX file transfer daemon did not start: {e:#}"));
@@ -439,6 +443,17 @@ fn start_bluealsa_player() -> Result<()> {
         &["--loglevel=info", "--pcm=default"],
         "BlueALSA A2DP receiver",
         vec![BLUEALSA_LIBRARIES.to_string()],
+    )
+}
+
+/// Give BlueZ's AVRCP target a local media player. The headset's control
+/// buttons then reach the AERA browser through small command files.
+fn start_avrcp_player() -> Result<()> {
+    start_program(
+        AVRCP_PLAYER_PROGRAM,
+        &[],
+        "AVRCP media player",
+        vec!["/usr/lib/aarch64-linux-gnu".to_string()],
     )
 }
 

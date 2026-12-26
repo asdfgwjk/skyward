@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 const BLUETOOTHCTL: &str = "/usr/bin/bluetoothctl";
 const DBUS_SEND: &str = "/usr/bin/dbus-send";
 const OBEXCTL: &str = "/system/bin/obexctl";
+const OBEX_READER: &str = "/usr/bin/skyward-obex";
 const GLIBC: &str = "/usr/lib/aarch64-linux-gnu";
 
 #[derive(Clone, Debug)]
@@ -51,6 +52,10 @@ pub enum Command {
     Mute { muted: bool },
     /// Send one file over OBEX Object Push.
     SendFile { address: String, path: String },
+    /// Read the phone's contact list over PBAP.
+    Contacts { address: String },
+    /// Read the phone's messages over MAP.
+    Messages { address: String },
     /// Control the remote AVRCP media player.
     Media { action: MediaAction },
     /// Forget which devices were connected before the power change.
@@ -90,6 +95,10 @@ pub enum Outcome {
     AudioDone { result: Result<(), String> },
     /// An OBEX file transfer finished.
     SendDone { result: Result<(), String> },
+    /// A PBAP contact listing finished.
+    ContactsDone { result: Result<Vec<String>, String> },
+    /// A MAP message listing finished.
+    MessagesDone { result: Result<Vec<String>, String> },
     /// One device action finished; the devices are refreshed for the list.
     DeviceDone { address: String, name: String, action: DeviceAction, result: Result<(), String>, devices: Vec<Device> },
 }
@@ -182,6 +191,12 @@ impl Worker {
                         },
                         Command::SendFile { address, path } => Outcome::SendDone {
                             result: send_file(&address, &path).map_err(|e| format!("{e:#}")),
+                        },
+                        Command::Contacts { address } => Outcome::ContactsDone {
+                            result: read_phone(&address, "contacts").map_err(|e| format!("{e:#}")),
+                        },
+                        Command::Messages { address } => Outcome::MessagesDone {
+                            result: read_phone(&address, "messages").map_err(|e| format!("{e:#}")),
                         },
                         Command::Media { action } => {
                             let result = media_control(action).map_err(|e| format!("{e:#}"));
@@ -668,6 +683,26 @@ fn remove_obex_session(transfer: &str) {
         .env("LD_LIBRARY_PATH", GLIBC)
         .stdin(Stdio::null())
         .output();
+}
+
+/// Ask the glibc OBEX helper for contacts or messages. The helper exits
+/// before the worker goes on; a failed session or a phone that was not
+/// reachable is reported through the OBEX error text.
+fn read_phone(address: &str, mode: &str) -> Result<Vec<String>> {
+    let output = ProcessCommand::new(OBEX_READER)
+        .arg(mode)
+        .arg(address)
+        .env("LD_LIBRARY_PATH", GLIBC)
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("start the OBEX {mode} reader"))?;
+    if !output.status.success() {
+        let why = text(&output);
+        let why = why.trim();
+        bail!("{}", if why.is_empty() { format!("the OBEX {mode} reader failed") } else { why.to_string() });
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.lines().filter(|line| !line.trim().is_empty()).map(str::to_string).collect())
 }
 
 fn send_file(address: &str, path: &str) -> Result<()> {
