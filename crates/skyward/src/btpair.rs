@@ -302,7 +302,7 @@ fn scan(target: Option<&str>) -> Result<Vec<Device>> {
     let target = target.map(str::to_ascii_lowercase);
     let mut found = Vec::new();
     for (pass, mode) in ["on", "bredr", "le"].into_iter().enumerate() {
-        let _ = run(&["--timeout", "5", "scan", mode])?;
+        let _ = run_with_timeout(&["--timeout", "5", "scan", mode], Duration::from_secs(8))?;
         found = devices()?;
         let hit = target.as_deref().is_none_or(|address| {
             found.iter().any(|device| device.address.eq_ignore_ascii_case(address))
@@ -356,7 +356,7 @@ fn devices() -> Result<Vec<Device>> {
 /// The devices `bluetoothctl devices` lists, filtered by a Device1
 /// property when `filter` is given, in the order it prints them.
 fn device_lines(filter: Option<&str>) -> Result<Vec<(String, String)>> {
-    let mut args = vec!["--timeout", "5", "devices"];
+    let mut args = vec!["devices"];
     if let Some(filter) = filter {
         args.push(filter);
     }
@@ -403,7 +403,7 @@ fn status() -> StatusReport {
     let mut audio = Vec::new();
     let mut battery = None;
     for (address, name) in lines {
-        let Ok(info) = run(&["--timeout", "3", "info", &address]) else {
+        let Ok(info) = run(&["info", &address]) else {
             connected.push(Device { address, name, paired: false, trusted: false, connected: true, contacts: false, messages: false });
             continue;
         };
@@ -633,7 +633,7 @@ fn pair_interactive(address: &str, name: &str, out: &Sender<Outcome>, answers: &
     if !paired {
         return Ok(false);
     }
-    let _ = run(&["--timeout", "5", "trust", address]);
+    let _ = run(&["trust", address]);
     match connect_only(address) {
         Ok(connected) => Ok(connected),
         Err(e) => {
@@ -945,7 +945,7 @@ fn send_file_session(
 }
 
 fn connect_only(address: &str) -> Result<bool> {
-    let out = run(&["--timeout", "20", "connect", address])?;
+    let out = run_with_timeout(&["connect", address], Duration::from_secs(20))?;
     let answer = text(&out);
     Ok(answer.contains("Connection successful") || answer.contains("Already Connected"))
 }
@@ -962,7 +962,7 @@ fn connect_device(address: &str) -> Result<()> {
 }
 
 fn disconnect_device(address: &str) -> Result<()> {
-    let out = run(&["--timeout", "20", "disconnect", address])?;
+    let out = run_with_timeout(&["disconnect", address], Duration::from_secs(20))?;
     let answer = text(&out);
     if !out.status.success() {
         bail!("{}", useful_line(&answer).unwrap_or_else(|| "the headset did not disconnect".into()));
@@ -971,7 +971,7 @@ fn disconnect_device(address: &str) -> Result<()> {
 }
 
 fn forget_device(address: &str) -> Result<()> {
-    let out = run(&["--timeout", "5", "remove", address])?;
+    let out = run(&["remove", address])?;
     let answer = text(&out);
     if !out.status.success() {
         bail!("{}", useful_line(&answer).unwrap_or_else(|| "BlueZ would not remove it".into()));
@@ -1035,7 +1035,7 @@ fn battery_percent(text: &str) -> Option<u8> {
 }
 
 fn is_paired(address: &str) -> bool {
-    run(&["--timeout", "5", "info", address])
+    run(&["info", address])
         .map(|out| text(&out).contains("Paired: yes"))
         .unwrap_or(false)
 }
@@ -1048,7 +1048,7 @@ struct LinkState {
 }
 
 fn link_state(address: &str) -> LinkState {
-    run(&["--timeout", "5", "info", address])
+    run(&["info", address])
         .map(|out| {
             let text = text(&out);
             let known = text.lines().any(|line| line.trim_start().starts_with("Device ")) && !text.contains("not available");
@@ -1057,14 +1057,67 @@ fn link_state(address: &str) -> LinkState {
         .unwrap_or(LinkState { known: false, paired: false })
 }
 
+/// Run one bluetoothctl command and wait for its own completion, with an
+/// outer bound in case BlueZ does not answer. A command that finishes
+/// quickly is not held until the bound: bluetoothctl's own `--timeout`
+/// option deliberately waits out the whole timeout even after the command
+/// has completed, which made device queries and status checks take five
+/// seconds each. A short bound gives the same protection without the wait.
 fn run(args: &[&str]) -> Result<Output> {
+    run_with_timeout(args, Duration::from_secs(5))
+}
+
+fn run_with_timeout(args: &[&str], limit: Duration) -> Result<Output> {
     let mut command = ProcessCommand::new(BLUETOOTHCTL);
     command
         .args(args)
         .env("LD_LIBRARY_PATH", GLIBC)
         .env("TERM", "xterm-256color")
-        .stdin(Stdio::null());
-    command.output().with_context(|| format!("run bluetoothctl {}", args.join(" ")))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().with_context(|| format!("run bluetoothctl {}", args.join(" ")))?;
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        bail!("bluetoothctl {} gave no output pipe", args.join(" "));
+    };
+    let Some(stderr) = child.stderr.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        bail!("bluetoothctl {} gave no error pipe", args.join(" "));
+    };
+    let out = thread::spawn(move || {
+        let mut stdout = stdout;
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        bytes
+    });
+    let err = thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut bytes = Vec::new();
+        let _ = stderr.read_to_end(&mut bytes);
+        bytes
+    });
+    let until = Instant::now() + limit;
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(status) = child.try_wait().context("wait for bluetoothctl")? {
+            break status;
+        }
+        if Instant::now() >= until {
+            timed_out = true;
+            let _ = child.kill();
+            break child.wait().context("wait for timed-out bluetoothctl")?;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let stdout = out.join().unwrap_or_default();
+    let mut stderr = err.join().unwrap_or_default();
+    if timed_out {
+        stderr.extend_from_slice(format!("\nbluetoothctl timed out after {}s\n", limit.as_secs()).as_bytes());
+    }
+    Ok(Output { status, stdout, stderr })
 }
 
 fn text(out: &Output) -> String {
