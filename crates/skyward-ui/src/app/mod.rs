@@ -2638,7 +2638,9 @@ impl App {
         match hit.action {
             Action::Open(screen) => Some(screen),
             Action::Toggle(Switch::Wlan) => Some(Screen::Wlan),
+            Action::Toggle(Switch::Bluetooth) => Some(Screen::Bluetooth),
             Action::Toggle(Switch::FileTransfer) => Some(Screen::Serve),
+            Action::CellularToggle => Some(Screen::Cellular),
             Action::Sleep => Some(Screen::ScreenOff),
             Action::RecordToggle => Some(Screen::Record),
             _ => None,

@@ -475,6 +475,44 @@ mod tests {
     }
 
     #[test]
+    fn holding_the_bluetooth_and_cellular_tiles_opens_their_pages() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        app.state.bluetooth_on = false;
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let bt = app
+            .frame(&f, &i)
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Toggle(Switch::Bluetooth))
+            .expect("the Bluetooth tile")
+            .rect
+            .centre();
+        app.touch(Touch::Down(bt.0, bt.1), &f, 0);
+        app.tick(600);
+        assert_eq!(app.screen(), Screen::Bluetooth, "a held Bluetooth tile opens its page");
+        assert!(!app.state.bluetooth_on, "the hold does not toggle Bluetooth");
+        app.touch(Touch::Up, &f, 700);
+
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        app.state.cellular = Cellular::Off;
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let cellular = app
+            .frame(&f, &i)
+            .hits
+            .iter()
+            .find(|h| h.action == Action::CellularToggle)
+            .expect("the cellular tile")
+            .rect
+            .centre();
+        app.touch(Touch::Down(cellular.0, cellular.1), &f, 0);
+        app.tick(600);
+        assert_eq!(app.screen(), Screen::Cellular, "a held cellular tile opens its page");
+        assert!(matches!(app.state.cellular, Cellular::Off), "the hold does not start the baseband");
+        app.touch(Touch::Up, &f, 700);
+    }
+
+    #[test]
     fn a_hold_on_a_toggle_tile_opens_its_page() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);

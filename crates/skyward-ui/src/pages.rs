@@ -103,6 +103,8 @@ pub(crate) enum TileAction {
     Record,
     /// The power menu, which is laid over the page rather than opened as one.
     Power,
+    /// Start or stop the experimental cellular baseband.
+    Cellular,
 }
 
 /// A tile of the control center: how the page that chooses the tiles names
@@ -128,8 +130,8 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "apps", icon: Icon::Layers, color: SLATE, action: TileAction::Screen(Screen::DataApps) },
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
     Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Record },
-    Tile { id: "bt", icon: Icon::Bluetooth, color: BLUE, action: TileAction::Screen(Screen::Bluetooth) },
-    Tile { id: "cellular", icon: Icon::Phone, color: GREEN, action: TileAction::Screen(Screen::Cellular) },
+    Tile { id: "bt", icon: Icon::Bluetooth, color: BLUE, action: TileAction::Toggle(Switch::Bluetooth) },
+    Tile { id: "cellular", icon: Icon::Phone, color: GREEN, action: TileAction::Cellular },
     Tile { id: "terminal", icon: Icon::Terminal, color: SLATE, action: TileAction::Screen(Screen::Terminal) },
     Tile { id: "backup", icon: Icon::Backup, color: BLUE, action: TileAction::Screen(Screen::Backup) },
     Tile { id: "restore", icon: Icon::Restore, color: PURPLE, action: TileAction::Screen(Screen::Restore) },
@@ -3646,6 +3648,7 @@ pub fn control(cx: &Ctx) -> Frame {
             TileAction::Sleep => Action::Sleep,
             TileAction::Record => Action::RecordToggle,
             TileAction::Power => Action::PowerMenu,
+            TileAction::Cellular => Action::CellularToggle,
         };
         out.push(Hit { rect: hit, action });
     };

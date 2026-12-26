@@ -859,6 +859,21 @@ mod control_tests {
     }
 
     #[test]
+    fn the_bluetooth_and_cellular_tiles_toggle_on_tap() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Bluetooth), 1000), [Effect::Bluetooth(true)]);
+        assert!(app.state.bluetooth_busy, "the Bluetooth tile starts the controller");
+        assert_eq!(app.screen(), Screen::Control, "the tap stays on the control center");
+
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        app.state.cellular = Cellular::Off;
+        assert_eq!(tap_at(&mut app, &f, &i, Action::CellularToggle, 1000), [Effect::Cellular(true)]);
+        assert!(matches!(app.state.cellular, Cellular::Starting), "the cellular tile starts the baseband");
+        assert_eq!(app.screen(), Screen::Control, "the tap stays on the control center");
+    }
+
+    #[test]
     fn the_control_center_lists_the_tiles_chosen_and_the_page_chooses_them() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
