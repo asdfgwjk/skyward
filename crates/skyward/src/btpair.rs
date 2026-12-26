@@ -22,12 +22,16 @@ pub struct Device {
 pub enum Command {
     Scan,
     Pair { address: String, name: String },
+    /// Ask which connected device reports a battery and how full it is.
+    Status,
 }
 
 pub enum Outcome {
     Devices(Vec<Device>),
     ScanFailed(String),
     PairDone { name: String, result: Result<bool, String>, devices: Vec<Device> },
+    /// The connected audio device's battery, when BlueZ has one.
+    Status { battery: Option<u8> },
 }
 
 pub struct Worker {
@@ -53,6 +57,7 @@ impl Worker {
                             let devices = devices().unwrap_or_default();
                             Outcome::PairDone { name, result, devices }
                         }
+                        Command::Status => Outcome::Status { battery: connected_battery() },
                     };
                     if out_tx.send(outcome).is_err() {
                         break;
@@ -137,6 +142,42 @@ fn pair(address: &str) -> Result<bool> {
     let out = run(&["--timeout", "20", "connect", address])?;
     let answer = text(&out);
     Ok(answer.contains("Connection successful") || answer.contains("Already Connected"))
+}
+
+fn connected_battery() -> Option<u8> {
+    let out = run(&["--timeout", "3", "devices", "Connected"]).ok()?;
+    let listed = text(&out);
+    for line in listed.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("Device ") else { continue };
+        let Some((address, _)) = rest.split_once(' ') else { continue };
+        if address.len() != 17 {
+            continue;
+        }
+        let Ok(info) = run(&["--timeout", "3", "info", address]) else { continue };
+        if let Some(percent) = battery_percent(&text(&info)) {
+            return Some(percent);
+        }
+    }
+    None
+}
+
+/// BlueZ prints the battery as `0x64 (100)` in recent releases and as a
+/// figure in older ones; both forms are read here.
+fn battery_percent(text: &str) -> Option<u8> {
+    let line = text.lines().find(|l| l.trim_start().starts_with("Battery Percentage:"))?;
+    let rest = line.split_once(':')?.1;
+    let value = if let (Some(left), Some(right)) = (rest.find('('), rest.find(')')) {
+        rest[left + 1..right].trim().trim_end_matches('%').parse::<u8>().ok()?
+    } else {
+        let value = rest.trim();
+        let hex = value.strip_prefix("0x").or_else(|| value.strip_prefix("0X"));
+        match hex {
+            Some(hex) => u8::from_str_radix(hex.split_whitespace().next()?, 16).ok()?,
+            None => value.split_whitespace().next()?.parse::<u8>().ok()?,
+        }
+    };
+    Some(value.min(100))
 }
 
 fn is_paired(address: &str) -> bool {

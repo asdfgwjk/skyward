@@ -67,6 +67,9 @@ pub enum Icon {
     Wlan,
     /// The Bluetooth rune: a vertical stroke with the two crossing arms.
     Bluetooth,
+    /// Bluetooth is connected to an audio device whose battery is at this
+    /// tenth: a headset beside a ring filled to the stock level.
+    BluetoothBattery(u8),
     /// A battery, as the stock Settings' battery shows it.
     Battery,
     /// Two phones, the one behind showing round the one in front.
@@ -93,6 +96,9 @@ enum Shape {
     EvenOdd(&'static str),
     /// A line this wide, round at its ends and where it turns.
     Line(&'static str, f32),
+    /// A stroke this wide with square ends and corners, as the status bar's
+    /// Bluetooth battery ring and its bars are drawn.
+    Square(&'static str, f32),
 }
 
 /// A part of a glyph, drawn over the parts before it or cut out of them.
@@ -123,6 +129,141 @@ const BLUETOOTH: &[Part] = &[
     add(Shape::Line("M14,4.6L20.4,9.6L8.1,19.7", 2.0)),
     add(Shape::Line("M14,23.4L20.4,18.4L8.1,8.3", 2.0)),
 ];
+
+// The Bluetooth headset and its battery, from ColorOS's status-bar icons. Paths
+// are scaled from the stock drawable's 24-unit viewport into the 28-unit box
+// the other icons use.
+const BT_BATTERY_OUTLINE: &str = r#"M21,16.917C23.252,16.917 25.083,18.748 25.083,21C25.083,23.252 23.252,25.083 21,25.083C18.748,25.083 16.917,23.252 16.917,21C16.917,18.748 18.748,16.917 21,16.917"#;
+const BT_EAR_RIGHT: &str = r#"M25.667,8.517V6.053C25.667,5.849 25.667,5.747 25.662,5.662C25.569,3.864 24.046,2.426 22.142,2.338C22.052,2.333 21.944,2.333 21.729,2.333C21.371,2.333 21.191,2.333 21.04,2.34C17.867,2.487 15.33,4.884 15.174,7.881C15.167,8.023 15.167,8.192 15.167,8.532V18.323C16.146,16.195 18.255,14.693 20.726,14.589V13.183C20.726,12.539 21.279,12.017 21.96,12.017C24.008,12.017 25.667,10.45 25.667,8.517ZM23.625,5.833C23.625,5.35 23.233,4.958 22.75,4.958C22.267,4.958 21.875,5.35 21.875,5.833V8.75C21.875,9.233 22.267,9.625 22.75,9.625C23.233,9.625 23.625,9.233 23.625,8.75V5.833Z"#;
+const BT_EAR_LEFT: &str = r#"M2.333,8.386V10.85C2.333,12.783 3.992,14.35 6.039,14.35C6.721,14.35 7.274,14.873 7.274,15.517V21.292H12.833V10.865C12.833,10.526 12.833,10.357 12.826,10.214C12.67,7.217 10.133,4.821 6.96,4.674C6.809,4.667 6.629,4.667 6.271,4.667C6.056,4.667 5.948,4.667 5.858,4.671C3.954,4.759 2.431,6.197 2.338,7.995C2.333,8.08 2.333,8.182 2.333,8.386ZM4.375,8.167C4.375,7.684 4.767,7.292 5.25,7.292C5.733,7.292 6.125,7.684 6.125,8.167V11.083C6.125,11.566 5.733,11.958 5.25,11.958C4.767,11.958 4.375,11.566 4.375,11.083V8.167Z"#;
+const BT_EAR_BOTTOM: &str = r#"M10.054,25.667C11.588,25.667 12.833,24.492 12.833,23.042H7.274C7.274,24.492 8.519,25.667 10.054,25.667Z"#;
+const BT_BAR_0: &str = r#"M17.815,19.133L24.185,19.133"#;
+const BT_BAR_1: &str = r#"M17.745,19.763L24.29,19.763"#;
+const BT_BAR_2: &str = r#"M17.617,20.405L24.395,20.405"#;
+const BT_BAR_3: &str = r#"M17.792,21L24.36,21"#;
+const BT_BAR_4: &str = r#"M17.92,21.583L24.5,21.583"#;
+const BT_BAR_5: &str = r#"M17.698,22.4L24.267,22.4"#;
+const BT_BAR_6: &str = r#"M17.85,23.193L24.068,23.193"#;
+const BT_BAR_7: &str = r#"M18.678,23.998L23.322,23.998"#;
+const BT_BAR_8: &str = r#"M19.833,24.5L22.167,24.5"#;
+
+/// One battery level: the headset beside the ring the stock drawable fills.
+const BT_BATTERY_0: &[Part] = &[
+    add(Shape::Square(BT_BATTERY_OUTLINE, 1.4)),
+    add(Shape::EvenOdd(BT_EAR_RIGHT)),
+    add(Shape::EvenOdd(BT_EAR_LEFT)),
+    add(Shape::Fill(BT_EAR_BOTTOM)),
+];
+const BT_BATTERY_1: &[Part] = &[
+    add(Shape::Square(BT_BATTERY_OUTLINE, 1.4)),
+    add(Shape::Square(BT_BAR_8, 0.84)),
+    add(Shape::EvenOdd(BT_EAR_RIGHT)),
+    add(Shape::EvenOdd(BT_EAR_LEFT)),
+    add(Shape::Fill(BT_EAR_BOTTOM)),
+];
+const BT_BATTERY_2: &[Part] = &[
+    add(Shape::Square(BT_BATTERY_OUTLINE, 1.4)),
+    add(Shape::Square(BT_BAR_7, 0.84)),
+    add(Shape::Square(BT_BAR_8, 0.84)),
+    add(Shape::EvenOdd(BT_EAR_RIGHT)),
+    add(Shape::EvenOdd(BT_EAR_LEFT)),
+    add(Shape::Fill(BT_EAR_BOTTOM)),
+];
+const BT_BATTERY_3: &[Part] = &[
+    add(Shape::Square(BT_BATTERY_OUTLINE, 1.4)),
+    add(Shape::Square(BT_BAR_6, 0.84)),
+    add(Shape::Square(BT_BAR_7, 0.84)),
+    add(Shape::Square(BT_BAR_8, 0.84)),
+    add(Shape::EvenOdd(BT_EAR_RIGHT)),
+    add(Shape::EvenOdd(BT_EAR_LEFT)),
+    add(Shape::Fill(BT_EAR_BOTTOM)),
+];
+const BT_BATTERY_4: &[Part] = &[
+    add(Shape::Square(BT_BATTERY_OUTLINE, 1.4)),
+    add(Shape::Square(BT_BAR_5, 0.84)),
+    add(Shape::Square(BT_BAR_6, 0.84)),
+    add(Shape::Square(BT_BAR_7, 0.84)),
+    add(Shape::Square(BT_BAR_8, 0.84)),
+    add(Shape::EvenOdd(BT_EAR_RIGHT)),
+    add(Shape::EvenOdd(BT_EAR_LEFT)),
+    add(Shape::Fill(BT_EAR_BOTTOM)),
+];
+const BT_BATTERY_5: &[Part] = &[
+    add(Shape::Square(BT_BATTERY_OUTLINE, 1.4)),
+    add(Shape::Square(BT_BAR_4, 0.84)),
+    add(Shape::Square(BT_BAR_5, 0.84)),
+    add(Shape::Square(BT_BAR_6, 0.84)),
+    add(Shape::Square(BT_BAR_7, 0.84)),
+    add(Shape::Square(BT_BAR_8, 0.84)),
+    add(Shape::EvenOdd(BT_EAR_RIGHT)),
+    add(Shape::EvenOdd(BT_EAR_LEFT)),
+    add(Shape::Fill(BT_EAR_BOTTOM)),
+];
+const BT_BATTERY_6: &[Part] = &[
+    add(Shape::Square(BT_BATTERY_OUTLINE, 1.4)),
+    add(Shape::Square(BT_BAR_2, 0.84)),
+    add(Shape::Square(BT_BAR_3, 0.84)),
+    add(Shape::Square(BT_BAR_4, 0.84)),
+    add(Shape::Square(BT_BAR_5, 0.84)),
+    add(Shape::Square(BT_BAR_6, 0.84)),
+    add(Shape::Square(BT_BAR_7, 0.84)),
+    add(Shape::Square(BT_BAR_8, 0.84)),
+    add(Shape::EvenOdd(BT_EAR_RIGHT)),
+    add(Shape::EvenOdd(BT_EAR_LEFT)),
+    add(Shape::Fill(BT_EAR_BOTTOM)),
+];
+const BT_BATTERY_7: &[Part] = &[
+    add(Shape::Square(BT_BATTERY_OUTLINE, 1.4)),
+    add(Shape::Square(BT_BAR_1, 0.84)),
+    add(Shape::Square(BT_BAR_2, 0.84)),
+    add(Shape::Square(BT_BAR_3, 0.84)),
+    add(Shape::Square(BT_BAR_4, 0.84)),
+    add(Shape::Square(BT_BAR_5, 0.84)),
+    add(Shape::Square(BT_BAR_6, 0.84)),
+    add(Shape::Square(BT_BAR_7, 0.84)),
+    add(Shape::Square(BT_BAR_8, 0.84)),
+    add(Shape::EvenOdd(BT_EAR_RIGHT)),
+    add(Shape::EvenOdd(BT_EAR_LEFT)),
+    add(Shape::Fill(BT_EAR_BOTTOM)),
+];
+const BT_BATTERY_8: &[Part] = &[
+    add(Shape::Square(BT_BATTERY_OUTLINE, 1.4)),
+    add(Shape::Square(BT_BAR_0, 0.84)),
+    add(Shape::Square(BT_BAR_1, 0.84)),
+    add(Shape::Square(BT_BAR_2, 0.84)),
+    add(Shape::Square(BT_BAR_3, 0.84)),
+    add(Shape::Square(BT_BAR_4, 0.84)),
+    add(Shape::Square(BT_BAR_5, 0.84)),
+    add(Shape::Square(BT_BAR_6, 0.84)),
+    add(Shape::Square(BT_BAR_7, 0.84)),
+    add(Shape::Square(BT_BAR_8, 0.84)),
+    add(Shape::EvenOdd(BT_EAR_RIGHT)),
+    add(Shape::EvenOdd(BT_EAR_LEFT)),
+    add(Shape::Fill(BT_EAR_BOTTOM)),
+];
+const BT_BATTERY_9: &[Part] = &[
+    add(Shape::Fill(BT_BATTERY_OUTLINE)),
+    add(Shape::EvenOdd(BT_EAR_RIGHT)),
+    add(Shape::EvenOdd(BT_EAR_LEFT)),
+    add(Shape::Fill(BT_EAR_BOTTOM)),
+];
+
+static BT_BATTERY_LEVELS: [&[Part]; 10] = [
+    BT_BATTERY_0,
+    BT_BATTERY_1,
+    BT_BATTERY_2,
+    BT_BATTERY_3,
+    BT_BATTERY_4,
+    BT_BATTERY_5,
+    BT_BATTERY_6,
+    BT_BATTERY_7,
+    BT_BATTERY_8,
+    BT_BATTERY_9,
+];
+
+fn bluetooth_battery(level: u8) -> &'static [Part] {
+    BT_BATTERY_LEVELS[level.min(9) as usize]
+}
 
 const WLAN: &[Part] = &[add(Shape::Fill(
     "M11.305,19.161C11.117,18.97 11.023,18.874 10.981,18.739C10.948,18.635 10.949,18.477 10.983,18.374C11.028,18.239 11.104,18.164 11.256,18.014\
@@ -423,6 +564,7 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Shield => (SHIELD, 1.0),
         Icon::Wlan => (WLAN, 1.0),
         Icon::Bluetooth => (BLUETOOTH, 1.0),
+        Icon::BluetoothBattery(level) => (bluetooth_battery(level), 1.0),
         Icon::Battery => (BATTERY, 1.0),
         Icon::Systems => (SYSTEMS, 1.0),
         Icon::KernelSu => (KERNEL_SU, 1.0),
@@ -531,6 +673,10 @@ fn rasterize(parts: &[Part], scale: f32, size: f32) -> Coverage {
                 let stroke = Stroke { width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
                 art.stroke_path(&path(d), &paint, &stroke, at, None);
             }
+            Shape::Square(d, width) => {
+                let stroke = Stroke { width, line_cap: LineCap::Square, line_join: LineJoin::Miter, ..Stroke::default() };
+                art.stroke_path(&path(d), &paint, &stroke, at, None);
+            }
         }
     }
     Coverage { side, alpha: art.pixels().iter().map(|px| px.alpha()).collect() }
@@ -628,6 +774,25 @@ mod tests {
             let (x, y) = ((l + r) / 2.0, (t + b) / 2.0);
             assert!((x - 14.0).abs() <= 0.75 && (y - 14.0).abs() <= 0.75, "{icon:?} stands at {x}, {y}");
         }
+    }
+
+    #[test]
+    fn the_bluetooth_battery_grows_from_the_empty_ring_to_the_full_one() {
+        let mut previous = 0;
+        for level in 0..=9 {
+            let c = drawn(Icon::BluetoothBattery(level));
+            let (l, t, r, b) = ink(&c);
+            assert!(l >= 2.0 && t >= 2.0 && r <= 26.0 && b <= 26.0, "level {level} reaches {l}, {t} to {r}, {b}");
+            let (x, y) = ((l + r) / 2.0, (t + b) / 2.0);
+            assert!((x - 14.0).abs() <= 1.0 && (y - 14.0).abs() <= 1.0, "level {level} stands at {x}, {y}");
+            let covered = c.data.as_chunks::<4>().0.iter().filter(|px| px[0] > 0).count();
+            if level < 9 {
+                assert!(covered > previous || level == 0, "level {level} covers {covered}, not more than {previous}");
+            }
+            previous = covered;
+        }
+        assert!(covers(&drawn(Icon::BluetoothBattery(9)), 21.0, 21.0), "the full ring is filled");
+        assert!(!covers(&drawn(Icon::BluetoothBattery(0)), 21.0, 21.0), "the empty ring is not");
     }
 
     #[test]

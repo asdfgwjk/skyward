@@ -228,6 +228,9 @@ pub struct State {
     pub bluetooth_scanning: bool,
     pub bluetooth_pairing: bool,
     pub bluetooth_error: Option<String>,
+    /// The battery a connected Bluetooth audio device reports, when BlueZ
+    /// has one to give.
+    pub bluetooth_battery: Option<u8>,
     /// Whether the WLAN joins the saved networks it finds in reach.
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
@@ -588,6 +591,7 @@ impl Default for State {
             bluetooth_scanning: false,
             bluetooth_pairing: false,
             bluetooth_error: None,
+            bluetooth_battery: None,
             wlan_auto: true,
             wlan_remember: true,
             static_on: false,

@@ -273,6 +273,17 @@ pub struct Bar<'a> {
     /// The battery's temperature, in tenths of a degree Celsius, which the
     /// bar gives to the tenth.
     pub temp: Option<i32>,
+    /// Bluetooth's mark: the rune while it is on, or the connected audio
+    /// device's battery.
+    pub bluetooth: Option<BluetoothMark>,
+}
+
+/// What the status bar shows of Bluetooth: just the power, or the battery a
+/// connected headset reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BluetoothMark {
+    On,
+    Battery(u8),
 }
 
 /// The two SIM signal marks in the status bar, in the ColorOS 17 stacked
@@ -350,10 +361,21 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
         let (art, ox, oy) = battery(t, f, level, charging.is_some(), battery_right, cy);
         c.lay(&art, ox, oy, 1.0);
     }
+    // The Bluetooth mark stands between the network and the battery.
+    let gap = m.dp(MARK_GAP_DP);
+    if let Some(mark) = bar.bluetooth {
+        let size = m.dp(BLUETOOTH_DP);
+        let right = marks_right - gap;
+        let icon = match mark {
+            BluetoothMark::On => Icon::Bluetooth,
+            BluetoothMark::Battery(level) => Icon::BluetoothBattery(level / 10),
+        };
+        icons::glyph(c, icon, right - size / 2.0, cy, size, ink);
+        marks_right = right - size;
+    }
     // From the battery leftwards: the network's fan, the data partition's
     // lock, the slot's badge, the temperature, and leftmost, as the stock
     // bar keeps it, how fast data goes.
-    let gap = m.dp(MARK_GAP_DP);
     let mut left = marks_right;
     if let Some(w) = &bar.wlan {
         left = wlan_mark(c, t, w, marks_right, cy, ink);
@@ -384,6 +406,9 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
 /// Room between the marks on the bar's right, as the stock bar leaves it
 /// after its network speed and before its battery, in dp.
 const MARK_GAP_DP: f32 = 4.33;
+
+/// The Bluetooth headset and its battery, as the stock bar gives it, in dp.
+const BLUETOOTH_DP: f32 = 18.0;
 
 /// How far the battery moves toward the screen edge, leaving the network
 /// marks where they were so the SIM signal has more room.
@@ -4010,7 +4035,7 @@ mod tests {
         let f = crate::font::bundled();
         let draw = |mark: WlanMark| {
             let mut c = Canvas::filled(1200, 160, t.pal.bg);
-            let bar = Bar { clock: "01:27", notice: false, battery: Some((40, Some(Bolt::Charging))), wlan: Some(mark), cell: None, cell_speed: None, data: None, slot: None, temp: None };
+            let bar = Bar { clock: "01:27", notice: false, battery: Some((40, Some(Bolt::Charging))), wlan: Some(mark), cell: None, cell_speed: None, data: None, slot: None, temp: None, bluetooth: None };
             status_bar(&mut c, &t, &f, &bar, t.pal.status);
             c
         };
@@ -4048,7 +4073,7 @@ mod tests {
         let f = crate::font::bundled();
         let mut c = Canvas::filled(1200, 160, t.pal.bg);
         let wlan = Some(WlanMark { level: 3, receiving: true, sending: true, speed: "0.00".into(), unit: "KB/s" });
-        let bar = Bar { clock: "01:27", notice: false, battery: Some((40, None)), wlan, cell: None, cell_speed: None, data: Some(false), slot: Some("B"), temp: Some(362) };
+        let bar = Bar { clock: "01:27", notice: false, battery: Some((40, None)), wlan, cell: None, cell_speed: None, data: Some(false), slot: Some("B"), temp: Some(362), bluetooth: None };
         status_bar(&mut c, &t, &f, &bar, t.pal.status);
         // Runs of inked columns on the bar's right half, those a few pixels
         // apart taken as one mark.
@@ -4120,7 +4145,7 @@ mod tests {
         let f = crate::font::bundled();
         let draw = |kind| {
             let mut c = Canvas::filled(1200, 160, Rgba::rgb(0, 0, 0));
-            let bar = Bar { clock: "01:27", notice: false, battery: Some((64, Some(kind))), wlan: None, cell: None, cell_speed: None, data: None, slot: None, temp: None };
+            let bar = Bar { clock: "01:27", notice: false, battery: Some((64, Some(kind))), wlan: None, cell: None, cell_speed: None, data: None, slot: None, temp: None, bluetooth: None };
             status_bar(&mut c, &t, &f, &bar, t.pal.status);
             c
         };

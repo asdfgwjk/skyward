@@ -22,7 +22,7 @@ use crate::settings::Settings;
 use crate::term::{self, Term, TermKey};
 use crate::texts;
 use crate::theme::Theme;
-use crate::widgets::{self, Bar, Bolt, Cap, CellMark, Layer, WlanMark};
+use crate::widgets::{self, Bar, BluetoothMark, Bolt, Cap, CellMark, Layer, WlanMark};
 use std::net::Ipv4Addr;
 use skyward_info::DeviceInfo;
 use skyward_install::{Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage, Target as FlashTarget};

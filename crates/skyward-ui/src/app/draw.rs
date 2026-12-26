@@ -65,8 +65,8 @@ fn draw_card_header(c: &mut Canvas, t: &Theme, f: &Fonts, card: &Card, title: &s
 
 impl App {
     /// What the status bar shows, its clock reading `clock`: the battery,
-    /// the network joined, the data partition's lock, the slot the system
-    /// runs from, and the battery's temperature.
+    /// Bluetooth's mark, the network joined, the data partition's lock, the
+    /// slot the system runs from, and the battery's temperature.
     pub fn bar<'a>(&self, clock: &'a str, info: &DeviceInfo) -> Bar<'a> {
         let battery = info.battery.as_ref();
         Bar {
@@ -83,6 +83,10 @@ impl App {
             },
             slot: info.slot.map(Slot::letter),
             temp: battery.and_then(|b| b.temp),
+            bluetooth: self.state.bluetooth_on.then(|| match self.state.bluetooth_battery {
+                Some(level) => BluetoothMark::Battery(level),
+                None => BluetoothMark::On,
+            }),
         }
     }
 
@@ -1201,6 +1205,7 @@ impl App {
             if !on {
                 self.state.bluetooth_scanning = false;
                 self.state.bluetooth_pairing = false;
+                self.state.bluetooth_battery = None;
             }
         }
         let l = self.state.lang;

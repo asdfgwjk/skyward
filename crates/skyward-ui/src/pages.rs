@@ -6292,7 +6292,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
 /// the connection, connects it.
 pub fn bluetooth(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = long_page(cx);
+    let mut c = page(cx);
     let m = &t.m;
     let top = m.content_top;
     let title = l.among("蓝牙", "藍牙", "Bluetooth");
@@ -6334,28 +6334,42 @@ pub fn bluetooth(cx: &Ctx) -> Frame {
     out.push(Hit { rect, action: Action::BluetoothScan });
     y = below;
 
-    if s.bluetooth_devices.is_empty() {
-        let list = widgets::list(&mut c, t, f, y, &[
-            Row::new(l.among("没有发现设备", "沒有發現裝置", "No devices found")).trail(Trail::None),
-        ]);
-        y = list.bottom;
-    } else {
-        let rows: Vec<Row> = s.bluetooth_devices.iter().map(|d| {
-            let name = if d.name.trim().is_empty() { d.address.as_str() } else { d.name.as_str() };
-            Row::new(name).icon(t.pal.accent, Icon::Bluetooth).subtitle(&d.address).trail(Trail::Arrow)
-        }).collect();
-        let list = widgets::list(&mut c, t, f, y, &rows);
-        let actions: Vec<Action> = (0..s.bluetooth_devices.len()).map(Action::BluetoothPair).collect();
-        out.extend(hits(&list.rows, &actions));
-        y = list.bottom;
-    }
-
-    y = widgets::footnote(&mut c, t, f, y, l.among(
+    let hint = l.among(
         "点按设备进行配对；已配对的设备会尝试连接。",
         "點按裝置進行配對；已配對的裝置會嘗試連線。",
         "Tap a device to pair it; a device already paired is connected.",
-    ));
-    Frame::new(t, fit(c, t, y), out, title, top)
+    );
+    let rows = bluetooth_rows(t, f, s, y, hint);
+    Frame { rows: Some(rows), ..Frame::new(t, c, out, title, top) }
+}
+
+/// The device rows and the hint under them, laid out for the virtual list
+/// the pairing page scrolls. `y` is where the section ends. The hint is the
+/// last row; its action falls past the devices, so touching it does nothing.
+fn bluetooth_rows(t: &Theme, f: &Fonts, s: &State, y: f32, hint: &str) -> Rows {
+    let l = s.lang;
+    let mut probe = Canvas::band(t.m.w, 1, 0..1, 0..t.m.w, t.pal.bg);
+    let mut edges = Vec::with_capacity(s.bluetooth_devices.len() + 2);
+    edges.push(y);
+    if s.bluetooth_devices.is_empty() {
+        let row = Row::new(l.among("没有发现设备", "沒有發現裝置", "No devices found")).trail(Trail::None);
+        edges.push(edges.last().copied().unwrap_or(y) + widgets::row_height(&probe, t, f, &row));
+    } else {
+        for d in &s.bluetooth_devices {
+            let row = bluetooth_device_row(d, t.pal.accent);
+            edges.push(edges.last().copied().unwrap_or(y) + widgets::row_height(&probe, t, f, &row));
+        }
+    }
+    let bottom = widgets::footnote(&mut probe, t, f, 0.0, hint).ceil();
+    edges.push(edges.last().copied().unwrap_or(y) + bottom);
+    Rows { edges, action: Some(Action::BluetoothPair) }
+}
+
+/// One device on the pairing page: its name, its address, and the action
+/// of pairing it.
+fn bluetooth_device_row<'a>(device: &'a crate::app::BluetoothDevice, accent: Rgba) -> Row<'a> {
+    let name = if device.name.trim().is_empty() { device.address.as_str() } else { device.name.as_str() };
+    Row::new(name).icon(accent, Icon::Bluetooth).subtitle(&device.address).trail(Trail::Arrow)
 }
 
 pub fn cellular(cx: &Ctx) -> Frame {
@@ -7890,6 +7904,33 @@ pub fn row(screen: Screen, cx: &Ctx, i: usize, c: &mut Canvas) {
                 cx.state.file_selected.contains(&path)
             });
             files::row(c, cx.t, cx.f, cx.state.lang, entry, folder.listed, cx.state.zone(), check);
+        }
+        Screen::Bluetooth => {
+            let devices = &cx.state.bluetooth_devices;
+            let listing = devices.len().max(1);
+            if i < listing {
+                if devices.is_empty() {
+                    let l = cx.state.lang;
+                    let row = Row::new(l.among("没有发现设备", "沒有發現裝置", "No devices found")).trail(Trail::None);
+                    widgets::card_row(c, cx.t, cx.f, &row, true, true);
+                } else {
+                    let row = bluetooth_device_row(&devices[i], cx.t.pal.accent);
+                    widgets::card_row(c, cx.t, cx.f, &row, i == 0, i + 1 == listing);
+                }
+            } else {
+                c.clear(cx.t.pal.bg);
+                widgets::footnote(
+                    c,
+                    cx.t,
+                    cx.f,
+                    0.0,
+                    cx.state.lang.among(
+                        "点按设备进行配对；已配对的设备会尝试连接。",
+                        "點按裝置進行配對；已配對的裝置會嘗試連線。",
+                        "Tap a device to pair it; a device already paired is connected.",
+                    ),
+                );
+            }
         }
         Screen::Installing => widgets::output_row(c, cx.t, cx.f, &cx.state.script_output, i),
         Screen::PartWork => {

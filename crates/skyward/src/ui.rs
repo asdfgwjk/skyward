@@ -1635,6 +1635,8 @@ struct Pages<'a> {
     bluetooth: Option<bt::Worker>,
     /// The pairing page's bluetoothctl worker.
     btpair: Option<btpair::Worker>,
+    /// When the Bluetooth battery query next runs; none means at once.
+    bt_status_at: Option<Instant>,
     scanned_at: Instant,
     /// Asking the update server, and downloading the full package.
     checker: Option<updates::Worker>,
@@ -2026,6 +2028,7 @@ impl<'a> Pages<'a> {
             wlan: None,
             bluetooth: None,
             btpair: None,
+            bt_status_at: None,
             scanned_at: Instant::now(),
             checker: None,
             downloader: None,
@@ -2273,6 +2276,9 @@ impl<'a> Pages<'a> {
                 self.app.bluetooth_done(outcome.on, outcome.result, now);
             }
         }
+        if !self.app.state.bluetooth_on {
+            self.bt_status_at = None;
+        }
         if let Some(worker) = &self.btpair {
             while let Some(outcome) = worker.poll() {
                 match outcome {
@@ -2286,9 +2292,26 @@ impl<'a> Pages<'a> {
                     btpair::Outcome::PairDone { name, result, devices } => {
                         skyward_sys::kmsg(&format!("Bluetooth pair {name}: {result:?}")).ok();
                         self.app.bluetooth_pair_done(name, result, ui_devices(devices), now);
+                        self.bt_status_at = None;
+                    }
+                    btpair::Outcome::Status { battery } => {
+                        if battery != self.app.state.bluetooth_battery {
+                            skyward_sys::kmsg(&format!("Bluetooth battery: {battery:?}")).ok();
+                        }
+                        self.app.set_bluetooth_battery(battery);
                     }
                 }
             }
+        }
+        if self.app.state.bluetooth_on
+            && !self.app.state.bluetooth_busy
+            && !self.app.state.bluetooth_scanning
+            && !self.app.state.bluetooth_pairing
+            && self.bt_status_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(10))
+            && let Some(worker) = &self.btpair
+            && worker.send(btpair::Command::Status).is_ok()
+        {
+            self.bt_status_at = Some(Instant::now());
         }
         self.take_readings(now)?;
         // The boot animation starts the cellular worker before /data opens.

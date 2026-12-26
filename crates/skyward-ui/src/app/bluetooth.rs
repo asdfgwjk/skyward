@@ -65,6 +65,16 @@ impl App {
         }
     }
 
+    /// Keep the connected device's battery from the background query. A
+    /// value that arrives after Bluetooth went off is dropped.
+    pub fn set_bluetooth_battery(&mut self, battery: Option<u8>) {
+        let battery = battery.filter(|_| self.state.bluetooth_on);
+        if self.state.bluetooth_battery != battery {
+            self.state.bluetooth_battery = battery.map(|level| level.min(100));
+            self.refresh();
+        }
+    }
+
     /// Begin the page's scan, unless Bluetooth is off or another request is
     /// already waiting.
     pub(super) fn bluetooth_scan(&mut self) -> Vec<Effect> {
@@ -137,4 +147,35 @@ mod tests {
         assert!(app.act(Action::BluetoothPair(0), 0).is_empty());
         assert!(!app.state.bluetooth_scanning && !app.state.bluetooth_pairing);
     }
+    #[test]
+    fn a_long_device_list_keeps_every_device_in_the_scroll() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        let devices = (0..120)
+            .map(|n| device(&format!("Device {n:03}"), &format!("AA:BB:CC:DD:EE:{:02X}", n % 256)))
+            .collect();
+        app.set_bluetooth_devices(devices, 0);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let frame = app.frame.as_ref().expect("the page made a frame");
+        let rows = frame.rows.as_ref().expect("the device list scrolls by rows");
+        assert_eq!(rows.count(), 121, "120 devices and the hint under them");
+        assert!(rows.bottom() > H as f32 * 3.0, "the list is longer than the old three-screen canvas: {}", rows.bottom());
+        assert_eq!(frame.rows.as_ref().unwrap().action.expect("rows answer touch")(119), Action::BluetoothPair(119));
+    }
+
+    #[test]
+    fn the_status_bar_shows_bluetooth_and_its_battery() {
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        let info = info();
+        assert_eq!(app.bar("12:00", &info).bluetooth, None, "off");
+        app.state.bluetooth_on = true;
+        assert_eq!(app.bar("12:00", &info).bluetooth, Some(BluetoothMark::On), "on");
+        app.set_bluetooth_battery(Some(72));
+        assert_eq!(app.bar("12:00", &info).bluetooth, Some(BluetoothMark::Battery(72)));
+        app.state.bluetooth_on = false;
+        app.set_bluetooth_battery(Some(72));
+        assert_eq!(app.bar("12:00", &info).bluetooth, None, "a late query is dropped");
+    }
+
 }
