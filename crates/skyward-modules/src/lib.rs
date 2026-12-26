@@ -8,20 +8,18 @@ pub mod modprobe;
 /// Where a module source's files are in the recovery: the vendor_boot
 /// ramdisk's modules under /lib/modules, the vendor_dlkm and vendor
 /// partitions where they are mounted, and the kernel's own modules in
-/// system_dlkm.
-///
-/// system_dlkm has two layouts: AOSP's build puts them under
-/// `/system_dlkm/flatten/lib/modules`, while OPLUS's puts them under
-/// `/system_dlkm/lib/modules`. The one that is there is the one used; the
-/// other is named too, so that a phone of either kind finds its modules.
+/// system_dlkm, which may keep them either under `flatten/lib/modules`, as
+/// AOSP builds do, or straight in `lib/modules`, as OPLUS builds do. Both
+/// layouts are named so a phone of either kind finds its modules; the one
+/// that exists is the folder `source_dir` returns.
 pub fn source_dirs(source: &str) -> Result<Vec<PathBuf>> {
     Ok(match source {
         "vendor_boot" => vec![PathBuf::from("/lib/modules")],
         "vendor_dlkm" => vec![PathBuf::from("/vendor_dlkm/lib/modules")],
         "vendor" => vec![PathBuf::from("/vendor/lib/modules")],
         "system_dlkm" => vec![
-            PathBuf::from("/system_dlkm/lib/modules"),
             PathBuf::from("/system_dlkm/flatten/lib/modules"),
+            PathBuf::from("/system_dlkm/lib/modules"),
         ],
         _ => bail!("unknown module source {source:?}"),
     })
@@ -38,6 +36,11 @@ pub fn source_dir(source: &str) -> Result<PathBuf> {
 /// comes from the first of `dirs` that holds it, and its dependencies from
 /// that directory's modules.dep; a module the kernel already has counts as
 /// loaded. Returns the files loaded, dependencies first.
+///
+/// A dependency is looked for in every one of `dirs`, not only in the one
+/// its module came from: a vendor driver asks for a kernel module the vendor
+/// partition does not hold, as the OnePlus Pad 2 Pro's WLAN driver asks for
+/// rfkill, which lives in system_dlkm while the driver lives in vendor_dlkm.
 pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
     let mut loaded = Vec::new();
     for name in names {
@@ -48,20 +51,9 @@ pub fn load(dirs: &[PathBuf], names: &[String]) -> Result<Vec<PathBuf>> {
             .ok_or_else(|| anyhow!("{file} is in none of {dirs:?}"))?;
         let graph = parse_dep(dir)?;
         for m in graph.load_order(std::slice::from_ref(&file)) {
-            // A module's dependencies are not always in the folder its own
-            // modules.dep came from: this phone's cfg80211 is in vendor_dlkm
-            // and lists rfkill, which lives on system_dlkm, so every folder
-            // the configuration named is searched before the file is called
-            // missing.
-            let path = dirs
-                .iter()
-                .find_map(|d| {
-                    let direct = d.join(&m);
-                    if direct.is_file() {
-                        return Some(direct);
-                    }
-                    find_file(d, &m)
-                })
+            let path = graph
+                .resolve_path(&m)
+                .or_else(|| dirs.iter().find_map(|d| ModuleGraph::at(d).resolve_path(&m)))
                 .ok_or_else(|| anyhow!("{m} is listed in {}/modules.dep but missing", dir.display()))?;
             insmod(&path, "")?;
             loaded.push(path);
@@ -109,6 +101,12 @@ fn basename(p: &str) -> String {
 }
 
 impl ModuleGraph {
+    /// A graph that resolves its modules in `dir` alone, for looking up one
+    /// a module of another source asks for.
+    fn at(dir: &Path) -> Self {
+        ModuleGraph { base: dir.to_path_buf(), deps: BTreeMap::new() }
+    }
+
     /// Topologically ordered load list. With an empty `requested`, every module
     /// in the graph is scheduled; otherwise only the requested modules and
     /// their transitive dependencies, dependencies first.
