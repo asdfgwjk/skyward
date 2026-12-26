@@ -968,6 +968,18 @@ pub enum Shot {
     Held,
 }
 
+/// An interaction with its own haptic waveform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HapticScene {
+    Click,
+    Key,
+    Back,
+    Switch,
+    Slider,
+    LongPress,
+    ScreenOff,
+}
+
 /// Work the runtime carries out on the UI's behalf.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
@@ -1047,9 +1059,9 @@ pub enum Effect {
     WlanDhcp,
     /// A short tap of the vibration motor.
     Haptic,
-    /// The motor's two quick ticks as the power key turns the screen off,
-    /// as strong as the phone's own system plays them whatever the
-    /// vibration settings say.
+    /// Feedback for a specific interaction on phones with a haptic profile.
+    HapticScene(HapticScene),
+    /// Feedback as the power key turns the screen off.
     Ticks,
     /// Save what the panel shows as a picture: into the gallery's
     /// screenshots in the owner's shared storage where `storage` says it is
@@ -1947,6 +1959,8 @@ pub struct App {
     pub state: State,
     /// The theme whose colours the frames and cached art were drawn with.
     theme_now: Option<crate::theme::ThemeKind>,
+    detailed_haptics: bool,
+    slider_haptic: Option<(u8, u64)>,
     /// The pages open, the one shown last: each with how far it is
     /// scrolled and where the keys are on it.
     stack: Vec<(Screen, f32, Focus)>,
@@ -2171,6 +2185,10 @@ pub struct App {
 }
 
 impl App {
+    pub fn enable_detailed_haptics(&mut self) {
+        self.detailed_haptics = true;
+    }
+
     pub fn new(start: Screen, w: u32, h: u32, px_per_dp: f32) -> Self {
         let split = crate::theme::is_split(w, h, px_per_dp).then(|| split::Split::new(w, h, px_per_dp));
         let stack = if split.is_some() && start == Screen::Home {
@@ -2182,6 +2200,8 @@ impl App {
         App {
             state: State::default(),
             theme_now: None,
+            detailed_haptics: false,
+            slider_haptic: None,
             stack,
             frame: None,
             spots: None,

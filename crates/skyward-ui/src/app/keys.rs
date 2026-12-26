@@ -118,8 +118,8 @@ impl App {
             self.entering();
         }
         match spot.stop {
-            Stop::Back => self.act(Action::Back, now),
-            Stop::Button(action) => self.act(action, now),
+            Stop::Back => self.activate(Action::Back, now),
+            Stop::Button(action) => self.activate(action, now),
             Stop::Hit(Action::Slider(which)) => {
                 self.adjusting.toggle();
                 if self.adjusting {
@@ -140,14 +140,14 @@ impl App {
                 }
                 Vec::new()
             }
-            Stop::Hit(action) => self.act(action, now),
+            Stop::Hit(action) => self.activate(action, now),
             Stop::Dot(i) if self.state.pattern.last() == Some(&i) => self.drawn(now),
             Stop::Dot(i) => {
                 if self.state.pattern.is_empty() {
                     self.say(l.pick(texts::toast::PATTERN_KEYS), now);
                 }
                 self.join(&self.theme(), i);
-                Vec::new()
+                self.touch_feedback(HapticScene::Key, false).into_iter().collect()
             }
         }
     }
@@ -234,16 +234,18 @@ impl App {
             if let Some(Spot { stop: Stop::Hit(Action::Slider(which)), rect, .. }) = self.lit_on(Pane::Detail) {
                 let level = self.level(which) + if down { -SLIDER_STEP } else { SLIDER_STEP };
                 self.set_level(&self.theme(), which, rect, level);
-                if which == Slider::Vibration && self.state.vibrate {
-                    return vec![Effect::Haptic];
-                }
+                let mut fx: Vec<Effect> = self
+                    .touch_feedback(HapticScene::Slider, which == Slider::Vibration)
+                    .into_iter()
+                    .collect();
                 if which == Slider::BluetoothVolume && self.state.bluetooth_audio {
                     if let Some(volume) = self.state.bluetooth_volume {
-                        return vec![Effect::BluetoothVolume {
+                        fx.push(Effect::BluetoothVolume {
                             percent: (volume * 100.0).round().clamp(0.0, 100.0) as u8,
-                        }];
+                        });
                     }
                 }
+                return fx;
             }
             return Vec::new();
         }

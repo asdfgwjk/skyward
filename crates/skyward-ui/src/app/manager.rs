@@ -250,11 +250,7 @@ impl App {
         self.state.file = Some(entry);
         self.state.asking_delete = false;
         self.open(Screen::FileInfo);
-        if self.state.vibrate {
-            vec![Effect::Haptic]
-        } else {
-            Vec::new()
-        }
+        self.touch_feedback(HapticScene::LongPress, true).into_iter().collect()
     }
 
     /// Whether a list is open under a round button of the bar.
