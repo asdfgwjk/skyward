@@ -362,28 +362,30 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
         let (art, ox, oy) = battery(t, f, level, charging.is_some(), battery_right, cy);
         c.lay(&art, ox, oy, 1.0);
     }
-    // The Bluetooth mark stands between the network and the battery.
     let gap = m.dp(MARK_GAP_DP);
-    if let Some(mark) = bar.bluetooth {
-        let size = m.dp(BLUETOOTH_DP);
-        let right = marks_right - gap;
-        let icon = match mark {
-            BluetoothMark::On => Icon::Bluetooth,
-            BluetoothMark::Connected => Icon::BluetoothHeadset,
-            BluetoothMark::Battery(level) => Icon::BluetoothBattery(level / 10),
-        };
-        icons::glyph(c, icon, right - size / 2.0, cy, size, ink);
-        marks_right = right - size;
-    }
-    // From the battery leftwards: the network's fan, the data partition's
-    // lock, the slot's badge, the temperature, and leftmost, as the stock
-    // bar keeps it, how fast data goes.
+    // From the battery leftwards: the network's fan, the cellular signal,
+    // the Bluetooth mark, the data partition's lock, the slot's badge, the
+    // temperature, and leftmost, as the stock bar keeps it, how fast data
+    // goes.
     let mut left = marks_right;
     if let Some(w) = &bar.wlan {
         left = wlan_mark(c, t, w, marks_right, cy, ink);
     }
     if let Some(mark) = bar.cell {
         left = cell_mark(c, t, f, mark, if bar.wlan.is_some() { left - gap } else { marks_right }, cy, ink);
+    }
+    // Bluetooth stands to the left of the network marks, not between them
+    // and the battery.
+    if let Some(mark) = bar.bluetooth {
+        let size = m.dp(BLUETOOTH_DP);
+        let right = left - gap;
+        let icon = match mark {
+            BluetoothMark::On => Icon::Bluetooth,
+            BluetoothMark::Connected => Icon::BluetoothHeadset,
+            BluetoothMark::Battery(level) => Icon::BluetoothBattery(level / 10),
+        };
+        icons::glyph(c, icon, right - size / 2.0, cy, size, ink);
+        left = right - size;
     }
     if let Some(open) = bar.data {
         let (art, ox, oy, w) = lock_mark(t, open, left - gap, cy, ink);
@@ -4033,8 +4035,9 @@ mod tests {
     #[test]
     fn the_network_joined_shows_in_the_status_bar_where_the_stock_one_does() {
         // The 17 Ultra's bar over its grey page, three pixels a dp, charging:
-        // its fan's ink from 930 to 968 and 59 to 94, its arrows' rows across
-        // 970..979, and the speed's lines from 54 to 71 and 80 to 95, ending
+        // the outward status margins move the group 60 pixels right; the
+        // fan's ink is now 990 to 1028 and 59 to 94, its arrows' rows across
+        // 1030..1039, and the speed's lines from 54 to 71 and 80 to 95, ending
         // 13 pixels short of the fan.
         let t = Theme::light(1200, 2608, 3.0);
         let f = crate::font::bundled();
@@ -4047,14 +4050,14 @@ mod tests {
         let full = WlanMark { level: 3, receiving: true, sending: true, speed: "7.02".into(), unit: "KB/s" };
         let c = draw(full);
         let inked = |p: &[u8]| p[0] < 220;
-        let fan = ink_box(&c, Rect::new(920.0, 40.0, 49.0, 70.0), inked);
-        assert!((fan.0 - 930.0).abs() <= 1.0 && (fan.1 - 59.0).abs() <= 1.0 && (fan.3 - 95.0).abs() <= 1.0, "fan {fan:?}");
+        let fan = ink_box(&c, Rect::new(980.0, 40.0, 49.0, 70.0), inked);
+        assert!((fan.0 - 990.0).abs() <= 1.0 && (fan.1 - 59.0).abs() <= 1.0 && (fan.3 - 95.0).abs() <= 1.0, "fan {fan:?}");
         for row in [85.0, 90.0] {
-            let arrow = ink_box(&c, Rect::new(965.0, row, 20.0, 1.0), |p| p[0] < 200);
-            assert!((arrow.0 - 970.0).abs() <= 1.0 && (arrow.2 - 980.0).abs() <= 1.0, "arrow row {row}: {arrow:?}");
+            let arrow = ink_box(&c, Rect::new(1025.0, row, 20.0, 1.0), |p| p[0] < 200);
+            assert!((arrow.0 - 1030.0).abs() <= 1.0 && (arrow.2 - 1040.0).abs() <= 1.0, "arrow row {row}: {arrow:?}");
         }
-        let figures = ink_box(&c, Rect::new(840.0, 45.0, 85.0, 30.0), inked);
-        let unit = ink_box(&c, Rect::new(840.0, 76.0, 85.0, 24.0), inked);
+        let figures = ink_box(&c, Rect::new(900.0, 45.0, 85.0, 30.0), inked);
+        let unit = ink_box(&c, Rect::new(900.0, 76.0, 85.0, 24.0), inked);
         assert!((figures.1 - 54.0).abs() <= 1.0 && (figures.3 - 72.0).abs() <= 1.0, "figures {figures:?}");
         assert!((unit.1 - 80.0).abs() <= 1.0 && (unit.3 - 96.0).abs() <= 1.0, "unit {unit:?}");
         assert!((fan.0 - figures.2.max(unit.2) - 13.0).abs() <= 1.5, "the speed ends short of the fan: {figures:?} {unit:?}");
@@ -4063,10 +4066,34 @@ mod tests {
         let c = draw(WlanMark { level: 1, receiving: false, sending: false, speed: "0.00".into(), unit: "KB/s" });
         let dim = over(t.pal.battery.empty, t.pal.bg);
         let at = |x: u32, y: u32| Rgba::rgb(c.data[((y * 1200 + x) * 4) as usize], c.data[((y * 1200 + x) * 4 + 1) as usize], c.data[((y * 1200 + x) * 4 + 2) as usize]);
-        assert_eq!(at(954, 62), dim, "the outer arc");
-        assert_eq!(at(954, 75), dim, "the inner arc");
-        assert_eq!(at(954, 88), t.pal.status, "the slice");
-        assert_eq!((at(975, 84), at(975, 91)), (dim, dim), "the arrows");
+        assert_eq!(at(1014, 62), dim, "the outer arc");
+        assert_eq!(at(1014, 75), dim, "the inner arc");
+        assert_eq!(at(1014, 88), t.pal.status, "the slice");
+        assert_eq!((at(1035, 84), at(1035, 91)), (dim, dim), "the arrows");
+    }
+
+    #[test]
+    fn the_bluetooth_mark_stands_to_the_left_of_the_signal() {
+        let t = Theme::dark(1200, 2608, 3.0);
+        let f = crate::font::bundled();
+        let mut c = Canvas::filled(1200, 160, t.pal.bg);
+        let bar = Bar {
+            clock: "01:27",
+            notice: false,
+            battery: None,
+            wlan: None,
+            cell: Some(CellMark { bars: 4, second: None, label: Some("5G") }),
+            cell_speed: None,
+            data: None,
+            slot: None,
+            temp: None,
+            bluetooth: Some(BluetoothMark::On),
+        };
+        status_bar(&mut c, &t, &f, &bar, t.pal.status);
+        let cy = t.m.status_cy as u32;
+        let at = |x: u32, y: u32| c.data[((y * 1200 + x) * 4) as usize] > 60;
+        assert!(at(1131, cy), "the cellular signal is the rightmost mark");
+        assert!(at(1043, cy), "the Bluetooth mark stands to its left");
     }
 
     #[test]
@@ -4143,9 +4170,10 @@ mod tests {
 
     #[test]
     fn the_bolts_stand_past_the_battery_as_the_stock_bar_draws_them() {
-        // The 17 Ultra's bar, three pixels a dp, charging quickly: the stock
-        // bolt covers a quarter of a pixel or more across 1069..1086 and
-        // down 60..94, and its left edge steps right at rows 76 and 85.
+        // The 17 Ultra's bar, three pixels a dp, charging quickly: the
+        // outward status margins move the stock bolt 60 pixels right, so it
+        // covers a quarter of a pixel or more across 1129..1146 and down
+        // 60..94, and its left edge steps right at rows 76 and 85.
         let t = Theme::dark(1200, 2608, 3.0);
         let f = crate::font::bundled();
         let draw = |kind| {
@@ -4160,20 +4188,20 @@ mod tests {
         // The battery and its bolt moved BATTERY_SHIFT_DP toward the edge;
         // start the search past the battery cap so this still measures the
         // bolt itself.
-        let start = 1064 + (BATTERY_SHIFT_DP * 3.0) as u32;
+        let start = 1124 + (BATTERY_SHIFT_DP * 3.0) as u32;
         let steps = |c: &Canvas| -> Vec<u32> {
             let lefts: Vec<(u32, u32)> = (40..120)
-                .filter_map(|y| (start..1100).find(|&x| cover(&c.data[((y * 1200 + x) * 4) as usize..]) > 0.6).map(|x| (y, x)))
+                .filter_map(|y| (start..1160).find(|&x| cover(&c.data[((y * 1200 + x) * 4) as usize..]) > 0.6).map(|x| (y, x)))
                 .collect();
             lefts.windows(2).filter(|w| w[1].1 >= w[0].1 + 3).map(|w| w[1].0).collect()
         };
         let quick = draw(Bolt::Quick);
-        let ink = ink_box(&quick, Rect::new(start as f32, 40.0, 1100.0 - start as f32, 80.0), |p| cover(p) > 0.25);
-        assert_eq!(ink, (1077.0, 60.0, 1094.0, 94.0), "where the shifted stock bolt is");
+        let ink = ink_box(&quick, Rect::new(start as f32, 40.0, 1160.0 - start as f32, 80.0), |p| cover(p) > 0.25);
+        assert_eq!(ink, (1137.0, 60.0, 1154.0, 94.0), "where the shifted stock bolt is");
         assert_eq!(steps(&quick), [76, 85], "two steps where the stock bolt's are");
         let plain = draw(Bolt::Charging);
-        let ink = ink_box(&plain, Rect::new(start as f32, 40.0, 1100.0 - start as f32, 80.0), |p| cover(p) > 0.25);
-        assert!(ink.0 >= 1074.0 && ink.2 <= 1098.0 && ((ink.1 + ink.3) / 2.0 - t.m.status_cy).abs() <= 1.0, "in the same box: {ink:?}");
+        let ink = ink_box(&plain, Rect::new(start as f32, 40.0, 1160.0 - start as f32, 80.0), |p| cover(p) > 0.25);
+        assert!(ink.0 >= 1134.0 && ink.2 <= 1158.0 && ((ink.1 + ink.3) / 2.0 - t.m.status_cy).abs() <= 1.0, "in the same box: {ink:?}");
         assert_eq!(steps(&plain).len(), 1, "one step while the charger charges as it may");
     }
 
