@@ -1,7 +1,7 @@
 //! The experimental Bluetooth controller, through the vendor Bluetooth HAL.
-//! It brings up hci0, starts BlueZ and its D-Bus, and runs the OBEX daemon
-//! for Object Push file transfer. Pairing is done from the terminal with
-//! bluetoothctl; audio and a Bluetooth settings page are still to come.
+//! It brings up hci0, starts BlueZ and its D-Bus, and runs the audio and OBEX
+//! daemons. Pairing, the device page, audio, OBEX, PBAP/MAP and AVRCP are
+//! driven from the UI and the workers beside it.
 
 use anyhow::{Context, Result, bail};
 use skyward_binder::driver::Binder;
@@ -13,7 +13,7 @@ use skyward_config::DeviceConfig;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,6 +52,11 @@ const BLUEALSA_APLAY_PROGRAM: &str = "/usr/bin/bluealsa-aplay";
 const AVRCP_PLAYER_PROGRAM: &str = "/usr/bin/skyward-avrcp-player";
 const BLUEALSA_LIBRARIES: &str = "/usr/lib/aarch64-linux-gnu";
 const BLUEALSA_STATE: &str = "/var/lib/bluealsa";
+/// Pairing keys and device cache kept across recovery starts. The recovery
+/// root is a ramdisk, so BlueZ's own /var/lib/bluetooth would start empty
+/// every reboot; the persist partition is small, permanent and available
+/// before the data partition.
+const BLUEZ_STORAGE: &str = "/mnt/vendor/persist/skyward/bluetooth";
 
 /// The methods of IBluetoothHci, in the order it declares them, and of
 /// IBluetoothHciCallbacks.
@@ -507,13 +512,52 @@ fn start_obexd() -> Result<()> {
     }
 }
 
+/// Point BlueZ's storage at the persist partition when it is there, so a
+/// paired headset can be found again after a recovery restart. If persist
+/// is missing the old ramdisk folder still works for this boot.
+fn prepare_bluez_storage() -> Result<()> {
+    let link = Path::new("/var/lib/bluetooth");
+    let store = Path::new(BLUEZ_STORAGE);
+    if let Err(e) = fs::create_dir_all(store) {
+        skyward_sys::kmsg(&format!("Bluetooth pairings cannot be kept on persist: {e:#}")).ok();
+        fs::create_dir_all(link).with_context(|| format!("make {}", link.display()))?;
+        return Ok(());
+    }
+    match fs::symlink_metadata(link) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            if fs::read_link(link).ok().as_deref() == Some(store) {
+                return Ok(());
+            }
+            fs::remove_file(link).with_context(|| format!("replace {}", link.display()))?;
+        }
+        Ok(meta) if meta.is_dir() => {
+            if fs::read_dir(link)?.next().is_some() {
+                skyward_sys::kmsg("Bluetooth pairings in the ramdisk are left there for this start").ok();
+                return Ok(());
+            }
+            fs::remove_dir(link).with_context(|| format!("remove {}", link.display()))?;
+        }
+        Ok(_) => {
+            fs::remove_file(link).with_context(|| format!("remove {}", link.display()))?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("look at {}", link.display())),
+    }
+    if let Err(e) = symlink(store, link) {
+        skyward_sys::kmsg(&format!("Bluetooth pairings stay in the ramdisk: {e:#}")).ok();
+        fs::create_dir_all(link).with_context(|| format!("make {}", link.display()))?;
+    }
+    Ok(())
+}
+
 /// Start the system bus and the BlueZ daemon after hci0 exists. The
 /// Debian BlueZ programs run on the bundle's own glibc and libraries, so
 /// their services get no library path of the recovery's.
 fn start_bluez() -> Result<()> {
-    for dir in ["/run/dbus", "/run/udev", "/var/run", "/var/lib/bluetooth"] {
+    for dir in ["/run/dbus", "/run/udev", "/var/run", "/var/lib"] {
         fs::create_dir_all(dir).with_context(|| format!("make {dir}"))?;
     }
+    prepare_bluez_storage()?;
     let bluez_libraries = vec!["/usr/lib/aarch64-linux-gnu".to_string()];
     start_program(
         DBUS_PROGRAM,

@@ -204,6 +204,15 @@ impl App {
         }
     }
 
+    /// Remember the audio device to connect again after a start.
+    pub fn set_bluetooth_last(&mut self, address: Option<String>) {
+        if let Some(address) = address
+            && self.state.bluetooth_last.as_deref() != Some(address.as_str())
+        {
+            self.state.bluetooth_last = Some(address);
+        }
+    }
+
     /// The device whose page is open, looked up by address so it follows
     /// scans and renames.
     pub(super) fn opened_bluetooth_device(&self) -> Option<&BluetoothDevice> {
@@ -251,6 +260,9 @@ impl App {
         }
         self.state.bluetooth_acting = true;
         self.state.bluetooth_error = None;
+        if matches!(job, BluetoothJob::Connect) {
+            self.state.bluetooth_last = Some(device.address.clone());
+        }
         self.refresh();
         let (address, name) = (device.address, device.name);
         vec![match job {
@@ -441,6 +453,12 @@ impl App {
         self.state.bluetooth_devices = devices;
         self.state.bluetooth_error = result.as_ref().err().cloned();
         let l = self.state.lang;
+        if result.is_ok()
+            && matches!(job, BluetoothJob::Forget)
+            && self.state.bluetooth_last.as_deref() == Some(address.as_str())
+        {
+            self.state.bluetooth_last = None;
+        }
         let text = match (job, &result) {
             (BluetoothJob::Connect, Ok(())) => l.among(format!("蓝牙已连接：{name}"), format!("藍牙已連線：{name}"), format!("Bluetooth connected: {name}")),
             (BluetoothJob::Connect, Err(why)) => l.among(format!("蓝牙连接失败：{why}"), format!("藍牙連線失敗：{why}"), format!("Bluetooth connection failed: {why}")),
@@ -559,6 +577,20 @@ mod tests {
         app.set_bluetooth_devices(vec![device("Phone", "AA:BB:CC:DD:EE:FF")], 1000);
         assert!(!app.state.bluetooth_scanning);
         assert_eq!(app.screen(), Screen::Bluetooth);
+    }
+
+    #[test]
+    fn connecting_and_forgetting_keep_the_last_device() {
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        app.set_bluetooth_devices(vec![known("Phone", "AA:BB:CC:DD:EE:FF")], 0);
+        app.act(Action::BluetoothTap(0), 0);
+        app.act(Action::BluetoothConnect, 0);
+        assert_eq!(app.state.bluetooth_last.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+        app.set_bluetooth_last(Some("11:22:33:44:55:66".into()));
+        assert_eq!(app.state.bluetooth_last.as_deref(), Some("11:22:33:44:55:66"));
+        app.bluetooth_device_done("11:22:33:44:55:66".into(), "Headset".into(), BluetoothJob::Forget, Ok(()), Vec::new(), 0);
+        assert_eq!(app.state.bluetooth_last, None, "a forgotten device is not reconnected");
     }
 
     #[test]

@@ -72,6 +72,14 @@ pub struct Settings {
     pub remember_password: bool,
     /// Whether the WLAN was on at the last start, and is turned on again.
     pub wlan: bool,
+    /// Whether the experimental Bluetooth controller was on at the last
+    /// start, and is turned on again.
+    #[serde(default)]
+    pub bluetooth: bool,
+    /// The Bluetooth audio device connected last, to connect again at a
+    /// start once the controller is up.
+    #[serde(default)]
+    pub bluetooth_device: Option<String>,
     /// Whether the WLAN joins the saved networks it finds in reach.
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
@@ -167,6 +175,14 @@ impl Default for Browser {
     fn default() -> Self {
         Browser { zoom_percent: 100, pinch: true, desktop: false }
     }
+}
+
+/// Whether `text` is a Bluetooth address (`AA:BB:CC:DD:EE:FF`).
+fn bluetooth_address(text: &str) -> bool {
+    text.len() == 17
+        && text.as_bytes().iter().enumerate().all(|(i, b)| {
+            if i % 3 == 2 { *b == b':' } else { b.is_ascii_hexdigit() }
+        })
 }
 
 /// How dark a wallpaper starts out, so the clock reads on it.
@@ -296,6 +312,8 @@ impl Settings {
             double_tap: state.double_tap,
             remember_password: state.remember_password,
             wlan: state.wlan_on,
+            bluetooth: state.bluetooth_on,
+            bluetooth_device: state.bluetooth_last.clone(),
             wlan_auto: state.wlan_auto,
             wlan_remember: state.wlan_remember,
             wlan_static: state.static_on.then(|| state.static_ip.clone()),
@@ -431,6 +449,8 @@ impl Settings {
         state.double_tap = self.double_tap;
         state.remember_password = self.remember_password;
         state.wlan_on = self.wlan;
+        state.bluetooth_on = self.bluetooth;
+        state.bluetooth_last = self.bluetooth_device.clone().filter(|address| bluetooth_address(address));
         state.wlan_auto = self.wlan_auto;
         state.wlan_remember = self.wlan_remember;
         state.static_on = self.wlan_static.is_some();
@@ -647,6 +667,8 @@ mod tests {
             file_transfer: false,
             adb: false,
             wlan_on: true,
+            bluetooth_on: true,
+            bluetooth_last: Some("AA:BB:CC:DD:EE:FF".into()),
             check_signature: true,
             keep_recovery: false,
             backup: [false, true, true, true, false],
@@ -782,6 +804,24 @@ mod tests {
         let mut state = State::default();
         kept.settings().unwrap().apply(&mut state);
         assert!(!state.adb && state.file_transfer, "and the switch shows it");
+    }
+
+    #[test]
+    fn bluetooth_keeps_its_power_and_last_audio_device() {
+        let mut state = State::default();
+        state.bluetooth_on = true;
+        state.bluetooth_last = Some("7C:AF:A0:C6:23:81".into());
+        let kept = Settings::read(&Settings::of(&state).text()).unwrap();
+        let mut back = State::default();
+        kept.apply(&mut back);
+        assert!(back.bluetooth_on, "the Bluetooth controller starts again");
+        assert_eq!(back.bluetooth_last.as_deref(), Some("7C:AF:A0:C6:23:81"));
+
+        let mut bad = Settings::default();
+        bad.bluetooth_device = Some("not an address".into());
+        let mut state = State::default();
+        bad.apply(&mut state);
+        assert_eq!(state.bluetooth_last, None, "a malformed address is not kept");
     }
 
     #[test]

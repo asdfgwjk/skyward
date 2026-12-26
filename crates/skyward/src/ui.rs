@@ -2278,6 +2278,12 @@ impl<'a> Pages<'a> {
         // thread; it does nothing until the control center's switch asks.
         self.bluetooth = Some(bt::Worker::start(cfg.clone())?);
         self.btpair = Some(btpair::Worker::start()?);
+        // The controller was on at the last start: bring it up again,
+        // rather than waiting for a tap on its switch.
+        if !self.fastboot && self.app.state.bluetooth_on {
+            self.app.state.bluetooth_busy = true;
+            self.bluetooth.as_ref().context("the Bluetooth controller worker is not running")?.send(bt::Command::On)?;
+        }
         self.scanned_at = Instant::now();
         self.app.state.update_server = cfg.update.is_some();
         self.drive_at = Instant::now();
@@ -2336,9 +2342,16 @@ impl<'a> Pages<'a> {
         self.tick(now)?;
         if let Some(worker) = &self.bluetooth {
             while let Some(outcome) = worker.poll() {
+                let on = outcome.on;
+                let powered = outcome.result.is_ok();
                 self.app.bluetooth_done(outcome.on, outcome.result, now);
+                let reconnect = if on && powered { self.app.state.bluetooth_last.clone() } else { None };
                 if let Some(pairing) = &self.btpair {
                     pairing.send(btpair::Command::Reset).ok();
+                    if let Some(address) = reconnect {
+                        skyward_sys::kmsg(&format!("Bluetooth reconnecting {address}")).ok();
+                        pairing.send(btpair::Command::Reconnect { address }).ok();
+                    }
                 }
                 self.bt_status_at = None;
             }
@@ -2370,10 +2383,11 @@ impl<'a> Pages<'a> {
                         };
                         self.app.bluetooth_pair_prompt(name, prompt);
                     }
-                    btpair::Outcome::Status { connected, battery, audio, volume, muted, media } => {
+                    btpair::Outcome::Status { connected, battery, audio, audio_address, volume, muted, media } => {
                         if battery != self.app.state.bluetooth_battery {
                             skyward_sys::kmsg(&format!("Bluetooth battery: {battery:?}")).ok();
                         }
+                        self.app.set_bluetooth_last(audio_address);
                         self.app.set_bluetooth_status(ui_devices(connected), battery, audio, volume, muted, media);
                     }
                     btpair::Outcome::MediaDone { result, media } => {
@@ -2405,6 +2419,13 @@ impl<'a> Pages<'a> {
                             skyward_sys::kmsg(&format!("Bluetooth audio operation failed: {why}")).ok();
                         }
                         self.app.bluetooth_audio_done(result, now);
+                    }
+                    btpair::Outcome::ReconnectDone { address, result } => {
+                        match &result {
+                            Ok(()) => skyward_sys::kmsg(&format!("Bluetooth reconnected {address}")).ok(),
+                            Err(why) => skyward_sys::kmsg(&format!("Bluetooth reconnect failed for {address}: {why}")).ok(),
+                        };
+                        self.bt_status_at = None;
                     }
                     btpair::Outcome::DeviceDone { address, name, action, result, devices } => {
                         let job = match action {
@@ -2506,8 +2527,9 @@ impl<'a> Pages<'a> {
         self.offer_storage(now)
     }
 
-    /// What time passing asks for: the motor's clicks and ticks, and the
-    /// status bar's clock drawn again as its minute turns.
+    /// What time passing asks for: a held tile's page and what it reads, the
+    /// motor's clicks and ticks, the power menu, and the status bar's clock
+    /// drawn again as its minute turns.
     /// Map a second finger on the browser page to the page's own
     /// coordinates, leaving the menu and the keyboard to the first finger.
     fn browser_page_point(&self, x: f32, y: f32) -> Option<(i32, i32)> {
@@ -2613,15 +2635,14 @@ impl<'a> Pages<'a> {
     }
 
     fn tick(&mut self, now: u64) -> Result<()> {
-        for fx in self.app.tick(now) {
-            match fx {
-                Effect::Haptic => self.click()?,
-                // The power key held past its wait for volume down turns
-                // the screen off.
-                Effect::Ticks => self.ticks()?,
-                other => unreachable!("time passing asks for nothing but the motor, not {other:?}"),
-            }
-        }
+        // Time passing normally asks only for the motor, but a long press
+        // on a control-center tile also opens its page and can ask for that
+        // page's readings (mounts, partitions, a Bluetooth scan, and so on).
+        // Carry every effect out the same way an input does; treating only
+        // the motor as possible here used to abort the recovery on such a
+        // long press.
+        let effects = self.app.tick(now);
+        self.carry_out(effects, now)?;
         let unix = unix_now()?;
         self.app.set_now(unix);
         let time = skyward_ui::fmt::clock(unix, self.app.state.zone());

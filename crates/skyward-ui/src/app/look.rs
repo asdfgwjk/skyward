@@ -475,6 +475,53 @@ mod tests {
     }
 
     #[test]
+    fn holding_a_page_tile_returns_what_the_page_reads() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let mount = app
+            .frame(&f, &i)
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Open(Screen::Mount))
+            .expect("the Mount tile")
+            .rect
+            .centre();
+        app.touch(Touch::Down(mount.0, mount.1), &f, 0);
+        let fx = app.tick(600);
+        assert!(fx.iter().any(|fx| matches!(fx, Effect::ReadMounts)), "the Mount page is read: {fx:?}");
+
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        app.state.bluetooth_on = true;
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let bt = app
+            .frame(&f, &i)
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Toggle(Switch::Bluetooth))
+            .expect("the Bluetooth tile")
+            .rect
+            .centre();
+        app.touch(Touch::Down(bt.0, bt.1), &f, 0);
+        let fx = app.tick(600);
+        assert!(fx.iter().any(|fx| matches!(fx, Effect::BluetoothScan)), "the Bluetooth page scans: {fx:?}");
+
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
+        let partitions = app
+            .frame(&f, &i)
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Open(Screen::Partitions))
+            .expect("the Partitions tile")
+            .rect
+            .centre();
+        app.touch(Touch::Down(partitions.0, partitions.1), &f, 0);
+        let fx = app.tick(600);
+        assert!(fx.iter().any(|fx| matches!(fx, Effect::ReadPartitions)), "the Partitions page is read: {fx:?}");
+    }
+
+    #[test]
     fn holding_the_bluetooth_and_cellular_tiles_opens_their_pages() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);

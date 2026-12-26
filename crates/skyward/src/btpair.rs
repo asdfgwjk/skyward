@@ -58,6 +58,9 @@ pub enum Command {
     Messages { address: String },
     /// Control the remote AVRCP media player.
     Media { action: MediaAction },
+    /// Connect the audio device that was connected last, after the
+    /// controller has come up again.
+    Reconnect { address: String },
     /// Forget which devices were connected before the power change.
     Reset,
 }
@@ -88,7 +91,7 @@ pub enum Outcome {
     PairPrompt { name: String, prompt: Prompt },
     /// The connected devices, whether any is an audio device, and the audio
     /// device's battery, volume and mute state where BlueALSA knows them.
-    Status { connected: Vec<Device>, battery: Option<u8>, audio: bool, volume: Option<u8>, muted: bool, media: Option<String> },
+    Status { connected: Vec<Device>, battery: Option<u8>, audio: bool, audio_address: Option<String>, volume: Option<u8>, muted: bool, media: Option<String> },
     /// A remote AVRCP media command finished, with the state that followed.
     MediaDone { result: Result<(), String>, media: Option<String> },
     /// A volume or mute command finished.
@@ -101,6 +104,8 @@ pub enum Outcome {
     MessagesDone { result: Result<Vec<String>, String> },
     /// One device action finished; the devices are refreshed for the list.
     DeviceDone { address: String, name: String, action: DeviceAction, result: Result<(), String>, devices: Vec<Device> },
+    /// The remembered audio device was asked to connect again.
+    ReconnectDone { address: String, result: Result<(), String> },
 }
 
 pub struct Worker {
@@ -163,6 +168,7 @@ impl Worker {
                                 connected: report.connected.clone(),
                                 battery: report.battery,
                                 audio: !report.audio.is_empty(),
+                                audio_address: report.audio.first().cloned(),
                                 volume: report.volume,
                                 muted: report.muted,
                                 media: report.media,
@@ -214,6 +220,10 @@ impl Worker {
                             let devices = devices().unwrap_or_default();
                             Outcome::DeviceDone { address, name, action, result, devices }
                         }
+                        Command::Reconnect { address } => Outcome::ReconnectDone {
+                            address: address.clone(),
+                            result: connect_device(&address).map_err(|e| format!("{e:#}")),
+                        },
                         Command::Reset => {
                             drop(answer_tx.take());
                             connected_before.clear();
