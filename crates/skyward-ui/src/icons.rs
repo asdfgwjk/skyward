@@ -65,14 +65,20 @@ pub enum Icon {
     Shield,
     /// The WLAN's fan, as the stock Settings' WLAN shows it.
     Wlan,
+    /// The outer arc, inner arc and dot of the stock Wi-Fi signal icon.
+    /// The status bar draws them separately, lighting them by signal.
+    WlanOuter,
+    WlanInner,
+    WlanDot,
     /// The Bluetooth rune: a vertical stroke with the two crossing arms.
     Bluetooth,
     /// Bluetooth is connected to an audio device whose battery is at this
     /// tenth: a headset beside a ring filled to the stock level.
     BluetoothBattery(u8),
-    /// Bluetooth is connected to an audio device that reports no battery:
-    /// a headset without the battery ring.
-    BluetoothHeadset,
+    /// Bluetooth is connected to a device that reports no battery: the
+    /// stock `stat_sys_data_bluetooth_connected` phone with the rune cut
+    /// out of it.
+    BluetoothConnected,
     /// A battery, as the stock Settings' battery shows it.
     Battery,
     /// Two phones, the one behind showing round the one in front.
@@ -276,11 +282,15 @@ fn bluetooth_battery(level: u8) -> &'static [Part] {
     BT_BATTERY_LEVELS[level.min(9) as usize]
 }
 
-/// The headset the battery drawable pairs with the ring, without the ring.
-const BT_HEADSET: &[Part] = &[
-    add(Shape::EvenOdd(BT_EAR_RIGHT)),
-    add(Shape::EvenOdd(BT_EAR_LEFT)),
-    add(Shape::Fill(BT_EAR_BOTTOM)),
+/// The stock `ic_bluetooth_connected` icon: a phone with the Bluetooth
+/// rune cut out of it. The source uses the default non-zero fill rule, so
+/// the three filled paths are kept separate.
+const BT_CONNECTED: &[Part] = &[
+    add(Shape::Fill("M15.050,19.052L16.998,17.430L15.050,15.645L15.050,19.052Z")),
+    add(Shape::Fill("M15.050,12.357L16.998,10.572L15.050,8.951L15.050,12.357Z")),
+    add(Shape::Fill(
+        "M17.500,2.333L10.500,2.333C7.000,2.333 4.667,4.667 4.667,8.167L4.667,19.833C4.667,23.333 7.000,25.667 10.500,25.667L17.500,25.667C21.000,25.667 23.333,23.333 23.333,19.833L23.333,8.167C23.333,4.667 21.000,2.333 17.500,2.333ZM18.340,16.275C18.678,16.590 18.865,17.022 18.853,17.465C18.842,17.908 18.632,18.340 18.282,18.632L15.867,20.650C15.423,21.023 15.015,21.128 14.700,21.128C14.443,21.128 14.245,21.058 14.128,21.012C13.872,20.895 13.288,20.510 13.288,19.448L13.288,16.333L10.605,18.795C10.255,19.122 9.695,19.098 9.368,18.737C9.042,18.375 9.065,17.827 9.427,17.500L13.253,14.000L9.427,10.488C9.077,10.162 9.053,9.613 9.380,9.252C9.707,8.902 10.267,8.867 10.617,9.193L13.300,11.667L13.300,8.552C13.300,7.502 13.883,7.117 14.140,6.988C14.385,6.872 15.062,6.662 15.878,7.338L18.282,9.345C18.632,9.637 18.842,10.068 18.853,10.512C18.865,10.955 18.678,11.398 18.340,11.702L15.843,14.000L18.340,16.275Z",
+    )),
 ];
 
 const WLAN: &[Part] = &[add(Shape::Fill(
@@ -300,6 +310,20 @@ const WLAN: &[Part] = &[add(Shape::Fill(
      C22.407,13.203 22.295,13.205 22.169,13.168C22.035,13.127 21.896,12.995 21.617,12.732C19.63,10.852 16.949,9.7 13.999,9.7\
      C11.057,9.7 8.383,10.845 6.398,12.715C6.119,12.978 5.979,13.11 5.844,13.15C5.719,13.187 5.607,13.185 5.483,13.143\
      C5.351,13.097 5.227,12.971 4.979,12.719L4.731,12.466Z",
+))];
+
+/// The stock `wifi_signal_*_ic_base` drawable's three parts, with the
+/// source's 24-unit viewport and group transform folded into the 28-unit
+/// box the other glyphs use. They are drawn separately so the status bar can
+/// light the arcs the current signal reaches.
+const WLAN_OUTER: &[Part] = &[add(Shape::Fill(
+    "M12.649,3.994C12.100,4.027 10.906,4.177 10.121,4.312C7.174,4.817 4.275,5.968 1.774,7.636C0.919,8.206 0.741,8.367 0.553,8.760C0.338,9.195 0.295,9.588 0.408,10.029C0.628,10.879 1.268,11.454 2.193,11.610C2.871,11.728 3.393,11.556 4.501,10.841C7.588,8.862 11.627,7.861 15.370,8.152C18.484,8.394 21.399,9.378 23.933,11.045C24.201,11.223 24.562,11.422 24.729,11.486C25.853,11.906 27.100,11.416 27.590,10.368C27.713,10.104 27.735,9.991 27.735,9.577C27.735,8.760 27.504,8.415 26.509,7.759C23.137,5.522 19.624,4.317 15.601,4.011C14.940,3.962 13.364,3.951 12.649,3.994L12.649,3.994Z",
+))];
+const WLAN_INNER: &[Part] = &[add(Shape::Fill(
+    "M12.918,11.465C12.815,11.476 12.498,11.513 12.219,11.540C10.578,11.723 8.862,12.229 7.297,12.992C6.394,13.433 6.152,13.632 5.920,14.100C5.770,14.407 5.743,14.509 5.748,14.864C5.754,15.461 5.904,15.832 6.324,16.252C6.716,16.644 6.991,16.795 7.491,16.886C8.109,17.005 8.594,16.929 9.416,16.574C10.621,16.058 11.718,15.751 12.859,15.622C13.574,15.542 15.198,15.585 15.849,15.703C16.849,15.886 18.065,16.257 18.699,16.580C19.555,17.015 20.560,17.048 21.265,16.666C21.571,16.499 22.002,16.058 22.158,15.751C22.222,15.633 22.297,15.375 22.335,15.181C22.389,14.880 22.389,14.773 22.314,14.471C22.217,14.090 22.007,13.735 21.727,13.503C21.507,13.315 20.211,12.691 19.506,12.428C18.414,12.019 17.102,11.691 15.956,11.540C15.515,11.481 13.257,11.427 12.918,11.465L12.918,11.465Z",
+))];
+const WLAN_DOT: &[Part] = &[add(Shape::Fill(
+    "M13.456,18.946C13.144,19.005 12.530,19.355 12.262,19.624C11.277,20.592 11.272,22.098 12.245,23.082C13.036,23.883 14.160,24.072 15.209,23.582C15.526,23.432 16.053,22.942 16.236,22.636C16.709,21.824 16.688,20.791 16.172,20.016C15.908,19.613 15.612,19.366 15.123,19.129C14.746,18.952 14.682,18.935 14.155,18.925C13.843,18.919 13.531,18.930 13.456,18.946L13.456,18.946Z",
 ))];
 
 const INSTALL: &[Part] = &[add(Shape::EvenOdd(
@@ -599,9 +623,12 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Bell => (BELL, 1.0),
         Icon::Shield => (SHIELD, 1.0),
         Icon::Wlan => (WLAN, 1.0),
+        Icon::WlanOuter => (WLAN_OUTER, 1.0),
+        Icon::WlanInner => (WLAN_INNER, 1.0),
+        Icon::WlanDot => (WLAN_DOT, 1.0),
         Icon::Bluetooth => (BLUETOOTH, 1.0),
         Icon::BluetoothBattery(level) => (bluetooth_battery(level), 1.0),
-        Icon::BluetoothHeadset => (BT_HEADSET, 1.0),
+        Icon::BluetoothConnected => (BT_CONNECTED, 1.0),
         Icon::Battery => (BATTERY, 1.0),
         Icon::Systems => (SYSTEMS, 1.0),
         Icon::KernelSu => (KERNEL_SU, 1.0),
@@ -838,6 +865,25 @@ mod tests {
         }
         assert!(covers(&drawn(Icon::BluetoothBattery(9)), 21.0, 21.0), "the full ring is filled");
         assert!(!covers(&drawn(Icon::BluetoothBattery(0)), 21.0, 21.0), "the empty ring is not");
+    }
+
+    #[test]
+    fn the_connected_bluetooth_icon_is_the_stock_phone_with_the_rune_cut_out() {
+        let phone = drawn(Icon::BluetoothConnected);
+        assert!(covers(&phone, 6.0, 14.0), "the phone body is filled");
+        assert!(!covers(&phone, 14.0, 14.0), "the Bluetooth rune is cut out of it");
+        assert!(!covers(&phone, 14.0, 20.0), "and the lower rune too");
+    }
+
+    #[test]
+    fn the_wifi_signal_parts_are_the_stock_outer_inner_arcs_and_dot() {
+        let outer = drawn(Icon::WlanOuter);
+        let inner = drawn(Icon::WlanInner);
+        let dot = drawn(Icon::WlanDot);
+        assert!(covers(&outer, 14.0, 6.0), "the outer arc");
+        assert!(!covers(&outer, 14.0, 13.0), "with space below it");
+        assert!(covers(&inner, 14.0, 12.5), "the inner arc");
+        assert!(covers(&dot, 14.0, 21.0), "the dot");
     }
 
     #[test]

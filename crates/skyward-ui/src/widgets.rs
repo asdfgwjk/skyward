@@ -273,13 +273,13 @@ pub struct Bar<'a> {
     /// The battery's temperature, in tenths of a degree Celsius, which the
     /// bar gives to the tenth.
     pub temp: Option<i32>,
-    /// Bluetooth's mark: the rune while it is on, or the connected audio
-    /// device's battery.
+    /// Bluetooth's mark: the rune while it is on, the stock connected phone,
+    /// or the battery that a connected audio device reports.
     pub bluetooth: Option<BluetoothMark>,
 }
 
 /// What the status bar shows of Bluetooth: just the power, a connected
-/// audio device, or the battery that headset reports.
+/// device, or the battery that an audio headset reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BluetoothMark {
     On,
@@ -377,22 +377,29 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
     // Bluetooth stands to the left of the network marks, not between them
     // and the battery.
     if let Some(mark) = bar.bluetooth {
-        let size = m.dp(BLUETOOTH_DP);
-        // The rune's ink is much narrower than the headset's. Its slot is
-        // tightened so it does not float between the lock and the signal;
-        // the headset gets a small gap so it does not touch the signal.
-        let (advance, gap) = match mark {
-            BluetoothMark::On => (m.dp(BLUETOOTH_ON_ADVANCE_DP), m.dp(BLUETOOTH_ON_GAP_DP)),
-            BluetoothMark::Connected | BluetoothMark::Battery(_) => {
-                (m.dp(BLUETOOTH_ADVANCE_DP), m.dp(BLUETOOTH_GAP_DP))
-            }
+        // The stock connected icon is its own 14dp box; the headset and its
+        // battery are 18dp. Each keeps its own slot and gap.
+        let (size, advance, gap, icon) = match mark {
+            BluetoothMark::On => (
+                m.dp(BLUETOOTH_DP),
+                m.dp(BLUETOOTH_ON_ADVANCE_DP),
+                m.dp(BLUETOOTH_ON_GAP_DP),
+                Icon::Bluetooth,
+            ),
+            BluetoothMark::Connected => (
+                m.dp(BLUETOOTH_CONNECTED_DP),
+                m.dp(BLUETOOTH_CONNECTED_ADVANCE_DP),
+                m.dp(BLUETOOTH_GAP_DP),
+                Icon::BluetoothConnected,
+            ),
+            BluetoothMark::Battery(level) => (
+                m.dp(BLUETOOTH_DP),
+                m.dp(BLUETOOTH_ADVANCE_DP),
+                m.dp(BLUETOOTH_GAP_DP),
+                Icon::BluetoothBattery(level / 10),
+            ),
         };
         let right = left - gap;
-        let icon = match mark {
-            BluetoothMark::On => Icon::Bluetooth,
-            BluetoothMark::Connected => Icon::BluetoothHeadset,
-            BluetoothMark::Battery(level) => Icon::BluetoothBattery(level / 10),
-        };
         icons::glyph(c, icon, right - advance / 2.0, cy, size, ink);
         left = right - advance;
     }
@@ -422,6 +429,10 @@ const MARK_GAP_DP: f32 = 4.33;
 
 /// The Bluetooth headset and its battery, as the stock bar gives it, in dp.
 const BLUETOOTH_DP: f32 = 18.0;
+/// The stock `stat_sys_data_bluetooth_connected` phone, in its own 14dp
+/// box, and the slot it takes.
+const BLUETOOTH_CONNECTED_DP: f32 = 14.0;
+const BLUETOOTH_CONNECTED_ADVANCE_DP: f32 = 14.0;
 /// The headset slot. The headset is close to the signal; this gap moves it
 /// left so its ring and ears keep clear of the 5G label.
 const BLUETOOTH_ADVANCE_DP: f32 = 16.0;
@@ -571,10 +582,13 @@ fn lock_mark(t: &Theme, open: bool, right: f32, cy: f32, ink: Rgba) -> (Canvas, 
 const ARROWS_IN_DP: f32 = 5.57;
 const FAN_LEFT_OF_ARROWS_DP: f32 = 7.0;
 const FAN_POINT_DP: f32 = 6.06;
-const FAN_SLICE_DP: f32 = 3.81;
-const FAN_INNER_DP: (f32, f32) = (5.49, 7.83);
-const FAN_OUTER_DP: (f32, f32) = (9.51, 11.83);
-const FAN_HALF: f32 = std::f32::consts::FRAC_PI_4;
+/// The stock Wi-Fi signal glyph's box in the bar, and how far it stands
+/// above the bar's middle so its dot ends at the arrows' point.
+const WLAN_SIGNAL_DP: f32 = 16.8;
+const WLAN_SIGNAL_CENTER_DP: f32 = 0.15;
+/// The stock fan's ink from its centre to its left edge, in dp. Its right
+/// edge is a shade further out.
+const WLAN_SIGNAL_LEFT_DP: f32 = 8.19;
 const ARROW_UP_DP: (f32, f32) = (-5.46, -2.84);
 const ARROW_DOWN_DP: (f32, f32) = (-2.09, 0.58);
 const ARROW_HALF_DP: f32 = 1.83;
@@ -638,11 +652,12 @@ fn wlan_mark(c: &mut Canvas, t: &Theme, w: &WlanMark, right: f32, cy: f32, ink: 
     let dim = t.pal.battery.empty;
     let ax = right - m.dp(ARROWS_IN_DP);
     let (fx, point) = (ax - m.dp(FAN_LEFT_OF_ARROWS_DP), cy + m.dp(FAN_POINT_DP));
-    // The slice is lit whenever a network is joined.
-    c.fill_sector(fx, point, 0.0, m.dp(FAN_SLICE_DP), FAN_HALF, ink);
-    for (arc, from) in [(FAN_INNER_DP, 2), (FAN_OUTER_DP, 3)] {
-        c.fill_sector(fx, point, m.dp(arc.0), m.dp(arc.1), FAN_HALF, if w.level >= from { ink } else { dim });
-    }
+    // The stock signal glyph, its dot lit whenever a network is joined and
+    // the arcs lit as far as the signal reaches.
+    let (fan, fan_y) = (m.dp(WLAN_SIGNAL_DP), cy + m.dp(WLAN_SIGNAL_CENTER_DP));
+    icons::glyph(c, Icon::WlanDot, fx, fan_y, fan, ink);
+    icons::glyph(c, Icon::WlanInner, fx, fan_y, fan, if w.level >= 2 { ink } else { dim });
+    icons::glyph(c, Icon::WlanOuter, fx, fan_y, fan, if w.level >= 3 { ink } else { dim });
     let half = m.dp(ARROW_HALF_DP);
     let (tip, corner) = (m.dp(ARROW_ROUND_DP.0), m.dp(ARROW_ROUND_DP.1));
     let (up, up_base) = (point + m.dp(ARROW_UP_DP.0), point + m.dp(ARROW_UP_DP.1));
@@ -651,7 +666,7 @@ fn wlan_mark(c: &mut Canvas, t: &Theme, w: &WlanMark, right: f32, cy: f32, ink: 
     round_triangle(c, out, [tip, corner, corner], if w.sending { ink } else { dim });
     let into = [(ax, down), (ax - half, down_base), (ax + half, down_base)];
     round_triangle(c, into, [tip, corner, corner], if w.receiving { ink } else { dim });
-    fx - m.dp(FAN_OUTER_DP.1) * FAN_HALF.sin()
+    fx - m.dp(WLAN_SIGNAL_LEFT_DP)
 }
 
 /// A triangle with each corner rounded to its own radius in `radii`.
@@ -4083,9 +4098,9 @@ mod tests {
     fn the_network_joined_shows_in_the_status_bar_where_the_stock_one_does() {
         // The 17 Ultra's bar over its grey page, three pixels a dp, charging:
         // the outward status margins move the group 60 pixels right; the
-        // fan's ink is now 990 to 1028 and 59 to 94, its arrows' rows across
-        // 1030..1039, and the speed's lines from 54 to 71 and 80 to 95, ending
-        // 13 pixels short of the fan.
+        // stock fan's ink starts at 990 and reaches 59 to 95, its arrows' rows
+        // cross 1030..1039, and the speed's lines from 54 to 71 and 80 to 95,
+        // ending 13 pixels short of the fan.
         let t = Theme::light(1200, 2608, 3.0);
         let f = crate::font::bundled();
         let draw = |mark: WlanMark| {
@@ -4108,8 +4123,8 @@ mod tests {
         assert!((figures.1 - 54.0).abs() <= 1.0 && (figures.3 - 72.0).abs() <= 1.0, "figures {figures:?}");
         assert!((unit.1 - 80.0).abs() <= 1.0 && (unit.3 - 96.0).abs() <= 1.0, "unit {unit:?}");
         assert!((fan.0 - figures.2.max(unit.2) - 13.0).abs() <= 1.5, "the speed ends short of the fan: {figures:?} {unit:?}");
-        // A weak signal lights the slice alone, and data going neither way
-        // leaves both arrows dim, in the battery's empty grey.
+        // A weak signal lights the stock dot alone, and data going neither
+        // way leaves both arrows dim, in the battery's empty grey.
         let c = draw(WlanMark { level: 1, receiving: false, sending: false, speed: "0.00".into(), unit: "KB/s" });
         let dim = over(t.pal.battery.empty, t.pal.bg);
         let at = |x: u32, y: u32| Rgba::rgb(c.data[((y * 1200 + x) * 4) as usize], c.data[((y * 1200 + x) * 4 + 1) as usize], c.data[((y * 1200 + x) * 4 + 2) as usize]);
