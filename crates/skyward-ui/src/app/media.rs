@@ -6,6 +6,17 @@ use std::sync::Arc;
 
 use super::*;
 
+/// The largest side and pixel count kept for a library preview. A decoded
+/// frame can be larger than a tile needs; the list keeps a bounded copy so
+/// many previews stay cached and scrolling never has to scale a full frame
+/// again on every tile.
+const THUMBNAIL_EDGE: u32 = 640;
+const THUMBNAIL_PIXELS: u64 = 640 * 360;
+/// Bound the preview cache. The list keeps previews it has already made,
+/// rather than dropping them two rows past the viewport and asking for them
+/// again on the way back.
+const THUMBNAIL_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
 /// A media file the worker's scene lists, as its scan returns it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MediaFile {
@@ -47,6 +58,9 @@ pub struct MediaThumb {
     pub height: u32,
     pub pending: bool,
     pub failed: bool,
+    /// When the cache last used this preview, for evicting a library far
+    /// larger than the memory budget.
+    pub last_used: u64,
 }
 
 /// One tile of the library.
@@ -86,6 +100,8 @@ pub struct MediaState {
     pub seek_ms: i64,
     pub error: Option<String>,
     pub thumb_pending: Option<ThumbRequest>,
+    /// A logical clock for the preview cache; it also orders evictions.
+    pub thumb_clock: u64,
 }
 
 impl MediaState {
@@ -111,6 +127,45 @@ impl MediaState {
     pub fn item(&self, index: usize) -> Option<&MediaItem> {
         self.items.get(index)
     }
+}
+
+/// The size of the copy the list caches: within 640 pixels a side and
+/// 230,400 pixels in all, preserving the frame's shape. A frame smaller
+/// than that is kept as it is.
+fn thumbnail_size(width: u32, height: u32) -> (u32, u32) {
+    if width == 0 || height == 0 {
+        return (width, height);
+    }
+    let scale = (f64::from(THUMBNAIL_EDGE) / f64::from(width.max(height)))
+        .min((THUMBNAIL_PIXELS as f64 / f64::from(width) / f64::from(height)).sqrt())
+        .min(1.0);
+    let size = |n: u32| ((f64::from(n) * scale).floor() as u32).max(1);
+    (size(width), size(height))
+}
+
+/// Keep a preview-sized BGRA copy of a decoded frame. The source is left
+/// alone when it already fits, so a small preview is not needlessly copied.
+fn cached_thumbnail(pixels: Arc<Vec<u8>>, width: u32, height: u32) -> (Arc<Vec<u8>>, u32, u32) {
+    let stride = width as usize * 4;
+    if pixels.len() < stride * height as usize {
+        return (pixels, width, height);
+    }
+    let (to_w, to_h) = thumbnail_size(width, height);
+    if (to_w, to_h) == (width, height) {
+        return (pixels, width, height);
+    }
+    let columns: Vec<usize> = (0..to_w)
+        .map(|x| (((2 * u64::from(x) + 1) * u64::from(width)) / (2 * u64::from(to_w))).min(u64::from(width) - 1) as usize * 4)
+        .collect();
+    let mut out = Vec::with_capacity(to_w as usize * to_h as usize * 4);
+    for y in 0..to_h {
+        let row = (((2 * u64::from(y) + 1) * u64::from(height)) / (2 * u64::from(to_h))).min(u64::from(height) - 1) as usize;
+        let source = &pixels[row * stride..row * stride + stride];
+        for &column in &columns {
+            out.extend_from_slice(&source[column..column + 4]);
+        }
+    }
+    (Arc::new(out), to_w, to_h)
 }
 
 /// The grid every part of the media page lays out from: two columns on a
@@ -232,6 +287,9 @@ impl App {
         if request.token != token {
             return;
         }
+        let grid = media_grid(&self.theme());
+        let clock = self.state.media.thumb_clock;
+        let (pixels, width, height) = cached_thumbnail(pixels, width, height);
         self.state.media.thumb_pending = None;
         let Some(item) = self.state.media.items.get_mut(request.index) else { return };
         let Some(thumb) = &mut item.thumb else { return };
@@ -239,8 +297,14 @@ impl App {
         thumb.width = width;
         thumb.height = height;
         thumb.pending = false;
+        thumb.last_used = clock;
         if self.screen() == Screen::Media {
-            self.refresh();
+            // Only the rows this preview covers changed. Rebuilding the
+            // whole library here made a preview arriving during a finger
+            // scroll draw every visible tile and its picture again.
+            let tile = grid.tile(request.index);
+            self.refresh_rows(tile.y.floor() as u32, (tile.y + tile.h).ceil() as u32);
+            self.dirty = true;
         }
     }
 
@@ -313,8 +377,8 @@ impl App {
         (seconds != 0).then_some(Effect::MediaCommand(MediaCmd::SeekRelative(seconds)))
     }
 
-    /// Ask for one visible video's preview at a time. Preview memory stays
-    /// bounded to the rows near the viewport, and a stalled request is put
+    /// Ask for one visible video's preview at a time. Previews already made
+    /// stay cached, within a memory budget, and a stalled request is put
     /// aside after AERA's 4.5 seconds.
     pub(super) fn media_tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
@@ -345,24 +409,28 @@ impl App {
         let grid = media_grid(&t);
         let view_top = self.top().1;
         let view_bottom = view_top + t.m.h as f32;
-        let keep = grid.row_stride * 2.0;
-        let mut dirty = false;
+        let margin = grid.row_stride;
+        let clock = now.max(self.state.media.thumb_clock.saturating_add(1));
+        self.state.media.thumb_clock = clock;
 
-        // Let go of previews that are well clear of the viewport.
+        // Keep what the viewport can see (and the next row) recent. The
+        // previews themselves stay put while scrolling away and back.
         for (index, item) in self.state.media.items.iter_mut().enumerate() {
             let Some(thumb) = &mut item.thumb else { continue };
-            if thumb.image.is_some() {
-                let tile = grid.tile(index);
-                if tile.y + tile.h < view_top - keep || tile.y > view_bottom + keep {
-                    thumb.image = None;
-                    thumb.width = 0;
-                    thumb.height = 0;
-                    dirty = true;
-                }
+            if thumb.image.is_none() {
+                continue;
+            }
+            let tile = grid.tile(index);
+            if tile.y + tile.h >= view_top - margin && tile.y <= view_bottom + margin {
+                thumb.last_used = clock;
             }
         }
-        if dirty {
-            self.dirty = true;
+
+        // Only a library larger than the memory budget loses previews, and
+        // it loses the least recently used ones away from the viewport.
+        let evicted = self.trim_thumbnail_cache(&grid, view_top, view_bottom, THUMBNAIL_CACHE_BYTES);
+        for (first, last) in evicted {
+            self.refresh_rows(first, last);
         }
 
         if let Some(request) = self.state.media.thumb_pending.clone() {
@@ -379,7 +447,6 @@ impl App {
             self.dirty = true;
         }
 
-        let margin = grid.row_stride;
         let center = view_top + (view_bottom - view_top) / 2.0;
         let mut best: Option<(usize, f32)> = None;
         for (index, item) in self.state.media.items.iter().enumerate() {
@@ -409,6 +476,49 @@ impl App {
             fx.push(Effect::MediaCommand(MediaCmd::Thumbnail { path: item.path.clone(), token }));
         }
         fx
+    }
+
+    /// Drop the least recently used previews, never one the viewport is
+    /// showing, until the cache fits `budget`. Returns the rows whose
+    /// rendered copies now have to be redrawn.
+    fn trim_thumbnail_cache(&mut self, grid: &MediaGrid, view_top: f32, view_bottom: f32, budget: usize) -> Vec<(u32, u32)> {
+        let total: usize = self.state.media.items.iter().filter_map(|item| item.thumb.as_ref()?.image.as_ref()).map(|image| image.len()).sum();
+        if total <= budget {
+            return Vec::new();
+        }
+        let mut order: Vec<(usize, u64)> = self
+            .state
+            .media
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let thumb = item.thumb.as_ref()?;
+                thumb.image.as_ref()?;
+                Some((index, thumb.last_used))
+            })
+            .collect();
+        order.sort_unstable_by_key(|&(index, used)| (used, index));
+        let mut left = total;
+        let mut rows = Vec::new();
+        for (index, _) in order {
+            if left <= budget {
+                break;
+            }
+            let tile = grid.tile(index);
+            if tile.y + tile.h >= view_top && tile.y <= view_bottom {
+                continue;
+            }
+            let Some(thumb) = self.state.media.items.get_mut(index).and_then(|item| item.thumb.as_mut()) else { continue };
+            let Some(image) = thumb.image.take() else { continue };
+            left = left.saturating_sub(image.len());
+            thumb.width = 0;
+            thumb.height = 0;
+            thumb.pending = false;
+            thumb.last_used = 0;
+            rows.push((tile.y.floor().max(0.0) as u32, (tile.y + tile.h).ceil().max(0.0) as u32));
+        }
+        rows
     }
 }
 
@@ -498,6 +608,62 @@ mod tests {
         assert!(app.state.media.items[3].thumb.as_ref().unwrap().failed);
         assert_eq!(fx, vec![Effect::MediaCommand(MediaCmd::Thumbnail { path: "/sdcard/Movies/a.mp4".into(), token: 1 })]);
         assert_eq!(app.state.media.thumb_pending.unwrap().index, 0);
+    }
+
+    #[test]
+    fn a_large_video_frame_is_kept_as_a_preview_sized_copy() {
+        let mut app = App::new(Screen::Media, W, H, PPD);
+        app.state.data = Data::Open;
+        app.state.media.phase = MediaPhase::Ready;
+        app.state.media.scanned = true;
+        app.state.media.items = vec![video("a.mp4")];
+        app.state.media.thumb_pending = Some(ThumbRequest { index: 0, token: 1, start: 0 });
+        let source = Arc::new(vec![0u8; 1280 * 720 * 4]);
+        app.media_thumbnail(1, source, 1280, 720);
+        let thumb = app.state.media.items[0].thumb.as_ref().unwrap();
+        assert_eq!((thumb.width, thumb.height), (640, 360));
+        assert_eq!(thumb.image.as_ref().unwrap().len(), 640 * 360 * 4);
+    }
+
+    #[test]
+    fn a_preview_stays_cached_when_the_list_scrolls_away_and_back() {
+        let mut app = App::new(Screen::Media, W, H, PPD);
+        app.state.data = Data::Open;
+        app.state.media.phase = MediaPhase::Ready;
+        app.state.media.scanned = true;
+        app.state.media.items = (0..24).map(|index| video(&format!("{index}.mp4"))).collect();
+        let grid = media_grid(&app.theme());
+        app.state.media.thumb_pending = Some(ThumbRequest { index: 0, token: 1, start: 0 });
+        app.media_thumbnail(1, Arc::new(vec![0; 4]), 1, 1);
+        app.media_tick(1000);
+
+        app.top_mut().1 = grid.bottom(24);
+        app.media_tick(2000);
+        assert!(app.state.media.items[0].thumb.as_ref().unwrap().image.is_some(), "scrolling down keeps the preview");
+        app.top_mut().1 = 0.0;
+        app.media_tick(3000);
+        assert!(app.state.media.items[0].thumb.as_ref().unwrap().image.is_some(), "scrolling back shows it without a reload");
+    }
+
+    #[test]
+    fn only_the_least_recently_used_previews_outside_the_viewport_are_dropped() {
+        let mut app = App::new(Screen::Media, W, H, PPD);
+        app.state.media.phase = MediaPhase::Ready;
+        app.state.media.scanned = true;
+        app.state.media.items = (0..3).map(|index| video(&format!("{index}.mp4"))).collect();
+        for (index, item) in app.state.media.items.iter_mut().enumerate() {
+            let thumb = item.thumb.as_mut().unwrap();
+            thumb.image = Some(Arc::new(vec![0; 4]));
+            thumb.width = 1;
+            thumb.height = 1;
+            thumb.last_used = index as u64 + 1;
+        }
+        let grid = media_grid(&app.theme());
+        let rows = app.trim_thumbnail_cache(&grid, 10_000.0, 11_000.0, 4);
+        assert_eq!(rows.len(), 2);
+        assert!(app.state.media.items[0].thumb.as_ref().unwrap().image.is_none());
+        assert!(app.state.media.items[1].thumb.as_ref().unwrap().image.is_none());
+        assert!(app.state.media.items[2].thumb.as_ref().unwrap().image.is_some());
     }
 
     #[test]

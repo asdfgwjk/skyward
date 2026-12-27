@@ -41,6 +41,10 @@ const AGM_READY_FILE: &str = "/tmp/aera-audio-agm-ready";
 /// AERA's optional media-volume file; its default of 30% is used when absent.
 pub const LOCAL_VOLUME: &str = "/tmp/aera-audio-volume";
 const DEFAULT_LOCAL_VOLUME: u8 = 30;
+/// The speaker is already at its useful limit by here, and above it the
+/// output distorts without getting meaningfully louder. The volume bar and
+/// the file both stop at this value.
+pub const LOCAL_VOLUME_MAX: u8 = 60;
 /// The Binder ABI directory the bootstrap builds from the recovery's own
 /// libbinder, ahead of the stock vendor libraries.
 const LOCAL_LIBS: &str = "/tmp/aera-audio-abi:/vendor/lib64:/system/lib64";
@@ -115,39 +119,36 @@ fn serve() {
                 // One GStreamer pipeline opens one stream. Its own thread
                 // keeps a stalled client from holding the next one out.
                 if let Err(e) = thread::Builder::new().name("browser-audio-pcm".into()).spawn(move || {
-                    let initial = read_hello(&mut client);
-                    let mut retry_at = Instant::now() + Duration::from_secs(2);
-                    let mut output = Output::choose();
-                    if let Some(sink) = output.as_mut()
-                        && !initial.is_empty()
-                        && !sink.write(&initial)
-                    {
-                        let _ = skyward_sys::kmsg("browser audio: the output stream ended");
-                        output = None;
-                        retry_at = Instant::now() + Duration::from_secs(2);
-                    }
+                    // A thumbnail's pipeline sends only the hello and closes.
+                    // Opening AGM for that made browsing the library start and
+                    // stop the speaker for every preview, so wait for PCM.
+                    let mut rest = read_hello(&mut client);
+                    let mut retry_at = Instant::now();
+                    let mut output: Option<Output> = None;
                     let mut buffer = [0u8; 8192];
                     loop {
-                        match client.read(&mut buffer) {
-                            Ok(0) => break,
-                            Ok(n) => {
-                                // A headset may connect later, or the AGM/PAL
-                                // backend may finish starting after the video.
-                                if output.is_none() && Instant::now() >= retry_at {
-                                    output = Output::choose();
-                                    retry_at = Instant::now() + Duration::from_secs(2);
-                                }
-                                if let Some(sink) = output.as_mut()
-                                    && !sink.write(&buffer[..n])
-                                {
-                                    let _ = skyward_sys::kmsg("browser audio: the output stream ended");
-                                    output = None;
-                                    retry_at = Instant::now() + Duration::from_secs(2);
-                                }
+                        if rest.is_empty() {
+                            match client.read(&mut buffer) {
+                                Ok(0) => break,
+                                Ok(n) => rest.extend_from_slice(&buffer[..n]),
+                                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                                Err(_) => break,
                             }
-                            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                            Err(_) => break,
                         }
+                        // A headset may connect later, or the AGM/PAL backend
+                        // may finish starting after the video.
+                        if output.is_none() && Instant::now() >= retry_at {
+                            output = Output::choose();
+                            retry_at = Instant::now() + Duration::from_secs(2);
+                        }
+                        if let Some(sink) = output.as_mut()
+                            && !sink.write(&rest)
+                        {
+                            let _ = skyward_sys::kmsg("browser audio: the output stream ended");
+                            output = None;
+                            retry_at = Instant::now() + Duration::from_secs(2);
+                        }
+                        rest.clear();
                     }
                     if let Some(sink) = output {
                         sink.finish();
@@ -404,7 +405,7 @@ fn read_local_volume() -> u8 {
     fs::read_to_string(LOCAL_VOLUME)
         .ok()
         .and_then(|value| value.trim().parse::<i32>().ok())
-        .map(|value| value.clamp(0, 100) as u8)
+        .map(|value| value.clamp(0, i32::from(LOCAL_VOLUME_MAX)) as u8)
         .unwrap_or(DEFAULT_LOCAL_VOLUME)
 }
 

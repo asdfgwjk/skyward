@@ -154,7 +154,7 @@ fn run_worker(
     }
     tell.tell(Event::Phase(MediaPhase::Starting));
     let mut session = MediaSession::spawn(&LaunchConfig { rootfs, work_dir: work_dir.to_path_buf() })?;
-    let _ = skyward_sys::kmsg("media worker ready: seccomp, 1 GiB memory cgroup and rlimits");
+    let _ = skyward_sys::kmsg("media worker ready: seccomp, 1 GiB memory cgroup, rlimits and OOM kill enabled");
     tell.tell(Event::Phase(MediaPhase::Ready));
 
     let mut fds = [

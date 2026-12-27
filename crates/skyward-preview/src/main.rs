@@ -263,7 +263,10 @@ fn main() -> Result<()> {
             app.state.media.chrome_until = LISTED as u64 + 100_000;
             app.frame(&fonts, &info);
             app.set_local_audio(true);
-            let _ = app.key(Key::VolumeUp, LISTED as u64);
+            // Move from AERA's 30% default to the speaker ceiling.
+            for _ in 0..5 {
+                let _ = app.key(Key::VolumeUp, LISTED as u64);
+            }
             let mut canvas = Canvas::new(w, h);
             app.compose(&mut canvas, &fonts, &info, CLOCK, LISTED as u64);
             let path = out.join("25-media-volume.png");
@@ -2244,6 +2247,7 @@ fn media_preview_items() -> Vec<MediaItem> {
         height: 220,
         pending: false,
         failed: false,
+        last_used: 0,
     };
     let second = MediaThumb {
         image: Some(Arc::new(bgra_frame(360, 220, 4))),
@@ -2251,6 +2255,7 @@ fn media_preview_items() -> Vec<MediaItem> {
         height: 220,
         pending: false,
         failed: false,
+        last_used: 0,
     };
     let _ = &mut first;
     vec![

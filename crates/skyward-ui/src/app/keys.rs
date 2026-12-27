@@ -214,7 +214,7 @@ impl App {
         }
         // With no headset, a live speaker stream takes them the same way.
         if self.local_audio && !self.adjusting {
-            let level = (self.local_volume + if down { -SLIDER_STEP } else { SLIDER_STEP }).clamp(0.0, 1.0);
+            let level = (self.local_volume + if down { -SLIDER_STEP } else { SLIDER_STEP }).clamp(0.0, LOCAL_VOLUME_MAX);
             self.volume_hud_until = Some(now + VOLUME_HUD_MS);
             self.volume_hud_speaker = true;
             self.dirty = true;
@@ -593,6 +593,20 @@ mod tests {
         assert_eq!(app.volume_hud_until, Some(1000 + VOLUME_HUD_MS));
         app.tick(1001 + VOLUME_HUD_MS);
         assert!(app.volume_hud_until.is_none(), "the bar leaves after a moment");
+    }
+
+    #[test]
+    fn the_speaker_volume_stops_at_sixty_percent() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.frame(&f, &i);
+        app.set_local_audio(true);
+        app.local_volume = 0.55;
+        assert_eq!(press(&mut app, Key::VolumeUp, 0), vec![Effect::LocalVolume { percent: 60 }]);
+        assert!((app.local_volume - 0.6).abs() < 1e-5);
+        assert_eq!(press(&mut app, Key::VolumeUp, 1000), Vec::new(), "the speaker does not go past its ceiling");
+        assert!((app.local_volume - 0.6).abs() < 1e-5);
+        assert!(app.volume_hud_speaker, "the bar still shows where the press ended");
     }
 
     #[test]

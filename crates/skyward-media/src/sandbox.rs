@@ -515,6 +515,30 @@ fn child_exec(
         if libc::setsid() < 0 {
             fail_child(b"media: setsid failed\n", 107);
         }
+        // recovery leaves its children at oom_score_adj -1000. The memory
+        // cgroup can then find no killable process when the media worker
+        // reaches its 1 GiB limit, and the kernel retries the OOM killer
+        // over and over. AERA's media jail is normally killable; restore
+        // that before the privileges used to set it are dropped.
+        let oom_path = c"/proc/self/oom_score_adj";
+        let fd = libc::open(oom_path.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+        if fd < 0 {
+            fail_child(b"media: opening oom_score_adj failed\n", 112);
+        }
+        let score = b"1000\n";
+        let mut written = 0usize;
+        while written < score.len() {
+            let n = libc::write(fd, score[written..].as_ptr().cast(), score.len() - written);
+            if n <= 0 {
+                if n < 0 && *libc::__errno() == libc::EINTR {
+                    continue;
+                }
+                libc::close(fd);
+                fail_child(b"media: setting oom_score_adj failed\n", 112);
+            }
+            written += n as usize;
+        }
+        libc::close(fd);
         let limits = [
             (libc::RLIMIT_NOFILE, NOFILE_LIMIT),
             (libc::RLIMIT_NPROC, NPROC_LIMIT),

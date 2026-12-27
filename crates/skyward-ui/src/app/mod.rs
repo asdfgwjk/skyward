@@ -1013,7 +1013,8 @@ pub enum Effect {
     BluetoothRefresh,
     /// Set the connected audio device's volume, from 0 to 100.
     BluetoothVolume { percent: u8 },
-    /// Set the speaker stream's volume, from 0 to 100.
+    /// Set the speaker stream's volume. The list and the bridge both stop at
+    /// 60%, the speaker's useful limit.
     LocalVolume { percent: u8 },
     /// Mute or unmute the connected audio device.
     BluetoothMute { muted: bool },
@@ -1529,6 +1530,10 @@ const DIM_CEILING: f32 = 0.2;
 const MIN_BRIGHTNESS: f32 = 0.02;
 /// How much of a slider's span a volume key moves it.
 const SLIDER_STEP: f32 = 0.1;
+/// The speaker's amplifier is past its useful range beyond this. Keep every
+/// written level at or below it; the audio bridge applies the same ceiling
+/// to a value left in its file.
+const LOCAL_VOLUME_MAX: f32 = 0.6;
 /// Where both sliders start: one step of the keys from their left end.
 pub const SLIDER_START: f32 = SLIDER_STEP;
 /// While the backlight eases, it steps once a frame of a 120 Hz panel.
@@ -2038,7 +2043,8 @@ pub struct App {
     volume_hud_speaker: bool,
     /// Whether the speaker currently has an output stream.
     local_audio: bool,
-    /// The speaker volume the volume keys set, 0..1. AERA starts at 30%.
+    /// The speaker volume the volume keys set, 0..[`LOCAL_VOLUME_MAX`]. AERA
+    /// starts at 30%.
     local_volume: f32,
     /// When a pattern the secure hardware turned down, still showing on
     /// the decrypt page's grid, is wiped from it.

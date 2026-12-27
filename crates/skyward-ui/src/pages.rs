@@ -1874,38 +1874,42 @@ pub fn media(cx: &Ctx) -> Frame {
         } else {
             for (index, item) in media.items.iter().enumerate() {
                 let tile = grid.tile(index);
-                c.fill_round_rect(tile.x, tile.y, tile.w, tile.h, m.dp(14.0), t.pal.card);
-                c.stroke_round_rect(tile.x, tile.y, tile.w, tile.h, m.dp(14.0), m.stroke, t.pal.track);
-                let preview = grid.preview(index);
-                let dark = mix(t.pal.card, Rgba::rgb(0, 0, 0), 0.86);
-                c.fill_round_rect(preview.x, preview.y, preview.w, preview.h, m.dp(10.0), dark);
-                if let Some(thumb) = item.thumb.as_ref()
-                    && let Some(image) = &thumb.image
-                {
-                    c.blit_argb_cover(
-                        image,
-                        thumb.width,
-                        thumb.height,
-                        preview.x as i32,
-                        preview.y as i32,
-                        preview.w as i32,
-                        preview.h as i32,
+                // A page can be drawn a band at a time. Tiles outside this
+                // band still answer a finger, but they need no paint.
+                if cx.band.is_none_or(|band| tile.y < band.rows.1 as f32 && tile.y + tile.h > band.rows.0 as f32) {
+                    c.fill_round_rect(tile.x, tile.y, tile.w, tile.h, m.dp(14.0), t.pal.card);
+                    c.stroke_round_rect(tile.x, tile.y, tile.w, tile.h, m.dp(14.0), m.stroke, t.pal.track);
+                    let preview = grid.preview(index);
+                    let dark = mix(t.pal.card, Rgba::rgb(0, 0, 0), 0.86);
+                    c.fill_round_rect(preview.x, preview.y, preview.w, preview.h, m.dp(10.0), dark);
+                    if let Some(thumb) = item.thumb.as_ref()
+                        && let Some(image) = &thumb.image
+                    {
+                        c.blit_argb_cover(
+                            image,
+                            thumb.width,
+                            thumb.height,
+                            preview.x as i32,
+                            preview.y as i32,
+                            preview.w as i32,
+                            preview.h as i32,
+                        );
+                    } else {
+                        let icon = if item.video { Icon::Record } else { Icon::Music };
+                        icons::glyph(&mut c, icon, preview.x + preview.w / 2.0, preview.y + preview.h / 2.0, m.dp(44.0), t.pal.accent);
+                    }
+                    let caption = grid.caption(index);
+                    c.fill_round_rect(caption.x, caption.y, caption.w, caption.h, m.dp(8.0), Rgba::rgb(8, 10, 13).with_alpha(190));
+                    c.text_vc(
+                        &f.label,
+                        &item.name,
+                        caption.x + m.dp(8.0),
+                        caption.y + caption.h / 2.0,
+                        m.dp(10.0),
+                        Rgba::rgb(245, 247, 250),
+                        Some((caption.w - m.dp(16.0)).max(0.0)),
                     );
-                } else {
-                    let icon = if item.video { Icon::Record } else { Icon::Music };
-                    icons::glyph(&mut c, icon, preview.x + preview.w / 2.0, preview.y + preview.h / 2.0, m.dp(44.0), t.pal.accent);
                 }
-                let caption = grid.caption(index);
-                c.fill_round_rect(caption.x, caption.y, caption.w, caption.h, m.dp(8.0), Rgba::rgb(8, 10, 13).with_alpha(190));
-                c.text_vc(
-                    &f.label,
-                    &item.name,
-                    caption.x + m.dp(8.0),
-                    caption.y + caption.h / 2.0,
-                    m.dp(10.0),
-                    Rgba::rgb(245, 247, 250),
-                    Some((caption.w - m.dp(16.0)).max(0.0)),
-                );
                 out.push(Hit { rect: tile, action: Action::MediaOpen(index) });
             }
         }

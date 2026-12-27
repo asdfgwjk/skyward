@@ -1980,17 +1980,39 @@ impl Canvas {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
+        if w as i32 == dw && h as i32 == dh {
+            // The common case for the library's cached preview sizes: no
+            // crop and no scaling, so copy whole rows and swap the colors.
+            for dy in y0..y1 {
+                let row = (dy - y) as usize * stride;
+                let at = self.at(x0, dy);
+                let source = &src[row..row + stride];
+                let target = &mut self.data[at..at + (x1 - x0) as usize * 4];
+                let from = &source[(x0 - x) as usize * 4..(x1 - x) as usize * 4];
+                for (to, from) in target.as_chunks_mut::<4>().0.iter_mut().zip(from.as_chunks::<4>().0) {
+                    let v = u32::from_le_bytes(*from);
+                    *to = (0xFF00_0000 | (v & 0x0000_FF00) | ((v & 0x0000_00FF) << 16) | ((v & 0x00FF_0000) >> 16)).to_le_bytes();
+                }
+            }
+            return;
+        }
+        // Work out where each target column and row samples once, instead
+        // of doing a floating-point crop and clamp for every pixel.
+        let columns: Vec<usize> = (x0..x1)
+            .map(|dx| {
+                let sx = (crop_x + ((dx - x) as f64 + 0.5) * crop_w / dw as f64).floor().clamp(0.0, w as f64 - 1.0) as usize;
+                sx * 4
+            })
+            .collect();
         for dy in y0..y1 {
             let sy = (crop_y + ((dy - y) as f64 + 0.5) * crop_h / dh as f64).floor().clamp(0.0, h as f64 - 1.0) as usize;
-            let source_row = &src[sy * stride..sy * stride + stride];
+            let source = &src[sy * stride..sy * stride + stride];
             let at = self.at(x0, dy);
-            for dx in x0..x1 {
-                let sx = (crop_x + ((dx - x) as f64 + 0.5) * crop_w / dw as f64).floor().clamp(0.0, w as f64 - 1.0) as usize;
-                let from = &source_row[sx * 4..sx * 4 + 4];
-                let to = &mut self.data[at + ((dx - x0) as usize) * 4..at + ((dx - x0) as usize) * 4 + 4];
-                to[0] = from[2];
-                to[1] = from[1];
-                to[2] = from[0];
+            let target = &mut self.data[at..at + (x1 - x0) as usize * 4];
+            for (to, &offset) in target.as_chunks_mut::<4>().0.iter_mut().zip(columns.iter()) {
+                to[0] = source[offset + 2];
+                to[1] = source[offset + 1];
+                to[2] = source[offset];
                 to[3] = 255;
             }
         }
@@ -2260,3 +2282,35 @@ mod tests {
 
 }
 
+#[cfg(test)]
+mod blit_cover_tests {
+    use super::*;
+
+    #[test]
+    fn an_exact_preview_copies_its_rows_and_swaps_blue_and_red() {
+        let src = vec![
+            10, 20, 30, 255, 40, 50, 60, 255,
+            70, 80, 90, 255, 100, 110, 120, 255,
+        ];
+        let mut c = Canvas::filled(5, 4, Rgba::rgb(0, 0, 0));
+        c.blit_argb_cover(&src, 2, 2, 1, 1, 2, 2);
+        assert_eq!(&c.data[(1 * 5 + 1) * 4..][..4], &[30, 20, 10, 255]);
+        assert_eq!(&c.data[(2 * 5 + 2) * 4..][..4], &[120, 110, 100, 255]);
+        assert_eq!(&c.data[(0 * 5 + 1) * 4..][..4], &[0, 0, 0, 255], "nothing is painted above the target");
+    }
+
+    #[test]
+    fn a_cover_preview_crops_the_long_side_to_its_center() {
+        let mut src = vec![0u8; 4 * 2 * 4];
+        for y in 0..2 {
+            for x in 0..4 {
+                let at = (y * 4 + x) * 4;
+                src[at..at + 4].copy_from_slice(&[0, 0, 100 + x as u8, 255]);
+            }
+        }
+        let mut c = Canvas::filled(2, 2, Rgba::rgb(0, 0, 0));
+        c.blit_argb_cover(&src, 4, 2, 0, 0, 2, 2);
+        assert_eq!(&c.data[0..4], &[101, 0, 0, 255], "the left crop column is the source's second");
+        assert_eq!(&c.data[4..8], &[102, 0, 0, 255], "the right crop column is the source's third");
+    }
+}
