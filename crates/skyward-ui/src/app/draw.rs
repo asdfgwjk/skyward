@@ -319,7 +319,9 @@ impl App {
     /// light cards, but the home wallpapers are dark, so the bar goes light
     /// on them.
     fn status_theme(&self, t: &Theme) -> Theme {
-        if self.screen() == Screen::Home && self.state.wallpaper != 0 {
+        if self.screen() == Screen::MediaViewer {
+            t.over_video()
+        } else if self.screen() == Screen::Home && self.state.wallpaper != 0 {
             t.over_home_wallpaper()
         } else {
             *t

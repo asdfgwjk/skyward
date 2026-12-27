@@ -263,6 +263,19 @@ impl Theme {
         t
     }
 
+    /// The status bar's ink over black video: even a light theme's clock
+    /// and battery icons go light on the media viewer.
+    pub fn over_video(&self) -> Theme {
+        if self.dark {
+            return *self;
+        }
+        let dark = palette(ThemeKind::Obsidian);
+        let mut t = *self;
+        t.pal.status = dark.status;
+        t.pal.battery = dark.battery;
+        t
+    }
+
     /// This theme with every card as it shows behind a row held down.
     pub fn pressed(&self) -> Theme {
         let mut t = *self;

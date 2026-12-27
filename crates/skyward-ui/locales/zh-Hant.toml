@@ -622,6 +622,7 @@ reset_keeping_backups = "滑動以清除，保留備份"
 reset_all = "滑動以清除全部資料"
 
 [page]
+media = "媒體"
 browser = "瀏覽器"
 browser_downloads = "下載管理"
 tools = "快捷工具"
@@ -1008,6 +1009,7 @@ in_about = "設定 > 關於手機"
 in_specs = "設定 > 關於手機 > 全部規格與資訊"
 
 [search.keys]
+media = "meiti yinle shipin player"
 browser = "liulanqi llq wangye wy browser web"
 wlan = "wuxianwangluo wxwl wangluo wl lianwang"
 dual_boot = "shuangxitong sxt qiehuanxitong qhxt duoxitong dxt"
@@ -1796,3 +1798,13 @@ default_zoom = "預設縮放"
 zoom_out = "縮小"
 zoom_in = "放大"
 pinch_zoom = "雙指縮放"
+
+[media]
+title = "AERA 媒體"
+subtitle = "從媒體庫中選擇音樂或影片。"
+preparing = "正在準備播放器  ·"
+ready = "播放器已準備就緒"
+empty = "內部儲存空間中未找到支援的音樂或影片。"
+opening = "正在開啟影片…"
+preparing_viewer = "準備播放器…"
+locked = "解碼內部儲存空間後即可瀏覽音樂和影片。"

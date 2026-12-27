@@ -652,6 +652,7 @@ reset_keeping_backups = "Проведіть, щоб скинути, крім к�
 reset_all = "Проведіть, щоб очистити всі дані"
 
 [page]
+media = "Медіа"
 browser = "Браузер"
 browser_downloads = "Завантаження"
 tools = "Інструменти"
@@ -1044,6 +1045,7 @@ in_about = "Налаштування > Про телефон"
 in_specs = "Налаштування > Про телефон > Усі характеристики"
 
 [search.keys]
+media = "media music video player"
 browser = "brauzer web internet"
 wlan = "merezha vaifai internet bezdrotova"
 dual_boot = "dvi systemy druha podviine zavantazhennia"
@@ -1838,3 +1840,13 @@ default_zoom = "Масштаб за замовчуванням"
 zoom_out = "Зменшити"
 zoom_in = "Збільшити"
 pinch_zoom = "Масштабування жестом"
+
+[media]
+title = "AERA Media"
+subtitle = "Виберіть музику або відео з вашої бібліотеки."
+preparing = "ПІДГОТОВКА ГРАВЦЯ  ·"
+ready = "ПРОГРАМУВАЧ ГОТОВИЙ"
+empty = "У внутрішньому сховищі не знайдено підтримуваної музики або відео."
+opening = "Відкриття відео…"
+preparing_viewer = "Підготовка програвача…"
+locked = "Розшифруйте внутрішнє сховище, щоб переглядати музику та відео."

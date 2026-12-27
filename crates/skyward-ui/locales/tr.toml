@@ -632,6 +632,7 @@ reset_keeping_backups = "Sıfırlamak için kaydırın, yedekler kalır"
 reset_all = "Tüm verileri temizlemek için kaydırın"
 
 [page]
+media = "Medya"
 browser = "Tarayıcı"
 browser_downloads = "İndirilenler"
 tools = "Araçlar"
@@ -1020,6 +1021,7 @@ in_about = "Ayarlar > Telefon hakkında"
 in_specs = "Ayarlar > Telefon hakkında > Tüm özellikler"
 
 [search.keys]
+media = "media music video player"
 browser = "tarayici web"
 wlan = "kablosuz ag internet"
 dual_boot = "cift onyukleme ikinci sistem"
@@ -1810,3 +1812,13 @@ default_zoom = "Varsayılan yakınlaştırma"
 zoom_out = "Uzaklaştır"
 zoom_in = "Yakınlaştır"
 pinch_zoom = "Yakınlaştırmak için sıkıştır"
+
+[media]
+title = "AERA Media"
+subtitle = "Kütüphanenizden müzik veya video seçin."
+preparing = "OYUNCU HAZIRLANIYOR  ·"
+ready = "OYUNCU HAZIR"
+empty = "Dahili depolamada desteklenen müzik veya video bulunamadı."
+opening = "Video açılıyor…"
+preparing_viewer = "Oynatıcı hazırlanıyor…"
+locked = "Müzik ve videolara göz atmak için dahili depolamayı şifre çözün."

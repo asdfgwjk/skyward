@@ -716,6 +716,7 @@ reset_keeping_storage = "Slide to reset, keeping storage"
 reset_keeping_backups = "Slide to reset, keeping backups"
 reset_all = "Slide to wipe all data"
 [page]
+media = "Media"
 browser = "Browser"
 browser_downloads = "Downloads"
 tools = "Tools"
@@ -1149,6 +1150,7 @@ in_specs = "Settings > About phone > All specs"
 # them in Latin ones. The English words answer in every language, so the
 # names every language borrows, such as adb and ota, are given here alone.
 [search.keys]
+media = "media music video player"
 browser = "browser web webkit http"
 wlan = "wifi wlan"
 dual_boot = "dualboot multiboot linux"
@@ -1988,3 +1990,13 @@ default_zoom = "Default zoom"
 zoom_out = "Zoom out"
 zoom_in = "Zoom in"
 pinch_zoom = "Pinch to zoom"
+
+[media]
+title = "AERA Media"
+subtitle = "Choose music or video from your library."
+preparing = "PREPARING PLAYER  ·"
+ready = "PLAYER READY"
+empty = "No supported music or videos were found in internal storage."
+opening = "Opening video…"
+preparing_viewer = "Preparing player…"
+locked = "Decrypt internal storage to browse music and videos."

@@ -402,6 +402,10 @@ impl App {
                         self.set_slider(&t, which, track, x);
                         Drag::Slider(which, track)
                     }
+                    Some((Action::MediaSeek, track)) => {
+                        self.media_seek_start(track, x, now);
+                        Drag::MediaSeek { track }
+                    }
                     Some((Action::Confirm(which), track)) if self.on_knob(track, x) => {
                         let knob_x = track.x + (track.w - track.h) * self.state.confirm;
                         Drag::Confirm { which, track, grab: x - knob_x }
@@ -542,6 +546,10 @@ impl App {
                 Drag::Slider(which, track) => {
                     self.set_slider(&t, which, track, x);
                     self.drag = Drag::Slider(which, track);
+                }
+                Drag::MediaSeek { track } => {
+                    self.media_seek_move(track, x);
+                    self.drag = Drag::MediaSeek { track };
                 }
                 Drag::Confirm { which, track, grab } => {
                     let travel = (track.w - track.h).max(1.0);
@@ -711,6 +719,11 @@ impl App {
                 }
                 Drag::Pattern => fx.extend(self.drawn(now)),
                 Drag::BrowserView { last, .. } => fx.push(Effect::BrowserCommand(BrowserCmd::TouchUp(last.0, last.1))),
+                Drag::MediaSeek { .. } => {
+                    if let Some(effect) = self.media_seek_end(now) {
+                        fx.push(effect);
+                    }
+                }
                 Drag::RecordPill { moved: false, start, .. } => {
                     if let Some((_, dot, stop)) = self.record_hits {
                         if dot.contains(start.0, start.1) {

@@ -85,6 +85,10 @@ pub enum Icon {
     Record,
     /// A lightning bolt: the torch.
     Torch,
+    /// A play triangle, for the media player.
+    Media,
+    /// A musical note, for an audio item.
+    Music,
 }
 
 /// The stock icons' box: every outline here is laid out in it.
@@ -450,6 +454,16 @@ const RECORD: &[Part] = &[
 
 const TORCH: &[Part] = &[add(Shape::Fill("M15.6,3L6,15.4H12.4L10.4,25L21,12.2H14.6Z"))];
 
+const MEDIA: &[Part] = &[add(Shape::Fill("M7.5,7L20.5,14L7.5,21Z"))];
+
+const MUSIC: &[Part] = &[
+    add(Shape::Fill("M8,17.9C6.4,17.9 5.1,19.05 5.1,20.5C5.1,21.95 6.4,23.1 8,23.1C9.6,23.1 10.9,21.95 10.9,20.5C10.9,19.05 9.6,17.9 8,17.9Z")),
+    add(Shape::Fill("M19,15.9C17.4,15.9 16.1,17.05 16.1,18.5C16.1,19.95 17.4,21.1 19,21.1C20.6,21.1 21.9,19.95 21.9,18.5C21.9,17.05 20.6,15.9 19,15.9Z")),
+    add(Shape::Line("M10.8,20.4V8.2", 1.8)),
+    add(Shape::Line("M21.8,18.4V5.9", 1.8)),
+    add(Shape::Line("M10.8,8.2L21.8,5.9", 2.0)),
+];
+
 const LOCK: &[Part] = &[add(Shape::EvenOdd(
     "M11.079,11.281C11.222,11.281 11.371,11.281 11.529,11.281H16.471C16.628,11.281 16.778,11.281 16.919,11.281V9.205\
      C16.919,7.593 15.612,6.285 13.999,6.285C12.387,6.285 11.079,7.593 11.079,9.205V11.281Z\
@@ -586,6 +600,8 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Magisk => (MAGISK, 1.0),
         Icon::Record => (RECORD, 1.0),
         Icon::Torch => (TORCH, 1.0),
+        Icon::Media => (MEDIA, 1.0),
+        Icon::Music => (MUSIC, 1.0),
     }
 }
 
@@ -719,7 +735,7 @@ fn path(d: &str) -> tiny_skia::Path {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 27] = [
+    const ALL: [Icon; 29] = [
         Icon::Install,
         Icon::Backup,
         Icon::Restore,
@@ -747,6 +763,8 @@ mod tests {
         Icon::KernelSu,
         Icon::Magisk,
         Icon::Torch,
+        Icon::Media,
+        Icon::Music,
     ];
 
     /// Pixels a unit of the box takes in these tests.

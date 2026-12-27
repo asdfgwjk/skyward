@@ -47,6 +47,7 @@ const ARCHIVE_MAGIC: &[u8; 8] = b"AERAWEB1";
 const MAX_MEMBER_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_EXPANDED_CAP: u64 = 256 * 1024 * 1024;
 const DOWNLOAD_RETRIES: u32 = 4;
+const BROWSER_BINARY: &str = "usr/bin/aera-browser-worker";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrepareStage {
@@ -117,22 +118,28 @@ pub struct RuntimeSpec {
 /// that answers. What each mirror gives is the same file, so the first one
 /// that parses and names a sane runtime is the one taken.
 pub fn fetch_latest_manifest(servers: &Servers) -> Result<RuntimeManifest> {
+    fetch_latest_manifest_for(servers, MANIFEST_UPSTREAM, "browser")
+}
+
+/// Fetch a plugin's `plugin.json` manifest from the first mirror that
+/// answers. `what` names the plugin in the kernel log.
+pub fn fetch_latest_manifest_for(servers: &Servers, upstream: &str, what: &str) -> Result<RuntimeManifest> {
     let mut last = anyhow::anyhow!("no mirror is named");
-    for url in manifest_urls() {
+    for url in manifest_urls_for(upstream) {
         match fetch_manifest_from(servers, &url) {
             Ok(m) => return Ok(m),
             Err(e) => {
-                let _ = skyward_sys::kmsg(&format!("the browser manifest at {url} was not to be had: {e:#}"));
+                let _ = skyward_sys::kmsg(&format!("the {what} manifest at {url} was not to be had: {e:#}"));
                 last = e;
             }
         }
     }
-    Err(last.context("fetch browser runtime manifest"))
+    Err(last.context(format!("fetch {what} runtime manifest")))
 }
 
-fn manifest_urls() -> Vec<String> {
-    let mut urls: Vec<String> = MIRRORS.iter().map(|m| format!("{m}{MANIFEST_UPSTREAM}")).collect();
-    urls.push(MANIFEST_UPSTREAM.into());
+fn manifest_urls_for(upstream: &str) -> Vec<String> {
+    let mut urls: Vec<String> = MIRRORS.iter().map(|m| format!("{m}{upstream}")).collect();
+    urls.push(upstream.into());
     urls
 }
 
@@ -191,9 +198,9 @@ fn valid_stamp_format(stamp: &str) -> bool {
 }
 
 /// Return `work_dir/rootfs` if a previously completed unpack passes stamp and binary checks.
-fn cached_rootfs_path(work_dir: &Path, expected: Option<&RuntimeSpec>) -> Option<PathBuf> {
+fn cached_rootfs_path(work_dir: &Path, expected: Option<&RuntimeSpec>, binary: &str) -> Option<PathBuf> {
     let rootfs = work_dir.join("rootfs");
-    if !rootfs.join("usr/bin/aera-browser-worker").is_file() {
+    if !rootfs.join(binary).is_file() {
         return None;
     }
     let stamp = fs::read_to_string(work_dir.join(".rootfs.ready")).ok()?;
@@ -213,6 +220,35 @@ pub fn prepare_runtime(
     stop: &AtomicBool,
     on_stage: &mut dyn FnMut(PrepareStage),
 ) -> Result<PathBuf> {
+    prepare_named(
+        cache_path,
+        work_dir,
+        servers,
+        stop,
+        on_stage,
+        MANIFEST_UPSTREAM,
+        RuntimeManifest::fallback_v156(),
+        BROWSER_BINARY,
+        "browser",
+    )
+}
+
+/// The same download, verification and unpacking for any AERA runtime
+/// plugin: `upstream` is its manifest, `fallback` is the payload known to
+/// this build, `binary` is the file under `usr/bin` that proves an
+/// unpacked runtime, and `what` names it in the kernel log.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_named(
+    cache_path: Option<&Path>,
+    work_dir: &Path,
+    servers: Servers,
+    stop: &AtomicBool,
+    on_stage: &mut dyn FnMut(PrepareStage),
+    upstream: &str,
+    fallback: RuntimeManifest,
+    binary: &str,
+    what: &str,
+) -> Result<PathBuf> {
     fs::create_dir_all(work_dir).with_context(|| format!("make {}", work_dir.display()))?;
 
     on_stage(PrepareStage::CheckingCache);
@@ -221,7 +257,7 @@ pub fn prepare_runtime(
         .and_then(|p| fs::read_to_string(manifest_cache_path(p)).ok())
         .and_then(|s| serde_json::from_str::<RuntimeManifest>(&s).ok())
         .map(|m| m.spec());
-    if let Some(rootfs) = cached_rootfs_path(work_dir, cached_expected.as_ref()) {
+    if let Some(rootfs) = cached_rootfs_path(work_dir, cached_expected.as_ref(), binary) {
         return Ok(rootfs);
     }
 
@@ -230,30 +266,27 @@ pub fn prepare_runtime(
         None => (work_dir.join("runtime.xz"), true),
     };
 
-    let latest = fetch_latest_manifest(&servers);
+    let latest = fetch_latest_manifest_for(&servers, upstream, what);
     let manifest = match (latest, cache_path) {
         (Ok(m), _) => m,
         (Err(online_err), Some(xz_cache)) => {
-            // Allow offline launch from an already-verified cached `runtime.xz` beside `plugin.json` (or v1.5.6 fallback).
+            // Allow offline launch from an already-verified cached `runtime.xz` beside `plugin.json` (or the built-in fallback).
             let cached_meta = fs::read_to_string(manifest_cache_path(xz_cache))
                 .ok()
                 .and_then(|s| serde_json::from_str::<RuntimeManifest>(&s).ok());
             if let Some(m) = cached_meta && cached_runtime_valid(xz_cache, &m.spec(), stop)? {
                 m
+            } else if cached_runtime_valid(xz_cache, &fallback.spec(), stop)? {
+                fallback
             } else {
-                let fb = RuntimeManifest::fallback_v156();
-                if cached_runtime_valid(xz_cache, &fb.spec(), stop)? {
-                    fb
-                } else {
-                    return Err(online_err);
-                }
+                return Err(online_err);
             }
         }
         (Err(online_err), None) => return Err(online_err),
     };
 
     let spec = manifest.spec();
-    if let Some(rootfs) = cached_rootfs_path(work_dir, Some(&spec)) {
+    if let Some(rootfs) = cached_rootfs_path(work_dir, Some(&spec), binary) {
         return Ok(rootfs);
     }
 
@@ -263,7 +296,7 @@ pub fn prepare_runtime(
             let _ = fs::remove_file(&xz_path);
         }
         let urls = manifest.download_urls()?;
-        fetch_with_retries(&servers, &urls, &xz_path, &spec.compressed_sha256, Some(spec.compressed_size), stop, on_stage)?;
+        fetch_with_retries(&servers, &urls, &xz_path, &spec.compressed_sha256, Some(spec.compressed_size), stop, on_stage, what)?;
         if let Some(xz_cache) = cache_path
             && let Ok(json) = serde_json::to_string_pretty(&manifest)
         {
@@ -300,6 +333,7 @@ fn fetch_with_retries(
     length: Option<u64>,
     stop: &AtomicBool,
     on_stage: &mut dyn FnMut(PrepareStage),
+    what: &str,
 ) -> Result<()> {
     let sum = Sum::Sha256(sha256.to_string());
     let mut last = anyhow::anyhow!("no mirror is named");
@@ -319,7 +353,7 @@ fn fetch_with_retries(
                     }
                     let more = attempt < DOWNLOAD_RETRIES;
                     let _ = skyward_sys::kmsg(&format!(
-                        "the browser runtime from {url} failed (try {attempt}/{DOWNLOAD_RETRIES}{}): {err:#}",
+                        "the {what} runtime from {url} failed (try {attempt}/{DOWNLOAD_RETRIES}{}): {err:#}",
                         if more { ", again" } else { ", the next mirror" }
                     ));
                     last = err;
@@ -331,7 +365,7 @@ fn fetch_with_retries(
             }
         }
         if i + 1 < urls.len() {
-            let _ = skyward_sys::kmsg(&format!("the browser runtime: going on to {}", urls[i + 1]));
+            let _ = skyward_sys::kmsg(&format!("the {what} runtime: going on to {}", urls[i + 1]));
         }
     }
     Err(last)
@@ -687,7 +721,7 @@ mod tests {
 
     #[test]
     fn manifest_urls_offer_every_mirror_then_github() {
-        let urls = manifest_urls();
+        let urls = manifest_urls_for(MANIFEST_UPSTREAM);
         assert_eq!(urls.len(), MIRRORS.len() + 1);
         for (got, mirror) in urls.iter().zip(MIRRORS) {
             assert_eq!(got, &format!("{mirror}{MANIFEST_UPSTREAM}"));
@@ -714,16 +748,16 @@ mod tests {
         let rootfs = dir.path().join("rootfs");
         unpack_xz_archive(&xz_path, &rootfs, &spec, &stop, &mut |_| {}).unwrap();
 
-        assert!(cached_rootfs_path(dir.path(), None).is_none());
+        assert!(cached_rootfs_path(dir.path(), None, BROWSER_BINARY).is_none());
         fs::write(dir.path().join(".rootfs.ready"), rootfs_stamp(&spec)).unwrap();
-        assert_eq!(cached_rootfs_path(dir.path(), None).as_deref(), Some(rootfs.as_path()));
-        assert_eq!(cached_rootfs_path(dir.path(), Some(&spec)).as_deref(), Some(rootfs.as_path()));
+        assert_eq!(cached_rootfs_path(dir.path(), None, BROWSER_BINARY).as_deref(), Some(rootfs.as_path()));
+        assert_eq!(cached_rootfs_path(dir.path(), Some(&spec), BROWSER_BINARY).as_deref(), Some(rootfs.as_path()));
 
         let mut other = spec.clone();
         other.member_count += 1;
-        assert!(cached_rootfs_path(dir.path(), Some(&other)).is_none());
+        assert!(cached_rootfs_path(dir.path(), Some(&other), BROWSER_BINARY).is_none());
 
         fs::remove_file(rootfs.join("usr/bin/aera-browser-worker")).unwrap();
-        assert!(cached_rootfs_path(dir.path(), None).is_none());
+        assert!(cached_rootfs_path(dir.path(), None, BROWSER_BINARY).is_none());
     }
 }

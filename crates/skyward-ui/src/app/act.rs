@@ -1507,6 +1507,45 @@ impl App {
                 }
                 return vec![Effect::NameBackup { folder, name, note }];
             }
+            Action::MediaOpen(index) => {
+                let Some(item) = self.state.media.items.get(index).cloned() else { return Vec::new() };
+                self.media_cancel_thumbnail();
+                let media = &mut self.state.media;
+                media.current = Some(index);
+                media.frame = None;
+                media.frame_width = 0;
+                media.frame_height = 0;
+                media.playing = false;
+                media.position_ms = 0;
+                media.duration_ms = 0;
+                media.chrome_visible = true;
+                media.chrome_until = now + 1000;
+                media.seeking = false;
+                media.seek_ms = 0;
+                media.error = None;
+                self.open(Screen::MediaViewer);
+                return vec![Effect::MediaCommand(MediaCmd::Open(item.path))];
+            }
+            Action::MediaToggle => {
+                let Some(current) = self.state.media.current else { return Vec::new() };
+                let Some(item) = self.state.media.items.get(current).cloned() else { return Vec::new() };
+                let media = &mut self.state.media;
+                media.chrome_visible = true;
+                media.chrome_until = now + 1000;
+                let open_again = media.duration_ms > 0 && media.position_ms >= media.duration_ms;
+                return vec![Effect::MediaCommand(match (media.playing, open_again) {
+                    (true, _) => MediaCmd::Pause,
+                    (false, true) => MediaCmd::Open(item.path),
+                    (false, false) => MediaCmd::Play,
+                })];
+            }
+            Action::MediaChrome => {
+                let media = &mut self.state.media;
+                media.chrome_visible = true;
+                media.chrome_until = now + 1000;
+                self.refresh();
+            }
+            Action::MediaSeek => {}
             Action::BrowserBack => return vec![Effect::BrowserCommand(BrowserCmd::Back)],
             Action::BrowserForward => return vec![Effect::BrowserCommand(BrowserCmd::Forward)],
             Action::BrowserReload => {

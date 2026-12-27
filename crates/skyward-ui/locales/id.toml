@@ -622,6 +622,7 @@ reset_keeping_backups = "Geser untuk reset, cadangan tetap"
 reset_all = "Geser untuk hapus semua data"
 
 [page]
+media = "Media"
 browser = "Peramban"
 browser_downloads = "Unduhan"
 tools = "Alat"
@@ -1008,6 +1009,7 @@ in_about = "Setelan > Tentang ponsel"
 in_specs = "Setelan > Tentang ponsel > Semua spesifikasi"
 
 [search.keys]
+media = "media music video player"
 browser = "peramban browser web"
 wlan = "jaringan nirkabel internet"
 dual_boot = "sistem kedua ganda beralih"
@@ -1796,3 +1798,13 @@ default_zoom = "Zoom bawaan"
 zoom_out = "Perkecil"
 zoom_in = "Perbesar"
 pinch_zoom = "Cubit untuk memperbesar"
+
+[media]
+title = "AERA Media"
+subtitle = "Pilih musik atau video dari perpustakaan Anda."
+preparing = "MENYIAPKAN PEMAIN  ·"
+ready = "PEMUTAR SIAP"
+empty = "Tidak ada musik atau video yang didukung yang ditemukan di penyimpanan internal."
+opening = "Membuka video…"
+preparing_viewer = "Mempersiapkan pemutar…"
+locked = "Dekripsi penyimpanan internal untuk menelusuri musik dan video."

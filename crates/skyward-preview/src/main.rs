@@ -15,6 +15,7 @@ use skyward_ui::app::{
     FileTask, FsAction, FsRow, Have, Held, Install, ItemEnd, JobEnd, Key, Keys, MountFailure,
     MountRow, Part, PartKind, PartStop, Pick, Place, Region, SCREEN_OFF, Screen, SkywardEnd,
     SkywardJob, SkywardStage, Source, State, SystemChoice, SystemsWork, TermEnd, Touch, UsbDrive,
+    MediaItem, MediaPhase, MediaThumb,
     UsbLink, listed,
 };
 use skyward_ui::app::NotUnlocked;
@@ -27,7 +28,7 @@ use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 mod matcher;
 
@@ -194,6 +195,59 @@ fn main() -> Result<()> {
     }
 
     let info = nezha(&cfg);
+    if args.get(2).map(String::as_str) == Some("--media") {
+        for (name, dark) in [("20-media-light", false), ("20-media-dark", true)] {
+            let mut app = opened(Screen::Media, w, h, ppd);
+            preview_theme(&mut app, dark);
+            app.state.media.phase = MediaPhase::Ready;
+            app.state.media.scanned = true;
+            app.state.media.items = media_preview_items();
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, CLOCK, LISTED as u64);
+            let path = out.join(format!("{name}.png"));
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        for (name, phase, data, scanned, items) in [
+            ("22-media-preparing", MediaPhase::Checking, Data::Open, true, media_preview_items()),
+            ("23-media-empty", MediaPhase::Ready, Data::Open, true, Vec::new()),
+            ("24-media-locked", MediaPhase::Locked, Data::Closed, false, Vec::new()),
+        ] {
+            let mut app = opened(Screen::Media, w, h, ppd);
+            preview_theme(&mut app, true);
+            app.state.data = data;
+            app.state.media.phase = phase;
+            app.state.media.scanned = scanned;
+            app.state.media.items = items;
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, CLOCK, LISTED as u64);
+            let path = out.join(format!("{name}.png"));
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        for (name, dark) in [("21-media-viewer-light", false), ("21-media-viewer-dark", true)] {
+            let mut app = opened(Screen::MediaViewer, w, h, ppd);
+            preview_theme(&mut app, dark);
+            app.state.media.phase = MediaPhase::Ready;
+            app.state.media.scanned = true;
+            app.state.media.items = media_preview_items();
+            app.state.media.current = Some(0);
+            app.state.media.frame = Some(Arc::new(bgra_frame(1280, 720, 3)));
+            app.state.media.frame_width = 1280;
+            app.state.media.frame_height = 720;
+            app.state.media.playing = true;
+            app.state.media.position_ms = 12_000;
+            app.state.media.duration_ms = 120_000;
+            app.state.media.chrome_visible = true;
+            app.state.media.chrome_until = LISTED as u64 + 100_000;
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, CLOCK, LISTED as u64);
+            let path = out.join(format!("{name}.png"));
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
+        return Ok(());
+    }
     // Only the screens this change is about, so they can be looked at
     // without rendering the whole set.
     if args.get(2).map(String::as_str) == Some("--home-theme") {
@@ -2138,6 +2192,53 @@ fn whole_page(app: &mut App, f: &Fonts, info: &DeviceInfo) -> Canvas {
 
 /// Xiaomi 17 Ultra by Leica as `skyward info` read it on 2026-10-18 (the
 /// config supplies the SoC name, panel and screen size).
+/// A recognisable synthetic AERA Media video frame, in the worker's BGRA.
+fn bgra_frame(w: u32, h: u32, seed: u32) -> Vec<u8> {
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let band = (x * 6 / w + y * 3 / h + seed) % 6;
+            let (r, g, b): (u8, u8, u8) = match band {
+                0 => (245, 80, 80),
+                1 => (80, 190, 245),
+                2 => (245, 190, 80),
+                3 => (100, 220, 150),
+                4 => (160, 120, 245),
+                _ => (230, 230, 245),
+            };
+            let checksum = ((x ^ y) as u8) / 8;
+            data.extend_from_slice(&[b.saturating_sub(checksum / 3), g.saturating_sub(checksum / 4), r.saturating_sub(checksum / 5), 255]);
+        }
+    }
+    data
+}
+
+fn media_preview_items() -> Vec<MediaItem> {
+    let mut first = MediaThumb {
+        image: Some(Arc::new(bgra_frame(360, 220, 1))),
+        width: 360,
+        height: 220,
+        pending: false,
+        failed: false,
+    };
+    let second = MediaThumb {
+        image: Some(Arc::new(bgra_frame(360, 220, 4))),
+        width: 360,
+        height: 220,
+        pending: false,
+        failed: false,
+    };
+    let _ = &mut first;
+    vec![
+        MediaItem { path: "/sdcard/Movies/clip.mp4".into(), name: "clip.mp4".into(), video: true, thumb: Some(first) },
+        MediaItem { path: "/sdcard/Music/song.flac".into(), name: "song.flac".into(), video: false, thumb: None },
+        MediaItem { path: "/sdcard/Download/trip.mkv".into(), name: "trip.mkv".into(), video: true, thumb: Some(MediaThumb::default()) },
+        MediaItem { path: "/sdcard/DCIM/record.mp4".into(), name: "record.mp4".into(), video: true, thumb: Some(second) },
+        MediaItem { path: "/sdcard/AERA/voice.opus".into(), name: "voice.opus".into(), video: false, thumb: None },
+        MediaItem { path: "/sdcard/Movies/long-holiday-name-that-gets-cut.webm".into(), name: "long-holiday-name-that-gets-cut.webm".into(), video: true, thumb: Some(MediaThumb::default()) },
+    ]
+}
+
 fn nezha(cfg: &DeviceConfig) -> DeviceInfo {
     DeviceInfo {
         model: "Xiaomi 17 Ultra by Leica".into(),

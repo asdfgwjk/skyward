@@ -45,6 +45,8 @@ mod bluetooth;
 mod cellular;
 mod browser;
 pub use browser::*;
+mod media;
+pub use media::*;
 mod decrypt;
 mod draw;
 mod editing;
@@ -129,6 +131,8 @@ pub(crate) fn sheet_screen(screen: Screen) -> bool {
             | Screen::Lock
             | Screen::Decrypt
             | Screen::BrowserPage
+            | Screen::Media
+            | Screen::MediaViewer
             | Screen::BrowserDownloads
             | Screen::BrowserBookmarks
             | Screen::BrowserHistory
@@ -163,6 +167,10 @@ pub enum Screen {
     /// The AERA browser page: its address bar, the page it draws, and the
     /// keys it is typed with.
     BrowserPage,
+    /// The AERA Media library: the tiles of the phone's audio and video.
+    Media,
+    /// A video or audio item of the AERA Media library, playing full screen.
+    MediaViewer,
     /// What the AERA browser downloaded, and how far each download came.
     BrowserDownloads,
     /// The addresses the browser saved as bookmarks.
@@ -505,6 +513,14 @@ pub enum Action {
     /// Try opening the data partition again, after it did not open.
     OpenData,
     Back,
+    /// Open the AERA Media item at this place in the library.
+    MediaOpen(usize),
+    /// Play or pause the AERA Media item whose viewer is open.
+    MediaToggle,
+    /// Show the player's controls after they hid themselves.
+    MediaChrome,
+    /// The player's timeline was touched; the drag that follows seeks it.
+    MediaSeek,
     /// A notification of the control center, touched to close its delete
     /// button.
     NoticeRow(usize),
@@ -1150,6 +1166,12 @@ pub enum Effect {
     /// [`App::wipe_others`], [`App::wipe_modules`] and
     /// [`App::reset_held`].
     MeasureWipe,
+    /// Start the AERA Media runtime and scan the library.
+    StartMedia,
+    /// Leave AERA Media, stopping its runtime and player.
+    StopMedia,
+    /// What the AERA Media player is asked to do.
+    MediaCommand(MediaCmd),
     /// Start the AERA browser: its runtime checked, downloaded and unpacked,
     /// then its page brought up.
     StartBrowser,
@@ -1310,6 +1332,8 @@ enum Drag {
     BrowserView { rect: Rect, last: (i32, i32) },
     /// A bottom-edge swipe-up that will minimize the browser.
     BrowserMinimize { start_y: f32 },
+    /// A finger on the media player's timeline, and the timeline's track.
+    MediaSeek { track: Rect },
     /// Scrolling a terminal's screen back through what the shell wrote, or
     /// the editor's text, `carry` being the part of a row not yet scrolled.
     History { last: f32, carry: f32, pitch: f32 },
@@ -2849,6 +2873,7 @@ impl App {
         if self.split_active() {
             self.tick_sidebar(now);
         }
+        fx.extend(self.media_tick(now));
         fx
     }
 

@@ -622,6 +622,7 @@ reset_keeping_backups = "スライドして消去、バックアップは残す"
 reset_all = "スライドしてすべてのデータを消去"
 
 [page]
+media = "メディア"
 browser = "ブラウザー"
 browser_downloads = "ダウンロード"
 tools = "ツール"
@@ -1008,6 +1009,7 @@ in_about = "設定 > デバイス情報"
 in_specs = "設定 > デバイス情報 > すべての仕様"
 
 [search.keys]
+media = "media music video player"
 browser = "burauza web"
 wlan = "waifai nettowaku musen"
 dual_boot = "dyuarubuto duarubuto sekandoshisutemu kirikae"
@@ -1796,3 +1798,13 @@ default_zoom = "既定のズーム"
 zoom_out = "縮小"
 zoom_in = "拡大"
 pinch_zoom = "ピンチで拡大"
+
+[media]
+title = "AERA Media"
+subtitle = "ライブラリから音楽またはビデオを選択してください。"
+preparing = "プレイヤーの準備中  ·"
+ready = "プレーヤー準備完了"
+empty = "内部ストレージにサポートされる音楽またはビデオは見つかりませんでした。"
+opening = "ビデオを開いています…"
+preparing_viewer = "プレイヤーを準備中…"
+locked = "内部ストレージを復号すると、音楽やビデオを閲覧できます。"

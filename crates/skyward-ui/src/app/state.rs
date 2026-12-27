@@ -329,6 +329,8 @@ pub struct State {
     /// The AERA browser: how far its runtime has come, the page it shows,
     /// and what it downloaded.
     pub browser: BrowserState,
+    /// The AERA Media library and player.
+    pub media: MediaState,
     /// The modules the phone's root manager keeps, read when the page
     /// opens, or why they could not be read.
     pub modules: Option<Result<Vec<ModuleRow>, String>>,
@@ -672,6 +674,7 @@ impl Default for State {
             browser_pinch: true,
             browser_desktop: false,
             browser: BrowserState::default(),
+            media: MediaState::default(),
             modules: None,
             module_at: None,
             lsp: Vec::new(),

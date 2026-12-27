@@ -270,6 +270,18 @@ impl App {
                 self.state.browser.reset_session();
                 fx.push(Effect::StopBrowser);
             }
+            // Leaving the library stops the media runtime and its player.
+            Screen::Media => {
+                self.state.media.reset_session();
+                fx.push(Effect::StopMedia);
+            }
+            // Closing the viewer always pauses what may still be opening or
+            // playing and keeps the library's runtime alive; the page under
+            // it is the library again.
+            Screen::MediaViewer => {
+                fx.push(Effect::MediaCommand(MediaCmd::Pause));
+                self.state.media.reset_viewer();
+            }
             // A slot picked and not switched to is put down.
             Screen::Slot => self.state.next_slot = None,
             // So is a system; the page stays while the boot partitions are
@@ -470,6 +482,20 @@ impl App {
                     self.state.browser.phase = BrowserPhase::Checking;
                     vec![Effect::StartBrowser]
                 } else {
+                    Vec::new()
+                }
+            }
+            Screen::Media => {
+                if self.state.data.storage_open() {
+                    if matches!(self.state.media.phase, MediaPhase::Idle | MediaPhase::Locked | MediaPhase::Failed(_)) {
+                        self.state.media.reset_session();
+                        self.state.media.phase = MediaPhase::Checking;
+                        vec![Effect::StartMedia]
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    self.state.media.phase = MediaPhase::Locked;
                     Vec::new()
                 }
             }

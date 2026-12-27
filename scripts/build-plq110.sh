@@ -201,6 +201,8 @@ set -- recovery \
     --also resources/aera-audio/bin/aera-dspservice:system/bin/aera-dspservice:0755 \
     --also resources/aera-audio/bin/aera-audioadsprpcd:system/bin/aera-audioadsprpcd:0755 \
     --also resources/aera-audio/README.md:skyward/licenses/aera-audio/README.md:0644 \
+    --also resources/aera-media/README.md:skyward/licenses/aera-media/README.md:0644 \
+    --also resources/aera-media/LICENSE:skyward/licenses/aera-media/LICENSE:0644 \
     --out "$OUT"
 # The Debian BlueZ and D-Bus userland for the Bluetooth stack, with the
 # libc it was built against, under /lib and /usr of the ramdisk.

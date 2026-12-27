@@ -1,5 +1,6 @@
 use crate::backup;
 use crate::browser;
+use crate::media;
 use crate::cellular;
 use crate::credential;
 use crate::decrypt::{self, Decryptor};
@@ -48,7 +49,7 @@ use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
-    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, BluetoothDevice, BluetoothFile, BluetoothJob, BluetoothMediaAction, BluetoothPrompt, BrowserCmd, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp,
+    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, BluetoothDevice, BluetoothFile, BluetoothJob, BluetoothMediaAction, BluetoothPrompt, BrowserCmd, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp, MediaCmd,
     FileRow, FileTask, FolderRefused, FsAction, FsRow, Have,
     Held, Keep, LeftOut, LeftOutWhy, LogSources,
     ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys,
@@ -1764,6 +1765,8 @@ struct Pages<'a> {
     cellular_traffic_last: Option<(u64, u64)>,
     /// The sandboxed AERA browser, while its page is open.
     browser: Option<browser::Worker>,
+    /// The guarded AERA Media runtime, while its library is open.
+    media: Option<media::Worker>,
     /// Where the second finger of a browser pinch last was, in page coordinates.
     browser_finger1: Option<(i32, i32)>,
     /// The install that asked for the new slot to be patched would have
@@ -2139,6 +2142,7 @@ impl<'a> Pages<'a> {
             cellular_traffic_at: None,
             cellular_traffic_last: None,
             browser: None,
+            media: None,
             browser_finger1: None,
             auto_root_leaves: false,
             auto_root_slots: Vec::new(),
@@ -2354,9 +2358,10 @@ impl<'a> Pages<'a> {
     /// for something to happen, and what happened is taken in. What the work
     /// under way told comes first, so a touch acts on the page as it now
     /// stands.
-    /// Turn the media buttons a headset sent into the browser's keyboard.
+    /// Turn the media buttons a headset sent into the active player: the
+    /// media player while its page is open, else the browser's keyboard.
     /// The AVRCP player writes one small file per button press so a burst of
-    /// presses is not lost while the browser is busy.
+    /// presses is not lost while the player is busy.
     fn forward_avrcp(&mut self) -> Result<()> {
         let folder = "/skyward/run/avrcp-media";
         let Ok(entries) = fs::read_dir(folder) else { return Ok(()) };
@@ -2369,8 +2374,40 @@ impl<'a> Pages<'a> {
         for file in files {
             let command = fs::read_to_string(&file).unwrap_or_default();
             let _ = fs::remove_file(&file);
+            let media_active = matches!(self.app.screen(), Screen::Media | Screen::MediaViewer) && self.media.is_some();
             for line in command.lines() {
                 let command = line.trim();
+                if media_active {
+                    let playing = self.app.state.media.playing;
+                    let ended = self.app.state.media.duration_ms > 0
+                        && self.app.state.media.position_ms >= self.app.state.media.duration_ms;
+                    let cmd = match command {
+                        "play" if ended => {
+                            let Some(item) = self.app.state.media.current.and_then(|i| self.app.state.media.items.get(i)) else {
+                                continue;
+                            };
+                            MediaCmd::Open(item.path.clone())
+                        }
+                        "play" => MediaCmd::Play,
+                        "pause" | "stop" => MediaCmd::Pause,
+                        "toggle" if playing => MediaCmd::Pause,
+                        "toggle" if ended => {
+                            let Some(item) = self.app.state.media.current.and_then(|i| self.app.state.media.items.get(i)) else {
+                                continue;
+                            };
+                            MediaCmd::Open(item.path.clone())
+                        }
+                        "toggle" => MediaCmd::Play,
+                        "next" => MediaCmd::SeekRelative(10),
+                        "previous" => MediaCmd::SeekRelative(-10),
+                        _ => continue,
+                    };
+                    if let Some(worker) = &self.media {
+                        worker.send(cmd);
+                        skyward_sys::kmsg(&format!("the headset sent {command}; the media player got it")).ok();
+                    }
+                    continue;
+                }
                 let key = match command {
                     "play" | "pause" | "stop" | "toggle" => 32,
                     "next" => 'N' as u32,
@@ -2563,6 +2600,7 @@ impl<'a> Pages<'a> {
             self.port_at = Instant::now();
         }
         self.aera_browser_told(now);
+        self.media_told(now);
         let (lit, shown) = self.show(now)?;
         self.wait(sleeper, uevents, now, lit, shown)?;
         let now = monotonic_ms();
@@ -2720,6 +2758,42 @@ impl<'a> Pages<'a> {
         }
         if stop_worker {
             self.browser = None;
+        }
+    }
+
+    /// What the AERA Media worker tells: the library scan, runtime
+    /// preparation, playback status, previews and video frames.
+    fn media_told(&mut self, _now: u64) {
+        let Some(worker) = &self.media else { return };
+        let mut stop_worker = false;
+        let mut latest_frame = None;
+        for ev in worker.events() {
+            match ev {
+                media::Event::Phase(phase) => self.app.media_phase(phase),
+                media::Event::Library(files) => self.app.media_library(files),
+                media::Event::Frame { width, height, bgra } => latest_frame = Some((width, height, bgra)),
+                media::Event::Thumbnail { token, width, height, bgra } => {
+                    self.app.media_thumbnail(token, bgra, width, height);
+                }
+                media::Event::Status { playing, position_ms, duration_ms } => {
+                    self.app.media_status(playing, position_ms, duration_ms);
+                }
+                media::Event::Error(why) => {
+                    let _ = skyward_sys::kmsg(&format!("media player error: {why}"));
+                    self.app.media_error(why);
+                }
+                media::Event::Failed(why) => {
+                    let _ = skyward_sys::kmsg(&format!("media player stopped: {why}"));
+                    self.app.media_failed(why);
+                    stop_worker = true;
+                }
+            }
+        }
+        if let Some((width, height, bgra)) = latest_frame {
+            self.app.media_frame(bgra, width, height);
+        }
+        if stop_worker {
+            self.media = None;
         }
     }
 
@@ -2962,6 +3036,9 @@ impl<'a> Pages<'a> {
         if let Some(b) = &self.browser {
             fds.push(b.fd());
         }
+        if let Some(m) = &self.media {
+            fds.push(m.fd());
+        }
         if let Some(s) = &self.systems_worker {
             fds.push(s.fd());
         }
@@ -2995,6 +3072,7 @@ impl<'a> Pages<'a> {
             || !self.app_reads.is_empty()
             || self.cellular_worker.is_some()
             || self.browser.is_some()
+            || self.media.is_some()
             || systems_busy;
         let joining = self.app.state.wlan.as_ref().and_then(|w| w.joined.as_ref()).is_some_and(|j| matches!(j.stage, Joining::Joining | Joining::Addressing));
         let running = match &self.shell {
@@ -4975,6 +5053,25 @@ impl Pages<'_> {
                     self.app.lsp_toggle_failed(format!("{e:#}"));
                 }
             },
+            Effect::StartMedia => {
+                self.media = None;
+                let data_open = self.app.state.data.storage_open();
+                match media::Worker::start(data_open, self.servers.clone()) {
+                    Ok(worker) => self.media = Some(worker),
+                    Err(e) => {
+                        let _ = skyward_sys::kmsg(&format!("media player did not start: {e:#}"));
+                        self.app.media_failed(format!("{e:#}"));
+                    }
+                }
+            }
+            Effect::StopMedia => {
+                self.media = None;
+            }
+            Effect::MediaCommand(cmd) => {
+                if let Some(worker) = &self.media {
+                    worker.send(cmd);
+                }
+            }
             Effect::StartBrowser => {
                 self.sync_cellular_dns()?;
                 self.browser = None;

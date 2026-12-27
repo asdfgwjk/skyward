@@ -642,6 +642,7 @@ reset_keeping_backups = "Glisser pour effacer, sauf les sauvegardes"
 reset_all = "Glisser pour effacer toutes les données"
 
 [page]
+media = "Médias"
 browser = "Navigateur"
 browser_downloads = "Téléchargements"
 tools = "Outils"
@@ -1032,6 +1033,7 @@ in_about = "Paramètres > À propos du téléphone"
 in_specs = "Paramètres > À propos du téléphone > Spécifications"
 
 [search.keys]
+media = "media music video player"
 browser = "navigateur web"
 wlan = "reseau internet sansfil connexion"
 dual_boot = "double demarrage second systeme basculer"
@@ -1824,3 +1826,13 @@ default_zoom = "Zoom par défaut"
 zoom_out = "Zoom arrière"
 zoom_in = "Zoom avant"
 pinch_zoom = "Pincer pour zoomer"
+
+[media]
+title = "AERA Media"
+subtitle = "Choisissez de la musique ou une vidéo dans votre bibliothèque."
+preparing = "PRÉPARATION DU LECTEUR  ·"
+ready = "LECTEUR PRÊT"
+empty = "Aucune musique ou vidéo compatible trouvée dans le stockage interne."
+opening = "Ouverture de la vidéo…"
+preparing_viewer = "Préparation du lecteur…"
+locked = "Déchiffrez le stockage interne pour parcourir la musique et les vidéos."

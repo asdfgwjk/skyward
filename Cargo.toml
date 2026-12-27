@@ -8,6 +8,7 @@ members = [
     "crates/skyward-block",
     "crates/skyward-vab",
     "crates/skyward-browser",
+    "crates/skyward-media",
     "crates/skyward-modules",
     "crates/skyward-omapi",
     "crates/skyward-programs",

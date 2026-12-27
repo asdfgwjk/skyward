@@ -1951,6 +1951,51 @@ impl Canvas {
         self.blit_argb_scaled(src, w, h, x, y, w as i32, h as i32);
     }
 
+    /// Draw `src` as an image that fills the `dw` × `dh` rectangle at
+    /// (`x`, `y`), cropping the longer side of the source the way a
+    /// thumbnail card fills its preview. The byte order is the media
+    /// worker's BGRA; the canvas is RGBA.
+    #[allow(clippy::too_many_arguments)]
+    pub fn blit_argb_cover(&mut self, src: &[u8], w: u32, h: u32, x: i32, y: i32, dw: i32, dh: i32) {
+        if w == 0 || h == 0 || dw <= 0 || dh <= 0 {
+            return;
+        }
+        let stride = w as usize * 4;
+        if src.len() < stride * h as usize {
+            return;
+        }
+        let source_aspect = w as f64 / h as f64;
+        let target_aspect = dw as f64 / dh as f64;
+        let (crop_w, crop_h) = if source_aspect > target_aspect {
+            (h as f64 * target_aspect, h as f64)
+        } else {
+            (w as f64, w as f64 / target_aspect)
+        };
+        let crop_x = (w as f64 - crop_w) / 2.0;
+        let crop_y = (h as f64 - crop_h) / 2.0;
+        let x0 = x.max(self.left as i32);
+        let x1 = (x + dw).min((self.left + self.span) as i32);
+        let y0 = y.max(self.top as i32);
+        let y1 = (y + dh).min(self.bottom as i32);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        for dy in y0..y1 {
+            let sy = (crop_y + ((dy - y) as f64 + 0.5) * crop_h / dh as f64).floor().clamp(0.0, h as f64 - 1.0) as usize;
+            let source_row = &src[sy * stride..sy * stride + stride];
+            let at = self.at(x0, dy);
+            for dx in x0..x1 {
+                let sx = (crop_x + ((dx - x) as f64 + 0.5) * crop_w / dw as f64).floor().clamp(0.0, w as f64 - 1.0) as usize;
+                let from = &source_row[sx * 4..sx * 4 + 4];
+                let to = &mut self.data[at + ((dx - x0) as usize) * 4..at + ((dx - x0) as usize) * 4 + 4];
+                to[0] = from[2];
+                to[1] = from[1];
+                to[2] = from[0];
+                to[3] = 255;
+            }
+        }
+    }
+
     /// Draw `src` stretched from `w` × `h` over `dw` × `dh` at (`x`, `y`):
     /// each pixel of the part held copies the nearest pixel of `src`, red
     /// and blue swapped. Nearest is enough for a page drawn at its own size

@@ -632,6 +632,7 @@ reset_keeping_backups = "Trượt để đặt lại, giữ bản sao lưu"
 reset_all = "Trượt để xóa toàn bộ dữ liệu"
 
 [page]
+media = "Phương tiện"
 browser = "Trình duyệt"
 browser_downloads = "Tệp đã tải"
 tools = "Công cụ"
@@ -1020,6 +1021,7 @@ in_about = "Cài đặt > Về điện thoại"
 in_specs = "Cài đặt > Về điện thoại > Tất cả thông số"
 
 [search.keys]
+media = "media music video player"
 browser = "trinhduyet trinh duyet web"
 wlan = "mang khongday khong day"
 dual_boot = "khoidongkep khoi dong kep haihethong"
@@ -1810,3 +1812,13 @@ default_zoom = "Thu phóng mặc định"
 zoom_out = "Thu nhỏ"
 zoom_in = "Phóng to"
 pinch_zoom = "Chụm để thu phóng"
+
+[media]
+title = "AERA Media"
+subtitle = "Chọn nhạc hoặc video từ thư viện của bạn."
+preparing = "ĐANG CHUẨN BỊ NGƯỜI CHƠI  ·"
+ready = "TRÌNH PHÁT SẴN SÀNG"
+empty = "Không tìm thấy nhạc hoặc video được hỗ trợ trong bộ nhớ trong."
+opening = "Đang mở video…"
+preparing_viewer = "Đang chuẩn bị trình phát…"
+locked = "Giải mã bộ nhớ trong để duyệt nhạc và video."

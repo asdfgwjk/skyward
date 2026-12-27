@@ -8,7 +8,7 @@ use crate::app::{
     FsRow, Have, Hit, HomeGroupId,
     Install, ItemState, JobEnd, Keep, KernelSuEnd,
     Keys, LOGS, LeftOutWhy, Log, MEDIA_PART,
-    Menu, Pick, Place, RecordSetting, Region,
+    MediaPhase, Menu, Pick, Place, RecordSetting, Region,
     Rows, SCREEN_OFF, Screen, Serving, SkywardCheck,
     SkywardEnd, SkywardJob, SkywardStage, Slider, Source,
     SearchScope, State, Switch, SystemsWork, TARGETS, TIME_ZONES,
@@ -236,6 +236,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::SystemApps => system_apps(cx),
         Screen::AppInfo => app_info(cx),
         Screen::BrowserPage => browser(cx),
+        Screen::Media => media(cx),
+        Screen::MediaViewer => media_viewer(cx),
         Screen::BrowserDownloads => browser_downloads(cx),
         Screen::BrowserBookmarks => browser_bookmarks(cx),
         Screen::BrowserHistory => browser_history(cx),
@@ -1611,6 +1613,13 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         Action::Open(Screen::BrowserPage),
         BLUE,
     ));
+    tools.push((
+        l.pick(texts::page::MEDIA).to_string(),
+        Icon::Media,
+        None,
+        Action::Open(Screen::Media),
+        PURPLE,
+    ));
     tools.push((l.pick(texts::page::MOUNT).to_string(), Icon::Mount, None, Action::Open(Screen::Mount), t.pal.subtitle));
     tools.push((l.pick(texts::page::DECRYPT).to_string(), Icon::Lock, Some(fmt::data(l, &cx.state.data).to_string()), Action::Open(Screen::Decrypt), accent));
     tools.push((l.pick(texts::page::ADVANCED).to_string(), Icon::More, None, Action::Open(Screen::Advanced), t.pal.subtitle));
@@ -1763,6 +1772,287 @@ fn home_on_page(entry: Entry) -> bool {
             | Entry::Settings
             | Entry::Wipe
     )
+}
+
+/// Draw a centered, wrapped media message; returns the next line's top.
+fn media_message(c: &mut Canvas, f: &Fonts, text: &str, cx: f32, top: f32, max_w: f32, px: f32, color: Rgba) -> f32 {
+    let pitch = px * 1.45;
+    let lines = widgets::wrap(c, &f.body, text, px, max_w);
+    for (index, line) in lines.iter().enumerate() {
+        c.text_center(&f.body, line, cx, top + px + index as f32 * pitch, px, color);
+    }
+    top + px + lines.len() as f32 * pitch
+}
+
+fn media_time(ms: i64) -> String {
+    let seconds = ms.max(0) / 1000;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn media_play_icon(c: &mut Canvas, cx: f32, cy: f32, size: f32, playing: bool, color: Rgba) {
+    if playing {
+        let w = size * 0.26;
+        let h = size * 0.56;
+        let gap = size * 0.16;
+        c.fill_round_rect(cx - gap / 2.0 - w, cy - h / 2.0, w, h, w * 0.36, color);
+        c.fill_round_rect(cx + gap / 2.0, cy - h / 2.0, w, h, w * 0.36, color);
+    } else {
+        c.fill_convex(
+            &[
+                (cx - size * 0.23, cy - size * 0.36),
+                (cx + size * 0.34, cy),
+                (cx - size * 0.23, cy + size * 0.36),
+            ],
+            color,
+        );
+    }
+}
+
+/// The AERA Media library: its count and preparation line, then the
+/// two-column (or four-column landscape) cards of music and video. Video
+/// cards get one lazy preview at a time, loaded by `App::media_tick`.
+pub fn media(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let media = &s.media;
+    let title = l.pick(texts::media::TITLE);
+    let grid = crate::app::media_grid(t);
+    let subtitle_y = m.content_top;
+    let status_y = m.content_top + m.dp(26.0);
+    let locked = matches!(media.phase, MediaPhase::Locked);
+    let count = media.items.len();
+    let rows = grid.rows(count);
+    let bottom = if locked {
+        subtitle_y + m.dp(150.0)
+    } else if media.scanned && count == 0 {
+        grid.top + m.dp(150.0)
+    } else if count > 0 {
+        grid.top + rows.saturating_sub(1) as f32 * grid.row_stride + grid.tile_h
+    } else {
+        grid.top + m.dp(80.0)
+    };
+    let mut c = sheet(cx, fitted(t, bottom), t.pal.bg);
+    let mut out: Vec<Hit> = Vec::new();
+    let max_text = (m.w as f32 - m.title_x - m.margin).max(0.0);
+    c.text_vc(&f.body, l.pick(texts::media::SUBTITLE), m.title_x, subtitle_y, m.sub_px, t.pal.subtitle, Some(max_text));
+
+    if locked {
+        media_message(
+            &mut c,
+            f,
+            l.pick(texts::media::LOCKED),
+            m.w as f32 / 2.0,
+            subtitle_y + m.dp(12.0),
+            grid.width,
+            m.dp(14.0),
+            t.pal.subtitle,
+        );
+        let button = widgets::button(&mut c, t, f, subtitle_y + m.dp(78.0), l.pick(texts::page::DECRYPT));
+        out.push(Hit { rect: button, action: Action::Open(Screen::Decrypt) });
+    } else {
+        let (status, color) = match &media.phase {
+            MediaPhase::Failed(why) => (why.clone(), t.pal.danger),
+            MediaPhase::Ready => (l.pick(texts::media::READY).to_string(), t.pal.subtitle),
+            _ => {
+                let items = texts::files::line::items(l, count as u64);
+                (format!("{}  {}", l.pick(texts::media::PREPARING), items), t.pal.subtitle)
+            }
+        };
+        c.text_vc(&f.label, &status, m.title_x, status_y, m.label_px, color, Some(max_text));
+
+        if media.scanned && count == 0 {
+            media_message(
+                &mut c,
+                f,
+                l.pick(texts::media::EMPTY),
+                m.w as f32 / 2.0,
+                grid.top + m.dp(72.0),
+                grid.width,
+                m.dp(14.0),
+                t.pal.subtitle,
+            );
+        } else {
+            for (index, item) in media.items.iter().enumerate() {
+                let tile = grid.tile(index);
+                c.fill_round_rect(tile.x, tile.y, tile.w, tile.h, m.dp(14.0), t.pal.card);
+                c.stroke_round_rect(tile.x, tile.y, tile.w, tile.h, m.dp(14.0), m.stroke, t.pal.track);
+                let preview = grid.preview(index);
+                let dark = mix(t.pal.card, Rgba::rgb(0, 0, 0), 0.86);
+                c.fill_round_rect(preview.x, preview.y, preview.w, preview.h, m.dp(10.0), dark);
+                if let Some(thumb) = item.thumb.as_ref()
+                    && let Some(image) = &thumb.image
+                {
+                    c.blit_argb_cover(
+                        image,
+                        thumb.width,
+                        thumb.height,
+                        preview.x as i32,
+                        preview.y as i32,
+                        preview.w as i32,
+                        preview.h as i32,
+                    );
+                } else {
+                    let icon = if item.video { Icon::Record } else { Icon::Music };
+                    icons::glyph(&mut c, icon, preview.x + preview.w / 2.0, preview.y + preview.h / 2.0, m.dp(44.0), t.pal.accent);
+                }
+                let caption = grid.caption(index);
+                c.fill_round_rect(caption.x, caption.y, caption.w, caption.h, m.dp(8.0), Rgba::rgb(8, 10, 13).with_alpha(190));
+                c.text_vc(
+                    &f.label,
+                    &item.name,
+                    caption.x + m.dp(8.0),
+                    caption.y + caption.h / 2.0,
+                    m.dp(10.0),
+                    Rgba::rgb(245, 247, 250),
+                    Some((caption.w - m.dp(16.0)).max(0.0)),
+                );
+                out.push(Hit { rect: tile, action: Action::MediaOpen(index) });
+            }
+        }
+    }
+
+    let mut frame = Frame::new(t, c, out, title, m.content_top);
+    frame.back = true;
+    frame.header = true;
+    frame
+}
+
+/// The full-screen player. The video sits letterboxed on black; the
+/// controls appear on open and after a touch, and hide again after AERA's
+/// one second. A finger on the timeline scrubs before it lifts, and the
+/// play button restarts a finished item.
+pub fn media_viewer(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let media = &s.media;
+    let title = media
+        .current
+        .and_then(|index| media.items.get(index))
+        .map(|item| item.name.clone())
+        .unwrap_or_default();
+    let mut c = Canvas::filled(m.w, m.h, Rgba::rgb(0, 0, 0));
+    let mut out: Vec<Hit> = Vec::new();
+    out.push(Hit { rect: Rect::new(0.0, 0.0, m.w as f32, m.h as f32), action: Action::MediaChrome });
+    let current = media.current.and_then(|index| media.items.get(index));
+
+    if let Some(frame) = &media.frame
+        && media.frame_width > 0
+        && media.frame_height > 0
+        && frame.len() >= (media.frame_width as usize) * (media.frame_height as usize) * 4
+    {
+        let scale = (m.w as f32 / media.frame_width as f32).min(m.h as f32 / media.frame_height as f32);
+        let (dw, dh) = ((media.frame_width as f32 * scale) as i32, (media.frame_height as f32 * scale) as i32);
+        c.blit_argb_scaled(
+            frame,
+            media.frame_width,
+            media.frame_height,
+            (m.w as i32 - dw) / 2,
+            (m.h as i32 - dh) / 2,
+            dw,
+            dh,
+        );
+    } else if let Some(item) = current {
+        let color = t.pal.subtitle;
+        if item.video {
+            icons::glyph(&mut c, Icon::Record, m.w as f32 / 2.0, m.h as f32 / 2.0 - m.dp(40.0), m.dp(68.0), color);
+            let (message, color) = match &media.phase {
+                MediaPhase::Failed(why) => (why.as_str(), t.pal.danger),
+                MediaPhase::Ready => (l.pick(texts::media::OPENING), color),
+                _ => (l.pick(texts::media::PREPARING_VIEWER), color),
+            };
+            media_message(&mut c, f, message, m.w as f32 / 2.0, m.h as f32 / 2.0 + m.dp(16.0), (m.w as f32 - m.margin * 2.0).max(0.0), m.dp(14.0), color);
+        } else {
+            icons::glyph(&mut c, Icon::Music, m.w as f32 / 2.0, m.h as f32 / 2.0 - m.dp(22.0), m.dp(80.0), color);
+            match &media.phase {
+                MediaPhase::Failed(why) => {
+                    media_message(
+                        &mut c,
+                        f,
+                        why,
+                        m.w as f32 / 2.0,
+                        m.h as f32 / 2.0 + m.dp(42.0),
+                        (m.w as f32 - m.margin * 2.0).max(0.0),
+                        m.dp(14.0),
+                        t.pal.danger,
+                    );
+                }
+                MediaPhase::Ready => {}
+                _ => {
+                    media_message(
+                        &mut c,
+                        f,
+                        l.pick(texts::media::PREPARING_VIEWER),
+                        m.w as f32 / 2.0,
+                        m.h as f32 / 2.0 + m.dp(42.0),
+                        (m.w as f32 - m.margin * 2.0).max(0.0),
+                        m.dp(14.0),
+                        color,
+                    );
+                }
+            }
+        }
+    }
+    if let Some(error) = &media.error {
+        media_message(&mut c, f, error, m.w as f32 / 2.0, m.h as f32 / 2.0 + m.dp(72.0), (m.w as f32 - m.margin * 2.0).max(0.0), m.dp(13.0), t.pal.danger);
+    }
+
+    let chrome = media.chrome_visible || media.seeking;
+    if chrome {
+        let back_cx = m.dp(42.0);
+        let back_cy = m.status_cy + m.dp(42.0);
+        let back_r = m.dp(22.0);
+        c.fill_circle(back_cx, back_cy, back_r, Rgba::rgb(8, 10, 13).with_alpha(160));
+        let chev = m.dp(7.0);
+        c.line(back_cx + chev * 0.3, back_cy - chev, back_cx - chev * 0.6, back_cy, m.dp(2.0), Rgba::rgb(255, 255, 255));
+        c.line(back_cx - chev * 0.6, back_cy, back_cx + chev * 0.3, back_cy + chev, m.dp(2.0), Rgba::rgb(255, 255, 255));
+        out.push(Hit {
+            rect: Rect::new(back_cx - back_r, back_cy - back_r, back_r * 2.0, back_r * 2.0),
+            action: Action::Back,
+        });
+
+        let panel_x = m.margin;
+        let panel_w = (m.w as f32 - panel_x * 2.0).max(m.dp(160.0));
+        let panel_h = m.dp(84.0);
+        let panel_y = m.h as f32 - m.dp(102.0) - panel_h;
+        c.fill_round_rect(panel_x, panel_y, panel_w, panel_h, m.dp(24.0), Rgba::rgb(8, 10, 13).with_alpha(210));
+        c.stroke_round_rect(panel_x, panel_y, panel_w, panel_h, m.dp(24.0), m.dp(1.0), Rgba::rgb(255, 255, 255).with_alpha(40));
+
+        let play_cx = panel_x + m.dp(38.0);
+        let play_cy = panel_y + panel_h / 2.0;
+        let play_r = m.dp(23.0);
+        c.fill_circle(play_cx, play_cy, play_r, t.pal.accent);
+        media_play_icon(&mut c, play_cx, play_cy, play_r * 1.15, media.playing, Rgba::rgb(7, 17, 22));
+        out.push(Hit {
+            rect: Rect::new(play_cx - play_r, play_cy - play_r, play_r * 2.0, play_r * 2.0),
+            action: Action::MediaToggle,
+        });
+
+        let track_x = play_cx + play_r + m.dp(14.0);
+        let track_w = (panel_x + panel_w - m.dp(16.0) - track_x).max(m.dp(40.0));
+        let track_y = panel_y + m.dp(24.0);
+        let track_h = m.dp(3.5);
+        let duration = media.duration_ms.max(0);
+        let position = if media.seeking { media.seek_ms } else { media.position_ms };
+        let frac = if duration > 0 { (position as f32 / duration as f32).clamp(0.0, 1.0) } else { 0.0 };
+        c.fill_round_rect(track_x, track_y, track_w, track_h, track_h / 2.0, Rgba::rgb(255, 255, 255).with_alpha(45));
+        c.fill_round_rect(track_x, track_y, track_w * frac, track_h, track_h / 2.0, t.pal.accent);
+        c.fill_circle(track_x + track_w * frac, track_y + track_h / 2.0, m.dp(6.0), t.pal.accent);
+        out.push(Hit {
+            rect: Rect::new(track_x, track_y - m.dp(12.0), track_w, m.dp(28.0)),
+            action: Action::MediaSeek,
+        });
+
+        let time = format!("{} / {}", media_time(position), media_time(duration));
+        c.text_vc(&f.label, &time, track_x, panel_y + m.dp(46.0), m.dp(10.5), Rgba::rgb(231, 235, 240), None);
+        c.text_vc(&f.label, &title, track_x, panel_y + m.dp(64.0), m.dp(10.5), Rgba::rgb(184, 190, 198), Some(track_w));
+    }
+
+    let mut frame = Frame::new(t, c, out, title, 0.0);
+    frame.header = false;
+    frame.back = false;
+    frame.bg = Rgba::rgb(0, 0, 0);
+    frame.content_top = 0.0;
+    frame
 }
 
 pub(crate) fn browser_bar_y(t: &Theme) -> f32 {

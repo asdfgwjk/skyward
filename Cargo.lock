@@ -2566,6 +2566,7 @@ dependencies = [
  "skyward-ksu",
  "skyward-lp",
  "skyward-lsp",
+ "skyward-media",
  "skyward-modules",
  "skyward-mtp",
  "skyward-net",
@@ -2758,6 +2759,17 @@ dependencies = [
  "rusqlite",
  "tempfile",
  "zip 8.6.0",
+]
+
+[[package]]
+name = "skyward-media"
+version = "0.6.2-ossi"
+dependencies = [
+ "anyhow",
+ "libc",
+ "skyward-browser",
+ "skyward-net",
+ "tempfile",
 ]
 
 [[package]]

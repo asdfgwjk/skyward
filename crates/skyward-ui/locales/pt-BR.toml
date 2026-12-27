@@ -642,6 +642,7 @@ reset_keeping_backups = "Deslize para limpar, exceto os backups"
 reset_all = "Deslize para limpar todos os dados"
 
 [page]
+media = "Mídia"
 browser = "Navegador"
 browser_downloads = "Downloads"
 tools = "Ferramentas"
@@ -1032,6 +1033,7 @@ in_about = "Configurações > Sobre o telefone"
 in_specs = "Configurações > Sobre o telefone > Todas as especificações"
 
 [search.keys]
+media = "media music video player"
 browser = "navegador web"
 wlan = "rede internet conexao"
 dual_boot = "segundo sistema trocar"
@@ -1824,3 +1826,13 @@ default_zoom = "Zoom padrão"
 zoom_out = "Diminuir"
 zoom_in = "Aumentar"
 pinch_zoom = "Pinçar para ampliar"
+
+[media]
+title = "AERA Media"
+subtitle = "Escolha música ou vídeo da sua biblioteca."
+preparing = "PREPARANDO JOGADOR  ·"
+ready = "PLAYER PRONTO"
+empty = "Nenhuma música ou vídeo suportado foi encontrado no armazenamento interno."
+opening = "Abrindo vídeo…"
+preparing_viewer = "Preparando o jogador..."
+locked = "Descriptografe o armazenamento interno para navegar por músicas e vídeos."

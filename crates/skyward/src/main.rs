@@ -20,6 +20,7 @@ mod apps;
 mod audio_bridge;
 #[cfg(target_os = "android")]
 mod browser;
+mod media;
 #[cfg(target_os = "android")]
 mod cellular;
 mod appstate;
