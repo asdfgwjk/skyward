@@ -2376,10 +2376,11 @@ impl<'a> Pages<'a> {
                     }
                     btpair::Outcome::PairDone { name, result, devices } => {
                         skyward_sys::kmsg(&format!("Bluetooth pair {name}: {result:?}")).ok();
-                        if result.is_ok()
-                            && let Err(e) = bt::keep_current_pairings()
-                        {
-                            skyward_sys::kmsg(&format!("Bluetooth pairings could not be kept: {e:#}")).ok();
+                        if result.is_ok() {
+                            match bt::keep_current_pairings() {
+                                Ok(kept) => skyward_sys::kmsg(&format!("Bluetooth kept {kept} pairing(s) after pairing")).ok(),
+                                Err(e) => skyward_sys::kmsg(&format!("Bluetooth pairings could not be kept: {e:#}")).ok(),
+                            };
                         }
                         self.app.bluetooth_pair_done(name, result, ui_devices(devices), now);
                         self.bt_status_at = None;
@@ -2434,9 +2435,10 @@ impl<'a> Pages<'a> {
                         match &result {
                             Ok(()) => {
                                 skyward_sys::kmsg(&format!("Bluetooth reconnected {address}")).ok();
-                                if let Err(e) = bt::keep_current_pairings() {
-                                    skyward_sys::kmsg(&format!("Bluetooth pairings could not be kept: {e:#}")).ok();
-                                }
+                                match bt::keep_current_pairings() {
+                                    Ok(kept) => skyward_sys::kmsg(&format!("Bluetooth kept {kept} pairing(s) after reconnect")).ok(),
+                                    Err(e) => skyward_sys::kmsg(&format!("Bluetooth pairings could not be kept: {e:#}")).ok(),
+                                };
                             }
                             Err(why) => {
                                 skyward_sys::kmsg(&format!("Bluetooth reconnect failed for {address}: {why}")).ok();
@@ -2454,9 +2456,11 @@ impl<'a> Pages<'a> {
                         skyward_sys::kmsg(&format!("Bluetooth device {name}: {result:?}")).ok();
                         if result.is_ok()
                             && matches!(job, BluetoothJob::Connect)
-                            && let Err(e) = bt::keep_current_pairings()
                         {
-                            skyward_sys::kmsg(&format!("Bluetooth pairings could not be kept: {e:#}")).ok();
+                            match bt::keep_current_pairings() {
+                                Ok(kept) => skyward_sys::kmsg(&format!("Bluetooth kept {kept} pairing(s) after device connect")).ok(),
+                                Err(e) => skyward_sys::kmsg(&format!("Bluetooth pairings could not be kept: {e:#}")).ok(),
+                            };
                         }
                         self.app.bluetooth_device_done(address, name, job, result, ui_devices(devices), now);
                         self.bt_status_at = None;

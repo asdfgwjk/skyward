@@ -1157,18 +1157,20 @@ pub fn toast(c: &mut Canvas, t: &Theme, f: &Fonts, text: &str, under_pill: bool)
 /// does not have to be in view.
 pub fn volume_bar(c: &mut Canvas, t: &Theme, f: &Fonts, level: f32) {
     let m = &t.m;
-    let panel_w = m.dp(58.0);
-    let panel_h = m.dp(192.0);
-    let x = m.w as f32 - m.margin - panel_w;
-    let y = (m.h as f32 - panel_h) / 2.0;
+    // A narrow, tall bar, inset from the right edge and in the upper part
+    // of the screen like the system volume bar the request refers to.
+    let panel_w = m.dp(32.0);
+    let panel_h = m.dp(240.0);
+    let x = m.w as f32 - m.margin - m.dp(8.0) - panel_w;
+    let y = m.h as f32 * 0.34 - panel_h / 2.0;
     c.fill_round_rect(x, y, panel_w, panel_h, panel_w / 2.0, Rgba::rgb(28, 28, 30).with_alpha(235));
     let cx = x + panel_w / 2.0;
     let white = Rgba::rgb(255, 255, 255);
-    icons::glyph(c, Icon::BluetoothHeadset, cx, y + m.dp(32.0), m.dp(22.0), white);
-    let track_w = m.dp(12.0);
-    let track_h = m.dp(96.0);
+    icons::glyph(c, Icon::BluetoothHeadset, cx, y + m.dp(24.0), m.dp(18.0), white);
+    let track_w = m.dp(8.0);
+    let track_h = m.dp(150.0);
     let track_x = cx - track_w / 2.0;
-    let track_y = y + m.dp(56.0);
+    let track_y = y + m.dp(48.0);
     c.fill_round_rect(track_x, track_y, track_w, track_h, track_w / 2.0, white.with_alpha(48));
     let level = level.clamp(0.0, 1.0);
     if level > 0.0 {
@@ -1176,7 +1178,7 @@ pub fn volume_bar(c: &mut Canvas, t: &Theme, f: &Fonts, level: f32) {
         c.fill_round_rect(track_x, track_y + track_h - fill_h, track_w, fill_h, (track_w / 2.0).min(fill_h / 2.0), t.pal.accent);
     }
     let label = format!("{}%", (level * 100.0).round() as u8);
-    c.text_center(&f.value, &label, cx, y + panel_h - m.dp(22.0), m.dp(14.0), white);
+    c.text_center_in(&f.value, &label, cx, y + panel_h - m.dp(18.0), m.dp(11.0), white, panel_w - m.dp(6.0));
 }
 
 /// A text centred on `cx`, on as many lines as it takes in `max_w`, the
@@ -4563,10 +4565,27 @@ mod tests {
         let mut c = Canvas::filled(1200, 2608, t.pal.bg);
         volume_bar(&mut c, &t, &f, 0.5);
         let m = &t.m;
-        let x = (m.w as f32 - m.margin - m.dp(58.0) + m.dp(29.0)) as u32;
-        let y = ((m.h as f32 - m.dp(192.0)) / 2.0 + m.dp(56.0) + m.dp(96.0) - m.dp(12.0)) as u32;
+        let x = (m.w as f32 - m.margin - m.dp(8.0) - m.dp(32.0) + m.dp(16.0)) as u32;
+        let y = (m.h as f32 * 0.34 - m.dp(240.0) / 2.0 + m.dp(48.0) + m.dp(150.0) * 0.75) as u32;
         let i = ((y * c.w + x) * 4) as usize;
         assert_eq!(Rgba::rgb(c.data[i], c.data[i + 1], c.data[i + 2]), t.pal.accent, "the lower half is filled");
+    }
+
+    #[test]
+    fn the_bluetooth_volume_bar_is_inset_and_above_the_middle() {
+        let t = Theme::dark(1200, 2608, 3.0);
+        let f = crate::font::bundled();
+        let mut c = Canvas::filled(1200, 2608, t.pal.bg);
+        volume_bar(&mut c, &t, &f, 0.5);
+        let m = &t.m;
+        let at = |x: f32, y: f32| {
+            let i = ((y as u32 * c.w + x as u32) * 4) as usize;
+            Rgba::rgb(c.data[i], c.data[i + 1], c.data[i + 2])
+        };
+        let outside = m.w as f32 - m.margin - m.dp(4.0);
+        assert_eq!(at(outside, m.h as f32 * 0.34), t.pal.bg, "the bar stands inside the right edge");
+        let cx = m.w as f32 - m.margin - m.dp(8.0) - m.dp(16.0);
+        assert_eq!(at(cx, m.h as f32 / 2.0), t.pal.bg, "the bar is in the upper part of the screen");
     }
 
     #[test]

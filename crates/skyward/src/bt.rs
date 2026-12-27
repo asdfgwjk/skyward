@@ -62,6 +62,9 @@ const BLUEZ_STORAGE: &str = "/mnt/vendor/persist/skyward/bluetooth";
 /// remembered target is restored into the current adapter directory, so a
 /// store that did not survive can still be recovered.
 const BLUEZ_BACKUP: &str = "/mnt/vendor/persist/skyward/bluetooth-backup";
+/// The adapter directory BlueZ actually used on the last start, so the
+/// target entry can be made before BlueZ starts next time.
+const BLUEZ_ADAPTER_FILE: &str = "/mnt/vendor/persist/skyward/bluetooth-adapter";
 /// Android's classic pairing records. The recovery has no Android Bluetooth
 /// stack of its own, but the user's already-paired headset can be handed to
 /// BlueZ instead of making them pair it again in recovery.
@@ -390,6 +393,16 @@ fn android_libraries() -> Vec<String> {
 /// runs as root with no supplementary groups, so it needs no group the
 /// recovery's vendor/odm account files may not carry.
 fn start_program(path: &str, args: &[&str], what: &str, libraries: Vec<String>) -> Result<()> {
+    start_program_env(path, args, what, libraries, Vec::new())
+}
+
+fn start_program_env(
+    path: &str,
+    args: &[&str],
+    what: &str,
+    libraries: Vec<String>,
+    environment: Vec<(String, String)>,
+) -> Result<()> {
     if crate::services::running(path).is_some() {
         note(&format!("the {what} service is already running"));
         return Ok(());
@@ -408,8 +421,14 @@ fn start_program(path: &str, args: &[&str], what: &str, libraries: Vec<String>) 
         groups: Vec::new(),
         capabilities: Vec::new(),
     };
+    let started = skyward_programs::secure::Started {
+        service,
+        sockets: Vec::new(),
+        environment,
+        anew: false,
+    };
     note(&format!("starting the {what} service"));
-    crate::services::start(&[skyward_programs::secure::Started::from(service)], None).with_context(|| format!("start the {what}"))?;
+    crate::services::start(&[started], None).with_context(|| format!("start the {what}"))?;
     note(&format!("the {what} service was started"));
     Ok(())
 }
@@ -587,64 +606,130 @@ fn prepare_bluez_storage() -> Result<()> {
     Ok(())
 }
 
-/// Start the system bus and the BlueZ daemon after hci0 exists. The
-/// Debian BlueZ programs run on the bundle's own glibc and libraries, so
-/// their services get no library path of the recovery's.
-fn start_bluez(target: Option<&str>) -> Result<()> {
-    for dir in ["/run/dbus", "/run/udev", "/var/run", "/var/lib"] {
-        fs::create_dir_all(dir).with_context(|| format!("make {dir}"))?;
+/// Whether the remembered target has a pairing key in `adapter`'s store.
+fn target_state(root: &Path, adapter: &str, target: &str) -> &'static str {
+    let info = root.join(adapter).join(target).join("info");
+    if info_has_link_key(&info) {
+        "paired"
+    } else if info.exists() {
+        "remembered, without a link key"
+    } else {
+        "missing from the store"
     }
-    prepare_bluez_storage()?;
-    let controller = local_adapter_address();
-    let store_root = Path::new("/var/lib/bluetooth");
-    if let Some(adapter) = controller.as_deref() {
-        match restore_pairings(store_root, adapter, target) {
-            Ok(restored) if restored > 0 => note(&format!(
-                "Bluetooth restored {restored} pairing(s) from the backup or an older adapter directory"
-            )),
-            Ok(_) => {}
-            Err(e) => note(&format!("Bluetooth pairings could not be restored: {e:#}")),
-        }
+}
+
+fn note_target(root: &Path, adapter: &str, target: Option<&str>) {
+    if let Some(target) = target.and_then(normalize_mac) {
+        note(&format!("Bluetooth remembered target {target} on adapter {adapter}: {}", target_state(root, adapter, &target)));
     }
-    if let Err(e) = import_android_pairings() {
-        note(&format!("Android Bluetooth pairings were not imported: {e:#}"));
+}
+
+/// The adapter directory BlueZ actually used on the last start.
+fn saved_adapter_directory() -> Option<String> {
+    let dir = fs::read_to_string(BLUEZ_ADAPTER_FILE).ok()?;
+    let dir = dir.trim();
+    let base = dir.strip_prefix("static-").unwrap_or(dir);
+    normalize_mac(base)?;
+    Some(dir.to_string())
+}
+
+fn save_adapter_directory(dir: &str) {
+    if let Err(e) = fs::write(BLUEZ_ADAPTER_FILE, format!("{dir}\n")) {
+        note(&format!("Bluetooth BlueZ adapter directory could not be kept: {e:#}"));
     }
-    if let Some(adapter) = controller.as_deref() {
-        if let Err(e) = ensure_target_entry(store_root, adapter, target) {
-            note(&format!("Bluetooth remembered target could not be kept: {e:#}"));
-        }
-        if let Some(target) = target.and_then(normalize_mac) {
-            let info = store_root.join(adapter).join(&target).join("info");
-            let state = if info_has_link_key(&info) {
-                "paired"
-            } else if info.exists() {
-                "remembered, without a link key"
-            } else {
-                "missing from the store"
-            };
-            note(&format!("Bluetooth remembered target {target} on adapter {adapter}: {state}"));
-        }
+}
+
+/// One string property of BlueZ's hci0 adapter.
+fn bluez_property(property: &str) -> Option<String> {
+    let interface = "string:org.bluez.Adapter1";
+    let property = format!("string:{property}");
+    let out = ProcessCommand::new(DBUS_SEND)
+        .args([
+            "--system",
+            "--print-reply",
+            "--dest=org.bluez",
+            "/org/bluez/hci0",
+            "org.freedesktop.DBus.Properties.Get",
+            interface,
+            &property,
+        ])
+        .env("LD_LIBRARY_PATH", "/usr/lib/aarch64-linux-gnu")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
     }
-    if let Err(e) = keep_current_pairings() {
-        note(&format!("Bluetooth pairings could not be copied to the backup store: {e:#}"));
-    }
-    let bluez_libraries = vec!["/usr/lib/aarch64-linux-gnu".to_string()];
-    start_program(
-        DBUS_PROGRAM,
-        &[&format!("--config-file={DBUS_CONFIG}"), "--nofork", "--nopidfile"],
-        "D-Bus daemon",
-        bluez_libraries.clone(),
-    )?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let start = text.find("string \"")? + "string \"".len();
+    let rest = &text[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+/// The address BlueZ registered for hci0 and its address type. This is
+/// the address whose directory BlueZ loads its devices from.
+fn bluez_adapter() -> Option<(String, Option<String>)> {
     let until = Instant::now() + Duration::from_secs(3);
-    while !Path::new(DBUS_SOCKET).exists() {
+    loop {
+        if let Some(address) = bluez_property("Address").and_then(|text| normalize_mac(&text)) {
+            let kind = bluez_property("AddressType");
+            return Some((address, kind));
+        }
         if Instant::now() >= until {
-            bail!("the D-Bus daemon did not make {DBUS_SOCKET}");
+            return None;
         }
         thread::sleep(Duration::from_millis(50));
     }
-    note("the system D-Bus is listening");
+}
 
-    start_program(BLUEZ_PROGRAM, &["--nodetach"], "BlueZ daemon", bluez_libraries)?;
+fn adapter_store_dir(root: &Path, address: &str, kind: Option<&str>) -> String {
+    let plain = address.to_string();
+    let random = format!("static-{address}");
+    // The type is authoritative: BlueZ chooses the storage directory name
+    // from this type, not from whichever directory happens to exist first.
+    match kind {
+        Some("random") => random,
+        Some("public") => plain,
+        _ if root.join(&plain).is_dir() => plain,
+        _ if root.join(&random).is_dir() => random,
+        _ => plain,
+    }
+}
+
+/// Whether BlueZ has a device object for `address` already.
+fn bluez_has_device(address: &str) -> Option<bool> {
+    let path = format!("/org/bluez/hci0/dev_{}", address.replace(':', "_"));
+    let out = ProcessCommand::new(DBUS_SEND)
+        .args([
+            "--system",
+            "--print-reply",
+            "--dest=org.bluez",
+            "/",
+            "org.freedesktop.DBus.ObjectManager.GetManagedObjects",
+        ])
+        .env("LD_LIBRARY_PATH", "/usr/lib/aarch64-linux-gnu")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).contains(&path))
+}
+
+fn wait_bluez_target(address: &str, limit: Duration) -> bool {
+    let until = Instant::now() + limit;
+    loop {
+        if bluez_has_device(address) == Some(true) {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
+}
+
+fn wait_bluez_owner() -> Result<()> {
     let until = Instant::now() + Duration::from_secs(5);
     let mut last = String::new();
     loop {
@@ -662,7 +747,6 @@ fn start_bluez(target: Option<&str>) -> Result<()> {
         match answer {
             Ok(out) if out.status.success() => {
                 if String::from_utf8_lossy(&out.stdout).contains("boolean true") {
-                    note("the BlueZ daemon owns org.bluez");
                     return Ok(());
                 }
             }
@@ -678,6 +762,182 @@ fn start_bluez(target: Option<&str>) -> Result<()> {
     }
 }
 
+/// BlueZ reads its device store when the adapter is registered. If a target
+/// entry had to be written after that, restart the daemon so it reads it.
+fn restart_bluez() -> Result<()> {
+    let old = crate::services::running(BLUEZ_PROGRAM);
+    if let Some(pid) = old {
+        if unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } != 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() != Some(libc::ESRCH) {
+                return Err(e).with_context(|| format!("end the BlueZ daemon, pid {pid}"));
+            }
+        }
+        let until = Instant::now() + Duration::from_secs(3);
+        while crate::services::running(BLUEZ_PROGRAM) == Some(pid) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+        }
+        if crate::services::running(BLUEZ_PROGRAM) == Some(pid) {
+            let _ = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            let until = Instant::now() + Duration::from_secs(2);
+            while crate::services::running(BLUEZ_PROGRAM) == Some(pid) && Instant::now() < until {
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+        note("Bluetooth BlueZ daemon ended to read the remembered target");
+        // Do not mistake the old daemon's lingering bus name for the new
+        // one: wait until the supervisor has started a different process.
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(pid) = crate::services::running(BLUEZ_PROGRAM)
+                && Some(pid) != old
+            {
+                break;
+            }
+            if Instant::now() >= until {
+                bail!("the BlueZ daemon did not start again after reading the target");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    wait_bluez_owner()
+}
+
+/// Start the system bus and the BlueZ daemon after hci0 exists. The
+/// Debian BlueZ programs run on the bundle's own glibc and libraries, so
+/// their services get no library path of the recovery's.
+fn start_bluez(target: Option<&str>) -> Result<()> {
+    for dir in ["/run/dbus", "/run/udev", "/var/run", "/var/lib"] {
+        fs::create_dir_all(dir).with_context(|| format!("make {dir}"))?;
+    }
+    prepare_bluez_storage()?;
+    let controller = local_adapter_address();
+    match controller.as_deref() {
+        Some(address) => note(&format!("Bluetooth hci0 address {address}")),
+        None => note("Bluetooth hci0 address could not be read"),
+    }
+    let saved = saved_adapter_directory();
+    let store_root = Path::new("/var/lib/bluetooth");
+    let target_mac = target.and_then(normalize_mac);
+
+    // The controller address read before BlueZ is the usual store; the
+    // adapter directory used at the last start is another candidate when
+    // the controller reports an address only later. Neither is assumed to
+    // be the truth until BlueZ's own adapter says so below.
+    let mut adapters: Vec<String> = Vec::new();
+    for adapter in [controller.clone(), saved.clone()].into_iter().flatten() {
+        if !adapters.contains(&adapter) {
+            adapters.push(adapter);
+        }
+    }
+    for adapter in &adapters {
+        match restore_pairings(store_root, adapter, target) {
+            Ok(restored) if restored > 0 => note(&format!(
+                "Bluetooth restored {restored} pairing(s) into adapter {adapter} from the backup or a matching store"
+            )),
+            Ok(_) => {}
+            Err(e) => note(&format!("Bluetooth pairings could not be restored into {adapter}: {e:#}")),
+        }
+    }
+    if let Err(e) = import_android_pairings() {
+        note(&format!("Android Bluetooth pairings were not imported: {e:#}"));
+    }
+    for adapter in &adapters {
+        if let Err(e) = ensure_target_entry(store_root, adapter, target) {
+            note(&format!("Bluetooth remembered target could not be kept on {adapter}: {e:#}"));
+        }
+        note_target(store_root, adapter, target);
+    }
+    match keep_current_pairings() {
+        Ok(kept) => note(&format!("Bluetooth backup store has {kept} pairing(s)")),
+        Err(e) => note(&format!("Bluetooth pairings could not be copied to the backup store: {e:#}")),
+    }
+
+    let bluez_libraries = vec!["/usr/lib/aarch64-linux-gnu".to_string()];
+    start_program(
+        DBUS_PROGRAM,
+        &[&format!("--config-file={DBUS_CONFIG}"), "--nofork", "--nopidfile"],
+        "D-Bus daemon",
+        bluez_libraries.clone(),
+    )?;
+    let until = Instant::now() + Duration::from_secs(3);
+    while !Path::new(DBUS_SOCKET).exists() {
+        if Instant::now() >= until {
+            bail!("the D-Bus daemon did not make {DBUS_SOCKET}");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    note("the system D-Bus is listening");
+
+    if let Ok(state) = std::env::var("STATE_DIRECTORY") {
+        note(&format!("Bluetooth daemon inherited STATE_DIRECTORY={state}; forcing /var/lib/bluetooth"));
+    }
+    // BlueZ uses STATE_DIRECTORY, when set, as its store root. Make it the
+    // persistent store we prepare above rather than an inherited path.
+    start_program_env(
+        BLUEZ_PROGRAM,
+        &["--nodetach"],
+        "BlueZ daemon",
+        bluez_libraries,
+        vec![("STATE_DIRECTORY".into(), "/var/lib/bluetooth".into())],
+    )?;
+    wait_bluez_owner()?;
+    note("the BlueZ daemon owns org.bluez");
+
+    // The sysfs address can be missing while the controller is still
+    // initializing. BlueZ's adapter address is what its storage directory
+    // is named after, so use that for the target entry when it is known.
+    match bluez_adapter() {
+        Some((address, kind)) => {
+            let dir = adapter_store_dir(store_root, &address, kind.as_deref());
+            note(&format!(
+                "Bluetooth BlueZ adapter {address} ({}); store {dir}",
+                kind.as_deref().unwrap_or("unknown")
+            ));
+            if let Some(previous) = saved.as_deref()
+                && previous != dir
+            {
+                note(&format!("Bluetooth BlueZ adapter store changed from {previous} to {dir}"));
+            }
+            if controller.as_deref() != Some(address.as_str()) {
+                note(&format!(
+                    "Bluetooth hci0 reported {} while BlueZ uses {address}",
+                    controller.as_deref().unwrap_or("nothing")
+                ));
+            }
+            save_adapter_directory(&dir);
+            if let Some(target) = target_mac.as_deref() {
+                let info = store_root.join(&dir).join(target).join("info");
+                if !info.exists() {
+                    if let Err(e) = restore_pairings(store_root, &dir, Some(target)) {
+                        note(&format!("Bluetooth target pairing could not be restored into {dir}: {e:#}"));
+                    }
+                    if let Err(e) = ensure_target_entry(store_root, &dir, Some(target)) {
+                        note(&format!("Bluetooth remembered target could not be kept on {dir}: {e:#}"));
+                    }
+                    if info.exists() {
+                        // BlueZ already read its store before this entry was
+                        // written; start it again so it reads this one.
+                        restart_bluez()?;
+                    } else {
+                        note(&format!(
+                            "Bluetooth remembered target {target} could not be put in {dir}: {}",
+                            target_state(store_root, &dir, target)
+                        ));
+                    }
+                }
+                note_target(store_root, &dir, Some(target));
+                if wait_bluez_target(target, Duration::from_secs(2)) {
+                    note(&format!("Bluetooth BlueZ lists remembered target {target}"));
+                } else {
+                    note(&format!("Bluetooth BlueZ did not list remembered target {target} after its store was prepared"));
+                }
+            }
+        }
+        None => note("Bluetooth BlueZ adapter address could not be read"),
+    }
+    Ok(())
+}
 /// A kernel HCI device whose packets are carried by the vendor HAL, and
 /// the two directions of that bridge.
 struct Bridge {
@@ -996,7 +1256,7 @@ fn import_android_pairings() -> Result<()> {
         note("Android's Bluetooth pairing config held no readable classic pairing; only recovery pairings are available");
         return Ok(());
     };
-    let controller = fs::read_to_string(HCI0_ADDRESS).ok().and_then(|text| normalize_mac(&text));
+    let controller = local_adapter_address();
     if let (Some(android), Some(controller)) = (&android_adapter, &controller)
         && android != controller
     {
@@ -1005,7 +1265,10 @@ fn import_android_pairings() -> Result<()> {
         ));
         return Ok(());
     }
-    let Some(adapter) = controller.clone().or_else(|| android_adapter.clone()) else {
+    // A link key belongs to the local address it was paired under; do not
+    // copy Android's keys into a controller that currently uses another
+    // address.
+    let Some(adapter) = android_adapter.clone().or_else(|| controller.clone()) else {
         note("Android Bluetooth pairings not imported: no local adapter address was found");
         return Ok(());
     };
@@ -1233,18 +1496,32 @@ fn adapter_directories(root: &Path) -> Vec<String> {
     for entry in entries.flatten() {
         if entry.file_type().is_ok_and(|kind| kind.is_dir())
             && let Some(name) = entry.file_name().to_str()
-            && let Some(address) = normalize_mac(name)
+            && normalize_mac(name.strip_prefix("static-").unwrap_or(name)).is_some()
         {
-            addresses.push(address);
+            addresses.push(name.to_string());
         }
     }
     addresses.sort();
     addresses
 }
 
-/// The controller's address while it is up.
+fn base_address(adapter: &str) -> Option<String> {
+    normalize_mac(adapter.strip_prefix("static-").unwrap_or(adapter))
+}
+
+/// The controller's address while it is up. The HCI core can take a moment
+/// after HCIDEVUP to publish it, and the sysfs attribute ends in a newline.
 fn local_adapter_address() -> Option<String> {
-    fs::read_to_string(HCI0_ADDRESS).ok().and_then(|text| normalize_mac(&text))
+    let until = Instant::now() + Duration::from_secs(1);
+    loop {
+        if let Some(address) = fs::read_to_string(HCI0_ADDRESS).ok().and_then(|text| normalize_mac(&text)) {
+            return Some(address);
+        }
+        if Instant::now() >= until {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn info_has_link_key(path: &Path) -> bool {
@@ -1331,8 +1608,12 @@ fn restore_pairings(root: &Path, adapter: &str, target: Option<&str>) -> Result<
         }
     };
     add(backup.join(&target).join("info"));
+    let base = base_address(adapter);
     for other in adapter_directories(root) {
-        if other != adapter {
+        // A link key is tied to the local controller address. Only merge
+        // stores for the same address (the plain and static- spellings of
+        // one adapter), never another adapter's keys.
+        if other != adapter && base_address(&other) == base {
             add(root.join(&other).join(&target).join("info"));
         }
     }
@@ -1437,7 +1718,7 @@ fn parse_config_int(text: &str) -> Option<u32> {
 }
 
 fn normalize_mac(text: &str) -> Option<String> {
-    let hex: String = text.chars().filter(|c| !matches!(c, ':' | '-' | ' ' | '\t')).collect();
+    let hex: String = text.trim().chars().filter(|c| !matches!(c, ':' | '-' | ' ' | '\t')).collect();
     if hex.len() != 12 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
