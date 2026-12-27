@@ -83,21 +83,32 @@ pub fn start_local() {
 }
 
 fn start_local_backend() {
-    let result = Command::new(AERA_AUDIO_BOOTSTRAP).stdin(Stdio::null()).output();
-    match result {
-        Ok(out) => {
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            let said = said.trim().replace('\n', "; ");
-            if out.status.success() && Path::new(AGM_READY_FILE).exists() {
-                LOCAL_READY.store(true, Ordering::Release);
-                let _ = skyward_sys::kmsg(&format!("AERA audio backend ready: {said}"));
-            } else {
-                let _ = skyward_sys::kmsg(&format!("AERA audio backend failed ({}): {said}", out.status));
+    // The stock machine driver can register its sound card long after /data
+    // opens (70 seconds into one r271 boot). A single attempt gave up while
+    // the card was still absent and never tried again. Keep trying until the
+    // card is there; each attempt already waits for it and for AGM to publish
+    // its ready file.
+    let mut attempts = 0u32;
+    loop {
+        attempts = attempts.saturating_add(1);
+        let result = Command::new(AERA_AUDIO_BOOTSTRAP).stdin(Stdio::null()).output();
+        let (ready, said) = match result {
+            Ok(out) => {
+                let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                let said = said.trim().replace('\n', "; ");
+                (out.status.success() && Path::new(AGM_READY_FILE).exists(), said)
             }
+            Err(e) => (false, format!("could not run the bootstrap: {e}")),
+        };
+        if ready {
+            LOCAL_READY.store(true, Ordering::Release);
+            let _ = skyward_sys::kmsg(&format!("AERA audio backend ready after {attempts} attempt(s): {said}"));
+            return;
         }
-        Err(e) => {
-            let _ = skyward_sys::kmsg(&format!("AERA audio backend could not run: {e}"));
+        if attempts == 1 {
+            let _ = skyward_sys::kmsg(&format!("AERA audio backend not ready: {said}; retrying until the sound card registers"));
         }
+        thread::sleep(Duration::from_secs(2));
     }
 }
 

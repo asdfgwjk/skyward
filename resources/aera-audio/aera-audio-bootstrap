@@ -29,8 +29,9 @@ case "$(getprop ro.product.device)" in
         ;;
 esac
 
-# Already running from an earlier bridge start.
-if [ "$(getprop init.svc.aera-agm-service)" = running ]; then
+# Already registered from an earlier bridge start. A service that is merely
+# running has not necessarily published its ready file, so let it be retried.
+if [ "$(getprop init.svc.aera-agm-service)" = running ] && [ -e /tmp/aera-audio-agm-ready ]; then
     echo "AERA audio: AGM backend is running already"
     exit 0
 fi
