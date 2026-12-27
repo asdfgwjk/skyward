@@ -273,13 +273,13 @@ pub struct Bar<'a> {
     /// The battery's temperature, in tenths of a degree Celsius, which the
     /// bar gives to the tenth.
     pub temp: Option<i32>,
-    /// Bluetooth's mark: the rune while it is on, the stock connected phone,
-    /// or the battery that a connected audio device reports.
+    /// Bluetooth's mark: the stock connected phone while it is on or
+    /// connected, or the battery that a connected audio device reports.
     pub bluetooth: Option<BluetoothMark>,
 }
 
-/// What the status bar shows of Bluetooth: just the power, a connected
-/// device, or the battery that an audio headset reports.
+/// What the status bar shows of Bluetooth: on or connected (the same
+/// stock phone icon), or the battery that an audio headset reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BluetoothMark {
     On,
@@ -377,16 +377,10 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
     // Bluetooth stands to the left of the network marks, not between them
     // and the battery.
     if let Some(mark) = bar.bluetooth {
-        // The stock connected icon is its own 14dp box; the headset and its
-        // battery are 18dp. Each keeps its own slot and gap.
+        // On and connected show the same stock phone icon in the same 14dp
+        // box; a headset that reports its battery keeps the 18dp headset.
         let (size, advance, gap, icon) = match mark {
-            BluetoothMark::On => (
-                m.dp(BLUETOOTH_DP),
-                m.dp(BLUETOOTH_ON_ADVANCE_DP),
-                m.dp(BLUETOOTH_ON_GAP_DP),
-                Icon::Bluetooth,
-            ),
-            BluetoothMark::Connected => (
+            BluetoothMark::On | BluetoothMark::Connected => (
                 m.dp(BLUETOOTH_CONNECTED_DP),
                 m.dp(BLUETOOTH_CONNECTED_ADVANCE_DP),
                 m.dp(BLUETOOTH_GAP_DP),
@@ -437,10 +431,6 @@ const BLUETOOTH_CONNECTED_ADVANCE_DP: f32 = 14.0;
 /// left so its ring and ears keep clear of the 5G label.
 const BLUETOOTH_ADVANCE_DP: f32 = 16.0;
 const BLUETOOTH_GAP_DP: f32 = 2.0;
-/// The rune's ink is narrower than its icon box. Its slot and gaps are
-/// tightened so its sides do not look wider than the other marks.
-const BLUETOOTH_ON_ADVANCE_DP: f32 = 12.0;
-const BLUETOOTH_ON_GAP_DP: f32 = 0.0;
 
 /// How far the battery moves toward the screen edge, leaving the network
 /// marks where they were so the SIM signal has more room.
@@ -4627,7 +4617,7 @@ mod tests {
     }
 
     #[test]
-    fn the_connected_bluetooth_mark_stands_left_of_the_rune() {
+    fn turning_bluetooth_on_uses_the_same_icon_as_being_connected() {
         let t = Theme::dark(1200, 2608, 3.0);
         let f = crate::font::bundled();
         let right_of = |mark| {
@@ -4647,10 +4637,8 @@ mod tests {
             status_bar(&mut c, &t, &f, &bar, t.pal.status);
             ink_box(&c, Rect::new(800.0, 0.0, 400.0, 160.0), |p| p[0] > 60).2
         };
-        assert!(
-            right_of(BluetoothMark::Connected) < right_of(BluetoothMark::On) - 1.0,
-            "the connected icon moves left of the rune, away from the signal"
-        );
+        assert_eq!(right_of(BluetoothMark::Connected), right_of(BluetoothMark::On), "both states show the stock phone");
+        assert!(right_of(BluetoothMark::Battery(8)) > right_of(BluetoothMark::On), "a headset keeps its wider box");
     }
 
 }

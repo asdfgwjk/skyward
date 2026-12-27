@@ -41,10 +41,9 @@ const AGM_READY_FILE: &str = "/tmp/aera-audio-agm-ready";
 /// AERA's optional media-volume file; its default of 30% is used when absent.
 pub const LOCAL_VOLUME: &str = "/tmp/aera-audio-volume";
 const DEFAULT_LOCAL_VOLUME: u8 = 30;
-/// The speaker is already at its useful limit by here, and above it the
-/// output distorts without getting meaningfully louder. The volume bar and
-/// the file both stop at this value.
-pub const LOCAL_VOLUME_MAX: u8 = 60;
+/// The full-scale speaker level. Each lower level scales the samples in
+/// proportion to its percentage; the volume bar and the file both stop here.
+pub const LOCAL_VOLUME_MAX: u8 = 100;
 /// The Binder ABI directory the bootstrap builds from the recovery's own
 /// libbinder, ahead of the stock vendor libraries.
 const LOCAL_LIBS: &str = "/tmp/aera-audio-abi:/vendor/lib64:/system/lib64";

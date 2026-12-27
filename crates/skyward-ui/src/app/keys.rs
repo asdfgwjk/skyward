@@ -596,16 +596,16 @@ mod tests {
     }
 
     #[test]
-    fn the_speaker_volume_stops_at_sixty_percent() {
+    fn the_speaker_volume_reaches_full_scale_and_stops() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.frame(&f, &i);
         app.set_local_audio(true);
-        app.local_volume = 0.55;
-        assert_eq!(press(&mut app, Key::VolumeUp, 0), vec![Effect::LocalVolume { percent: 60 }]);
-        assert!((app.local_volume - 0.6).abs() < 1e-5);
-        assert_eq!(press(&mut app, Key::VolumeUp, 1000), Vec::new(), "the speaker does not go past its ceiling");
-        assert!((app.local_volume - 0.6).abs() < 1e-5);
+        app.local_volume = 0.95;
+        assert_eq!(press(&mut app, Key::VolumeUp, 0), vec![Effect::LocalVolume { percent: 100 }]);
+        assert!((app.local_volume - 1.0).abs() < 1e-5);
+        assert_eq!(press(&mut app, Key::VolumeUp, 1000), Vec::new(), "the speaker does not go past full scale");
+        assert!((app.local_volume - 1.0).abs() < 1e-5);
         assert!(app.volume_hud_speaker, "the bar still shows where the press ended");
     }
 

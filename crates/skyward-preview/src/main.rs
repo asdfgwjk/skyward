@@ -263,8 +263,8 @@ fn main() -> Result<()> {
             app.state.media.chrome_until = LISTED as u64 + 100_000;
             app.frame(&fonts, &info);
             app.set_local_audio(true);
-            // Move from AERA's 30% default to the speaker ceiling.
-            for _ in 0..5 {
+            // Move from AERA's 30% default to full scale.
+            for _ in 0..7 {
                 let _ = app.key(Key::VolumeUp, LISTED as u64);
             }
             let mut canvas = Canvas::new(w, h);
