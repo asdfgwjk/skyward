@@ -255,7 +255,7 @@ pub fn fixed_actions() -> [Entry; 5] {
 pub fn default_sections() -> Vec<Section> {
     vec![
         Section::of("@install", &[Entry::Install, Entry::Backup, Entry::Restore, Entry::Mount, Entry::Decrypt]),
-        Section::of("@tools", &[Entry::Tasks, Entry::Files, Entry::Modules, Entry::Partitions, Entry::Usb, Entry::Logs, Entry::Serve, Entry::Fetch, Entry::Browser, Entry::DataApps, Entry::ImageBackup, Entry::Record]),
+        Section::of("@tools", &[Entry::Tasks, Entry::Files, Entry::Modules, Entry::Partitions, Entry::Usb, Entry::Logs, Entry::Serve, Entry::Fetch, Entry::Browser, Entry::DataApps, Entry::Record]),
         Section::of("@system", &[Entry::Update, Entry::Avb, Entry::Root, Entry::Advanced]),
         Section::of("@settings", &[Entry::Settings, Entry::Reboot, Entry::Wipe, Entry::SkywardUpdate]),
     ]
@@ -506,6 +506,14 @@ mod tests {
     fn system_apps_is_not_a_home_entry() {
         assert!(Entry::from_id("system_apps").is_none(), "system apps are reached from the app page");
         assert!(default_sections().iter().flat_map(|s| &s.entries).all(|e| e.id() != "system_apps"));
+    }
+
+    #[test]
+    fn image_backup_is_not_a_more_tools_entry() {
+        assert!(
+            default_sections().iter().flat_map(|s| &s.entries).all(|e| *e != Entry::ImageBackup),
+            "the image backup page is reached from Partitions, not from More tools"
+        );
     }
 
     #[test]
