@@ -686,6 +686,7 @@ tile_install = "Flash a zip package"
 tile_backup = "Partitions and data"
 tile_restore = "Restore from a backup"
 tile_reboot = "System / recovery"
+torch = "Taschenlampe"
 tap_to_see_why = "Für Details tippen"
 no_second_system = "Kein Zweitsystem"
 

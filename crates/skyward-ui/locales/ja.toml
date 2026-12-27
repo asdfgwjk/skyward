@@ -676,6 +676,7 @@ tile_install = "Flash a zip package"
 tile_backup = "Partitions and data"
 tile_restore = "Restore from a backup"
 tile_reboot = "System / recovery"
+torch = "ライト"
 tap_to_see_why = "タップして原因を表示"
 no_second_system = "セカンドシステムなし"
 

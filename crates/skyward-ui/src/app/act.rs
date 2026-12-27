@@ -471,6 +471,11 @@ impl App {
                 }
                 None => {}
             },
+            Action::Torch => {
+                self.state.torch = !self.state.torch;
+                self.refresh();
+                return vec![Effect::Torch(self.state.torch)];
+            }
             Action::RecordToggle => {
                 return if self.state.record.on { vec![Effect::RecordStop] } else { vec![Effect::RecordStart] };
             }

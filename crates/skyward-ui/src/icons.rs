@@ -83,6 +83,8 @@ pub enum Icon {
     Magisk,
     /// A camcorder: its body and the lens beside it.
     Record,
+    /// A lightning bolt: the torch.
+    Torch,
 }
 
 /// The stock icons' box: every outline here is laid out in it.
@@ -446,6 +448,8 @@ const RECORD: &[Part] = &[
     add(Shape::Fill("M19.2,12.4L23.4,10.1V19.9L19.2,17.6V12.4Z")),
 ];
 
+const TORCH: &[Part] = &[add(Shape::Fill("M15.6,3L6,15.4H12.4L10.4,25L21,12.2H14.6Z"))];
+
 const LOCK: &[Part] = &[add(Shape::EvenOdd(
     "M11.079,11.281C11.222,11.281 11.371,11.281 11.529,11.281H16.471C16.628,11.281 16.778,11.281 16.919,11.281V9.205\
      C16.919,7.593 15.612,6.285 13.999,6.285C12.387,6.285 11.079,7.593 11.079,9.205V11.281Z\
@@ -581,6 +585,7 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::KernelSu => (KERNEL_SU, 1.0),
         Icon::Magisk => (MAGISK, 1.0),
         Icon::Record => (RECORD, 1.0),
+        Icon::Torch => (TORCH, 1.0),
     }
 }
 
@@ -714,7 +719,7 @@ fn path(d: &str) -> tiny_skia::Path {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 26] = [
+    const ALL: [Icon; 27] = [
         Icon::Install,
         Icon::Backup,
         Icon::Restore,
@@ -741,6 +746,7 @@ mod tests {
         Icon::Systems,
         Icon::KernelSu,
         Icon::Magisk,
+        Icon::Torch,
     ];
 
     /// Pixels a unit of the box takes in these tests.

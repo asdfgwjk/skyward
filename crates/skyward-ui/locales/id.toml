@@ -676,6 +676,7 @@ tile_install = "Flash a zip package"
 tile_backup = "Partitions and data"
 tile_restore = "Restore from a backup"
 tile_reboot = "System / recovery"
+torch = "Senter"
 tap_to_see_why = "Ketuk untuk lihat sebabnya"
 no_second_system = "Tidak ada sistem kedua"
 

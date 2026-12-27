@@ -879,11 +879,23 @@ mod control_tests {
     }
 
     #[test]
+    fn the_torch_tile_lights_and_puts_out_the_led() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Control, W, H, PPD);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Torch, 1000), [Effect::Torch(true)]);
+        assert!(app.state.torch, "the switch follows the LED on");
+        assert_eq!(app.screen(), Screen::Control, "the tap stays on the control center");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::Torch, 1100), [Effect::Torch(false)]);
+        assert!(!app.state.torch, "the next tap puts it out");
+    }
+
+    #[test]
     fn the_control_center_lists_the_tiles_chosen_and_the_page_chooses_them() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
         assert_eq!(app.screen(), Screen::Control);
-        assert_eq!(app.state.tiles.len(), 14, "fourteen tiles start shown, the rest wait to be added");
+        assert_eq!(app.state.tiles.len(), 15, "fifteen tiles start shown, the rest wait to be added");
+        assert!(app.state.tiles.iter().any(|id| id == "torch"), "the torch tile starts shown");
         // A tile turned off on the chooser leaves the center.
         app.act(Action::Open(Screen::Tiles), 0);
         tap(&mut app, &f, &i, Action::ToggleTile(0));

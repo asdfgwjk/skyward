@@ -101,6 +101,8 @@ pub(crate) enum TileAction {
     Sleep,
     /// Start or stop the screen recording.
     Record,
+    /// Light the torch LED or put it out.
+    Torch,
     /// The power menu, which is laid over the page rather than opened as one.
     Power,
     /// Start or stop the experimental cellular baseband.
@@ -132,6 +134,7 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
     Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Record },
     Tile { id: "bt", icon: Icon::Bluetooth, color: BLUE, action: TileAction::Toggle(Switch::Bluetooth) },
+    Tile { id: "torch", icon: Icon::Torch, color: ORANGE, action: TileAction::Torch },
     Tile { id: "cellular", icon: Icon::Phone, color: GREEN, action: TileAction::Cellular },
     Tile { id: "terminal", icon: Icon::Terminal, color: SLATE, action: TileAction::Screen(Screen::Terminal) },
     Tile { id: "backup", icon: Icon::Backup, color: BLUE, action: TileAction::Screen(Screen::Backup) },
@@ -155,6 +158,9 @@ fn tile_name(l: Lang, id: &str) -> &'static str {
     }
     if id == "bt" {
         return l.among("蓝牙", "藍牙", "Bluetooth");
+    }
+    if id == "torch" {
+        return l.pick(texts::home::TORCH);
     }
     l.pick(match id {
         "wlan" => texts::page::WLAN,
@@ -3670,6 +3676,7 @@ pub fn control(cx: &Ctx) -> Frame {
             TileAction::Shot => Action::Shot,
             TileAction::Sleep => Action::Sleep,
             TileAction::Record => Action::RecordToggle,
+            TileAction::Torch => Action::Torch,
             TileAction::Power => Action::PowerMenu,
             TileAction::Cellular => Action::CellularToggle,
         };
@@ -3682,6 +3689,7 @@ pub fn control(cx: &Ctx) -> Frame {
             "record" => (s.record.on, tile_name(l, tile.id).to_string()),
             "cellular" => (matches!(s.cellular, Cellular::On(_) | Cellular::Starting), tile_name(l, tile.id).to_string()),
             "bt" => (s.bluetooth_on, tile_name(l, tile.id).to_string()),
+            "torch" => (s.torch, tile_name(l, tile.id).to_string()),
             _ => (false, tile_name(l, tile.id).to_string()),
         };
         place(&mut c, tile, on, &name, &mut out);
@@ -6389,7 +6397,7 @@ pub fn bluetooth(cx: &Ctx) -> Frame {
     {
         y = widgets::section(&mut c, t, f, y, l.among("音频", "音訊", "Audio"));
         let mute = Row::new(l.among("静音", "靜音", "Mute"))
-            .icon(BLUE, Icon::BluetoothHeadset)
+            .icon(BLUE, Icon::BluetoothBattery(9))
             .trail(Trail::Switch(s.bluetooth_muted));
         let card = widgets::slider_card(
             &mut c,

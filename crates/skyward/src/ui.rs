@@ -1530,6 +1530,61 @@ pub fn run(cfg: &DeviceConfig, programs: &[Service], font: &Path, mono: &Path, k
 /// allowed a little after that.
 const DOUBLE_TAP_MS: u64 = 350;
 
+/// Light or put out the torch. The Ace 6's single flash LED is
+/// `led:torch_0`, gated by `led:switch_0`; other OnePlus phones bring up
+/// different labels, so the flash node is the fallback.
+fn torch(on: bool) -> Result<()> {
+    torch_at(Path::new("/sys/class/leds"), on)
+}
+
+/// The LED work behind [`torch`], with the LED folder given so a test can
+/// stand one up.
+fn torch_at(leds: &Path, on: bool) -> Result<()> {
+    let ace = leds.join("led:torch_0");
+    let ace6 = ace.join("brightness").exists();
+    let chosen = if ace6 {
+        ace
+    } else {
+        let named = leds.join("white:flash-1");
+        if named.join("brightness").exists() {
+            named
+        } else {
+            fs::read_dir(leds)
+                .ok()
+                .and_then(|entries| {
+                    entries.flatten().map(|entry| entry.path()).find(|path| {
+                        let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                        (name.contains("flash") || name.contains("torch")) && path.join("brightness").exists()
+                    })
+                })
+                .context("this phone's torch LED is not there")?
+        }
+    };
+    let max = fs::read_to_string(chosen.join("max_brightness"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .unwrap_or(255);
+    // The 300 some shortcuts write gets the flash very hot. 100 is bright
+    // and stays below that; the LED's own maximum still caps it.
+    let level = if on { if ace6 { 100.min(max) } else { max } } else { 0 };
+    fs::write(chosen.join("brightness"), level.to_string())
+        .with_context(|| format!("set the torch LED {}", chosen.display()))?;
+    let switch = leds.join("led:switch_0");
+    if switch.join("brightness").exists() {
+        let value = if on { 1 } else { 0 };
+        fs::write(switch.join("brightness"), value.to_string())
+            .with_context(|| format!("set the torch switch {}", switch.display()))?;
+    }
+    let _ = skyward_sys::kmsg(&format!(
+        "torch {}: {} at {}{}",
+        if on { "on" } else { "off" },
+        chosen.display(),
+        level,
+        if switch.join("brightness").exists() { format!(", switch {}", if on { 1 } else { 0 }) } else { String::new() }
+    ));
+    Ok(())
+}
+
 /// The control center pulled down from the status bar under a finger: where
 /// the finger came down, and how far the panel has come with it.
 struct Sheet {
@@ -5030,6 +5085,7 @@ impl Pages<'_> {
                 skyward_sys::kmsg("merging the update, as the update page asked")?;
                 self.merger = Some(merge::Merger::start(slot, true)?);
             }
+            Effect::Torch(on) => torch(on)?,
             Effect::Bluetooth(on) => {
                 let worker = self.bluetooth.as_ref().context("the Bluetooth controller worker is not running")?;
                 let command = if on {
@@ -5683,6 +5739,27 @@ impl Pages<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ace6_torch_drives_its_switch_and_uses_a_safe_level() {
+        let base = std::env::temp_dir().join(format!("skyward-torch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let torch = base.join("led:torch_0");
+        let switch = base.join("led:switch_0");
+        fs::create_dir_all(&torch).unwrap();
+        fs::create_dir_all(&switch).unwrap();
+        fs::write(torch.join("brightness"), "0").unwrap();
+        fs::write(torch.join("max_brightness"), "255").unwrap();
+        fs::write(switch.join("brightness"), "0").unwrap();
+
+        torch_at(&base, true).unwrap();
+        assert_eq!(fs::read_to_string(torch.join("brightness")).unwrap().trim(), "100");
+        assert_eq!(fs::read_to_string(switch.join("brightness")).unwrap().trim(), "1");
+        torch_at(&base, false).unwrap();
+        assert_eq!(fs::read_to_string(torch.join("brightness")).unwrap().trim(), "0");
+        assert_eq!(fs::read_to_string(switch.join("brightness")).unwrap().trim(), "0");
+        fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn the_ril_overlay_keeps_the_qmi_signal_and_shows_the_ril_5g_label() {

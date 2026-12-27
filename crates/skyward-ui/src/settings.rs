@@ -214,10 +214,10 @@ fn half() -> f32 {
 
 /// A section of the home page as its file keeps it: a name and the entries
 /// The tiles every control center starts with, in the order the pages
-/// offer them: the first fourteen, the rest waiting in the tile editing to
+/// offer them: the first fifteen, the rest waiting in the tile editing to
 /// be added.
 fn every_tile() -> Vec<String> {
-    crate::pages::TILES.iter().take(14).map(|tile| tile.id.to_string()).collect()
+    crate::pages::TILES.iter().take(15).map(|tile| tile.id.to_string()).collect()
 }
 
 /// The install page's options.
@@ -345,7 +345,7 @@ impl Settings {
             record_fps: state.record.fps,
             record_format: state.record.format,
             tiles: state.tiles.clone(),
-            tile_schema: 2,
+            tile_schema: 3,
             tile_colors: state.tile_colors.clone(),
             wallpaper_dir: state.wallpaper_dir.clone(),
             wallpaper_file: state.wallpaper_file.clone(),
@@ -510,7 +510,7 @@ impl Settings {
         state.accent = self.accent.map(|[r, g, b]| (r, g, b));
         if tiles.is_empty() {
             // A list this version does not know, such as one kept before the
-            // tiles were renamed, starts again from the fourteen it starts with.
+            // tiles were renamed, starts again from the fifteen it starts with.
             tiles = every_tile();
         }
         // One older file gets the experimental Bluetooth tile once, in the
@@ -526,6 +526,12 @@ impl Settings {
         if self.tile_schema < 2 && !tiles.iter().any(|id| id == "root") {
             let at = crate::pages::TILES.iter().position(|t| t.id == "root").unwrap_or(tiles.len());
             tiles.insert(at.min(tiles.len()), "root".to_string());
+        }
+        // The torch tile arrives with the flashlight; add it once to a list
+        // kept before it existed, and respect a later removal.
+        if self.tile_schema < 3 && !tiles.iter().any(|id| id == "torch") {
+            let at = crate::pages::TILES.iter().position(|t| t.id == "torch").unwrap_or(tiles.len());
+            tiles.insert(at.min(tiles.len()), "torch".to_string());
         }
         state.tiles = tiles;
         state.check_signature = self.install.check_signature;
@@ -865,6 +871,23 @@ mod tests {
         let mut state = State::default();
         chosen.apply(&mut state);
         assert!(!state.tiles.iter().any(|id| id == "root"), "removing it later is respected");
+    }
+
+    #[test]
+    fn the_torch_tile_is_offered_to_an_old_tile_list_once() {
+        let mut old = Settings::default();
+        old.tiles.retain(|id| id != "torch");
+        old.tile_schema = 2;
+        let mut state = State::default();
+        old.apply(&mut state);
+        assert!(state.tiles.iter().any(|id| id == "torch"), "an older file gains the torch tile once");
+
+        let mut chosen = Settings::default();
+        chosen.tiles.retain(|id| id != "torch");
+        chosen.tile_schema = 3;
+        let mut state = State::default();
+        chosen.apply(&mut state);
+        assert!(!state.tiles.iter().any(|id| id == "torch"), "removing it later is respected");
     }
 
     #[test]

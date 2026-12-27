@@ -234,6 +234,8 @@ pub struct State {
     /// way while the switch waits for the answer.
     pub bluetooth_on: bool,
     pub bluetooth_busy: bool,
+    /// The torch LED is lit from the control center.
+    pub torch: bool,
     /// The devices the pairing page last found, and how its scan and pair
     /// requests stand.
     pub bluetooth_devices: Vec<BluetoothDevice>,
@@ -550,7 +552,7 @@ impl Default for State {
     fn default() -> Self {
         State {
             lang: Lang::Hans,
-            tiles: crate::pages::TILES.iter().take(14).map(|tile| tile.id.to_string()).collect(),
+            tiles: crate::pages::TILES.iter().take(15).map(|tile| tile.id.to_string()).collect(),
             tile_colors: Vec::new(),
             notices: Vec::new(),
             notice_open: None,
@@ -625,6 +627,7 @@ impl Default for State {
             wlan_on: false,
             bluetooth_on: false,
             bluetooth_busy: false,
+            torch: false,
             bluetooth_devices: Vec::new(),
             bluetooth_scanning: false,
             bluetooth_pairing: false,

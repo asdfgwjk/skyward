@@ -770,6 +770,7 @@ tile_install = "Flash a zip package"
 tile_backup = "Partitions and data"
 tile_restore = "Restore from a backup"
 tile_reboot = "System / recovery"
+torch = "Flashlight"
 # Under the word that the second system did not start.
 tap_to_see_why = "Tap to see why"
 no_second_system = "No second system"

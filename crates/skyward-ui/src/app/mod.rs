@@ -621,6 +621,8 @@ pub enum Action {
     RecordSetting(RecordSetting),
     /// Choose which root patches a new slot's boot: 0 none, 1 KernelSU, 2 Magisk.
     AutoRoot(usize),
+    /// Light the torch LED or put it out.
+    Torch,
     /// Take the screen as it is into the gallery's screenshots.
     Shot,
     /// Turn the panel off at once, as the power key does.
@@ -985,6 +987,8 @@ pub enum Effect {
     RecordPause(bool),
     /// Start or stop the experimental cellular baseband.
     Cellular(bool),
+    /// Light the torch LED or put it out.
+    Torch(bool),
     /// Power the experimental Bluetooth controller on or off.
     Bluetooth(bool),
     /// Look for Bluetooth devices, and pair one of them.

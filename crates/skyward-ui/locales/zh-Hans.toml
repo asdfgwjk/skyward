@@ -676,6 +676,7 @@ tile_install = "刷入 zip 包"
 tile_backup = "分区与数据"
 tile_restore = "从备份还原"
 tile_reboot = "系统 / recovery"
+torch = "手电筒"
 tap_to_see_why = "点按查看原因"
 no_second_system = "未安装第二系统"
 
