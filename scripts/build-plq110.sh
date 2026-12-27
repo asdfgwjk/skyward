@@ -203,6 +203,11 @@ set -- recovery \
     --also resources/aera-audio/README.md:skyward/licenses/aera-audio/README.md:0644 \
     --also resources/aera-media/README.md:skyward/licenses/aera-media/README.md:0644 \
     --also resources/aera-media/LICENSE:skyward/licenses/aera-media/LICENSE:0644 \
+    --also resources/aera-media/NOTICE.md:skyward/licenses/aera-media/NOTICE.md:0644 \
+    --also resources/aera-media/LICENSE.GPL-2:skyward/licenses/aera-media/LICENSE.GPL-2:0644 \
+    --also resources/aera-media/LICENSE.LGPL-2:skyward/licenses/aera-media/LICENSE.LGPL-2:0644 \
+    --also resources/aera-media/LICENSE.libjpeg-turbo.md:skyward/licenses/aera-media/LICENSE.libjpeg-turbo.md:0644 \
+    --also resources/aera-media/README.ijg:skyward/licenses/aera-media/README.ijg:0644 \
     --out "$OUT"
 # The Debian BlueZ and D-Bus userland for the Bluetooth stack, with the
 # libc it was built against, under /lib and /usr of the ramdisk.

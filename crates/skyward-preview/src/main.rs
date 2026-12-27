@@ -246,6 +246,30 @@ fn main() -> Result<()> {
             write_png(&path, &canvas)?;
             println!("wrote {}", path.display());
         }
+        {
+            let mut app = opened(Screen::MediaViewer, w, h, ppd);
+            preview_theme(&mut app, true);
+            app.state.media.phase = MediaPhase::Ready;
+            app.state.media.scanned = true;
+            app.state.media.items = media_preview_items();
+            app.state.media.current = Some(0);
+            app.state.media.frame = Some(Arc::new(bgra_frame(1280, 720, 3)));
+            app.state.media.frame_width = 1280;
+            app.state.media.frame_height = 720;
+            app.state.media.playing = true;
+            app.state.media.position_ms = 12_000;
+            app.state.media.duration_ms = 120_000;
+            app.state.media.chrome_visible = true;
+            app.state.media.chrome_until = LISTED as u64 + 100_000;
+            app.frame(&fonts, &info);
+            app.set_local_audio(true);
+            let _ = app.key(Key::VolumeUp, LISTED as u64);
+            let mut canvas = Canvas::new(w, h);
+            app.compose(&mut canvas, &fonts, &info, CLOCK, LISTED as u64);
+            let path = out.join("25-media-volume.png");
+            write_png(&path, &canvas)?;
+            println!("wrote {}", path.display());
+        }
         return Ok(());
     }
     // Only the screens this change is about, so they can be looked at

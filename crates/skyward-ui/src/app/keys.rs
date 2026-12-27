@@ -166,6 +166,12 @@ impl App {
         self.unlock(self.state.pattern.iter().map(|i| (b'1' + *i as u8) as char).collect())
     }
 
+    /// The speaker's output is live, so the volume keys change its level
+    /// and show the speaker volume bar instead of moving through the page.
+    pub fn set_local_audio(&mut self, active: bool) {
+        self.local_audio = active;
+    }
+
     /// A volume key: the first lights the control the keys were last on
     /// if it shows, or else the first in view; each after moves the light
     /// down the page or up it, or moves a slider that takes the keys, the
@@ -184,6 +190,7 @@ impl App {
         {
             let level = (volume + if down { -SLIDER_STEP } else { SLIDER_STEP }).clamp(0.0, 1.0);
             self.volume_hud_until = Some(now + VOLUME_HUD_MS);
+            self.volume_hud_speaker = false;
             self.dirty = true;
             if level == volume {
                 return Vec::new();
@@ -202,6 +209,20 @@ impl App {
                 self.dirty = true;
             }
             return vec![Effect::BluetoothVolume {
+                percent: (level * 100.0).round().clamp(0.0, 100.0) as u8,
+            }];
+        }
+        // With no headset, a live speaker stream takes them the same way.
+        if self.local_audio && !self.adjusting {
+            let level = (self.local_volume + if down { -SLIDER_STEP } else { SLIDER_STEP }).clamp(0.0, 1.0);
+            self.volume_hud_until = Some(now + VOLUME_HUD_MS);
+            self.volume_hud_speaker = true;
+            self.dirty = true;
+            if level == self.local_volume {
+                return Vec::new();
+            }
+            self.local_volume = level;
+            return vec![Effect::LocalVolume {
                 percent: (level * 100.0).round().clamp(0.0, 100.0) as u8,
             }];
         }
@@ -548,6 +569,27 @@ mod tests {
         assert!(!app.keys, "it does not light a control on the page");
         assert_eq!(press(&mut app, Key::VolumeDown, 1000), vec![Effect::BluetoothVolume { percent: 50 }]);
         assert_eq!(app.state.bluetooth_volume, Some(0.5));
+        assert_eq!(app.volume_hud_until, Some(1000 + VOLUME_HUD_MS));
+        app.tick(1001 + VOLUME_HUD_MS);
+        assert!(app.volume_hud_until.is_none(), "the bar leaves after a moment");
+    }
+
+    #[test]
+    fn a_live_speaker_takes_the_volume_keys_and_lights_the_speaker_bar() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.frame(&f, &i);
+        app.set_local_audio(true);
+        assert_eq!(
+            press(&mut app, Key::VolumeUp, 0),
+            vec![Effect::LocalVolume { percent: 40 }],
+            "the first press raises the speaker from AERA's 30%"
+        );
+        assert!((app.local_volume - 0.4).abs() < 1e-5);
+        assert_eq!(app.volume_hud_until, Some(VOLUME_HUD_MS));
+        assert!(app.volume_hud_speaker, "the bar is the speaker's");
+        assert!(!app.keys, "it does not light a control on the page");
+        assert_eq!(press(&mut app, Key::VolumeDown, 1000), vec![Effect::LocalVolume { percent: 30 }]);
         assert_eq!(app.volume_hud_until, Some(1000 + VOLUME_HUD_MS));
         app.tick(1001 + VOLUME_HUD_MS);
         assert!(app.volume_hud_until.is_none(), "the bar leaves after a moment");

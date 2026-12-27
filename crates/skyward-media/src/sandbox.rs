@@ -16,11 +16,19 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const MEDIA_UID: libc::uid_t = 99092;
 const MEDIA_GID: libc::gid_t = 99092;
 const MEDIA_RW_GID: libc::gid_t = 1023;
 const STDERR_CAP: usize = 16_384;
+/// AERA gives its media jail these limits: 1 GiB of memory, 512 descriptors,
+/// 192 tasks, no core and no output file over 64 MiB.
+const MEMORY_LIMIT: u64 = 1_073_741_824;
+const NOFILE_LIMIT: u64 = 512;
+const NPROC_LIMIT: u64 = 192;
+const FILE_SIZE_LIMIT: u64 = 64 * 1024 * 1024;
+static CGROUP_ID: AtomicU64 = AtomicU64::new(0);
 
 const MEDIA_ENV: &[&CStr] = &[
     c"PATH=/usr/bin:/bin",
@@ -52,6 +60,77 @@ pub struct MediaSession {
     stderr_buf: String,
     _memfd: OwnedFd,
     shm: *mut u8,
+    memory: Option<MemoryGroup>,
+}
+
+/// The memory cgroup of one media process tree, removed when the session
+/// ends. Skyward mounts the v1 memory controller itself when the recovery's
+/// init did not.
+struct MemoryGroup {
+    dir: PathBuf,
+}
+
+impl MemoryGroup {
+    fn create() -> Result<Self> {
+        let root = memory_cgroup_root()?;
+        let id = CGROUP_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = root.join(format!("skyward-media-{}-{id}", std::process::id()));
+        fs::create_dir(&dir).with_context(|| format!("make memory cgroup {}", dir.display()))?;
+        let group = Self { dir };
+        fs::set_permissions(&group.dir, fs::Permissions::from_mode(0o700))?;
+        fs::write(group.dir.join("memory.limit_in_bytes"), MEMORY_LIMIT.to_string())
+            .with_context(|| format!("set memory limit in {}", group.dir.display()))?;
+        let memsw = group.dir.join("memory.memsw.limit_in_bytes");
+        if memsw.exists() {
+            fs::write(&memsw, MEMORY_LIMIT.to_string())
+                .with_context(|| format!("set memory+swap limit in {}", group.dir.display()))?;
+        }
+        Ok(group)
+    }
+
+    fn procs(&self) -> Result<CString> {
+        cstr(&self.dir.join("cgroup.procs"))
+    }
+}
+
+impl Drop for MemoryGroup {
+    fn drop(&mut self) {
+        for _ in 0..20 {
+            if fs::remove_dir(&self.dir).is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+}
+
+fn memory_cgroup_root() -> Result<PathBuf> {
+    for root in ["/dev/memcg", "/sys/fs/cgroup/memory"] {
+        let root = PathBuf::from(root);
+        if root.join("memory.limit_in_bytes").is_file() && root.join("cgroup.procs").is_file() {
+            return Ok(root);
+        }
+    }
+    let root = PathBuf::from("/dev/memcg");
+    fs::create_dir_all(&root).with_context(|| format!("make {}", root.display()))?;
+    if !root.join("memory.limit_in_bytes").is_file() {
+        let mounted = unsafe {
+            libc::mount(
+                c"none".as_ptr(),
+                c"/dev/memcg".as_ptr(),
+                c"cgroup".as_ptr(),
+                libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
+                c"memory".as_ptr().cast(),
+            )
+        };
+        if mounted != 0 && !root.join("memory.limit_in_bytes").is_file() {
+            return Err(std::io::Error::last_os_error()).context("mount the memory cgroup");
+        }
+    }
+    if !root.join("memory.limit_in_bytes").is_file() {
+        anyhow::bail!("the kernel has no memory cgroup controller at /dev/memcg");
+    }
+    Ok(root)
 }
 
 // SAFETY: `shm` points at an `OwnedFd`-backed memfd kept alive until Drop
@@ -101,6 +180,9 @@ impl MediaSession {
         }
         let jail = cfg.work_dir.join("jail");
         prepare_stubs(&rootfs, &jail)?;
+        let memory = MemoryGroup::create()?;
+        let cgroup_procs = memory.procs()?;
+        let filter = crate::seccomp::policy();
 
         let memfd = create_shared_memfd()?;
         let shm = unsafe {
@@ -149,7 +231,14 @@ impl MediaSession {
             return Err(std::io::Error::last_os_error()).context("fork media launcher");
         }
         if pid == 0 {
-            child_exec(&mounts, memfd_src.as_raw_fd(), sock_src.as_raw_fd(), stderr_wr.as_raw_fd());
+            child_exec(
+                &mounts,
+                memfd_src.as_raw_fd(),
+                sock_src.as_raw_fd(),
+                stderr_wr.as_raw_fd(),
+                &filter,
+                cgroup_procs.as_ptr(),
+            );
         }
 
         // The parent keeps only its side of the channels and the memfd it
@@ -165,6 +254,7 @@ impl MediaSession {
             stderr_buf: String::new(),
             _memfd: memfd,
             shm: shm.cast(),
+            memory: Some(memory),
         })
     }
 
@@ -295,20 +385,32 @@ impl Drop for MediaSession {
     fn drop(&mut self) {
         let _ = self.send(&Message::new(Kind::Close));
         unsafe { libc::munmap(self.shm.cast(), SHARED_BYTES) };
-        if self.child > 0 {
+        let child = self.child;
+        if child > 0 {
+            let mut exited = false;
             for _ in 0..20 {
                 if self.poll_exit().is_some() {
-                    return;
+                    exited = true;
+                    break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
+            // The child starts a session of its own, and seccomp keeps its
+            // descendants in that process group. Kill the group even if the
+            // leader has already gone, so no plugin scanner outlives it.
             unsafe {
-                libc::kill(self.child, libc::SIGKILL);
-                let mut status = 0;
-                libc::waitpid(self.child, &mut status, 0);
+                libc::kill(-child, libc::SIGKILL);
+                if !exited {
+                    libc::kill(child, libc::SIGKILL);
+                    let mut status = 0;
+                    libc::waitpid(child, &mut status, 0);
+                }
             }
             self.child = 0;
         }
+        // Removing the group after the process tree has gone also makes its
+        // 1 GiB allowance available to the next Media session.
+        self.memory.take();
     }
 }
 
@@ -381,12 +483,52 @@ unsafe fn mount(src: *const libc::c_char, dst: *const libc::c_char, fstype: *con
     unsafe { libc::mount(src, dst, fstype, flags, data.cast()) == 0 }
 }
 
-fn child_exec(mounts: &ChildMounts, memfd: RawFd, sock: RawFd, stderr_wr: RawFd) -> ! {
+/// Put this process (the media worker) into its memory cgroup. The child
+/// has not dropped privileges yet, so the write is permitted.
+unsafe fn join_cgroup(procs: *const libc::c_char) -> bool {
+    unsafe {
+        let fd = libc::open(procs, libc::O_WRONLY | libc::O_CLOEXEC);
+        if fd < 0 {
+            return false;
+        }
+        let data = b"0\n";
+        let written = libc::write(fd, data.as_ptr().cast(), data.len());
+        libc::close(fd);
+        written == data.len() as isize
+    }
+}
+
+fn child_exec(
+    mounts: &ChildMounts,
+    memfd: RawFd,
+    sock: RawFd,
+    stderr_wr: RawFd,
+    filter: &[libc::sock_filter],
+    cgroup_procs: *const libc::c_char,
+) -> ! {
     unsafe {
         // The worker's stderr is what says why GStreamer or a plugin did
         // not come up; stdout is made the same so nothing disappears.
         if libc::dup2(stderr_wr, 1) != 1 || libc::dup2(stderr_wr, 2) != 2 {
             fail_child(b"media: setting stderr failed\n", 100);
+        }
+        if libc::setsid() < 0 {
+            fail_child(b"media: setsid failed\n", 107);
+        }
+        let limits = [
+            (libc::RLIMIT_NOFILE, NOFILE_LIMIT),
+            (libc::RLIMIT_NPROC, NPROC_LIMIT),
+            (libc::RLIMIT_CORE, 0),
+            (libc::RLIMIT_FSIZE, FILE_SIZE_LIMIT),
+        ];
+        for (resource, value) in limits {
+            let limit = libc::rlimit { rlim_cur: value as libc::rlim_t, rlim_max: value as libc::rlim_t };
+            if libc::setrlimit(resource, &limit) != 0 {
+                fail_child(b"media: setting resource limits failed\n", 108);
+            }
+        }
+        if !join_cgroup(cgroup_procs) {
+            fail_child(b"media: joining the memory cgroup failed\n", 109);
         }
 
         if libc::unshare(libc::CLONE_NEWNS) != 0 {
@@ -462,6 +604,13 @@ fn child_exec(mounts: &ChildMounts, memfd: RawFd, sock: RawFd, stderr_wr: RawFd)
         }
         let _ = libc::fcntl(3, libc::F_SETFD, 0);
         let _ = libc::fcntl(4, libc::F_SETFD, 0);
+
+        if !crate::seccomp::install(filter) {
+            fail_child(b"media: installing the seccomp filter failed\n", 110);
+        }
+        if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 {
+            fail_child(b"media: clearing dumpable failed\n", 111);
+        }
 
         let envp: [*const libc::c_char; MEDIA_ENV.len() + 1] = [
             MEDIA_ENV[0].as_ptr(),

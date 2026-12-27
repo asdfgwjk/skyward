@@ -1013,6 +1013,8 @@ pub enum Effect {
     BluetoothRefresh,
     /// Set the connected audio device's volume, from 0 to 100.
     BluetoothVolume { percent: u8 },
+    /// Set the speaker stream's volume, from 0 to 100.
+    LocalVolume { percent: u8 },
     /// Mute or unmute the connected audio device.
     BluetoothMute { muted: bool },
     BluetoothPair { address: String, name: String },
@@ -2030,8 +2032,14 @@ pub struct App {
     /// The About page field's dither, made for the screen once.
     dither: Option<glow::Dither>,
     toast: Option<(String, u64)>,
-    /// Until when the Bluetooth volume bar stays up after a volume key.
+    /// Until when the volume bar stays up after a volume key.
     volume_hud_until: Option<u64>,
+    /// Whether that bar is the speaker's rather than the headset's.
+    volume_hud_speaker: bool,
+    /// Whether the speaker currently has an output stream.
+    local_audio: bool,
+    /// The speaker volume the volume keys set, 0..1. AERA starts at 30%.
+    local_volume: f32,
     /// When a pattern the secure hardware turned down, still showing on
     /// the decrypt page's grid, is wiped from it.
     pattern_wipe: Option<u64>,
@@ -2210,6 +2218,9 @@ impl App {
             dither: None,
             toast: None,
             volume_hud_until: None,
+            volume_hud_speaker: false,
+            local_audio: false,
+            local_volume: 0.30,
             pattern_wipe: None,
             drag: Drag::Idle,
             field: None,

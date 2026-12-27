@@ -2425,6 +2425,7 @@ impl<'a> Pages<'a> {
 
     fn turn(&mut self, sleeper: &Sleeper, uevents: &uevent::Listener) -> Result<()> {
         let now = monotonic_ms();
+        self.app.set_local_audio(crate::audio_bridge::local_output_active());
         if self.leave_at.is_some_and(|at| now >= at) {
             self.leave_at = None;
             power(self.leave)?;
@@ -5211,6 +5212,11 @@ impl Pages<'_> {
             Effect::BluetoothVolume { percent } => {
                 let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
                 worker.send(btpair::Command::Volume { percent })?;
+            }
+            Effect::LocalVolume { percent } => {
+                if let Err(e) = std::fs::write(crate::audio_bridge::LOCAL_VOLUME, format!("{percent}\n")) {
+                    let _ = skyward_sys::kmsg(&format!("could not write the speaker volume: {e}"));
+                }
             }
             Effect::BluetoothMute { muted } => {
                 let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;

@@ -89,6 +89,8 @@ pub enum Icon {
     Media,
     /// A musical note, for an audio item.
     Music,
+    /// A speaker with sound waves, for the speaker's volume bar.
+    Speaker,
 }
 
 /// The stock icons' box: every outline here is laid out in it.
@@ -464,6 +466,12 @@ const MUSIC: &[Part] = &[
     add(Shape::Line("M10.8,8.2L21.8,5.9", 2.0)),
 ];
 
+const SPEAKER: &[Part] = &[
+    add(Shape::Fill("M4.8,11.2H8.2L14,6.6V21.4L8.2,16.8H4.8Z")),
+    add(Shape::Line("M17.2,10.8C18.8,12.4 18.8,15.6 17.2,17.2", 1.8)),
+    add(Shape::Line("M20.2,8.6C23,11.4 23,16.6 20.2,19.4", 1.8)),
+];
+
 const LOCK: &[Part] = &[add(Shape::EvenOdd(
     "M11.079,11.281C11.222,11.281 11.371,11.281 11.529,11.281H16.471C16.628,11.281 16.778,11.281 16.919,11.281V9.205\
      C16.919,7.593 15.612,6.285 13.999,6.285C12.387,6.285 11.079,7.593 11.079,9.205V11.281Z\
@@ -602,6 +610,7 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Torch => (TORCH, 1.0),
         Icon::Media => (MEDIA, 1.0),
         Icon::Music => (MUSIC, 1.0),
+        Icon::Speaker => (SPEAKER, 1.0),
     }
 }
 
@@ -735,7 +744,7 @@ fn path(d: &str) -> tiny_skia::Path {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 29] = [
+    const ALL: [Icon; 30] = [
         Icon::Install,
         Icon::Backup,
         Icon::Restore,
@@ -765,6 +774,7 @@ mod tests {
         Icon::Torch,
         Icon::Media,
         Icon::Music,
+        Icon::Speaker,
     ];
 
     /// Pixels a unit of the box takes in these tests.

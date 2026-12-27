@@ -3,6 +3,7 @@
 //! over the page.
 
 use super::*;
+use crate::icons::Icon;
 
 /// ColorOS writes the current network type in the signal icon's free
 /// upper-left: 2G, 3G, 4G, 5G and their plus forms.
@@ -380,12 +381,19 @@ impl App {
                 let t = self.full_theme();
                 widgets::toast(out, &t, f, text, self.state.record.on);
             }
-            if self.state.bluetooth_audio
-                && self.volume_hud_until.is_some_and(|until| now < until)
-                && let Some(level) = self.state.bluetooth_volume
-            {
-                let t = self.full_theme();
-                widgets::volume_bar(out, &t, f, level);
+            if self.volume_hud_until.is_some_and(|until| now < until) {
+                let level = if self.volume_hud_speaker {
+                    Some(self.local_volume)
+                } else if self.state.bluetooth_audio {
+                    self.state.bluetooth_volume
+                } else {
+                    None
+                };
+                if let Some(level) = level {
+                    let t = self.full_theme();
+                    let icon = if self.volume_hud_speaker { Icon::Speaker } else { Icon::BluetoothBattery(9) };
+                    widgets::volume_bar(out, &t, f, level, icon);
+                }
             }
         }
         if charge > 0.0 {

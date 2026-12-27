@@ -1155,7 +1155,7 @@ pub fn toast(c: &mut Canvas, t: &Theme, f: &Fonts, text: &str, under_pill: bool)
 /// connected headset, a filled track and the percentage. It is drawn while
 /// the volume keys are moving the audio device, so the page's own slider
 /// does not have to be in view.
-pub fn volume_bar(c: &mut Canvas, t: &Theme, f: &Fonts, level: f32) {
+pub fn volume_bar(c: &mut Canvas, t: &Theme, f: &Fonts, level: f32, icon: Icon) {
     let m = &t.m;
     // A narrow, tall bar, inset from the right edge and in the upper part
     // of the screen like the system volume bar the request refers to.
@@ -1166,9 +1166,7 @@ pub fn volume_bar(c: &mut Canvas, t: &Theme, f: &Fonts, level: f32) {
     c.fill_round_rect(x, y, panel_w, panel_h, panel_w / 2.0, Rgba::rgb(28, 28, 30).with_alpha(235));
     let cx = x + panel_w / 2.0;
     let white = Rgba::rgb(255, 255, 255);
-    // The same small earbuds-with-battery mark the status bar uses, at its
-    // full level: no separate battery icon and no percentage.
-    icons::glyph(c, Icon::BluetoothBattery(9), cx, y + m.dp(24.0), m.dp(18.0), white);
+    icons::glyph(c, icon, cx, y + m.dp(24.0), m.dp(18.0), white);
     let track_w = m.dp(8.0);
     let track_h = m.dp(150.0);
     let track_x = cx - track_w / 2.0;
@@ -4565,7 +4563,7 @@ mod tests {
         let t = Theme::dark(1200, 2608, 3.0);
         let f = crate::font::bundled();
         let mut c = Canvas::filled(1200, 2608, t.pal.bg);
-        volume_bar(&mut c, &t, &f, 0.5);
+        volume_bar(&mut c, &t, &f, 0.5, Icon::BluetoothBattery(9));
         let m = &t.m;
         let x = (m.w as f32 - m.margin - m.dp(8.0) - m.dp(32.0) + m.dp(16.0)) as u32;
         let y = (m.h as f32 * 0.34 - m.dp(240.0) / 2.0 + m.dp(48.0) + m.dp(150.0) * 0.75) as u32;
@@ -4578,7 +4576,7 @@ mod tests {
         let t = Theme::dark(1200, 2608, 3.0);
         let f = crate::font::bundled();
         let mut c = Canvas::filled(1200, 2608, t.pal.bg);
-        volume_bar(&mut c, &t, &f, 0.5);
+        volume_bar(&mut c, &t, &f, 0.5, Icon::BluetoothBattery(9));
         let m = &t.m;
         let cx = m.w as f32 - m.margin - m.dp(8.0) - m.dp(16.0);
         let cy = m.h as f32 * 0.34 - m.dp(120.0) + m.dp(24.0);
@@ -4601,7 +4599,7 @@ mod tests {
         let t = Theme::dark(1200, 2608, 3.0);
         let f = crate::font::bundled();
         let mut c = Canvas::filled(1200, 2608, t.pal.bg);
-        volume_bar(&mut c, &t, &f, 0.5);
+        volume_bar(&mut c, &t, &f, 0.5, Icon::BluetoothBattery(9));
         let m = &t.m;
         let at = |x: f32, y: f32| {
             let i = ((y as u32 * c.w + x as u32) * 4) as usize;

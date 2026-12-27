@@ -23,4 +23,14 @@ preview scheduling, timeline, and chrome behaviour follow AERA's
 `aeraui/scenes/media_scene.cpp`.
 
 AERA Media is licensed under the Apache License 2.0; the full license text is
-in this directory.
+in this directory. Skyward's Rust worker applies AERA's seccomp policy and
+RLIMITs (512 descriptors, 192 tasks, no cores, 64 MiB files), joins a 1 GiB
+memory cgroup that Skyward mounts at `/dev/memcg` when the recovery init has
+not, and runs its own process group for cleanup. The seccomp program is a
+port of `aeraui/features/browser/jail_policy.hpp`, and the limit values and
+mount layout follow `aeraui/features/browser/jail_main.cpp` from
+[AERA Recovery](https://github.com/AERA-Recovery/android_bootable_recovery).
+
+Skyward also adds a JPEG decoder from Alpine Linux (built against the same
+GStreamer 1.26.9) so Motion JPEG recordings play; see `NOTICE.md` and the
+accompanying license files.

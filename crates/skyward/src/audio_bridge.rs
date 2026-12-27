@@ -18,8 +18,8 @@ use std::os::unix::io::FromRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -38,8 +38,9 @@ const AGM_INTERFACE: &str = "MI2S-LPAIF-RX-SECONDARY";
 /// Started by the app once /data is open, as AERA does after FBE.
 const AERA_AUDIO_BOOTSTRAP: &str = "/system/bin/aera-audio-bootstrap";
 const AGM_READY_FILE: &str = "/tmp/aera-audio-agm-ready";
-/// AERA's optional media-volume file; 100 is used when it is absent.
-const LOCAL_VOLUME: &str = "/tmp/aera-audio-volume";
+/// AERA's optional media-volume file; its default of 30% is used when absent.
+pub const LOCAL_VOLUME: &str = "/tmp/aera-audio-volume";
+const DEFAULT_LOCAL_VOLUME: u8 = 30;
 /// The Binder ABI directory the bootstrap builds from the recovery's own
 /// libbinder, ahead of the stock vendor libraries.
 const LOCAL_LIBS: &str = "/tmp/aera-audio-abi:/vendor/lib64:/system/lib64";
@@ -51,6 +52,11 @@ static CONNECTED: OnceLock<()> = OnceLock::new();
 static LOCAL_STARTED: OnceLock<()> = OnceLock::new();
 static LOCAL_READY: AtomicBool = AtomicBool::new(false);
 static LOCAL_ID: AtomicU64 = AtomicU64::new(0);
+/// How many speaker output streams are currently running.
+static LOCAL_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+/// AERA's bridge serves one speaker stream at a time. Two AGM players on the
+/// same route can clip or double the sound, so the later stream waits.
+static LOCAL_SERIAL: Mutex<()> = Mutex::new(());
 
 /// Start the root-owned bridge once, before the browser can open a video.
 pub fn start() {
@@ -244,6 +250,8 @@ impl Output {
 
 /// The stock AGM/PAL speaker player for one browser audio stream.
 struct Local {
+    _serial: MutexGuard<'static, ()>,
+    _guard: Option<LocalGuard>,
     child: Child,
     output: File,
     fifo: PathBuf,
@@ -261,6 +269,14 @@ impl Local {
             let _ = skyward_sys::kmsg(&format!("browser audio: {AGM_PLAY} is missing"));
             return None;
         }
+        let serial = match LOCAL_SERIAL.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                let _ = skyward_sys::kmsg("browser audio: another speaker stream is playing; waiting");
+                LOCAL_SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+            }
+        };
         let seq = LOCAL_ID.fetch_add(1, Ordering::Relaxed);
         let fifo = PathBuf::from(format!("/tmp/aera-browser-audio-{}-{seq}", std::process::id()));
         let _ = fs::remove_file(&fifo);
@@ -299,12 +315,23 @@ impl Local {
             }
         };
         let volume = read_local_volume();
-        let mut local = Self { child, output: file, fifo, pending: Vec::new(), volume, writes: 0 };
+        let mut local = Self {
+            _serial: serial,
+            _guard: None,
+            child,
+            output: file,
+            fifo,
+            pending: Vec::new(),
+            volume,
+            writes: 0,
+        };
         if local.output.write_all(&wav_header()).is_err() {
             let _ = skyward_sys::kmsg("browser audio: the speaker player would not take the WAV header");
             local.finish();
             return None;
         }
+        LOCAL_ACTIVE.fetch_add(1, Ordering::Relaxed);
+        local._guard = Some(LocalGuard);
         let _ = skyward_sys::kmsg(&format!("browser audio: speaker at 48000 Hz, volume {volume}%"));
         Some(local)
     }
@@ -359,12 +386,26 @@ impl Local {
     }
 }
 
+struct LocalGuard;
+
+impl Drop for LocalGuard {
+    fn drop(&mut self) {
+        LOCAL_ACTIVE.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Whether the speaker has a live output stream. The UI uses this to let the
+/// volume keys move the speaker's own volume bar.
+pub fn local_output_active() -> bool {
+    LOCAL_ACTIVE.load(Ordering::Relaxed) > 0
+}
+
 fn read_local_volume() -> u8 {
     fs::read_to_string(LOCAL_VOLUME)
         .ok()
         .and_then(|value| value.trim().parse::<i32>().ok())
         .map(|value| value.clamp(0, 100) as u8)
-        .unwrap_or(100)
+        .unwrap_or(DEFAULT_LOCAL_VOLUME)
 }
 
 /// The WAV header AERA's bridge writes before the browser's raw PCM. The

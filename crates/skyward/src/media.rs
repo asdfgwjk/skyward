@@ -129,6 +129,7 @@ fn run_worker(
     tell.tell(Event::Phase(MediaPhase::Checking));
 
     let scanned = scan::scan_media();
+    let _ = skyward_sys::kmsg(&format!("media library: {} item(s)", scanned.len()));
     tell.tell(Event::Library(
         scanned
             .into_iter()
@@ -153,6 +154,7 @@ fn run_worker(
     }
     tell.tell(Event::Phase(MediaPhase::Starting));
     let mut session = MediaSession::spawn(&LaunchConfig { rootfs, work_dir: work_dir.to_path_buf() })?;
+    let _ = skyward_sys::kmsg("media worker ready: seccomp, 1 GiB memory cgroup and rlimits");
     tell.tell(Event::Phase(MediaPhase::Ready));
 
     let mut fds = [
@@ -160,6 +162,7 @@ fn run_worker(
         libc::pollfd { fd: wake_fd, events: libc::POLLIN, revents: 0 },
     ];
     let mut commands = Vec::new();
+    let mut current: Option<String> = None;
     while !stop.load(Ordering::Relaxed) {
         let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, POLL_MS) };
         if rc < 0 {
@@ -175,7 +178,7 @@ fn run_worker(
             commands.extend(rx.try_iter());
         }
         for cmd in commands.drain(..) {
-            dispatch(&mut session, cmd, tell)?;
+            dispatch(&mut session, cmd, tell, &mut current)?;
         }
         if fds[0].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0 {
             while let Some(msg) = session.try_recv()? {
@@ -215,7 +218,12 @@ fn run_worker(
                         });
                     }
                     Kind::Error => {
-                        tell.tell(Event::Error(msg.text_str().to_string()));
+                        let why = msg.text_str().to_string();
+                        let _ = skyward_sys::kmsg(&format!(
+                            "media playback error for {}: {why}",
+                            current.as_deref().unwrap_or("(nothing)")
+                        ));
+                        tell.tell(Event::Error(why));
                     }
                     _ => {}
                 }
@@ -236,13 +244,20 @@ fn run_worker(
     Ok(())
 }
 
-fn dispatch(session: &mut MediaSession, cmd: MediaCmd, tell: &worker::Teller<Event>) -> Result<()> {
+fn dispatch(
+    session: &mut MediaSession,
+    cmd: MediaCmd,
+    tell: &worker::Teller<Event>,
+    current: &mut Option<String>,
+) -> Result<()> {
     let message = match cmd {
         MediaCmd::Open(path) => {
             if !path.starts_with("/sdcard/") {
                 tell.tell(Event::Error("Invalid media path".into()));
                 return Ok(());
             }
+            let _ = skyward_sys::kmsg(&format!("media open: {path}"));
+            *current = Some(path.clone());
             Message::with_text(Kind::Open, &path)?
         }
         MediaCmd::Play => Message::new(Kind::Play),
