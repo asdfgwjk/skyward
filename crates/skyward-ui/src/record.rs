@@ -45,7 +45,7 @@ pub const QUALITIES: [u8; 3] = [88, 75, 60];
 /// 帧率选项，帧每秒。
 pub const RATES: [u32; 4] = [60, 30, 24, 15];
 
-/// 容器格式：AVI（MJPEG）与 MP4（mp4v + JPEG 基本流）。
+/// 容器格式：AVI（MJPEG）与 MP4（JPEG 采样条目）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Avi,

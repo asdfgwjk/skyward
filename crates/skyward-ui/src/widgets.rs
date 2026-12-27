@@ -1166,7 +1166,16 @@ pub fn volume_bar(c: &mut Canvas, t: &Theme, f: &Fonts, level: f32) {
     c.fill_round_rect(x, y, panel_w, panel_h, panel_w / 2.0, Rgba::rgb(28, 28, 30).with_alpha(235));
     let cx = x + panel_w / 2.0;
     let white = Rgba::rgb(255, 255, 255);
-    icons::glyph(c, Icon::BluetoothHeadset, cx, y + m.dp(24.0), m.dp(18.0), white);
+    // The headset and a full battery beside it. The battery is an icon only,
+    // with no percentage text, as the request asks.
+    let headset = m.dp(15.0);
+    let battery = m.dp(10.0);
+    let gap = m.dp(2.0);
+    let pair_w = headset + gap + battery;
+    let left = cx - pair_w / 2.0;
+    let cy = y + m.dp(24.0);
+    icons::glyph(c, Icon::BluetoothHeadset, left + headset / 2.0, cy, headset, white);
+    icons::glyph(c, Icon::Battery, left + headset + gap + battery / 2.0, cy, battery, white);
     let track_w = m.dp(8.0);
     let track_h = m.dp(150.0);
     let track_x = cx - track_w / 2.0;
@@ -4569,6 +4578,24 @@ mod tests {
         let y = (m.h as f32 * 0.34 - m.dp(240.0) / 2.0 + m.dp(48.0) + m.dp(150.0) * 0.75) as u32;
         let i = ((y * c.w + x) * 4) as usize;
         assert_eq!(Rgba::rgb(c.data[i], c.data[i + 1], c.data[i + 2]), t.pal.accent, "the lower half is filled");
+    }
+
+    #[test]
+    fn the_bluetooth_volume_bar_stands_a_full_battery_beside_the_headset() {
+        let t = Theme::dark(1200, 2608, 3.0);
+        let f = crate::font::bundled();
+        let mut c = Canvas::filled(1200, 2608, t.pal.bg);
+        volume_bar(&mut c, &t, &f, 0.5);
+        let m = &t.m;
+        let cx = m.w as f32 - m.margin - m.dp(8.0) - m.dp(16.0);
+        let cy = m.h as f32 * 0.34 - m.dp(120.0) + m.dp(24.0);
+        // The battery glyph's centre sits 8.5 dp right of the pair's centre:
+        // 15 dp headset + 2 dp gap + 10 dp battery, split around the capsule.
+        let x = (cx + m.dp(8.5)) as u32;
+        let y = cy as u32;
+        let i = ((y * c.w + x) * 4) as usize;
+        let (r, g, b) = (c.data[i], c.data[i + 1], c.data[i + 2]);
+        assert!(r > 180 && g > 180 && b > 180, "a full battery stands beside the headset: {r},{g},{b}");
     }
 
     #[test]

@@ -1,11 +1,11 @@
-//! MP4（ISO/IEC 14496-12）容器：把一帧一张 JPEG 装成 `mp4v` 轨。
+//! MP4（ISO/IEC 14496-12）容器：把一帧一张 JPEG 装成 `jpeg` 轨。
 //!
 //! 结构是固定的：`ftyp` / `mdat`（帧数据）/ `moov`（索引）。帧一帧一帧往
 //! `mdat` 里追加，收尾时再把 `moov` 写出来 —— 索引在最后，所以录制中途断电
 //! 那份文件没有 `moov`，播放器打不开；这是 MP4 这种容器的固有代价。
 //!
-//! 一帧是一张完整的 JPEG，所以 `stsd` 里写 `mp4v`（MPEG-4 Part 2 视觉），
-//! 采样条目带上 `esds` 说明基本流是 JPEG 模式。
+//! 一帧是一张完整的 JPEG，所以 `stsd` 里写 `jpeg` 采样条目；MP4 的
+//! 帧内 JPEG 不需要另外的解码配置。
 
 use anyhow::{Context, Result};
 use std::fs::File;
@@ -23,14 +23,11 @@ pub struct Mp4 {
     path: PathBuf,
     pos: u64,
     mdat_at: u64,
-    /// 第一帧数据的偏移。
-    data_at: u64,
     width: u32,
     height: u32,
     fps: u32,
     samples: Vec<Sample>,
     bytes: u64,
-    biggest: u32,
     full: bool,
 }
 
@@ -41,13 +38,11 @@ impl Mp4 {
             path,
             pos: 0,
             mdat_at: 0,
-            data_at: 0,
             width,
             height,
             fps: fps.max(1),
             samples: Vec::new(),
             bytes: 0,
-            biggest: 0,
             full: false,
         };
         // ftyp：长度 24 = 8（头）+ 4（主品牌）+ 4（次版本）+ 8（兼容品牌）。
@@ -61,7 +56,6 @@ impl Mp4 {
         mp4.mdat_at = mp4.pos;
         mp4.put(&0u32.to_be_bytes())?;
         mp4.put(b"mdat")?;
-        mp4.data_at = mp4.pos;
         Ok(mp4)
     }
 
@@ -97,11 +91,13 @@ impl Mp4 {
             self.full = true;
             return Ok(());
         }
-        let offset = (self.pos - self.data_at) as u32;
+        // stco carries file offsets.  The mdat header (and ftyp before it)
+        // is part of the file too; using a position relative to the data
+        // area made every player read every frame 32 bytes early.
+        let offset = self.pos as u32;
         self.put(jpeg)?;
         self.samples.push(Sample { offset, len: jpeg.len() as u32 });
         self.bytes += jpeg.len() as u64;
-        self.biggest = self.biggest.max(jpeg.len() as u32);
         Ok(())
     }
 
@@ -197,33 +193,6 @@ impl Mp4 {
         dinf.extend_from_slice(&((dref.len() + 8) as u32).to_be_bytes());
         dinf.extend_from_slice(b"dref");
         dinf.extend_from_slice(&dref);
-
-        // esds：ObjectTypeIndication 0x6C（JPEG），streamType 视觉。
-        // 每个 Descriptor 的长度都用 4 字节扩展写法（80 80 80 len），
-        // 免得长度超过 127 时换写法。
-        let mut dec = Vec::new();
-        dec.push(0x6cu8); // objectTypeIndication: JPEG
-        dec.push(0x11u8); // streamType 4（视觉）<< 2 | upStream 1
-        let size = self.biggest.max(1).to_be_bytes();
-        dec.extend_from_slice(&[size[1], size[2], size[3]]); // bufferSizeDB
-        dec.extend_from_slice(&0u32.to_be_bytes()); // maxBitrate
-        dec.extend_from_slice(&0u32.to_be_bytes()); // avgBitrate
-        let mut dcd = Vec::new();
-        dcd.push(0x04u8);
-        dcd.extend_from_slice(&[0x80, 0x80, 0x80, dec.len() as u8]);
-        dcd.extend_from_slice(&dec);
-        // SLConfigDescriptor：预定义 2（MP4 的默认时钟）。
-        let sl = [0x06u8, 0x80, 0x80, 0x80, 0x01, 0x02];
-        // ES_Descriptor 的 body：ES_ID(2) + flags(1) + 两个子描述符。
-        let es_len = 2 + 1 + dcd.len() + sl.len();
-        let mut esds = Vec::new();
-        esds.extend_from_slice(&0u32.to_be_bytes()); // version + flags
-        esds.push(0x03u8);
-        esds.extend_from_slice(&[0x80, 0x80, 0x80, es_len as u8]);
-        esds.extend_from_slice(&[0x00, 0x02]); // ES_ID
-        esds.push(0x00); // flags
-        esds.extend_from_slice(&dcd);
-        esds.extend_from_slice(&sl);
 
         let mut entry = Vec::new();
         entry.extend_from_slice(&[0u8; 6]);
@@ -358,16 +327,19 @@ mod tests {
         assert_eq!(at, bytes.len(), "boxes cover the file");
         let names: Vec<&str> = kinds.iter().map(|(k, _, _)| k.as_str()).collect();
         assert_eq!(names, ["ftyp", "mdat", "moov"]);
-        // moov 里找 stco，第一条偏移应指向 mdat 数据区（ftyp 24 + mdat 头 8）。
+        // moov 里找 stco，偏移是文件中的绝对位置：第一条就是 mdat 数据区
+        //（ftyp 24 + mdat 头 8），第二条在第一帧之后。
         let moov = kinds[2].clone();
         let hay = &bytes[moov.2..moov.2 + moov.1];
         let pos = hay.windows(4).position(|w| w == b"stco").expect("an stco");
         let count = u32::from_be_bytes([hay[pos + 8], hay[pos + 9], hay[pos + 10], hay[pos + 11]]);
         assert_eq!(count, 2);
         let first = u32::from_be_bytes([hay[pos + 12], hay[pos + 13], hay[pos + 14], hay[pos + 15]]);
-        assert_eq!(first, 0, "the first frame starts the data area");
-        // 帧数据真在那儿。
         let data = 24 + 8;
+        assert_eq!(first, data as u32, "the first chunk offset is the file offset of the mdat data");
+        let second_count = u32::from_be_bytes([hay[pos + 16], hay[pos + 17], hay[pos + 18], hay[pos + 19]]);
+        assert_eq!(second_count, data as u32 + 100, "the next chunk follows the first frame");
+        // 帧数据真在那儿。
         assert_eq!(&bytes[data..data + 100], &a[..]);
         assert_eq!(&bytes[data + 100..data + 151], &b[..]);
         std::fs::remove_dir_all(&dir).ok();
