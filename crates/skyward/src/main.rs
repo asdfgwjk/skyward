@@ -730,6 +730,21 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     // instead, once the partitions and the modules are in, and turn the
     // charge path on where the driver exposes it.
     authenticate_gauge()?;
+    // Optional hardware may ride on modules the boot does not require. A
+    // missing one is logged and the recovery carries on; the AERA speaker
+    // stack is the first user of this.
+    for name in &cfg.modules.optional {
+        match load_modules(cfg, std::slice::from_ref(name)) {
+            Ok(paths) => {
+                for path in paths {
+                    let _ = skyward_sys::kmsg(&format!("loaded {name} from {}", path.display()));
+                }
+            }
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("{name} was not loaded: {e:#}"));
+            }
+        }
+    }
     if !cfg.owners.is_empty() {
         let handed = hand_over(&cfg.owners)?;
         skyward_sys::kmsg(&format!("{handed} of the phone's own files handed to the accounts its init gives them"))?;

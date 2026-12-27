@@ -430,11 +430,16 @@ pub struct Modules {
     /// source's modules.dep and load first.
     #[serde(default)]
     pub load: Vec<String>,
+    /// More modules to try after those load. A missing one is logged rather
+    /// than keeping the recovery from starting, so optional hardware such as
+    /// the speaker stack can fail without locking the phone out.
+    #[serde(default)]
+    pub optional: Vec<String>,
 }
 
 impl Default for Modules {
     fn default() -> Self {
-        Self { sources: default_module_sources(), load: Vec::new() }
+        Self { sources: default_module_sources(), load: Vec::new(), optional: Vec::new() }
     }
 }
 
@@ -1002,10 +1007,13 @@ period_us = \"/sys/p\"\n";
         assert_eq!((cfg.display.width, cfg.display.height, cfg.display.corner_radius), (1272, 2800, 134));
         assert_eq!(cfg.display.density, 480, "the density the glass baseline is drawn at");
         assert_eq!(
-            cfg.modules.load,
+            &cfg.modules.load[..5],
             ["oplus_bsp_tp_hbp_syna_s3910", "qcom-hv-haptics", "nxp-nci", "oplus_chg_v2", "adsp_loader_dlkm"],
             "the touchscreen is driven through OPLUS's hbp layer, whose driver takes its own interrupt, and the charger with the ADSP keeps the gauge answering"
         );
+        for name in ["q6_notifier_dlkm", "gpr_dlkm", "machine_dlkm", "wcd939x_dlkm", "frpc-adsprpc"] {
+            assert!(cfg.modules.optional.iter().any(|m| m == name), "the AERA audio stack tries {name}");
+        }
         assert_eq!(cfg.partitions.mounted, ["persist"]);
         assert_eq!(
             cfg.keys.leave_out,

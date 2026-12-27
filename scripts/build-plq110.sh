@@ -168,6 +168,11 @@ else
     SYSTEM_INIT=target/system-init/aarch64-linux-android/release/system-init
 fi
 
+say "building the AERA audio service"
+"$CC_aarch64_linux_android" -O2 -fPIE -pie -s -Wl,-z,max-page-size=4096 \
+    -o target/aarch64-linux-android/release/aera-audio-service \
+    resources/aera-audio/aera_audio_service.c -lbinder_ndk -ldl -llog
+
 say "building the packer"
 cargo build --release -p skyward-pack
 
@@ -189,6 +194,13 @@ set -- recovery \
     --also resources/cellular/libqcrild_binder_init.so:system/lib64/libqcrild_binder_init.so:0644 \
     --also resources/cellular/skyward-qmi:system/bin/skyward-qmi:0755 \
     --also resources/cellular/skyward-radio:system/bin/skyward-radio:0755 \
+    --also target/aarch64-linux-android/release/aera-audio-service:system/bin/aera-audio-service:0755 \
+    --also resources/aera-audio/aera-audio-bootstrap:system/bin/aera-audio-bootstrap:0755 \
+    --also resources/aera-audio/aera-audio.rc:system/etc/init/aera-audio.rc:0644 \
+    --also resources/aera-audio/bin/aera-pd-mapper:system/bin/aera-pd-mapper:0755 \
+    --also resources/aera-audio/bin/aera-dspservice:system/bin/aera-dspservice:0755 \
+    --also resources/aera-audio/bin/aera-audioadsprpcd:system/bin/aera-audioadsprpcd:0755 \
+    --also resources/aera-audio/README.md:skyward/licenses/aera-audio/README.md:0644 \
     --out "$OUT"
 # The Debian BlueZ and D-Bus userland for the Bluetooth stack, with the
 # libc it was built against, under /lib and /usr of the ramdisk.

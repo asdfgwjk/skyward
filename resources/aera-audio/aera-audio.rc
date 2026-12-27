@@ -1,0 +1,36 @@
+# AERA Recovery's ktm audio helpers, started by the Skyward bridge after
+# /data is open. The stock driver bits are already at /vendor; these three
+# programs are the DSP pieces Android normally starts at boot.
+service aera-pd-mapper /system/bin/aera-pd-mapper
+    class main
+    disabled
+    seclabel u:r:recovery:s0
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /tmp/aera-audio-abi:/vendor/lib64:/system/lib64
+
+service aera-dspservice /system/bin/aera-dspservice
+    class main
+    disabled
+    seclabel u:r:recovery:s0
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /tmp/aera-audio-abi:/vendor/lib64:/system/lib64
+
+service aera-audioadsprpcd /system/bin/aera-audioadsprpcd audiopd adsp
+    class main
+    disabled
+    seclabel u:r:recovery:s0
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /tmp/aera-audio-abi:/vendor/lib64:/system/lib64
+
+service aera-agm-service /system/bin/aera-audio-service --ktm-stock-agm
+    class main
+    disabled
+    seclabel u:r:recovery:s0
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /tmp/aera-audio-abi:/vendor/lib64:/system/lib64
+    setenv ANDROID_ROOT /system
+    setenv ANDROID_DATA /data

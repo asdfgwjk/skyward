@@ -1,0 +1,140 @@
+#!/system/bin/sh
+# Copyright (C) 2026 AERA Recovery Project contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Start Qualcomm's AERA AGM/PAL audio stack on the installed Ace 6 stock
+# vendor, adapted for Skyward. Skyward already mounts stock vendor at
+# /vendor, the modem firmware at /vendor/firmware_mnt and /firmware, and its
+# own binder is the one servicemanager uses. Therefore this starts only the
+# missing DSP pieces and the stock AGM/PAL service, and keeps the binder
+# compatibility directory outside the read-only vendor mount.
+
+PATH=/system/bin:/sbin
+export PATH
+slot_suffix="$(getprop ro.boot.slot_suffix)"
+audio_abi=/tmp/aera-audio-abi
+
+fail() {
+    echo "AERA audio: $*" >&2
+    exit 1
+}
+
+case "$(getprop ro.product.device)" in
+    ktm|PLQ110|OP6113L1|ossi) ;;
+    *)
+        case "$(getprop ro.product.vendor.device)" in
+            ktm|PLQ110|OP6113L1|ossi) ;;
+            *) fail "this backend is only valid on Ktm/OnePlus Ace 6" ;;
+        esac
+        ;;
+esac
+
+# Already running from an earlier bridge start.
+if [ "$(getprop init.svc.aera-agm-service)" = running ]; then
+    echo "AERA audio: AGM backend is running already"
+    exit 0
+fi
+
+# The ADSP's AudioPD modules live on their own partition. The stock fstab
+# mounts it at /dsp, while AERA's helper and some stock libraries also know
+# /vendor/dsp. Expose both when the vendor directory is there.
+if ! grep -q ' /dsp ' /proc/mounts && ! grep -q ' /vendor/dsp ' /proc/mounts; then
+    dsp=""
+    for candidate in \
+        "/dev/block/bootdevice/by-name/dsp${slot_suffix}" \
+        "/dev/block/by-name/dsp${slot_suffix}" \
+        "/dev/block/bootdevice/by-name/dsp" \
+        "/dev/block/by-name/dsp"; do
+        if [ -b "${candidate}" ]; then dsp="${candidate}"; break; fi
+    done
+    [ -n "${dsp}" ] || fail "the active DSP partition is missing"
+    mkdir -p /dsp || fail "could not make /dsp"
+    mount -t ext4 -o ro,noload "${dsp}" /dsp || \
+        mount -t erofs -o ro "${dsp}" /dsp || \
+        fail "could not mount the DSP module partition"
+fi
+if grep -q ' /dsp ' /proc/mounts && [ -d /vendor/dsp ] && \
+   ! grep -q ' /vendor/dsp ' /proc/mounts; then
+    mount -o bind /dsp /vendor/dsp 2>/dev/null || true
+fi
+if [ ! -e /dsp ] && grep -q ' /vendor/dsp ' /proc/mounts; then
+    ln -s /vendor/dsp /dsp || fail "could not expose the stock /dsp path"
+fi
+
+# The stock vendor audio libraries need the same Binder ABI as
+# servicemanager. Our /system/lib64 holds that binder; expose it ahead of
+# the stock vendor libraries on the loader path.
+mkdir -p "${audio_abi}" || fail "could not make ${audio_abi}"
+ln -sf /system/lib64/libbinder.so "${audio_abi}/libbinder.so" || \
+    fail "could not link libbinder.so"
+ln -sf /system/lib64/libbinder_ndk.so "${audio_abi}/libbinder_ndk.so" || \
+    fail "could not link libbinder_ndk.so"
+
+# Stock AGM/PAL use these directories under /data when the data partition is
+# open. They are created now, because this runs after the lock is answered.
+mkdir -p /data/vendor/audio/acdbdata/delta /data/vendor/audio_dsp || \
+    fail "could not create the data audio directories"
+
+# The cellular worker starts a second servicemanager on /dev/vndbinder once
+# /data is open. Give it a moment before the vendor AIDL services below try
+# to register; if it is not used on this build, the wait simply ends.
+attempt=0
+while [ "$(pidof servicemanager | wc -w)" -lt 2 ] && [ "${attempt}" -lt 50 ]; do
+    attempt=$((attempt + 1))
+    sleep 0.1
+done
+
+start_init_service() {
+    service="$1"
+    required="$2"
+    state="$(getprop "init.svc.${service}")"
+    [ "${state}" = running ] && return 0
+    setprop ctl.start "${service}"
+    attempt=0
+    while [ "$(getprop "init.svc.${service}")" != running ] && \
+          [ "${attempt}" -lt 50 ]; do
+        attempt=$((attempt + 1))
+        sleep 0.1
+    done
+    [ "$(getprop "init.svc.${service}")" = running ] && return 0
+    if [ "${required}" = required ]; then
+        fail "init service ${service} did not start"
+    fi
+    echo "AERA audio: optional service ${service} is unavailable" >&2
+    return 0
+}
+
+# The cellular worker normally starts the stock pd-mapper early at boot.
+# Reuse it when it is there; on a boot without it, bring up AERA's matching
+# helper as a fallback.
+if pidof pd-mapper >/dev/null 2>&1 || pidof aera-pd-mapper >/dev/null 2>&1; then
+    echo "AERA audio: using the running pd-mapper"
+else
+    start_init_service aera-pd-mapper required
+fi
+start_init_service aera-dspservice required
+start_init_service aera-audioadsprpcd required
+
+# The kernel machine driver must have made its sound card before the AGM
+# service tries to open the DSP.
+attempt=0
+while [ ! -e /dev/snd/controlC0 ] && [ "${attempt}" -lt 200 ]; do
+    attempt=$((attempt + 1))
+    sleep 0.1
+done
+[ -e /dev/snd/controlC0 ] || fail "the Qualcomm machine sound card did not register"
+
+rm -f /tmp/aera-audio-agm-ready || true
+start_init_service aera-agm-service required
+
+# The service writes this once both AGM and PAL have registered with the
+# service manager; the init 'running' state alone does not prove that.
+attempt=0
+while [ ! -e /tmp/aera-audio-agm-ready ] && [ "${attempt}" -lt 100 ]; do
+    attempt=$((attempt + 1))
+    sleep 0.1
+done
+[ -e /tmp/aera-audio-agm-ready ] || \
+    fail "the stock AGM/PAL service did not register"
+
+echo "AERA audio: Ktm AGM backend is ready"

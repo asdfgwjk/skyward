@@ -2544,6 +2544,12 @@ impl<'a> Pages<'a> {
                 self.data_open_marked = true;
             }
         }
+        // AERA's stock AGM/PAL speaker stack waits for the data partition,
+        // as it does after FBE in AERA; the browser's Bluetooth path does
+        // not depend on it.
+        if matches!(self.app.state.data, Data::Open) {
+            crate::audio_bridge::start_local();
+        }
         if !self.cellular_auto_started && matches!(self.app.state.data, Data::Open) {
             self.cellular_auto_started = true;
             if self.cellular_worker.is_none() && self.cellular_outcome.is_none() {
