@@ -76,6 +76,17 @@ const ANDROID_BT_CONFIGS: [&str; 4] = [
 ];
 /// The controller address BlueZ uses for its storage directory.
 const HCI0_ADDRESS: &str = "/sys/class/bluetooth/hci0/address";
+/// The phone's Bluetooth address, read from Android's store and kept so it
+/// can be given to the vendor HAL before /data is opened next time.
+const BT_CONTROLLER_ADDRESS_FILE: &str = "/mnt/vendor/persist/skyward/bluetooth-address";
+/// Properties the vendor Bluetooth HAL reads for the controller address.
+const BT_CONTROLLER_ADDRESS_PROPERTIES: [&str; 5] = [
+    "ro.boot.btmacaddr",
+    "persist.vendor.service.bdroid.bdaddr",
+    "persist.service.bdroid.bdaddr",
+    "persist.bluetooth.bdaddr",
+    "persist.vendor.bluetooth.bdaddr",
+];
 
 /// The methods of IBluetoothHci, in the order it declares them, and of
 /// IBluetoothHciCallbacks.
@@ -173,6 +184,36 @@ impl Controller {
     fn enable(&mut self, target: Option<String>) -> Result<String> {
         install_firmware()?;
         self.load_modules()?;
+        // Android's controller address is on the data partition, and the
+        // vendor HAL chooses the controller address when its service starts.
+        // If data is still locked then, it falls back to a fresh 22:22
+        // address every boot and no link key can match. Give it the real
+        // address before starting the service. Once known, the saved copy
+        // lets Bluetooth start before data is unlocked on later boots;
+        // otherwise wait for data.
+        let mut address = read_android_adapter();
+        let mut from_android = address.is_some();
+        if address.is_none() {
+            address = read_saved_controller_address();
+        }
+        if address.is_none() {
+            wait_for_data_open();
+            address = read_android_adapter();
+            from_android = address.is_some();
+            if address.is_none() {
+                address = read_saved_controller_address();
+            }
+        }
+        if let Some(address) = address {
+            if from_android {
+                note(&format!("Bluetooth controller address from Android: {address}"));
+            } else {
+                note(&format!("Bluetooth controller address from the saved copy: {address}"));
+            }
+            set_controller_address_properties(&address);
+        } else {
+            note("Bluetooth controller address was not found in Android's config or in the saved copy");
+        }
         start_hal()?;
         let (packets, waiting) = mpsc::channel();
         let active = Arc::new(AtomicBool::new(false));
@@ -1432,6 +1473,80 @@ fn read_android_pairings() -> Option<(Option<String>, Vec<AndroidPairing>)> {
     Some((adapter.map(|(_, address)| address), pairings))
 }
 
+/// Android's adapter address, not tied to there being any pairing records.
+fn read_android_adapter() -> Option<String> {
+    let mut best: Option<(u64, String)> = None;
+    for path in android_config_paths() {
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => continue,
+        };
+        let modified = modified_seconds(&path);
+        let text = String::from_utf8_lossy(&bytes);
+        if let Some(address) = parse_android_pairings(&text, modified).0
+            && address != "00:00:00:00:00:00"
+            && best.as_ref().is_none_or(|(at, _)| modified > *at)
+        {
+            best = Some((modified, address));
+        }
+    }
+    best.map(|(_, address)| address)
+}
+
+fn read_saved_controller_address() -> Option<String> {
+    fs::read_to_string(BT_CONTROLLER_ADDRESS_FILE).ok().and_then(|text| normalize_mac(&text))
+}
+
+fn save_controller_address(address: &str) {
+    let path = Path::new(BT_CONTROLLER_ADDRESS_FILE);
+    if let Some(parent) = path.parent()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        note(&format!("Bluetooth controller address folder could not be made: {e:#}"));
+        return;
+    }
+    if let Err(e) = fs::write(path, address) {
+        note(&format!("Bluetooth controller address could not be kept: {e:#}"));
+        return;
+    }
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o644));
+}
+
+/// Hold the Bluetooth worker while the data partition is still locked. The
+/// vendor HAL reads Android's own Bluetooth address when its service starts;
+/// if data is not open, it generates a fresh 22:22 address every boot and no
+/// link key can match it.
+fn wait_for_data_open() {
+    let marker = Path::new(crate::cellular::DATA_OPEN_MARKER);
+    if marker.exists() {
+        return;
+    }
+    note("Bluetooth waits for the data partition before addressing its controller");
+    while !marker.exists() {
+        thread::sleep(Duration::from_millis(50));
+    }
+    note("the data partition is open; Bluetooth continues");
+}
+
+/// Give the vendor HAL the phone's real address before it initializes.
+/// A generated 22:22 address changes every boot and cannot match any link key.
+fn set_controller_address_properties(address: &str) {
+    save_controller_address(address);
+    set_bt_address_property("ro.bt.bdaddr_path", BT_CONTROLLER_ADDRESS_FILE);
+    for name in BT_CONTROLLER_ADDRESS_PROPERTIES {
+        set_bt_address_property(name, address);
+    }
+}
+
+fn set_bt_address_property(name: &str, value: &str) {
+    let before = skyward_sys::prop(name);
+    match skyward_sys::set_prop(name, value) {
+        Ok(()) => note(&format!("Bluetooth controller address property {name}: {before:?} -> {:?}", skyward_sys::prop(name))),
+        Err(e) => note(&format!("Bluetooth controller address property {name} could not be set: {e:#}")),
+    }
+}
+
 /// Parse the ini-like `bt_config.conf` AOSP/ColorOS keep under
 /// `/data/misc/{bluedroid,bluetooth}`. Device sections are named by the
 /// remote address; classic pairings carry a `LinkKey`. LE-only records are
@@ -1552,7 +1667,7 @@ fn copy_device_info(from: &Path, to: &Path) -> Result<()> {
 pub(crate) fn keep_current_pairings() -> Result<usize> {
     let root = Path::new("/var/lib/bluetooth");
     let backup = Path::new(BLUEZ_BACKUP);
-    let mut best: HashMap<String, (u64, PathBuf)> = HashMap::new();
+    let mut best: HashMap<String, (u64, PathBuf, String)> = HashMap::new();
     for adapter in adapter_directories(root) {
         let store = root.join(&adapter);
         let Ok(entries) = fs::read_dir(&store) else {
@@ -1570,8 +1685,8 @@ pub(crate) fn keep_current_pairings() -> Result<usize> {
                 continue;
             }
             let modified = modified_seconds(&info);
-            if best.get(&device).is_none_or(|(last, _)| modified > *last) {
-                best.insert(device, (modified, info));
+            if best.get(&device).is_none_or(|(last, _, _)| modified > *last) {
+                best.insert(device, (modified, info, adapter.clone()));
             }
         }
     }
@@ -1580,9 +1695,17 @@ pub(crate) fn keep_current_pairings() -> Result<usize> {
     }
     fs::create_dir_all(backup).with_context(|| format!("make {}", backup.display()))?;
     let mut kept = 0;
-    for (device, (_, from)) in best {
+    for (device, (_, from, adapter)) in best {
         let to = backup.join(&device).join("info");
         copy_device_info(&from, &to)?;
+        // Remember which local adapter this key belongs to. A link key is
+        // useless under another controller address.
+        let source = backup.join(&device).join("adapter");
+        if let Err(e) = fs::write(&source, format!("{adapter}\n")) {
+            note(&format!("Bluetooth backup source could not be written: {e:#}"));
+        } else {
+            let _ = fs::set_permissions(&source, fs::Permissions::from_mode(0o600));
+        }
         kept += 1;
     }
     Ok(kept)
@@ -1596,6 +1719,7 @@ fn restore_pairings(root: &Path, adapter: &str, target: Option<&str>) -> Result<
     let Some(target) = target.and_then(normalize_mac) else {
         return Ok(0);
     };
+    let base = base_address(adapter);
     let backup = Path::new(BLUEZ_BACKUP);
     let mut best: Option<(u64, PathBuf)> = None;
     let mut add = |info: PathBuf| {
@@ -1607,8 +1731,16 @@ fn restore_pairings(root: &Path, adapter: &str, target: Option<&str>) -> Result<
             best = Some((modified, info));
         }
     };
-    add(backup.join(&target).join("info"));
-    let base = base_address(adapter);
+    // The fixed backup is only useful under the adapter that made the key.
+    // Earlier versions did not record that source, so their backup is not
+    // trusted; the Android import and BlueZ's own store provide those keys.
+    let backup_device = backup.join(&target);
+    let backup_source = fs::read_to_string(backup_device.join("adapter")).ok();
+    if let Some(source) = backup_source.as_deref().map(str::trim)
+        && base_address(source) == base
+    {
+        add(backup_device.join("info"));
+    }
     for other in adapter_directories(root) {
         // A link key is tied to the local controller address. Only merge
         // stores for the same address (the plain and static- spellings of
