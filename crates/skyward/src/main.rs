@@ -1194,30 +1194,58 @@ fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_co
             let _ = skyward_sys::kmsg(&format!("{} did not start before the phone's partitions: {e:#}", service.path));
         }
     }
-    match skyward_vab::mount_partitions(slot) {
-        Ok(mounts) => {
-            for d in &mounts.damaged {
-                skyward_sys::kmsg(&format!("super: {d}"))?;
+    // A slot may have no logical partitions of its own, as a B slot that
+    // never received an update does. The recovery's own system can then
+    // come from the other slot, as it does when OrangeFox carries its own
+    // vendor: that is what gives the recovery an fstab and the key services
+    // for the data partition both slots share. The booted slot itself does
+    // not change, so installs and slot switches still name the active slot.
+    let mut system = slot;
+    let mounts = match skyward_vab::mount_partitions(slot) {
+        Ok(mounts) if !mounts.partitions.is_empty() => mounts,
+        Ok(empty) => {
+            let other = slot.other();
+            match skyward_vab::mount_partitions(other) {
+                Ok(their) if !their.partitions.is_empty() => {
+                    skyward_sys::kmsg(&format!(
+                        "slot {} has no logical partitions; the recovery's system is slot {}",
+                        slot.letter(),
+                        other.letter()
+                    ))?;
+                    system = other;
+                    their
+                }
+                Ok(_) => {
+                    let _ = skyward_sys::kmsg(&format!("neither slot {} nor slot {} has logical partitions", slot.letter(), other.letter()));
+                    empty
+                }
+                Err(e) => {
+                    let _ = skyward_sys::kmsg(&format!("slot {} has no logical partitions, and slot {} could not be mounted: {e:#}", slot.letter(), other.letter()));
+                    empty
+                }
             }
-            for m in &mounts.partitions {
-                skyward_sys::kmsg(&format!("mounted {} on {} ({})", m.partition, m.mount_point.display(), m.filesystem))?;
-            }
-            let libraries = secure::libraries_or_none();
-            let found = keys::found(slot, libraries.as_deref(), &cfg.keys.leave_out);
-            let steps = found.as_ref().ok().and_then(|found| found.steps.as_deref().ok());
-            let programs = steps.map(keys::programs).unwrap_or_default();
-            // Without them the screen still shows and the keys still work,
-            // so this reason goes to the kernel log as well.
-            if let Err(e) = bring_up(cfg, slot, found) {
-                skyward_sys::kmsg(&format!("devices not brought up: {e:#}"))?;
-            }
-            Ok(programs)
         }
         Err(e) => {
             skyward_sys::kmsg(&format!("partitions not mounted: {e:#}"))?;
-            Ok(Vec::new())
+            return Ok(Vec::new());
         }
+    };
+    for d in &mounts.damaged {
+        skyward_sys::kmsg(&format!("super: {d}"))?;
     }
+    for m in &mounts.partitions {
+        skyward_sys::kmsg(&format!("mounted {} on {} ({})", m.partition, m.mount_point.display(), m.filesystem))?;
+    }
+    let libraries = secure::libraries_or_none();
+    let found = keys::found(system, libraries.as_deref(), &cfg.keys.leave_out);
+    let steps = found.as_ref().ok().and_then(|found| found.steps.as_deref().ok());
+    let programs = steps.map(keys::programs).unwrap_or_default();
+    // Without them the screen still shows and the keys still work, so this
+    // reason goes to the kernel log as well.
+    if let Err(e) = bring_up(cfg, system, found) {
+        skyward_sys::kmsg(&format!("devices not brought up: {e:#}"))?;
+    }
+    Ok(programs)
 }
 
 fn info(config: &str) -> Result<()> {
