@@ -30,6 +30,37 @@ pub fn strip_top(t: &Theme) -> f32 {
 /// The SD card's place: where the phone's card, its card partition, is
 /// mounted while one is in it.
 pub const SD_CARD: &str = "/SD卡";
+
+/// What the virtual SD card is called, in the language chosen. The old
+/// port added a "虚拟SD卡" link to the file list while data was locked so
+/// this shared card could be reached without decrypting it.
+pub fn virtual_sd_name(l: Lang) -> &'static str {
+    l.among("虚拟SD卡", "虛擬SD卡", "Virtual SD card")
+}
+
+/// Add the virtual SD link to a folder's entries when it is not already
+/// there: a link to `/SD卡`, at the top, as the Ace 6 port had it. The
+/// runtime calls this only while the data partition is not open, so the
+/// card can still be reached.
+pub fn with_virtual_sd(l: Lang, files: Result<Vec<FileRow>, String>, now: i64) -> Result<Vec<FileRow>, String> {
+    let mut files = files?;
+    let name = virtual_sd_name(l);
+    if !files.iter().any(|e| e.name == name) {
+        files.insert(
+            0,
+            FileRow {
+                name: name.into(),
+                kind: FileKind::Link { target: SD_CARD.into(), folder: true },
+                size: 0,
+                modified: now,
+                mode: 0o040_755,
+                uid: 0,
+                gid: 0,
+            },
+        );
+    }
+    Ok(files)
+}
 const STRIP_DP: f32 = 51.0;
 const PILL_TOP_DP: f32 = 13.0;
 const PILL_DP: f32 = 33.0;
@@ -802,6 +833,20 @@ mod tests {
         assert!(!climbs("/mnt/usb", "/mnt"), "the drive's root is the end of it");
         assert!(climbs("/vendor/firmware", "/vendor"), "the phone's own root climbs like any folder");
         assert!(climbs("/vendor", "/"));
+    }
+
+    #[test]
+    fn the_virtual_sd_link_is_added_to_a_listing_once() {
+        let added = with_virtual_sd(Lang::Hans, Ok(Vec::new()), 1_792_348_260).unwrap();
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].name, "虚拟SD卡");
+        assert!(matches!(&added[0].kind, FileKind::Link { target, folder: true } if target.as_str() == SD_CARD));
+        assert_eq!(added[0].modified, 1_792_348_260);
+        let again = with_virtual_sd(Lang::Hans, Ok(added), 1_792_348_261).unwrap();
+        assert_eq!(again.len(), 1, "the listing already has its virtual SD link");
+        let failed: Result<Vec<FileRow>, String> = Err("unreadable".into());
+        assert_eq!(with_virtual_sd(Lang::Hans, failed, 0).unwrap_err(), "unreadable");
+        assert_eq!(virtual_sd_name(Lang::En), "Virtual SD card");
     }
 
     #[test]

@@ -883,7 +883,7 @@ impl App {
                 let Screen::ChooseKo(place) = screen else { unreachable!("only a place's folder is chosen into a module") };
                 let folder = self.state.folder(screen);
                 let entry = folder.entry(i).clone();
-                let path = folder.inside(&entry.name);
+                let path = folder.opening(&entry);
                 match entry.kind {
                     FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {
                         let scroll = self.top().1;
@@ -1240,7 +1240,7 @@ impl App {
                     FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {
                         let scroll = self.top().1;
                         self.state.files.leave(scroll);
-                        return vec![Effect::ReadDir(self.state.files.inside(&entry.name))];
+                        return vec![Effect::ReadDir(self.state.files.opening(&entry))];
                     }
                     FileKind::File if matches!(files::file_type(&entry.name), FileType::Text | FileType::Code) => {
                         return vec![Effect::OpenText(self.state.files.inside(&entry.name))];
@@ -1273,7 +1273,7 @@ impl App {
                 let Screen::Choose(place) = screen else { unreachable!("only a place's folder is chosen in") };
                 let folder = self.state.folder(screen);
                 let entry = folder.entry(i).clone();
-                let path = folder.inside(&entry.name);
+                let path = folder.opening(&entry);
                 match entry.kind {
                     FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {
                         let scroll = self.top().1;

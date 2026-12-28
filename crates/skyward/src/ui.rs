@@ -59,6 +59,7 @@ use skyward_ui::app::{
     UsbLink, Wipe, DATA_OPENING,
     DATA_PARTITION, DOWNLOADS, INSTALL_UNFINISHED, USB_DRIVE, NotUnlocked,
 };
+use skyward_ui::files::{with_virtual_sd, SD_CARD};
 use skyward_ui::fmt::TimeZone;
 use skyward_ui::slots::Touch as FingerTouch;
 use skyward_ui::settings::{Kept, Keeper};
@@ -398,8 +399,14 @@ fn asked(request: &bcb::Request) -> Asked {
 
 /// Read a folder for the file manager, as it is now.
 fn list(app: &mut App, folder: String) -> Result<()> {
+    let now = unix_now()?;
     let files = read_folder(Path::new(&folder)).map_err(|e| format!("{e:#}"));
-    app.set_files(folder, files, unix_now()?);
+    let files = if matches!(app.screen(), Screen::Files) && !app.state.data.storage_open() && !folder.starts_with(SD_CARD) {
+        with_virtual_sd(app.state.lang, files, now)
+    } else {
+        files
+    };
+    app.set_files(folder, files, now);
     Ok(())
 }
 
@@ -407,11 +414,17 @@ fn list(app: &mut App, folder: String) -> Result<()> {
 /// `folder` is its path from the place's top.
 fn list_place(app: &mut App, place: Place, folder: String) -> Result<()> {
     let at = in_place(place, &folder);
+    let now = unix_now()?;
     let files = read_folder(&at).map_err(|e| format!("{e:#}"));
+    let files = if place == Place::Storage && !app.state.data.storage_open() && !at.starts_with(SD_CARD) {
+        with_virtual_sd(app.state.lang, files, now)
+    } else {
+        files
+    };
     // The folder is kept by its full path: the chips move a chooser to a
     // storage outside the place it started in, and every step under it
     // stays on the same storage.
-    app.set_place(place, at.to_string_lossy().into_owned(), files, unix_now()?);
+    app.set_place(place, at.to_string_lossy().into_owned(), files, now);
     Ok(())
 }
 
@@ -419,8 +432,14 @@ fn list_place(app: &mut App, place: Place, folder: String) -> Result<()> {
 /// lists one for choosing a package.
 fn list_ko_place(app: &mut App, place: Place, folder: String) -> Result<()> {
     let at = in_place(place, &folder);
+    let now = unix_now()?;
     let files = read_folder(&at).map_err(|e| format!("{e:#}"));
-    app.set_ko_place(place, at.to_string_lossy().into_owned(), files, unix_now()?);
+    let files = if place == Place::Storage && !app.state.data.storage_open() && !at.starts_with(SD_CARD) {
+        with_virtual_sd(app.state.lang, files, now)
+    } else {
+        files
+    };
+    app.set_ko_place(place, at.to_string_lossy().into_owned(), files, now);
     Ok(())
 }
 
