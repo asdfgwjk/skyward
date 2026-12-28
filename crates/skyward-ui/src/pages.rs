@@ -105,8 +105,8 @@ pub(crate) enum TileAction {
     Torch,
     /// The power menu, which is laid over the page rather than opened as one.
     Power,
-    /// Start or stop the experimental cellular baseband.
-    Cellular,
+    /// Turn mobile data on or off, without touching the baseband.
+    CellularData,
 }
 
 /// A tile of the control center: how the page that chooses the tiles names
@@ -135,7 +135,7 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Record },
     Tile { id: "bt", icon: Icon::Bluetooth, color: BLUE, action: TileAction::Toggle(Switch::Bluetooth) },
     Tile { id: "torch", icon: Icon::Torch, color: ORANGE, action: TileAction::Torch },
-    Tile { id: "cellular", icon: Icon::Phone, color: GREEN, action: TileAction::Cellular },
+    Tile { id: "cellular", icon: Icon::Phone, color: GREEN, action: TileAction::CellularData },
     Tile { id: "terminal", icon: Icon::Terminal, color: SLATE, action: TileAction::Screen(Screen::Terminal) },
     Tile { id: "backup", icon: Icon::Backup, color: BLUE, action: TileAction::Screen(Screen::Backup) },
     Tile { id: "restore", icon: Icon::Restore, color: PURPLE, action: TileAction::Screen(Screen::Restore) },
@@ -3975,7 +3975,7 @@ pub fn control(cx: &Ctx) -> Frame {
             TileAction::Record => Action::RecordToggle,
             TileAction::Torch => Action::Torch,
             TileAction::Power => Action::PowerMenu,
-            TileAction::Cellular => Action::CellularToggle,
+            TileAction::CellularData => Action::CellularDataSwitch,
         };
         out.push(Hit { rect: hit, action });
     };
@@ -3984,7 +3984,7 @@ pub fn control(cx: &Ctx) -> Frame {
             "wlan" => (s.wlan.as_ref().is_some_and(|w| w.power == Power::On), tile_name(l, tile.id).to_string()),
             "transfer" => (s.file_transfer, tile_name(l, tile.id).to_string()),
             "record" => (s.record.on, tile_name(l, tile.id).to_string()),
-            "cellular" => (matches!(s.cellular, Cellular::On(_) | Cellular::Starting), tile_name(l, tile.id).to_string()),
+            "cellular" => (s.cellular_data_on, tile_name(l, tile.id).to_string()),
             "bt" => (s.bluetooth_on, tile_name(l, tile.id).to_string()),
             "torch" => (s.torch, tile_name(l, tile.id).to_string()),
             _ => (false, tile_name(l, tile.id).to_string()),

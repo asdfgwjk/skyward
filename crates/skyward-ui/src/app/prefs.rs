@@ -911,7 +911,7 @@ mod control_tests {
     }
 
     #[test]
-    fn the_bluetooth_and_cellular_tiles_toggle_on_tap() {
+    fn the_bluetooth_and_mobile_data_tiles_toggle_on_tap() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Control, W, H, PPD);
         assert_eq!(tap_at(&mut app, &f, &i, Action::Toggle(Switch::Bluetooth), 1000), [Effect::Bluetooth(true)]);
@@ -919,9 +919,16 @@ mod control_tests {
         assert_eq!(app.screen(), Screen::Control, "the tap stays on the control center");
 
         let mut app = App::new(Screen::Control, W, H, PPD);
-        app.state.cellular = Cellular::Off;
-        assert_eq!(tap_at(&mut app, &f, &i, Action::CellularToggle, 1000), [Effect::Cellular(true)]);
-        assert!(matches!(app.state.cellular, Cellular::Starting), "the cellular tile starts the baseband");
+        app.state.cellular = Cellular::On("modem running".into());
+        app.state.cellular_data = [true, false];
+        app.state.sim_enabled = [true, true];
+        app.state.cellular_data_on = false;
+        let hits = &app.frame(&f, &i).hits;
+        assert!(hits.iter().any(|h| h.action == Action::CellularDataSwitch), "the mobile-data tile is a data switch");
+        assert!(!hits.iter().any(|h| h.action == Action::CellularToggle), "the control center has no baseband switch");
+        assert_eq!(tap_at(&mut app, &f, &i, Action::CellularDataSwitch, 1000), [Effect::CellularData]);
+        assert!(app.state.cellular_data_on, "the tile turns mobile data on");
+        assert!(matches!(app.state.cellular, Cellular::On(_)), "the tile leaves the baseband running");
         assert_eq!(app.screen(), Screen::Control, "the tap stays on the control center");
     }
 

@@ -2757,19 +2757,22 @@ impl App {
         Some(if self.bright.on { active + after - dim_span(after) } else { active + after })
     }
 
-    /// The page the tile under the point stands for, where it has one: a
-    /// toggle's page too, as a phone's own long press opens it.
-    fn tile_page_at(&self, x: f32, y: f32) -> Option<Screen> {
+    /// Where the tile under the point goes when it is held: its own page
+    /// and whether that page opens the default-data chooser over it. The
+    /// mobile-data tile opens the chooser directly; holding it is how the
+    /// data SIM is switched, while a tap toggles data and leaves the
+    /// baseband alone.
+    fn tile_page_at(&self, x: f32, y: f32) -> Option<(Screen, bool)> {
         let frame = self.frame.as_ref()?;
         let hit = frame.hits.iter().find(|hit| hit.rect.contains(x, y))?;
         match hit.action {
-            Action::Open(screen) => Some(screen),
-            Action::Toggle(Switch::Wlan) => Some(Screen::Wlan),
-            Action::Toggle(Switch::Bluetooth) => Some(Screen::Bluetooth),
-            Action::Toggle(Switch::FileTransfer) => Some(Screen::Serve),
-            Action::CellularToggle => Some(Screen::Cellular),
-            Action::Sleep => Some(Screen::ScreenOff),
-            Action::RecordToggle => Some(Screen::Record),
+            Action::Open(screen) => Some((screen, false)),
+            Action::Toggle(Switch::Wlan) => Some((Screen::Wlan, false)),
+            Action::Toggle(Switch::Bluetooth) => Some((Screen::Bluetooth, false)),
+            Action::Toggle(Switch::FileTransfer) => Some((Screen::Serve, false)),
+            Action::CellularDataSwitch => Some((Screen::Cellular, true)),
+            Action::Sleep => Some((Screen::ScreenOff, false)),
+            Action::RecordToggle => Some((Screen::Record, false)),
             _ => None,
         }
     }
@@ -2788,10 +2791,14 @@ impl App {
             self.tile_held = true;
             self.dirty = true;
             // Held, a tile opens the page it stands for; one with no page
-            // of its own stays as it is.
-            if let Some(page) = self.tile_page_at(x, y) {
+            // of its own stays as it is. The mobile-data tile also opens
+            // the SIM chooser over that page.
+            if let Some((page, choosing)) = self.tile_page_at(x, y) {
                 fx.push(Effect::Haptic);
                 fx.extend(self.act(Action::Open(page), now));
+                if choosing {
+                    fx.extend(self.act(Action::CellularChooseData, now));
+                }
             }
         }
         if self.record_tick(now) {
