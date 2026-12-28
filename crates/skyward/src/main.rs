@@ -1184,6 +1184,16 @@ fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_co
         }
         std::thread::sleep(std::time::Duration::from_millis(125));
     }
+    // What the phone can show without its own partitions: the SD card is
+    // mounted here so data not being decrypted, or super not mounting,
+    // cannot keep it from the file manager. One that fails is tried again
+    // with the rest after the partitions are mounted.
+    for service in cfg.services.iter().filter(|s| s.early) {
+        let started = Started::from(service.clone());
+        if let Err(e) = services::start(std::slice::from_ref(&started), None) {
+            let _ = skyward_sys::kmsg(&format!("{} did not start before the phone's partitions: {e:#}", service.path));
+        }
+    }
     match skyward_vab::mount_partitions(slot) {
         Ok(mounts) => {
             for d in &mounts.damaged {

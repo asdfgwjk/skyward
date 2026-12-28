@@ -457,6 +457,7 @@ fn start_program_env(
         ready_service: None,
         registers: Vec::new(),
         ready_hardware_service: None,
+        early: false,
         when: None,
         user: Some("root".into()),
         groups: Vec::new(),

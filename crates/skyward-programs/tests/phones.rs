@@ -76,6 +76,7 @@ fn program(path: &str, libraries: &[&str], user: &str, groups: &[&str]) -> Servi
         ready_service: None,
         registers: Vec::new(),
         ready_hardware_service: None,
+        early: false,
         when: None,
         user: Some(user.into()),
         groups: strings(groups),

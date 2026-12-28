@@ -538,6 +538,11 @@ pub struct Service {
     /// as the interface and then which of them it is.
     #[serde(default)]
     pub ready_hardware_service: Option<String>,
+    /// Starts before the phone's own partitions are mounted, so it can run
+    /// without what they hold. It is started again with the rest, for one
+    /// that could not start the first time.
+    #[serde(default)]
+    pub early: bool,
     /// Where one model's hardware comes in more than one build, the
     /// installed system's own properties say which build it is: the program
     /// runs only where the property has this value.
@@ -632,6 +637,7 @@ impl Service {
             ready_service: None,
             registers: Vec::new(),
             ready_hardware_service: None,
+            early: false,
             when: None,
             user: None,
             groups: Vec::new(),
@@ -1119,7 +1125,8 @@ period_us = \"/sys/p\"\n";
         assert_eq!(cfg.services[0].args, ["/vendor/bin/init.kernel.post_boot.sh"]);
         assert!(cfg.services.iter().any(|s| s.path == "/odm/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service"));
         assert_eq!(cfg.services.iter().filter(|s| s.path == "/system/bin/sh").count(), 3);
-        assert!(cfg.services.iter().any(|s| s.args.iter().any(|a| a.contains("/dev/block/by-name/rannki"))), "the SD card is mounted at /SD卡");
+        let sd = cfg.services.iter().find(|s| s.args.iter().any(|a| a.contains("/dev/block/by-name/rannki"))).expect("the SD card is mounted at /SD卡");
+        assert!(sd.early, "the SD card is mounted before the phone's partitions, so data not being decrypted cannot hide it");
         let haptics = cfg.haptics.expect("the Ace 6 has a motor");
         assert_eq!((haptics.resonance.as_deref(), haptics.period_us.as_deref()), (None, Some("/sys/class/qcom-haptics/t_lra_us")));
         let wlan = cfg.wlan.expect("its WLAN is brought up");
