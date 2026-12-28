@@ -164,18 +164,6 @@ impl Folder {
         std::path::Path::new(&self.path).join(name).to_string_lossy().into_owned()
     }
 
-    /// The path opening `entry` goes to. The synthetic virtual-SD link
-    /// goes to the card's mount, though its visible name is not that
-    /// folder's name; every other entry goes to the name under this folder.
-    pub(super) fn opening(&self, entry: &FileRow) -> String {
-        if let FileKind::Link { target, folder: true } = &entry.kind
-            && target == crate::files::SD_CARD
-        {
-            return target.clone();
-        }
-        self.inside(&entry.name)
-    }
-
     /// The folder this one is in; none for the root.
     pub(super) fn up(&self) -> Option<String> {
         std::path::Path::new(&self.path).parent().map(|p| p.to_string_lossy().into_owned())
@@ -534,20 +522,6 @@ mod tests {
         // Another folder that cannot be read still says what the system did.
         app.set_files("/vendor".into(), Err("read /vendor: Permission denied (os error 13)".into()), LISTED);
         assert_eq!(app.state.files.entries, Err("read /vendor: Permission denied (os error 13)".to_string()));
-    }
-
-    #[test]
-    fn the_virtual_sd_link_opens_the_card_while_data_is_locked() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Files, W, H, PPD);
-        app.state.data = Data::Closed;
-        let listed = crate::files::with_virtual_sd(app.state.lang, Ok(Vec::new()), LISTED).unwrap();
-        app.set_files("/".into(), Ok(listed), LISTED);
-        assert_eq!(
-            tap(&mut app, &f, &i, Action::OpenEntry(0)),
-            vec![Effect::ReadDir("/SD卡".into())],
-            "the virtual SD entry opens the card's mount, not a folder named after the link"
-        );
     }
 
     #[test]

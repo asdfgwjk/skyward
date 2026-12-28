@@ -30,37 +30,6 @@ pub fn strip_top(t: &Theme) -> f32 {
 /// The SD card's place: where the phone's card, its card partition, is
 /// mounted while one is in it.
 pub const SD_CARD: &str = "/SD卡";
-
-/// What the virtual SD card is called, in the language chosen. The old
-/// port added a "虚拟SD卡" link to the file list while data was locked so
-/// this shared card could be reached without decrypting it.
-pub fn virtual_sd_name(l: Lang) -> &'static str {
-    l.among("虚拟SD卡", "虛擬SD卡", "Virtual SD card")
-}
-
-/// Add the virtual SD link to a folder's entries when it is not already
-/// there: a link to `/SD卡`, at the top, as the Ace 6 port had it. The
-/// runtime calls this only while the data partition is not open, so the
-/// card can still be reached.
-pub fn with_virtual_sd(l: Lang, files: Result<Vec<FileRow>, String>, now: i64) -> Result<Vec<FileRow>, String> {
-    let mut files = files?;
-    let name = virtual_sd_name(l);
-    if !files.iter().any(|e| e.name == name) {
-        files.insert(
-            0,
-            FileRow {
-                name: name.into(),
-                kind: FileKind::Link { target: SD_CARD.into(), folder: true },
-                size: 0,
-                modified: now,
-                mode: 0o040_755,
-                uid: 0,
-                gid: 0,
-            },
-        );
-    }
-    Ok(files)
-}
 const STRIP_DP: f32 = 51.0;
 const PILL_TOP_DP: f32 = 13.0;
 const PILL_DP: f32 = 33.0;
@@ -69,10 +38,21 @@ const PILL_TEXT_DP: f32 = 10.9;
 /// Space either side of the arrow between two capsules.
 const ARROW_GAP_DP: f32 = 6.0;
 const ARROW_DP: f32 = 14.0;
-/// Where the first row starts on an unscrolled page, under the chips that
-/// switch what is shown and how it is ordered.
+/// The height the chips take on a whole page.
 pub const CHIPS_DP: f32 = 84.0;
-pub const ROWS_TOP_DP: f32 = 223.7 + CHIPS_DP;
+/// How far below the path strip the first row starts. In a full page the
+/// strip is at [`STRIP_TOP_DP`]; in a sheet it is at the sheet's own
+/// content top, and the rows follow it there instead of staying at the
+/// full page's fixed height.
+const ROWS_BELOW_STRIP_DP: f32 = 143.7;
+/// Where the first row starts on an unscrolled whole page, under the chips.
+pub const ROWS_TOP_DP: f32 = STRIP_TOP_DP + ROWS_BELOW_STRIP_DP;
+
+/// Where the first row of a folder's list starts on its page, under the
+/// path strip and chips, whether the page is whole or a sheet.
+pub fn rows_top(t: &Theme) -> f32 {
+    strip_top(t) + t.m.dp(ROWS_BELOW_STRIP_DP)
+}
 const ROW_DP: f32 = 72.0;
 /// What a second line of name adds to a row.
 const NAME_LINE_DP: f32 = 22.33;
@@ -268,7 +248,7 @@ fn middle(c: &Canvas, face: &Face, px: f32, text: &str, w: f32) -> String {
 pub fn rows(t: &Theme, f: &Fonts, entries: &[FileRow], action: fn(usize) -> Action) -> Rows {
     let m = &t.m;
     let w = name_width(t);
-    let mut y = m.dp(ROWS_TOP_DP).round();
+    let mut y = rows_top(t).round();
     let mut edges = Vec::with_capacity(entries.len() + 1);
     edges.push(y);
     for e in entries {
@@ -670,7 +650,7 @@ pub fn note(c: &mut Canvas, t: &Theme, f: &Fonts, title: &str, why: Option<&str>
     let m = &t.m;
     let p = palette(t);
     let cx = m.w as f32 / 2.0;
-    let cy = m.dp(ROWS_TOP_DP + NOTE_DP);
+    let cy = rows_top(t) + m.dp(NOTE_DP);
     c.text_center(&f.body, title, cx, cy, m.dp(NOTE_TEXT_DP), p.note);
     let Some(why) = why else { return };
     let lines = widgets::wrap(c, &f.body, why, m.sub_px, m.w as f32 - side(t) * 2.0);
@@ -702,6 +682,23 @@ mod tests {
         for g in &gaps {
             assert!((g - gaps[0]).abs() < 0.5, "the gaps are even: {gaps:?}");
         }
+    }
+
+    #[test]
+    fn a_sheet_starts_the_rows_under_its_chips() {
+        let (f, s) = (crate::font::bundled(), State::default());
+        let mut t = Theme::light(1272, 2800, 3.5);
+        assert!((rows_top(&t) - t.m.dp(ROWS_TOP_DP)).abs() < 0.01, "a whole page keeps its rows where they were");
+        t.m.sheet = true;
+        t.m.content_top = t.m.dp(66.0);
+        let mut c = Canvas::new(t.m.w, t.m.h);
+        let mut hits = Vec::new();
+        chips(&mut c, &t, &f, &s, "/", &mut hits);
+        let bottom = hits.iter().map(|h| h.rect.y + h.rect.h).fold(0.0, f32::max);
+        let top = rows_top(&t);
+        let gap = top - bottom;
+        assert!((0.0..=t.m.dp(24.0)).contains(&gap), "a sheet's first row starts {:.1} dp below its chips", gap / t.m.px_per_dp);
+        assert!(top < t.m.dp(ROWS_TOP_DP), "the sheet's rows move up with its own content top");
     }
 
     #[test]
@@ -833,20 +830,6 @@ mod tests {
         assert!(!climbs("/mnt/usb", "/mnt"), "the drive's root is the end of it");
         assert!(climbs("/vendor/firmware", "/vendor"), "the phone's own root climbs like any folder");
         assert!(climbs("/vendor", "/"));
-    }
-
-    #[test]
-    fn the_virtual_sd_link_is_added_to_a_listing_once() {
-        let added = with_virtual_sd(Lang::Hans, Ok(Vec::new()), 1_792_348_260).unwrap();
-        assert_eq!(added.len(), 1);
-        assert_eq!(added[0].name, "虚拟SD卡");
-        assert!(matches!(&added[0].kind, FileKind::Link { target, folder: true } if target.as_str() == SD_CARD));
-        assert_eq!(added[0].modified, 1_792_348_260);
-        let again = with_virtual_sd(Lang::Hans, Ok(added), 1_792_348_261).unwrap();
-        assert_eq!(again.len(), 1, "the listing already has its virtual SD link");
-        let failed: Result<Vec<FileRow>, String> = Err("unreadable".into());
-        assert_eq!(with_virtual_sd(Lang::Hans, failed, 0).unwrap_err(), "unreadable");
-        assert_eq!(virtual_sd_name(Lang::En), "Virtual SD card");
     }
 
     #[test]
