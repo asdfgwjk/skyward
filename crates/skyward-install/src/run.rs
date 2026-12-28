@@ -976,7 +976,13 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
             // is checked before it is written; reading it back would double
             // the time for a check the bootloader makes again on its own.
             let verify = partition != "super";
+            let started = Instant::now();
             write_image(ctx, &mut file, layout, &[device], false, verify)?;
+            if partition == "super" {
+                let seconds = started.elapsed().as_secs_f64().max(0.001);
+                let mib = layout.size as f64 / (1024.0 * 1024.0);
+                let _ = kmsg(&format!("install: super written in {seconds:.1} s ({:.1} MiB/s, {} bytes in all)", mib / seconds, layout.size));
+            }
         }
         Place::Logical => {
             ensure!(slots == [slot], "{partition} is a logical partition of slot {slot:?}, and was sent to {slots:?}");

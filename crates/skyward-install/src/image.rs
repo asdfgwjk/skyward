@@ -643,11 +643,17 @@ pub fn write<R: Read + Seek>(image: &mut R, layout: &Layout, devices: &[PathBuf]
         Source::File(_) => true,
         Source::Fill(pattern) => pattern != [0, 0, 0, 0],
     };
-    let hashed_total = runs.iter().filter(|run| hashed(run)).map(|run| run.len).sum::<u64>() * outs.len() as u64;
-    let total = write_total + if verify { hashed_total } else { 0 };
+    let total = write_total
+        + if verify {
+            runs.iter().filter(|run| hashed(run)).map(|run| run.len).sum::<u64>() * outs.len() as u64
+        } else {
+            0
+        };
 
     let mut buf = vec![0u8; CHUNK];
-    let mut written = Sha256::new();
+    // A digest is only needed to compare the read-back; super, the largest
+    // image, is not read back, so does not pay for one.
+    let mut written = verify.then(Sha256::new);
     let mut done = 0;
     for run in &runs {
         let file = matches!(run.source, Source::File(_));
@@ -680,7 +686,9 @@ pub fn write<R: Read + Seek>(image: &mut R, layout: &Layout, devices: &[PathBuf]
             if file {
                 image.read_exact(&mut buf[..n]).context("read the image")?;
             }
-            if hashed(run) {
+            if let Some(written) = written.as_mut()
+                && hashed(run)
+            {
                 written.update(&buf[..n]);
             }
             for (path, f, _) in &mut outs {
@@ -691,14 +699,14 @@ pub fn write<R: Read + Seek>(image: &mut R, layout: &Layout, devices: &[PathBuf]
             left -= n as u64;
         }
     }
-    let written = written.finalize();
     for (path, f, _) in &mut outs {
         f.sync_all().with_context(|| format!("flush {}", path.display()))?;
         if verify {
             drop_cache(f).with_context(|| format!("drop the cached pages of {}", path.display()))?;
         }
     }
-    if verify {
+    if let Some(written) = written {
+        let written = written.finalize();
         for (path, f, _) in &mut outs {
             let mut back = Sha256::new();
             for run in &runs {
