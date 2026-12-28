@@ -232,6 +232,8 @@ pub struct Install {
     /// Skyward goes back into the recovery partitions an install writes
     /// over.
     pub keep_recovery: bool,
+    /// Turn both AVB checks off after a ROM is installed.
+    pub disable_avb: bool,
 }
 
 /// What a backup takes and where it goes.
@@ -328,6 +330,7 @@ impl Settings {
                 check_signature: state.check_signature,
                 merge_after: state.merge_after,
                 keep_recovery: state.keep_recovery,
+                disable_avb: state.disable_avb,
             },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -537,6 +540,7 @@ impl Settings {
         state.check_signature = self.install.check_signature;
         state.merge_after = self.install.merge_after;
         state.keep_recovery = self.install.keep_recovery;
+        state.disable_avb = self.install.disable_avb;
         state.backup = picked(&self.backup.parts, &PARTS);
         match self.backup.to.as_str() {
             STORAGE => state.backup_to = Place::Storage,
@@ -686,6 +690,7 @@ mod tests {
             bluetooth_last: Some("AA:BB:CC:DD:EE:FF".into()),
             check_signature: true,
             keep_recovery: false,
+            disable_avb: true,
             backup: [false, true, true, true, false],
             backup_to: Place::UsbDrive,
             compress: true,
@@ -704,6 +709,7 @@ mod tests {
         );
         assert!(!back.follow_system_zone && back.wlan_on);
         assert!(!back.adb && !back.file_transfer, "each of the port's switches off");
+        assert!(back.disable_avb, "the AVB choice is kept");
         assert_eq!(
             back.system_zone, state.system_zone,
             "a zone of the system's that the pages do not list"

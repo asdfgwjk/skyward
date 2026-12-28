@@ -1,49 +1,53 @@
-//! The verified boot page: what the phone checks as it starts, and a slide
-//! that keeps the current slot's vbmeta before turning both checks off in
-//! both slots.
+//! The verified boot page: the checks of the slot the phone runs from, the
+//! second confirmation before one is turned off, and the copies of vbmeta
+//! kept to be written back.
 
 use super::*;
 
-/// One slot's vbmeta image and whether its checks are on.
+/// A copy of the slot's vbmeta image kept somewhere that outlives a start,
+/// as the AVB page lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AvbSlot {
+pub struct VbmetaCopy {
+    pub place: Place,
+    /// The file's own name, which says the slot and when it was taken.
+    pub name: String,
+    /// The slot the image was read from, empty on a phone with one slot.
     pub suffix: String,
-    pub verity: bool,
-    pub verification: bool,
+    /// Bytes the image takes.
+    pub size: u64,
+    /// The index it carries, or why it cannot be read as a vbmeta image.
+    pub rollback: Result<Rollback, String>,
+    /// When it was taken, in Unix seconds.
+    pub made: i64,
 }
 
 impl App {
-    /// What the runtime read: the slots, or why it could not.
-    pub fn set_avb(&mut self, slots: Result<Vec<AvbSlot>, String>) {
-        self.state.avb = Some(slots);
+    /// What the AVB page's read found, and what the write before it said.
+    pub fn avb_read(&mut self, state: Result<avbctl::State, String>, notice: Option<String>) {
+        self.state.avb = Some(state);
+        self.state.avb_pending = None;
+        self.state.avb_confirming = false;
+        self.state.avb_notice = notice;
+        self.state.confirm = 0.0;
         self.refresh();
     }
 
-    /// A switch asks for a check to be left on or turned off.
-    pub(super) fn toggle_avb(&mut self, which: usize) {
-        if let Some(off) = self.state.avb_off.get_mut(which) {
-            *off = !*off;
-            self.dirty = true;
-        }
+    /// The copies of the slot's vbmeta image kept where the phone's storage
+    /// has them, or why they could not be read.
+    pub fn set_vbmeta_copies(&mut self, copies: Result<Vec<VbmetaCopy>, String>) {
+        self.state.vbmeta_copies = Some(copies);
+        self.state.vbmeta_pending = None;
+        self.state.confirm = 0.0;
+        self.refresh();
     }
 
-    /// Where the vbmeta copy goes: the card or the drive.
-    pub(super) fn avb_place(&mut self, usb: bool) {
-        self.state.avb_usb = usb;
-        self.dirty = true;
-    }
-
-    /// The slide is done: keep the vbmeta, then turn both checks off in both
-    /// slots, as the two switches asked.
-    pub(super) fn apply_avb(&mut self) -> Vec<Effect> {
-        if self.state.avb.as_ref().is_none_or(|slots| slots.is_err()) {
-            return Vec::new();
-        }
-        vec![Effect::SetAvb {
-            verity: !self.state.avb_off[0],
-            verification: !self.state.avb_off[1],
-            usb: self.state.avb_usb,
-        }]
+    /// Saving a copy of vbmeta, or writing one back, ended.
+    pub fn vbmeta_notice(&mut self, said: String) {
+        self.state.vbmeta_notice = Some(said);
+        self.state.vbmeta_pending = None;
+        self.state.avb = None;
+        self.state.confirm = 0.0;
+        self.refresh();
     }
 }
 
@@ -52,25 +56,93 @@ mod tests {
     use super::*;
     use crate::app::testing::*;
 
+    fn state(flags: u32, unlocked: bool) -> avbctl::State {
+        avbctl::State { suffix: "_a".into(), flags, unlocked, digest: [0; 32] }
+    }
+
     #[test]
-    fn the_switches_ask_for_checks_to_keep_and_the_slide_asks_to_set_them() {
+    fn turning_a_check_off_needs_the_second_confirmation() {
         let mut app = App::new(Screen::Avb, W, H, PPD);
-        app.set_avb(Ok(vec![
-            AvbSlot { suffix: "_a".into(), verity: false, verification: false },
-            AvbSlot { suffix: "_b".into(), verity: true, verification: true },
-        ]));
+        let expected = state(0, true);
+        app.avb_read(Ok(expected.clone()), None);
+        app.act(Action::AvbToggle(avbctl::Check::Verification), 0);
+        assert_eq!(app.state.avb_pending, Some((expected.clone(), avbctl::Check::Verification, true)));
+        assert!(app.confirmed(Confirm::Avb, 0).is_empty(), "turning one off only opens the second step");
+        assert!(app.state.avb_confirming);
+        assert_eq!(
+            app.confirmed(Confirm::AvbDisable, 0),
+            vec![Effect::SetAvb { expected, check: avbctl::Check::Verification, disabled: true }]
+        );
+    }
+
+    #[test]
+    fn turning_a_check_on_writes_from_the_single_swipe() {
+        let mut app = App::new(Screen::Avb, W, H, PPD);
+        let expected = state(3, true);
+        app.avb_read(Ok(expected.clone()), None);
+        app.act(Action::AvbToggle(avbctl::Check::Verification), 0);
         assert_eq!(
             app.confirmed(Confirm::Avb, 0),
-            vec![Effect::SetAvb { verity: false, verification: false, usb: false }],
-            "both off, as the page comes up"
+            vec![Effect::SetAvb { expected, check: avbctl::Check::Verification, disabled: false }]
         );
-        app.act(Action::ToggleAvb(0), 0);
-        assert_eq!(
-            app.confirmed(Confirm::Avb, 0),
-            vec![Effect::SetAvb { verity: true, verification: false, usb: false }]
-        );
-        app.act(Action::AvbPlace(true), 0);
-        assert!(app.state.avb_usb);
+    }
+
+    #[test]
+    fn a_locked_or_unreadable_slot_offers_no_write() {
+        let mut app = App::new(Screen::Avb, W, H, PPD);
+        app.avb_read(Ok(state(0, false)), None);
+        app.act(Action::AvbToggle(avbctl::Check::Verity), 0);
+        assert!(app.state.avb_pending.is_none(), "a locked bootloader offers no write");
+        assert!(app.confirmed(Confirm::Avb, 0).is_empty());
+        let mut app = App::new(Screen::Avb, W, H, PPD);
+        app.avb_read(Err("unreadable".into()), None);
+        app.act(Action::AvbToggle(avbctl::Check::Verity), 0);
+        assert!(app.state.avb_pending.is_none());
+    }
+
+    #[test]
+    fn the_avb_and_vbmeta_pages_draw_their_states() {
+        let (f, i) = (fonts(), info());
+        let mut canvas = Canvas::new(W, H);
+        let mut app = App::new(Screen::Avb, W, H, PPD);
+        app.avb_read(Ok(state(0, true)), None);
+        app.compose(&mut canvas, &f, &i, "12:00", 0);
+        app.act(Action::AvbToggle(avbctl::Check::Verification), 0);
+        app.compose(&mut canvas, &f, &i, "12:00", 0);
+        app.act(Action::AvbConfirmOpen, 0);
+        app.compose(&mut canvas, &f, &i, "12:00", 0);
+
+        let mut vb = App::new(Screen::Vbmeta, W, H, PPD);
+        vb.avb_read(Ok(state(0, true)), None);
+        vb.set_vbmeta_copies(Ok(vec![VbmetaCopy {
+            place: Place::Storage,
+            name: "vbmeta_a-1.img".into(),
+            suffix: "_a".into(),
+            size: 2240,
+            rollback: Ok(Rollback { index: 1, location: 1, chained: Vec::new() }),
+            made: 1,
+        }]));
+        vb.compose(&mut canvas, &f, &i, "12:00", 0);
+        vb.act(Action::VbmetaRestore(0), 0);
+        vb.compose(&mut canvas, &f, &i, "12:00", 0);
+    }
+
+    #[test]
+    fn a_vbmeta_notice_puts_the_pending_copy_down_and_clears_the_read() {
+        let mut app = App::new(Screen::Vbmeta, W, H, PPD);
+        app.state.avb = Some(Ok(state(0, true)));
+        app.state.vbmeta_pending = Some(VbmetaCopy {
+            place: Place::Storage,
+            name: "vbmeta_a-1.img".into(),
+            suffix: "_a".into(),
+            size: 2240,
+            rollback: Ok(Rollback { index: 1, location: 1, chained: Vec::new() }),
+            made: 1,
+        });
+        app.vbmeta_notice("done".into());
+        assert!(app.state.vbmeta_pending.is_none());
+        assert!(app.state.avb.is_none());
+        assert_eq!(app.state.vbmeta_notice.as_deref(), Some("done"));
     }
 }
 

@@ -469,11 +469,27 @@ pub struct State {
     /// folder of it a file to install is chosen in, its path from the top
     /// of the drive.
     pub usb_drive: Option<UsbDrive>,
-    /// The AVB page: the slots read, which checks its switches would turn
-    /// off, and where the vbmeta copy goes.
-    pub avb: Option<Result<Vec<crate::app::AvbSlot>, String>>,
-    pub avb_off: [bool; 2],
-    pub avb_usb: bool,
+    /// What the AVB page last read: none before its first read, and why
+    /// where it could not be read.
+    pub avb: Option<Result<skyward_install::commands::avbctl::State, String>>,
+    /// A check the page was asked to change, with the state it was asked to
+    /// change it in: the write refuses unless that is still what the slot
+    /// holds.
+    pub avb_pending: Option<(skyward_install::commands::avbctl::State, skyward_install::commands::avbctl::Check, bool)>,
+    /// What the last write said, once it ended.
+    pub avb_notice: Option<String>,
+    /// A check was asked to be turned off and the page has said what that
+    /// means: the second confirmation stands over the page.
+    pub avb_confirming: bool,
+    /// The copies of the slot's vbmeta image found in the places that can
+    /// be read, as the runtime last looked for them; none until it has.
+    pub vbmeta_copies: Option<Result<Vec<crate::app::VbmetaCopy>, String>>,
+    /// The copy the page was asked to put back.
+    pub vbmeta_pending: Option<crate::app::VbmetaCopy>,
+    /// What the last save or write back of vbmeta said.
+    pub vbmeta_notice: Option<String>,
+    /// Turn both AVB checks off after a ROM is installed.
+    pub disable_avb: bool,
     /// The partition copied out, while it is being copied and once it ends,
     /// and whether the page is asking which one to copy.
     pub partitions: Option<Result<Vec<crate::app::PartRow>, String>>,
@@ -735,8 +751,13 @@ impl Default for State {
             storage: Folder::new(""),
             usb_drive: None,
             avb: None,
-            avb_off: [true, true],
-            avb_usb: false,
+            avb_pending: None,
+            avb_notice: None,
+            avb_confirming: false,
+            vbmeta_copies: None,
+            vbmeta_pending: None,
+            vbmeta_notice: None,
+            disable_avb: false,
             partitions: None,
             part_export: None,
             export_choosing: false,

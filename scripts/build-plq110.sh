@@ -11,6 +11,9 @@
 #   CHECK_ONLY=1 ... ./scripts/build-plq110.sh                # inputs only
 #   SEVEN_ZIP=/path/to/7zz ./scripts/build-plq110.sh          # carry real 7-Zip
 #   SEVEN_ZIP_LICENSES=/path/with/the/3/texts ./scripts/build-plq110.sh
+#   STOCK_AVB=1 STOCK=/path/to/stock-recovery.img ./scripts/build-plq110.sh
+#       also write ${OUT%.img}-stock-avb.img with the stock signed AVB tail
+#       transplanted for a bootloader that checks (or is locked to) it.
 #   BASELINE=/path/to/another-recovery.img ./scripts/build-plq110.sh
 #       build on another recovery image instead of the stock one, its
 #       ramdisk the base: CONFIG= names the device configuration to write
@@ -252,3 +255,14 @@ size=$(wc -c < "$OUT")
 [ "$size" = "104857600" ] || die "$OUT is $size bytes, and the recovery partition holds 104857600"
 say "wrote $OUT ($size bytes)"
 hash_of "$OUT" | tee "$OUT.sha256"
+if [ -n "${STOCK_AVB:-}" ]; then
+    [ -f "$STOCK" ] || die "STOCK_AVB needs STOCK= pointing at the stock recovery image"
+    actual=$(hash_of "$STOCK")
+    [ "$actual" = "$STOCK_SHA" ] || die "$STOCK is $actual, not the $STOCK_SHA this port is built on"
+    STOCK_AVB_OUT=${STOCK_AVB_OUT:-${OUT%.img}-stock-avb.img}
+    python3 scripts/transplant-avb.py "$STOCK" "$OUT" "$STOCK_AVB_OUT"
+    size=$(wc -c < "$STOCK_AVB_OUT")
+    [ "$size" = "104857600" ] || die "$STOCK_AVB_OUT is $size bytes, and the recovery partition holds 104857600"
+    say "wrote $STOCK_AVB_OUT ($size bytes), carrying the stock signed AVB tail"
+    hash_of "$STOCK_AVB_OUT" | tee "$STOCK_AVB_OUT.sha256"
+fi

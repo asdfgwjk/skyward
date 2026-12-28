@@ -271,6 +271,18 @@ target/release/skyward-pack recovery \
   --out target/skyward-nezha.img
 ```
 
+### AVB
+
+The AVB page reads only the running slot’s vbmeta and writes only that slot’s flag bytes. Turning a check off asks for a second confirmation, the image as it was is kept in `/tmp` before the write, and the written bytes are read back. Long-lived copies can be kept under `Skyward/vbmeta` on internal storage or a USB drive. Before a copy is written back, the partition is read afresh and a copy whose rollback index is below the phone’s is refused. The Install page’s “Disable AVB after installation” switch turns both checks off in the slot an install will start from after a clean script or update package install; an install the system asked for never does so.
+
+To keep the maker’s signed AVB tail, for a bootloader that checks it (for example when locking it again), transplant the stock recovery’s signed vbmeta onto a built image:
+
+```sh
+python3 scripts/transplant-avb.py stock-recovery.img built.img output.img
+```
+
+`scripts/build-plq110.sh` also produces a `-stock-avb.img` image when `STOCK_AVB=1` and `STOCK` points at the stock recovery. The script replaces only the vbmeta image and AVB footer; the built payload is not changed.
+
 Tests and lints run on the computer; what runs only on the phone is linted for it:
 
 ```sh

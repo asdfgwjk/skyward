@@ -284,6 +284,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Filesystems => filesystems(cx),
         Screen::Filesystem => filesystem(cx),
         Screen::Avb => avb(cx),
+        Screen::Vbmeta => vbmeta(cx),
         Screen::Partitions => partitions(cx),
         Screen::PartExport => part_export(cx),
         Screen::Usb => usb_page(cx),
@@ -343,7 +344,9 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         return (s.lang.among("滑动以忘记蓝牙设备", "滑動以忘記藍牙裝置", "Slide to forget the Bluetooth device"), true);
     }
     let (label, danger) = match which {
-        Confirm::Avb => (confirm::AVB, false),
+        Confirm::Avb => (crate::lang::tri("滑动以修改 vbmeta", "滑動以變更 vbmeta", "Slide to change vbmeta"), true),
+        Confirm::AvbDisable => (crate::lang::tri("滑动以关闭校验", "滑動以關閉驗證", "Slide to turn the check off"), true),
+        Confirm::VbmetaRestore => (crate::lang::tri("滑动以写回备份", "滑動以寫回備份", "Slide to write the copy back"), true),
         Confirm::Filesystem => match s.fs_action {
             FsAction::Repair => (confirm::REPAIR, true),
             FsAction::Remake(_) => (confirm::CHANGE, true),
@@ -5220,6 +5223,29 @@ pub fn install(cx: &Ctx) -> Frame {
         y = widgets::footnote(&mut c, t, f, opts.bottom, l.pick(texts::install::FLASH_SKYWARD_AGAIN_NOTE));
     }
 
+    // After a ROM that was not signed with this phone's keys, the checks
+    // have to be off for it to start. This is the recovery's own act, not
+    // the package's: an install script may or may not turn them off itself.
+    let avb = Row::new(l.among(
+        "刷入后禁用 AVB",
+        "刷入後停用 AVB",
+        "Disable AVB after installation",
+    ))
+    .trail(Trail::Switch(cx.state.disable_avb));
+    let rows = widgets::list(&mut c, t, f, y + t.m.card_gap, &[avb]);
+    out.extend(hits(&rows.rows, &[Action::Toggle(Switch::DisableAvb)]));
+    y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        rows.bottom,
+        l.among(
+            "关闭目标槽位的启动验证与 dm-verity，重启生效。原 vbmeta 暂存 /tmp，重启即清空。",
+            "停用目標槽位的啟動驗證與 dm-verity，重新啟動生效。原 vbmeta 暫存 /tmp，重新啟動即清空。",
+            "Disable boot verification and dm-verity in the target slot after reboot. The vbmeta backup in /tmp is lost on reboot.",
+        ),
+    );
+
     // ===== a backup reminder; tapping it goes to the Backup page =====
     let ry = y + m.dp(10.67);
     let rh = m.dp(48.0);
@@ -5372,6 +5398,15 @@ fn reflashed(c: &mut Canvas, cx: &Ctx, y: f32) -> f32 {
             let y = widgets::footnote(c, t, f, y, l.pick(texts::installing::REFLASH_FAILED));
             widgets::footnote(c, t, f, y, why)
         }
+    }
+}
+
+/// What the install's own AVB step said, where it ran.
+fn avb_noticed(c: &mut Canvas, cx: &Ctx, y: f32) -> f32 {
+    let (t, f) = (cx.t, cx.f);
+    match &cx.state.avb_notice {
+        Some(said) => widgets::footnote(c, t, f, y, said),
+        None => y,
     }
 }
 
@@ -5702,6 +5737,7 @@ fn finished(
             let next = widgets::list(c, t, f, y + gap, &[restart]);
             out.extend(hits(&next.rows, &[Action::RebootTo(Target::System)]));
             let y = reflashed(c, cx, next.bottom);
+            let y = avb_noticed(c, cx, y);
             afterwards_of(c, cx, y, true)
         }
         Outcome::Flashed { partition, slots } => {
@@ -5730,6 +5766,7 @@ fn finished(
             let next = widgets::list(c, t, f, y + gap, &[restart, again]);
             out.extend(hits(&next.rows, &[Action::RebootTo(Target::System), another]));
             let y = reflashed(c, cx, next.bottom);
+            let y = avb_noticed(c, cx, y);
             let y = afterwards_of(c, cx, y, true);
             script_output(c, cx, y, rows)
         }
@@ -7537,60 +7574,394 @@ pub fn usb_page(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, y), out, l.pick(texts::page::USB_MANAGEMENT), top)
 }
 
-/// Verified boot: what each slot checks, the two checks a slide turns off,
-/// where the vbmeta copy goes, and the slide itself.
+/// Verified boot: the checks of the slot the phone runs from, a second
+/// confirmation before one is turned off, and the path to the vbmeta copies.
 pub fn avb(cx: &Ctx) -> Frame {
+    use skyward_install::commands::avbctl::Check;
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let top = t.m.content_top;
+    let mut out = Vec::new();
+    let mut y = top;
+    let state = match &s.avb {
+        Some(Ok(state)) => Some(state),
+        Some(Err(why)) => {
+            y = widgets::footnote(&mut c, t, f, y, why);
+            None
+        }
+        None => {
+            y = widgets::footnote(
+                &mut c,
+                t,
+                f,
+                y,
+                l.among("正在读取 vbmeta", "正在讀取 vbmeta", "Reading vbmeta"),
+            );
+            None
+        }
+    };
+    if state.is_some_and(|state| !state.unlocked) {
+        y = widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            l.among(
+                "未确认 Bootloader 已解锁，禁止修改。",
+                "未確認 Bootloader 已解鎖，禁止修改。",
+                "Bootloader unlock is not confirmed. Changes are blocked.",
+            ),
+        );
+        return Frame::new(t, fit(c, t, y), out, l.pick(texts::page::AVB), top);
+    }
+    // The second confirmation stands in the page's place: what turning a
+    // check off means, which check it is, and the one swipe that writes it.
+    if let (true, Some((_, check, _))) = (s.avb_confirming, &s.avb_pending) {
+        let name = match check {
+            Check::Verification => l.among("启动验证", "啟動驗證", "Boot verification"),
+            Check::Verity => "dm-verity",
+        };
+        let heading = l.among(
+            format!("关闭 {name}？"),
+            format!("關閉 {name}？"),
+            format!("Turn off {name}?"),
+        );
+        y = widgets::section_first(&mut c, t, f, y, &heading);
+        y = widgets::paragraph(
+            &mut c,
+            t,
+            f,
+            y,
+            l.among(
+                "关闭后，这台手机的引导器不再校验将要启动的系统。引导器已解锁时，任何未经手机自身密钥签名的系统都会照常启动——这是安装第三方系统的必要一步，也是这台手机从此不再能确认自己启动的是什么。",
+                "關閉後，這台手機的引導器不再驗證即將啟動的系統。引導器已解鎖時，任何未經手機自身金鑰簽署的系統都會照常啟動——這是安裝第三方系統的必要一步，也是這台手機從此不再能確認自己啟動的是什麼。",
+                "With this off, the phone's bootloader no longer checks the system it is about to start. On a phone whose bootloader is unlocked, any system at all will start, whether or not it was signed with this phone's own keys. It is what installing a third-party system needs, and it is also this phone no longer being able to tell what it is starting.",
+            ),
+        );
+        y = widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            l.among(
+                "只写入当前槽位 vbmeta 的 4 个标志字节，写入前原镜像会备份，写入后会读回校验。重启后生效。",
+                "只寫入目前槽位 vbmeta 的 4 個旗標位元組，寫入前原映像檔會備份，寫入後會讀回驗證。重新啟動後生效。",
+                "Only the 4 flag bytes of this slot's vbmeta are written; the image as it was is kept first, and what was written is read back. It takes effect from the next start.",
+            ),
+        );
+        let (label, danger) = confirm_label(Confirm::AvbDisable, s);
+        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::AvbDisable) });
+        y = track.y + track.h;
+        let back = widgets::button(&mut c, t, f, y + t.m.dp(12.0), l.among("返回", "返回", "Go back"));
+        out.push(Hit { rect: back, action: Action::CancelAvb });
+        y = back.y + back.h;
+        return Frame::new(t, fit(c, t, y), out, l.pick(texts::page::AVB), top);
+    }
+    if let Some(state) = state {
+        let target = if state.suffix.is_empty() {
+            "vbmeta".to_string()
+        } else {
+            format!("vbmeta{}", state.suffix)
+        };
+        y = widgets::info_card(
+            &mut c,
+            t,
+            f,
+            y,
+            &[
+                (l.among("目标分区", "目標分割區", "Target partition"), target),
+                (
+                    "Bootloader",
+                    l.pick(texts::specs::UNLOCKED).to_string(),
+                ),
+            ],
+        );
+        let rows: Vec<Row> = [
+            (
+                Check::Verification,
+                l.pick(texts::avb::VERIFICATION),
+                l.among("引导器校验各分区的签名", "引導器驗證各分割區的簽章", "The bootloader checks each partition's signature"),
+            ),
+            (
+                Check::Verity,
+                l.pick(texts::avb::VERITY),
+                l.among("读取时逐块校验分区内容", "讀取時逐塊驗證分割區內容", "Each block is checked as it is read"),
+            ),
+        ]
+        .iter()
+        .map(|(check, label, what)| {
+            let disabled = match &s.avb_pending {
+                Some((_, pending, want)) if pending == check => !*want,
+                _ => state.disabled(*check),
+            };
+            Row::new(label).subtitle(what).trail(Trail::Switch(!disabled))
+        })
+        .collect();
+        let list = widgets::list(&mut c, t, f, y + t.m.card_gap, &rows);
+        out.extend(hits(
+            &list.rows,
+            &[Action::AvbToggle(Check::Verification), Action::AvbToggle(Check::Verity)],
+        ));
+        y = list.bottom;
+        y = widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            l.among(
+                "关闭后，安装了非官方系统的手机才能正常启动。改动只写入当前槽位的 vbmeta，重启后生效；写入前原镜像会备份到 /tmp，并可在「vbmeta 备份」中留一份长期副本。",
+                "停用後，安裝了非官方系統的手機才能正常啟動。變更只寫入目前槽位的 vbmeta，重新啟動後生效；寫入前原映像檔會備份到 /tmp，並可在「vbmeta 備份」中留一份長期副本。",
+                "Turning these off is what lets a phone start a system that was not signed with its own keys. Only this slot's vbmeta is written, from the next start; the image as it was is kept in /tmp, and a lasting copy can be kept under vbmeta copies.",
+            ),
+        );
+        let keep = widgets::list(
+            &mut c,
+            t,
+            f,
+            y + t.m.card_gap,
+            &[Row::new(l.among(
+                "vbmeta 备份与写回",
+                "vbmeta 備份與寫回",
+                "vbmeta copies and writing one back",
+            ))
+            .trail(Trail::None)],
+        );
+        out.extend(hits(&keep.rows, &[Action::Open(Screen::Vbmeta)]));
+        y = keep.bottom;
+        if let Some((_, check, want)) = &s.avb_pending {
+            let name = match check {
+                Check::Verification => l.among("启动验证", "啟動驗證", "Boot verification"),
+                Check::Verity => "dm-verity",
+            };
+            let said = match want {
+                true => l.among(format!("将关闭 {name}"), format!("將停用 {name}"), format!("Turn off {name}")),
+                false => l.among(format!("将开启 {name}"), format!("將啟用 {name}"), format!("Turn on {name}")),
+            };
+            y = widgets::footnote(&mut c, t, f, y, &said);
+            if *want {
+                let ask = l.among("继续关闭…", "繼續關閉…", "Continue turning it off…");
+                let next = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(ask).trail(Trail::None)]);
+                out.extend(hits(&next.rows, &[Action::AvbConfirmOpen]));
+                y = next.bottom;
+            } else {
+                let (label, danger) = confirm_label(Confirm::Avb, s);
+                let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);
+                out.push(Hit { rect: track, action: Action::Confirm(Confirm::Avb) });
+                y = track.y + track.h;
+            }
+            let cancel = widgets::button(&mut c, t, f, y + t.m.dp(12.0), l.among("取消", "取消", "Cancel"));
+            out.push(Hit { rect: cancel, action: Action::CancelAvb });
+            y = cancel.y + cancel.h;
+        }
+        if let Some(notice) = &s.avb_notice {
+            y = widgets::footnote(&mut c, t, f, y, notice);
+        }
+    }
+    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::AVB), top)
+}
+
+/// The slots' vbmeta copies, keeping one, and writing one back after the
+/// rollback index says it may be.
+pub fn vbmeta(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
-    let off = s.avb_off;
-    let rows = [
-        Row::new(l.pick(texts::avb::VERITY)).icon(RED, Icon::Shield).trail(Trail::Switch(!off[0])),
-        Row::new(l.pick(texts::avb::VERIFICATION)).icon(RED, Icon::Shield).trail(Trail::Switch(!off[1])),
-    ];
-    let list = widgets::list(&mut c, t, f, top, &rows);
-    out.extend(hits(&list.rows, &[Action::ToggleAvb(0), Action::ToggleAvb(1)]));
-    let mut y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::avb::WHAT));
-    y = widgets::section(&mut c, t, f, y, l.pick(texts::avb::CURRENT));
-    y = match &s.avb {
-        None => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::avb::READING)).trail(Trail::None)]).bottom,
-        Some(Err(why)) => {
-            let y = widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::avb::UNREADABLE)).trail(Trail::None)]).bottom;
-            widgets::footnote(&mut c, t, f, y, why)
+    let title = l.among("vbmeta 备份", "vbmeta 備份", "vbmeta copies");
+    let mut y = widgets::section_first(
+        &mut c,
+        t,
+        f,
+        top,
+        l.among("当前 vbmeta", "目前 vbmeta", "This slot's vbmeta"),
+    );
+    match &s.avb {
+        Some(Ok(state)) => {
+            let target = if state.suffix.is_empty() {
+                "vbmeta".to_string()
+            } else {
+                format!("vbmeta{}", state.suffix)
+            };
+            y = widgets::info_card(
+                &mut c,
+                t,
+                f,
+                y,
+                &[
+                    (l.among("目标分区", "目標分割區", "Target partition"), target),
+                    (l.among("标志", "旗標", "Flags"), format!("0x{:08x}", state.flags)),
+                ],
+            );
         }
-        Some(Ok(slots)) if slots.is_empty() => widgets::list(&mut c, t, f, y, &[Row::new(l.pick(texts::avb::NONE)).trail(Trail::None)]).bottom,
-        Some(Ok(slots)) => {
-            let subs: Vec<String> = slots
+        Some(Err(why)) => y = widgets::footnote(&mut c, t, f, y, why),
+        None => {
+            y = widgets::footnote(
+                &mut c,
+                t,
+                f,
+                y,
+                l.among("正在读取 vbmeta", "正在讀取 vbmeta", "Reading vbmeta"),
+            )
+        }
+    }
+    y = widgets::section(&mut c, t, f, y, l.among("备份", "備份", "Copies kept"));
+    let copies = match &s.vbmeta_copies {
+        Some(Ok(copies)) => Some(copies),
+        Some(Err(why)) => {
+            let said = l.among(
+                format!("无法读取备份目录：{why}"),
+                format!("無法讀取備份目錄：{why}"),
+                format!("The copies can't be read: {why}"),
+            );
+            y = widgets::footnote(&mut c, t, f, y, &said);
+            None
+        }
+        None => None,
+    };
+    if let Some(copies) = copies {
+        if copies.is_empty() {
+            y = widgets::footnote(
+                &mut c,
+                t,
+                f,
+                y,
+                l.among(
+                    "还没有留过副本，没有可写回的。",
+                    "還沒有留過副本，沒有可寫回的。",
+                    "No copy has been kept yet, so there is nothing to write back.",
+                ),
+            );
+        } else {
+            let chosen = s.vbmeta_pending.as_ref();
+            let said: Vec<(String, String)> = copies
                 .iter()
-                .map(|slot| {
-                    let (on, off) = (l.pick(texts::avb::ON), l.pick(texts::avb::OFF));
-                    format!(
-                        "{} {} · verification {}",
-                        l.pick(texts::avb::DM_VERITY),
-                        if slot.verity { on } else { off },
-                        if slot.verification { on } else { off }
-                    )
+                .map(|copy| {
+                    let when = fmt::datetime(l, copy.made, s.zone());
+                    let slot = match copy.suffix.as_str() {
+                        "" => l.among("单槽位", "單槽位", "one slot").to_string(),
+                        suffix => {
+                            let slot = suffix.trim_start_matches('_').to_uppercase();
+                            l.among(format!("{slot} 槽"), format!("{slot} 槽"), format!("slot {slot}"))
+                        }
+                    };
+                    let title = format!("{when} · {slot}");
+                    let sub = match &copy.rollback {
+                        Ok(rollback) => {
+                            let index = rollback.highest();
+                            match rollback.chained() {
+                                true => l.among(
+                                    format!("回滚索引 {index}，另有链式分区"),
+                                    format!("回滾索引 {index}，另有鏈式分割區"),
+                                    format!("Rollback index {index}, with chained partitions"),
+                                ),
+                                false => l.among(
+                                    format!("回滚索引 {index}"),
+                                    format!("回滾索引 {index}"),
+                                    format!("Rollback index {index}"),
+                                ),
+                            }
+                        }
+                        Err(why) => l.among(
+                            format!("无法读取：{why}"),
+                            format!("無法讀取：{why}"),
+                            format!("Can't be read: {why}"),
+                        ),
+                    };
+                    (title, sub)
                 })
                 .collect();
-            // The row's title is the partition, its subtitle the two checks.
-            let names: Vec<String> = slots.iter().map(|s| if s.suffix.is_empty() { "vbmeta".into() } else { format!("vbmeta{}", s.suffix) }).collect();
-            // The rows only tell the state: they are not touched, so no arrow.
-            let shown: Vec<Row> = names.iter().zip(&subs).map(|(name, sub)| Row::new(name).subtitle(sub).trail(Trail::None)).collect();
-            widgets::list(&mut c, t, f, y, &shown).bottom
+            let rows: Vec<Row> = said
+                .iter()
+                .zip(copies)
+                .map(|((title, sub), copy)| {
+                    let picked = chosen.is_some_and(|p| p.name == copy.name && p.place == copy.place);
+                    Row::new(title).icon(GREEN, Icon::Backup).subtitle(sub).trail(Trail::Check(picked))
+                })
+                .collect();
+            let list = widgets::list(&mut c, t, f, y, &rows);
+            let picks: Vec<Action> = (0..copies.len()).map(Action::VbmetaRestore).collect();
+            out.extend(hits(&list.rows, &picks));
+            y = list.bottom;
         }
-    };
-    y = widgets::section(&mut c, t, f, y, l.pick(texts::avb::BACKUP_AT));
-    let places = [
-        Row::new(l.pick(texts::avb::INTERNAL)).trail(Trail::Check(!s.avb_usb)),
-        Row::new(l.pick(texts::avb::USB)).trail(Trail::Check(s.avb_usb)),
-    ];
-    let list = widgets::list(&mut c, t, f, y, &places);
-    out.extend(hits(&list.rows, &[Action::AvbPlace(false), Action::AvbPlace(true)]));
-    let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::avb::BACKUP_NOTE));
-    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), l.pick(texts::confirm::AVB), false, s.confirm);
-    out.push(Hit { rect: track, action: Action::Confirm(Confirm::Avb) });
-    Frame::new(t, fit(c, t, track.y + track.h), out, l.pick(texts::page::AVB), top)
+    }
+    y = widgets::section(&mut c, t, f, y, l.among("留一份副本", "留一份副本", "Keep a copy"));
+    let mut keeping: Vec<Row> = Vec::new();
+    let mut keeping_hits: Vec<Action> = Vec::new();
+    if s.data.storage_open() {
+        keeping.push(Row::new(place_name(l, Place::Storage)).trail(Trail::None));
+        keeping_hits.push(Action::VbmetaBackup(Place::Storage));
+    }
+    if s.usb_drive.is_some() {
+        keeping.push(Row::new(place_name(l, Place::UsbDrive)).trail(Trail::None));
+        keeping_hits.push(Action::VbmetaBackup(Place::UsbDrive));
+    }
+    if keeping.is_empty() {
+        y = widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            l.among(
+                "内部存储尚未打开，无法留副本；请先在「解密」中打开 data 分区。",
+                "內部儲存空間尚未開啟，無法留副本；請先在「解密」中開啟 data 分割區。",
+                "Internal storage is not open, so a copy can't be kept. Open the data partition in Decrypt first.",
+            ),
+        );
+    } else {
+        let save = widgets::list(&mut c, t, f, y, &keeping);
+        out.extend(hits(&save.rows, &keeping_hits));
+        y = save.bottom;
+    }
+    let find = widgets::list(
+        &mut c,
+        t,
+        f,
+        y + t.m.card_gap,
+        &[Row::new(l.pick(texts::wlan::REFRESH)).trail(Trail::None)],
+    );
+    out.extend(hits(&find.rows, &[Action::FindVbmeta]));
+    y = find.bottom;
+    y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.among(
+            "写回前会比对回滚索引：副本的索引低于手机现在的值时会拒绝写回，因为写回它正是让手机无法开机的原因。相同或更高则写回。",
+            "寫回前會比對回滾索引：副本的索引低於手機目前的值時會拒絕寫回，因為寫回它正是讓手機無法開機的原因。相同或更高則寫回。",
+            "A copy is written back only if its rollback index is not below the one the phone holds now: writing an older one back is what stops a phone starting. An equal or higher index is written.",
+        ),
+    );
+    if let Some(copy) = &s.vbmeta_pending {
+        let name = copy.name.as_str();
+        let what = match &copy.rollback {
+            Ok(rollback) => {
+                let index = rollback.highest();
+                l.among(
+                    format!("将把 {name} 写回当前槽位的 vbmeta（索引 {index}）。写回前会重读分区现在的索引再判断一次。"),
+                    format!("將把 {name} 寫回目前槽位的 vbmeta（索引 {index}）。寫回前會重讀分割區目前的索引再判斷一次。"),
+                    format!("{name} will be written back into this slot's vbmeta (index {index}). The slot's own index is read again before it is judged."),
+                )
+            }
+            Err(why) => l.among(
+                format!("{name} 无法读取，不能写回：{why}"),
+                format!("{name} 無法讀取，不能寫回：{why}"),
+                format!("{name} can't be read, so it can't be written back: {why}"),
+            ),
+        };
+        y = widgets::footnote(&mut c, t, f, y, &what);
+        if copy.rollback.is_ok() {
+            let (label, danger) = confirm_label(Confirm::VbmetaRestore, s);
+            let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
+            out.push(Hit { rect: track, action: Action::Confirm(Confirm::VbmetaRestore) });
+            y = track.y + track.h;
+        }
+    }
+    if let Some(notice) = &s.vbmeta_notice {
+        y = widgets::footnote(&mut c, t, f, y, notice);
+    }
+    Frame::new(t, fit(c, t, y), out, title, top)
 }
 
 /// Giving the data partition's files the SELinux labels the installed

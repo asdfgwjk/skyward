@@ -64,6 +64,7 @@ mod credential;
 mod systems;
 #[cfg(target_os = "android")]
 mod ui;
+mod vbmeta;
 #[cfg(target_os = "android")]
 mod updates;
 #[cfg(any(target_os = "android", test))]

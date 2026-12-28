@@ -15,7 +15,7 @@ use crate::ota::{self, Log, Status};
 use crate::package::{self, Build, Package, Phone, Update};
 use crate::script::{self, Bar, Request};
 use crate::signature::{self, Verdict};
-use crate::{Command, Event, Failure, Options, Outcome, Reflash, Refusal, Stage, ENGINE_LOG, SCRIPT_LOG};
+use crate::{Avb, Command, Event, Failure, Options, Outcome, Reflash, Refusal, Stage, ENGINE_LOG, SCRIPT_LOG};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use skyward_sys::worker::{Teller, Worker};
 use skyward_sys::{kmsg, prop};
@@ -670,6 +670,11 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
             if let Some(kept) = &kept {
                 reflash(ctx, kept, Ok(slot.other()));
             }
+            if ctx.options.disable_avb && !matches!(ctx.origin, Origin::Asked { .. }) {
+                if let Err(e) = post_avb(ctx, Ok(slot.other())) {
+                    let _ = kmsg(&format!("install: the AVB checks are not written: {e:#}"));
+                }
+            }
             Done::Decided(Outcome::Installed { slot: slot.other(), wipe })
         }
         code => Done::Engine(code),
@@ -1100,7 +1105,29 @@ fn run_script(ctx: &mut Context, size: u64) -> Result<Done> {
         reflash(ctx, kept, skyward_vab::boot::next_slot().context("ask which slot starts next"));
     }
     let (code, wipe_cache) = ran?;
+    if code == 0 && ctx.options.disable_avb && !matches!(ctx.origin, Origin::Asked { .. }) {
+        if let Err(e) = post_avb(ctx, skyward_vab::boot::next_slot().context("ask which slot the phone starts from next")) {
+            let _ = kmsg(&format!("install: the AVB checks are not written: {e:#}"));
+        }
+    }
     Ok(Done::Script { code, wipe_cache })
+}
+
+/// Turn both AVB checks off in `slot`, telling the screen what happened.
+/// Failing does not fail the install: the package is written and the phone is
+/// otherwise ready, and a check left on can be changed from the AVB page.
+fn post_avb(ctx: &Context, slot: Result<skyward_vab::Slot>) -> Result<()> {
+    let slot = match slot {
+        Ok(slot) => slot,
+        Err(e) => {
+            ctx.send(Event::Avb(Avb { slot: None, done: Err(format!("{e:#}")) }));
+            return Ok(());
+        }
+    };
+    let outcome = crate::commands::avbctl::disable_slot(slot).map_err(|e| format!("{e}"));
+    let done = outcome.map(|backup| backup.map(|b| b.display().to_string()));
+    ctx.send(Event::Avb(Avb { slot: Some(slot), done }));
+    Ok(())
 }
 
 /// Check the zip being served, `size` bytes, was signed with one of the

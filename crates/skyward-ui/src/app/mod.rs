@@ -25,6 +25,7 @@ use crate::theme::Theme;
 use crate::widgets::{self, Bar, BluetoothMark, Bolt, Cap, CellMark, Layer, WlanMark};
 use std::net::Ipv4Addr;
 use skyward_info::DeviceInfo;
+use skyward_install::commands::avbctl;
 use skyward_install::{Event, ImageKind, Outcome, Place as FlashPlace, Reflash, Refusal, Stage, Target as FlashTarget};
 use skyward_net::download::{Failure, Progress};
 use skyward_net::github::{Build, Newest};
@@ -32,12 +33,13 @@ use skyward_net::release::{Release, Unanswered};
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Joined, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Other, Overview, Who};
+pub use skyward_vab::vbmeta::Rollback;
 use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
 
 mod act;
 mod avb;
 mod partition;
-pub use avb::AvbSlot;
+pub use avb::VbmetaCopy;
 pub use partition::{PartExport, PartRow};
 mod control_panel;
 mod backup;
@@ -273,9 +275,12 @@ pub enum Screen {
     /// One of them: what it holds, and what to do to it, with a swipe to
     /// do it.
     Filesystem,
-    /// Verified boot: what each slot checks, and a slide that keeps the
-    /// vbmeta before turning both checks off.
+    /// Verified boot: the checks of the slot the phone runs from, and
+    /// turning one on or off.
     Avb,
+    /// The vbmeta image of the slot the phone runs from: the copies kept of
+    /// it, making one, and putting one back.
+    Vbmeta,
     /// Partition management: the ways into flashing, filesystems and
     /// mounts, and the partitions themselves.
     Partitions,
@@ -415,8 +420,12 @@ pub enum Confirm {
     Relabel,
     /// Do to the partition the filesystem page shows what it chose.
     Filesystem,
-    /// Keep the vbmeta and turn both checks off in both slots.
+    /// Change one AVB check on the slot the phone runs from.
     Avb,
+    /// Turn a check off, after the page's second confirmation.
+    AvbDisable,
+    /// Write a kept vbmeta copy back into the running slot.
+    VbmetaRestore,
     /// Switch to the system picked on the systems page, and restart into
     /// it.
     SwitchSystem,
@@ -761,8 +770,21 @@ pub enum Action {
     StopRelabel,
     /// Open the page of the filesystem page's partition at this place.
     OpenFilesystem(usize),
-    ToggleAvb(usize),
-    AvbPlace(bool),
+    /// Ask to turn one AVB check on or off; a second call on the same
+    /// check takes the request back.
+    AvbToggle(avbctl::Check),
+    /// Take back a request to change vbmeta.
+    CancelAvb,
+    /// Open the second confirmation for turning a check off.
+    AvbConfirmOpen,
+    /// Keep the running slot's vbmeta image in `Place`'s Skyward folder.
+    VbmetaBackup(Place),
+    /// Put the copy at this place in the list of those found back into the
+    /// slot's vbmeta, once the rollback index says it may be.
+    VbmetaRestore(usize),
+    /// Look again for the copies of vbmeta kept in the places that can be
+    /// read.
+    FindVbmeta,
     /// Ask which partition to copy out, then copy it.
     ChooseExport,
     ExportPartition(usize),
@@ -1247,8 +1269,32 @@ pub enum Effect {
     /// Read the partitions for the filesystem page, which has just opened,
     /// telling them with [`App::set_filesystems`].
     ReadFilesystems,
+    /// Read the AVB checks of the slot the phone runs from, telling the
+    /// page with `App::avb_read`.
     ReadAvb,
-    SetAvb { verity: bool, verification: bool, usb: bool },
+    /// Change one AVB check, having confirmed that the slot still holds
+    /// what the page showed.
+    SetAvb {
+        expected: avbctl::State,
+        check: avbctl::Check,
+        disabled: bool,
+    },
+    /// Keep the running slot's vbmeta image as a copy in `place`.
+    VbmetaBackup {
+        place: Place,
+    },
+    /// Write the vbmeta copy at `name` in `place` back into the running
+    /// slot's vbmeta.
+    VbmetaRestore {
+        place: Place,
+        name: String,
+    },
+    /// Look for the vbmeta copies kept in the places that can be read,
+    /// telling what is found with `App::set_vbmeta_copies`.
+    FindVbmeta {
+        storage: bool,
+        usb: bool,
+    },
     ReadPartitions,
     ExportPartition(String),
     StopExport,

@@ -23,48 +23,6 @@ mod ffs;
 #[cfg(target_os = "android")]
 mod run;
 
-/// The AVB flags the recovery's AVB page reads and turns off.
-pub mod avb {
-    use std::io;
-    use std::path::Path;
-
-    /// One slot's vbmeta file and whether its two checks are on.
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct Slot {
-        pub suffix: String,
-        pub verity: bool,
-        pub verification: bool,
-    }
-
-    /// The slots that have a vbmeta image, and the state of each.
-    pub fn slots() -> io::Result<Vec<Slot>> {
-        let mut out = Vec::new();
-        for suffix in ["_a", "_b"] {
-            let name = format!("vbmeta{suffix}");
-            if !Path::new(skyward_block::BY_NAME).join(&name).exists() {
-                continue;
-            }
-            let (verity, verification) = super::commands::avbctl::state_of(suffix)?;
-            out.push(Slot { suffix: suffix.into(), verity, verification });
-        }
-        if out.is_empty() {
-            let (verity, verification) = super::commands::avbctl::state_of("")?;
-            out.push(Slot { suffix: String::new(), verity, verification });
-        }
-        Ok(out)
-    }
-
-    /// Turn both checks on or off in a slot's vbmeta image.
-    pub fn set(suffix: &str, verity: bool, verification: bool) -> io::Result<()> {
-        super::commands::avbctl::set_both(suffix, verity, verification)
-    }
-
-    /// Keep the slot's vbmeta image at `to`, returning the bytes written.
-    pub fn backup(suffix: &str, to: &Path) -> io::Result<u64> {
-        super::commands::avbctl::backup(suffix, to)
-    }
-}
-
 pub use image::{Candidate, Filesystem, ImageKind, Place, Ramdisk, Target};
 #[cfg(target_os = "android")]
 pub use run::{Detach, Installer};
@@ -130,6 +88,10 @@ pub struct Options {
     /// A zip with an install script runs only if it was signed with one of
     /// the keys the phone's updates are signed with.
     pub signed: bool,
+    /// Turn both AVB checks off in the slot the install leaves the phone
+    /// starting from, once it has finished. The recovery's own act, never
+    /// done for an install the system asked for.
+    pub disable_avb: bool,
 }
 
 /// What the installer tells the screen, in the order it happens.
@@ -174,6 +136,9 @@ pub enum Event {
     /// The install wrote over this recovery in the recovery partitions,
     /// which the screen asked to keep: how writing it back went.
     Reflashed(Reflash),
+    /// Both AVB checks were to be turned off in the slot the install leaves
+    /// the phone starting from, and how that went.
+    Avb(Avb),
     /// In rescue, the computer asked for all user data to be erased: the
     /// screen erases it and says how that went with [`Command::Wiped`].
     Wipe,
@@ -195,6 +160,18 @@ pub enum Reflash {
     Written(Vec<Slot>),
     /// It could not be, for this reason.
     Failed(String),
+}
+
+/// Turning both AVB checks off after an install, and how it went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Avb {
+    /// The slot whose vbmeta was changed; `None` where the slot the phone
+    /// starts from next could not be read at all.
+    pub slot: Option<Slot>,
+    /// `Ok(None)` where the checks were already off, `Ok(Some(backup))` where
+    /// they were turned off and the image as it was kept at that path, and
+    /// why it did not happen.
+    pub done: Result<Option<String>, String>,
 }
 
 /// How far the work is.

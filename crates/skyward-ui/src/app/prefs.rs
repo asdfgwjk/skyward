@@ -45,6 +45,8 @@ pub enum Switch {
     /// Write Skyward back into the recovery partitions an install writes
     /// over.
     KeepRecovery,
+    /// Turn both AVB checks off after a ROM is installed.
+    DisableAvb,
     Wlan,
     /// The experimental Bluetooth controller.
     Bluetooth,
@@ -516,6 +518,18 @@ mod tests {
         assert_eq!(tap_at(&mut app, &f, &i, action, 2000), [Effect::FileTransfer(false)]);
         assert_eq!(app.activate(Action::Toggle(Switch::Vibrate), 2500), [Effect::HapticScene(HapticScene::Switch)]);
         assert_eq!(tap_at(&mut app, &f, &i, action, 3000), [Effect::HapticScene(HapticScene::Switch), Effect::FileTransfer(true)]);
+    }
+
+    #[test]
+    fn the_avb_switch_is_kept_for_the_next_start() {
+        let mut app = App::new(Screen::Install, W, H, PPD);
+        assert!(!app.state.disable_avb, "a ROM installs with the checks as they are");
+        assert!(app.act(Action::Toggle(Switch::DisableAvb), 0).is_empty());
+        assert!(app.state.disable_avb);
+        let kept = crate::settings::Settings::of(&app.state);
+        let mut next = State::default();
+        kept.apply(&mut next);
+        assert!(next.disable_avb, "and the choice is kept for the next start");
     }
 
     #[test]

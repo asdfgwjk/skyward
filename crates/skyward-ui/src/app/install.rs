@@ -202,6 +202,7 @@ impl App {
         (s.install, s.source, s.package_name) = (install, source, name);
         s.script_output.clear();
         s.reflash = None;
+        s.avb_notice = None;
     }
 
     /// What the system asked of the recovery before it started.
@@ -245,6 +246,7 @@ impl App {
         if matches!(ev, Event::Image { .. } | Event::Ready { .. } | Event::Script | Event::System { .. } | Event::Done(_) | Event::Finished(_)) {
             self.wake(now);
         }
+        let l = self.state.lang;
         let install = &mut self.state.install;
         match ev {
             Event::Waiting => *install = Install::Waiting,
@@ -282,6 +284,28 @@ impl App {
                 _ => {}
             },
             Event::Reflashed(reflash) => self.state.reflash = Some(reflash),
+            Event::Avb(avb) => {
+                let slot = avb.slot.map(|s| s.letter()).unwrap_or("?");
+                let said = match avb.done {
+                    Ok(None) => l.among(
+                        format!("{slot} 槽的 AVB 校验本来就是关闭的"),
+                        format!("{slot} 槽的 AVB 驗證本來就是關閉的"),
+                        format!("The AVB checks of slot {slot} were already off"),
+                    ),
+                    Ok(Some(backup)) => l.among(
+                        format!("{slot} 槽的 AVB 校验已关闭，重启后生效。原镜像备份：{backup}"),
+                        format!("{slot} 槽的 AVB 驗證已停用，重新啟動後生效。原映像檔備份：{backup}"),
+                        format!("The AVB checks of slot {slot} are off, from the next start. The image as it was is kept at {backup}"),
+                    ),
+                    Err(why) => l.among(
+                        format!("{slot} 槽的 AVB 校验没有改动：{why}"),
+                        format!("{slot} 槽的 AVB 驗證沒有變更：{why}"),
+                        format!("The AVB checks of slot {slot} were left as they were: {why}"),
+                    ),
+                };
+                self.state.avb_notice = Some(said);
+                self.refresh();
+            }
             Event::Wipe | Event::Reboot(_) => unreachable!("the runtime carries out what rescue asks of it"),
             Event::Done(outcome) | Event::Finished(outcome) => {
                 let damage = match (&outcome, &*install) {

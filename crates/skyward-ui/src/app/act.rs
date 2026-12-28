@@ -307,6 +307,7 @@ impl App {
                     Switch::Signature => &mut self.state.check_signature,
                     Switch::MergeAfter => &mut self.state.merge_after,
                     Switch::KeepRecovery => &mut self.state.keep_recovery,
+                    Switch::DisableAvb => &mut self.state.disable_avb,
                     Switch::ShowPassword => &mut self.state.show_password,
                     Switch::DoubleTap => &mut self.state.double_tap,
                     Switch::RememberPassword => &mut self.state.remember_password,
@@ -357,13 +358,66 @@ impl App {
                 self.close_export();
                 return self.act(Action::Back, now);
             }
-            Action::ToggleAvb(which) => {
-                self.toggle_avb(which);
-                return Vec::new();
+            Action::AvbToggle(check) => {
+                if let Some(Ok(state)) = self.state.avb.clone()
+                    && state.unlocked
+                {
+                    self.state.avb_pending = match &self.state.avb_pending {
+                        Some((_, pending, _)) if *pending == check => None,
+                        _ => Some((state.clone(), check, !state.disabled(check))),
+                    };
+                    self.state.avb_notice = None;
+                    self.state.confirm = 0.0;
+                    self.refresh();
+                }
             }
-            Action::AvbPlace(usb) => {
-                self.avb_place(usb);
-                return Vec::new();
+            Action::CancelAvb => {
+                self.state.avb_pending = None;
+                self.state.avb_confirming = false;
+                self.state.confirm = 0.0;
+                self.refresh();
+            }
+            Action::AvbConfirmOpen => {
+                if matches!(self.state.avb_pending, Some((_, _, true))) {
+                    self.state.avb_confirming = true;
+                    self.state.confirm = 0.0;
+                    self.refresh();
+                } else {
+                    self.say(
+                        l.among("没有要关闭的校验", "沒有要關閉的驗證", "There is no check to turn off"),
+                        now,
+                    );
+                }
+            }
+            Action::VbmetaBackup(place) => {
+                self.state.vbmeta_notice = None;
+                return vec![Effect::VbmetaBackup { place }];
+            }
+            Action::VbmetaRestore(i) => {
+                let found = match &self.state.vbmeta_copies {
+                    Some(Ok(copies)) => copies.get(i).cloned(),
+                    _ => None,
+                };
+                match found {
+                    Some(copy) => {
+                        self.state.vbmeta_pending = Some(copy);
+                        self.state.vbmeta_notice = None;
+                        self.state.confirm = 0.0;
+                        self.refresh();
+                    }
+                    None => self.say(
+                        l.among("没有这个备份", "沒有這個備份", "That copy is not here"),
+                        now,
+                    ),
+                }
+            }
+            Action::FindVbmeta => {
+                self.state.vbmeta_copies = None;
+                self.refresh();
+                return vec![Effect::FindVbmeta {
+                    storage: self.state.data.storage_open(),
+                    usb: self.state.usb_drive.is_some(),
+                }];
             }
             Action::ToggleTile(i) => {
                 let id = crate::pages::TILES[i].id;
@@ -2189,7 +2243,40 @@ impl App {
                 }
             }
             Confirm::DeleteEntry => fx.push(Effect::Delete(vec![self.entry_path()])),
-            Confirm::Avb => fx.extend(self.apply_avb()),
+            Confirm::Avb => match self.state.avb_pending.take() {
+                Some((expected, check, false)) => fx.push(Effect::SetAvb { expected, check, disabled: false }),
+                Some((expected, check, true)) => {
+                    self.state.avb_pending = Some((expected, check, true));
+                    self.state.avb_confirming = true;
+                    self.state.confirm = 0.0;
+                    self.refresh();
+                }
+                None => self.say(
+                    l.among("没有待确认的改动", "沒有待確認的變更", "There is no change to confirm"),
+                    now,
+                ),
+            },
+            Confirm::AvbDisable => match self.state.avb_pending.take() {
+                Some((expected, check, true)) => {
+                    self.state.avb_confirming = false;
+                    fx.push(Effect::SetAvb { expected, check, disabled: true });
+                }
+                other => {
+                    self.state.avb_pending = other;
+                    self.state.avb_confirming = false;
+                    self.say(
+                        l.among("没有要关闭的校验", "沒有要關閉的驗證", "There is no check to turn off"),
+                        now,
+                    );
+                }
+            },
+            Confirm::VbmetaRestore => match self.state.vbmeta_pending.take() {
+                Some(copy) => fx.push(Effect::VbmetaRestore { place: copy.place, name: copy.name }),
+                None => self.say(
+                    l.among("没有选择要写回的备份", "沒有選擇要寫回的備份", "No copy is chosen to write back"),
+                    now,
+                ),
+            },
             // The partition has to be open; whether its users have unlocked
             // their own files makes no difference.
             Confirm::Relabel => match self.state.data {

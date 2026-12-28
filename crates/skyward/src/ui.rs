@@ -1122,13 +1122,6 @@ fn read_partitions() -> Result<Vec<skyward_ui::app::PartRow>> {
     Ok(rows.into_values().collect())
 }
 
-/// The AVB slots as the page shows them.
-fn read_avb() -> Result<Vec<skyward_ui::app::AvbSlot>, String> {
-    skyward_install::avb::slots()
-        .map(|slots| slots.into_iter().map(|s| skyward_ui::app::AvbSlot { suffix: s.suffix, verity: s.verity, verification: s.verification }).collect())
-        .map_err(|e| format!("{e:#}"))
-}
-
 fn read_filesystems() -> Result<Vec<FsRow>> {
     let mut rows = Vec::new();
     for (name, point) in [(DATA_PARTITION, "/data"), ("metadata", "/metadata"), ("cache", "/cache")] {
@@ -1405,7 +1398,11 @@ fn detach(services: Vec<Service>) -> Detach {
 /// on a phone that has them, and checks a zip's signature before its
 /// install script runs.
 fn install_options(app: &App) -> Options {
-    Options { keep: app.state.keep_recovery && app.state.recovery_partitions, signed: app.state.check_signature }
+    Options {
+        keep: app.state.keep_recovery && app.state.recovery_partitions,
+        signed: app.state.check_signature,
+        disable_avb: app.state.disable_avb,
+    }
 }
 
 /// The pictures a wallpaper folder holds, in name order: the kinds the
@@ -3123,6 +3120,27 @@ impl<'a> Pages<'a> {
 /// What the work under way told since the last turn, each kind of work
 /// taken in by a method of its own.
 impl Pages<'_> {
+    /// Whether work that writes or rewrites a partition is under way: an
+    /// install, an erase, a filesystem job, a backup, an image write, or a
+    /// root or system update. A vbmeta write is not made beside them.
+    fn partition_busy(&self) -> bool {
+        self.installer.is_some()
+            || self.eraser.is_some()
+            || self.decryptor.is_some()
+            || self.part_worker.is_some()
+            || self.backuper.is_some()
+            || self.merger.is_some()
+            || self.skyward_updater.is_some()
+            || self.root_worker.is_some()
+            || self.magisk_worker.is_some()
+            || self.modules_worker.is_some()
+            || self.systems_worker.as_ref().is_some_and(systems::Worker::busy)
+            || self.relabeler.is_some()
+            || self.worker.is_some()
+            || self.exporter.is_some()
+            || self.restorer.is_some()
+    }
+
     /// What the installer told: its page follows it, and its end starts
     /// what the package, the request or rescue asked for after it.
     fn installer_told(&mut self, now: u64) -> Result<()> {
@@ -5142,9 +5160,79 @@ impl Pages<'_> {
             Effect::StopRelabel => self.relabeler.as_ref().context("there is no relabeling to stop")?.stop(),
             // Partitions that cannot be read are the page's to say.
             Effect::ReadFilesystems => self.app.set_filesystems(read_filesystems().map_err(|e| format!("{e:#}"))),
-            Effect::ReadAvb => self.app.set_avb(read_avb()),
+            Effect::ReadAvb => {
+                self.app
+                    .avb_read(skyward_install::commands::avbctl::current().map_err(|e| e.to_string()), None);
+            }
             Effect::ReadPartitions => self.app.set_partitions(read_partitions().map_err(|e| format!("{e:#}"))),
-            Effect::SetAvb { verity, verification, usb } => self.set_avb(verity, verification, usb, now)?,
+            Effect::SetAvb { expected, check, disabled } => {
+                use skyward_install::commands::avbctl;
+                let l = self.app.state.lang;
+                let busy = self.installer.is_some() || self.partition_busy();
+                if busy {
+                    let said = l.among(
+                        "其他分区操作尚未结束，暂不能修改 AVB。",
+                        "其他分割區操作尚未結束，暫不能變更 AVB。",
+                        "Another partition operation is active; AVB cannot be changed yet.",
+                    );
+                    self.app.avb_read(avbctl::current().map_err(|e| e.to_string()), Some(said.into()));
+                    return Ok(Vec::new());
+                }
+                let (state, notice) = match avbctl::change(&expected, check, disabled) {
+                    Ok((state, backup)) => {
+                        let said = match backup.to_str() {
+                            Some(path) => format!(
+                                "{} {path}",
+                                l.among(
+                                    "已写入并校验，重启后生效。原镜像：",
+                                    "已寫入並驗證，重新啟動後生效。原映像檔：",
+                                    "Written and verified; effective after the next start. The image as it was:",
+                                )
+                            ),
+                            None => l.among(
+                                "已写入并校验，重启后生效。",
+                                "已寫入並驗證，重新啟動後生效。",
+                                "Written and verified; effective after the next start.",
+                            ).to_string(),
+                        };
+                        (Ok(state), said)
+                    }
+                    Err(e) => {
+                        let said = format!(
+                            "{}: {e}",
+                            l.among(
+                                "修改失败，请核对当前状态",
+                                "修改失敗，請核對目前狀態",
+                                "The change failed; check the state it is in now",
+                            )
+                        );
+                        (avbctl::current().map_err(|e| e.to_string()), said)
+                    }
+                };
+                self.app.avb_read(state, Some(notice));
+            }
+            Effect::VbmetaBackup { place } => {
+                let said = crate::vbmeta::keep(place, self.app.state.lang);
+                self.app.vbmeta_notice(said);
+            }
+            Effect::VbmetaRestore { place, name } => {
+                let l = self.app.state.lang;
+                let busy = self.installer.is_some() || self.partition_busy();
+                if busy {
+                    let said = l.among(
+                        "其他分区操作尚未结束，暂不能写回 vbmeta。",
+                        "其他分割區操作尚未結束，暫不能寫回 vbmeta。",
+                        "Another partition operation is active; vbmeta cannot be written back yet.",
+                    );
+                    self.app.vbmeta_notice(said.to_string());
+                } else {
+                    let said = crate::vbmeta::write_back(place, &name, l);
+                    self.app.vbmeta_notice(said);
+                }
+            }
+            Effect::FindVbmeta { storage, usb } => {
+                self.app.set_vbmeta_copies(crate::vbmeta::find(storage, usb));
+            }
             Effect::ExportPartition(name) => {
                 ensure!(self.exporter.is_none(), "a partition is being copied out already");
                 let path = std::path::PathBuf::from(format!("/sdcard/Skyward/partitions/{name}.img"));
@@ -5638,36 +5726,6 @@ impl Pages<'_> {
     /// reset, as the system asks for one; the rest is work on one
     /// partition. Opening the data partition and working on it are not to
     /// cross, and file transfer lets internal storage go first.
-    /// Keep the current slot's vbmeta where asked, then set both checks in
-    /// both slots as the page's switches asked.
-    fn set_avb(&mut self, verity: bool, verification: bool, usb: bool, now: u64) -> Result<()> {
-        let result = (|| -> Result<std::path::PathBuf> {
-            let slots = skyward_install::avb::slots().map_err(|e| anyhow!("{e:#}"))?;
-            let current = skyward_sys::prop("ro.boot.slot_suffix").unwrap_or_default();
-            let suffix = if slots.iter().any(|s| s.suffix == current) { current.clone() } else { slots.first().map(|s| s.suffix.clone()).unwrap_or_default() };
-            let dir = if usb { std::path::PathBuf::from("/mnt/usb/Skyward/avb") } else { std::path::PathBuf::from("/sdcard/Skyward/avb") };
-            std::fs::create_dir_all(&dir).with_context(|| format!("make {}", dir.display()))?;
-            let name = format!("vbmeta{}-{}.img", suffix, self.app.state.now);
-            let copy = dir.join(name);
-            skyward_install::avb::backup(&suffix, &copy).map_err(|e| anyhow!("{e:#}"))?;
-            for slot in &slots {
-                skyward_install::avb::set(&slot.suffix, verity, verification).map_err(|e| anyhow!("{e:#}"))?;
-            }
-            Ok(copy)
-        })();
-        match result {
-            Ok(copy) => {
-                skyward_sys::kmsg(&format!("the vbmeta is kept at {}, and both checks are set", copy.display()))?;
-                self.app.set_avb(read_avb());
-                self.app.say(&format!("已备份到 {} 并更新两个槽位", copy.display()), now);
-            }
-            Err(e) => {
-                skyward_sys::kmsg(&format!("the vbmeta change failed: {e:#}"))?;
-                self.app.say(&format!("{e:#}"), now);
-            }
-        }
-        Ok(())
-    }
 
     fn filesystem(&mut self, name: &str, action: FsAction, now: u64) -> Result<()> {
         ensure!(self.eraser.is_none() && self.part_worker.is_none(), "work on partitions is under way already");

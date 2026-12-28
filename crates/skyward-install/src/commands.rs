@@ -14,7 +14,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub(crate) mod avbctl;
+pub mod avbctl;
 mod resetprop;
 mod sevenzip;
 mod unzip;

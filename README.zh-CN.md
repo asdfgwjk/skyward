@@ -195,6 +195,18 @@ target/release/skyward-pack recovery \
   --out target/skyward-nezha.img
 ```
 
+### AVB
+
+AVB 页面只读取当前槽位的 vbmeta，只写入当前槽位的标志位；关闭一项校验前会再确认一次，写入前把原镜像留在 `/tmp` 并读回校验。可在内部存储或 U 盘的 `Skyward/vbmeta` 中留长期副本；写回前会重新读取分区，副本的回滚索引低于手机当前值时就拒绝写回。安装页的“刷入后禁用 AVB”会在安装脚本成功结束或更新包安装后，关闭目标槽位的两项校验；系统自己发起的安装不会这样做。
+
+要保留原厂签名的 AVB 尾部（例如给回锁 bootloader 使用），可在构建后移植原厂 recovery 的签名 vbmeta：
+
+```sh
+python3 scripts/transplant-avb.py stock-recovery.img built.img output.img
+```
+
+`scripts/build-plq110.sh` 在设置 `STOCK_AVB=1` 且 `STOCK` 指向原厂 recovery 时也会生成一份 `-stock-avb.img` 镜像。此脚本只替换 vbmeta 与 AVB 尾部，不改动自建的 payload。
+
 测试和代码检查在电脑上运行；只在手机上运行的代码按照手机目标检查：
 
 ```sh

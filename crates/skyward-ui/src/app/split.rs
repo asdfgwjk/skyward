@@ -55,6 +55,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::Filesystems
         | Screen::Filesystem
         | Screen::Avb
+        | Screen::Vbmeta
         | Screen::Partitions
         | Screen::PartExport
         | Screen::Usb

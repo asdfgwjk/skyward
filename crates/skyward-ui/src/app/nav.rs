@@ -511,7 +511,24 @@ impl App {
                 vec![Effect::ReadKoPlace(place, self.state.folder(s).path.clone())]
             }
             Screen::Filesystems => vec![Effect::ReadFilesystems],
-            Screen::Avb => vec![Effect::ReadAvb],
+            Screen::Avb => {
+                self.state.avb = None;
+                self.state.avb_pending = None;
+                self.state.avb_confirming = false;
+                self.state.avb_notice = None;
+                vec![Effect::ReadAvb]
+            }
+            Screen::Vbmeta => {
+                self.state.vbmeta_copies = None;
+                self.state.vbmeta_pending = None;
+                vec![
+                    Effect::FindVbmeta {
+                        storage: self.state.data.storage_open(),
+                        usb: self.state.usb_drive.is_some(),
+                    },
+                    Effect::ReadAvb,
+                ]
+            }
             Screen::Partitions => vec![Effect::ReadPartitions],
             Screen::Wallpaper => {
                 self.state.typing = false;
