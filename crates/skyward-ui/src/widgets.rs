@@ -266,7 +266,8 @@ pub struct Bar<'a> {
     /// Wi-Fi is not the network in use.
     pub cell_speed: Option<(String, &'static str)>,
     /// The data partition, open or not; nothing once it is wiped, when
-    /// there is nothing in it to open.
+    /// there is nothing in it to open. Where the slot is known too, it is
+    /// the shackle and body of one slot-lettered lock.
     pub data: Option<bool>,
     /// The slot the system runs from, on an A/B phone.
     pub slot: Option<&'a str>,
@@ -323,10 +324,10 @@ pub const LOW_BATTERY: u8 = 20;
 
 /// Clock on the left; on the right the battery as the stock status bar draws
 /// it, with a bolt past it while the cable is in, and before it the network
-/// joined and how fast data goes over it, the data partition's lock, the
-/// slot in a tag as the stock bar tags a VPN, and the battery's temperature
-/// in figures over their unit as the stock bar gives a speed. `ink` colours
-/// the clock and every mark but the battery.
+/// joined and how fast data goes over it, the data partition's lock (with the
+/// slot's letter as its body where both are known), and the battery's
+/// temperature in figures over their unit as the stock bar gives a speed.
+/// `ink` colours the clock and every mark but the battery.
 pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
     let m = &t.m;
     let cy = m.status_cy;
@@ -397,15 +398,26 @@ pub fn status_bar(c: &mut Canvas, t: &Theme, f: &Fonts, bar: &Bar, ink: Rgba) {
         icons::glyph(c, icon, right - advance / 2.0, cy, size, ink);
         left = right - advance;
     }
-    if let Some(open) = bar.data {
-        let (art, ox, oy, w) = lock_mark(t, open, left - gap, cy, ink);
-        c.lay(&art, ox, oy, 1.0);
-        left -= gap + w;
-    }
-    if let Some(slot) = bar.slot {
-        let (art, ox, oy, w) = badge(t, f, slot, left - gap, cy, ink);
-        c.lay(&art, ox, oy, 1.0);
-        left -= gap + w;
+    match (bar.data, bar.slot) {
+        // The badge is the lock's body, so the slot and whether the data
+        // partition stands open are one mark rather than two.
+        (Some(open), Some(slot)) => {
+            let (art, ox, oy, w) = slot_lock_mark(t, f, slot, open, left - gap, cy, ink);
+            c.lay(&art, ox, oy, 1.0);
+            left -= gap + w;
+        }
+        (open, slot) => {
+            if let Some(open) = open {
+                let (art, ox, oy, w) = lock_mark(t, open, left - gap, cy, ink);
+                c.lay(&art, ox, oy, 1.0);
+                left -= gap + w;
+            }
+            if let Some(slot) = slot {
+                let (art, ox, oy, w) = badge(t, f, slot, left - gap, cy, ink);
+                c.lay(&art, ox, oy, 1.0);
+                left -= gap + w;
+            }
+        }
     }
     if let Some(tenths) = bar.temp {
         left = speed(c, t, f, &fmt::degrees(tenths), "°C", left - gap, cy, ink);
@@ -561,6 +573,43 @@ fn lock_mark(t: &Theme, open: bool, right: f32, cy: f32, ink: Rgba) -> (Canvas, 
     hole.fill_circle(mid, round, m.dp(KEYHOLE_R_DP), white);
     hole.fill_round_rect(mid - slot_w / 2.0, round, slot_w, slot_h, slot_w / 2.0, white);
     (knock_out(&shape, &hole, ink), ox as i32, oy as i32, w)
+}
+
+// The slot and the data partition's lock as one mark, in dp: the badge
+// becomes the lock's body, the letter is cut out of it as before, and the
+// shackle above it is the lock mark's. The body is taller than the lock's
+// own so the capital still has room; the shackle keeps its rise.
+const SLOT_LOCK_BODY_H_DP: f32 = 9.0;
+const SLOT_LOCK_SHACKLE_W_DP: f32 = 8.5;
+const SLOT_LOCK_MARK_H_DP: f32 = SLOT_LOCK_BODY_H_DP + (LOCK_MARK_H_DP - LOCK_BODY_H_DP);
+
+/// The slot's badge and the data partition's lock in one mark in `ink`: the
+/// badge is the lock's body with `letter` cut out, and the shackle is shut,
+/// or `open` with its right leg out. It ends at `right` on the bar's middle
+/// `cy`: its own canvas, where it goes, and how wide it is.
+fn slot_lock_mark(t: &Theme, f: &Fonts, letter: &str, open: bool, right: f32, cy: f32, ink: Rgba) -> (Canvas, i32, i32, f32) {
+    let m = &t.m;
+    let (w, h, bh, sw) = (m.dp(BADGE_DP), m.dp(SLOT_LOCK_MARK_H_DP), m.dp(SLOT_LOCK_BODY_H_DP), m.dp(LOCK_STROKE_DP));
+    let top = cy - h / 2.0;
+    let (ox, oy) = ((right - w - 1.0).floor(), (top - m.dp(LOCK_RISE_DP) - 1.0).floor());
+    let (cw, ch) = ((right - ox + 1.0).ceil() as u32, (top + h - oy + 1.0).ceil() as u32);
+    let (x, top) = (right - w - ox, top - oy);
+    let (mid, body) = (x + w / 2.0, top + h - bh);
+    let r = (m.dp(SLOT_LOCK_SHACKLE_W_DP) - sw) / 2.0;
+    let crown = top + sw / 2.0 + r - if open { m.dp(LOCK_RISE_DP) } else { 0.0 };
+    let white = Rgba::rgb(255, 255, 255);
+    let mut shape = Canvas::new(cw, ch);
+    shape.fill_convex(&smooth_rect(x, body, w, bh, m.dp(BADGE_BEND_DP)), white);
+    shape.stroke_arc(mid, crown, r, std::f32::consts::PI, std::f32::consts::PI, sw, white);
+    shape.line(mid - r, crown, mid - r, body + sw, sw, white);
+    let foot = if open { crown + m.dp(LOCK_STUB_DP) } else { body + sw };
+    shape.line(mid + r, crown, mid + r, foot, sw, white);
+    // The slot's letter, centred in the body by its ink, as on the badge.
+    let px = m.dp(BADGE_CAP_DP) * 100.0 / f.speed.cap(100.0);
+    let mut cut = Canvas::new(cw, ch);
+    let (l, r) = f.speed.ink_span(letter, px);
+    cut.text(&f.speed, letter, mid - (l + r) / 2.0, body + (bh + m.dp(BADGE_CAP_DP)) / 2.0, px, white, None);
+    (knock_out(&shape, &cut, ink), ox as i32, oy as i32, w)
 }
 
 // The network's marks in the status bar, as the stock one draws them, in
@@ -4169,8 +4218,10 @@ mod tests {
                 _ => marks.push((x, x + 1)),
             }
         }
-        assert_eq!(marks.len(), 6, "speed, temperature, badge, lock, fan and battery: {marks:?}");
-        for k in 0..4 {
+        assert_eq!(marks.len(), 5, "speed, temperature, slot's badge and lock merged, fan and battery: {marks:?}");
+        // The battery's own gap is the wider stock gap; the marks before the
+        // fan all sit 13 pixels from the next.
+        for k in 0..3 {
             let gap = marks[k + 1].0 - marks[k].1;
             assert!((gap as i32 - 13).abs() <= 1, "mark {k} stands 13 pixels short of the next: {marks:?}");
         }
@@ -4218,6 +4269,31 @@ mod tests {
         // The keyhole lets what is behind show through the body.
         let keyhole = body + m.dp(LOCK_BODY_H_DP) * 0.42;
         assert!(alpha(&shut, mid, keyhole) < 30 && alpha(&shut, mid - m.dp(3.0), keyhole) > 200);
+    }
+
+    #[test]
+    fn the_slot_badge_is_the_lock_body_and_its_shackle_still_opens() {
+        let t = Theme::dark(1200, 2608, 3.0);
+        let (m, white, f, cy) = (&t.m, Rgba::rgb(255, 255, 255), crate::font::bundled(), t.m.status_cy);
+        let (shut, _, oy, w) = slot_lock_mark(&t, &f, "B", false, 1000.0, cy, white);
+        let (open, _, _, _) = slot_lock_mark(&t, &f, "B", true, 1000.0, cy, white);
+        assert!((w - m.dp(BADGE_DP)).abs() < 0.1, "the slot's badge is the body's width");
+        let rows = |art: &Canvas| -> Vec<u32> {
+            (0..art.h).filter(|&y| (0..art.w).any(|x| art.data[((y * art.w + x) * 4 + 3) as usize] > 128)).collect()
+        };
+        let (shut_rows, open_rows) = (rows(&shut), rows(&open));
+        assert!((shut_rows.len() as i32 - (m.dp(SLOT_LOCK_MARK_H_DP) as i32)).abs() <= 1, "the badge and its shackle");
+        let middle = oy as f32 + (shut_rows[0] + shut_rows[shut_rows.len() - 1] + 1) as f32 / 2.0;
+        assert!((middle - cy).abs() <= 1.0, "on the bar's middle: {middle}");
+        assert!(((shut_rows[0] - open_rows[0]) as f32 - m.dp(LOCK_RISE_DP)).abs() <= 1.0, "open, the shackle rises");
+        assert_eq!(shut_rows.last(), open_rows.last(), "on the same badge body");
+        // The body is the badge: its letter is cut out of the filled shape.
+        let body = (cy + m.dp(SLOT_LOCK_MARK_H_DP) / 2.0 - m.dp(SLOT_LOCK_BODY_H_DP) - oy as f32) as u32;
+        let bh = m.dp(SLOT_LOCK_BODY_H_DP) as u32;
+        let holes = (body + 3..body + bh - 3)
+            .filter(|&y| (8..shut.w - 8).any(|x| shut.data[((y * shut.w + x) * 4 + 3) as usize] < 64))
+            .count();
+        assert!(holes >= 8, "the slot's letter shows through the lock body: {holes} rows");
     }
 
     #[test]
