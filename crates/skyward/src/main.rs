@@ -1196,14 +1196,17 @@ fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_co
     }
     // A slot may have no logical partitions of its own, as a B slot that
     // never received an update does. The recovery's own system can then
-    // come from the other slot, as it does when OrangeFox carries its own
-    // vendor: that is what gives the recovery an fstab and the key services
-    // for the data partition both slots share. The booted slot itself does
-    // not change, so installs and slot switches still name the active slot.
+    // come from the other slot, which gives it an fstab, the touchscreen
+    // and the phone's details. Its vendor/keymint is not taken from that
+    // slot: the recovery carries OrangeFox's key programs and libraries for
+    // the data partition both slots share. The booted slot itself does not
+    // change, so installs and slot switches still name the active slot.
     let mut system = slot;
+    let mut active_empty = false;
     let mounts = match skyward_vab::mount_partitions(slot) {
         Ok(mounts) if !mounts.partitions.is_empty() => mounts,
         Ok(empty) => {
+            active_empty = true;
             let other = slot.other();
             match skyward_vab::mount_partitions(other) {
                 Ok(their) if !their.partitions.is_empty() => {
@@ -1237,7 +1240,33 @@ fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_co
         skyward_sys::kmsg(&format!("mounted {} on {} ({})", m.partition, m.mount_point.display(), m.filesystem))?;
     }
     let libraries = secure::libraries_or_none();
-    let found = keys::found(system, libraries.as_deref(), &cfg.keys.leave_out);
+    // A slot with no logical partitions has no vendor/keymint of its own.
+    // The recovery carries OrangeFox's key programs for that case; the
+    // other slot's system, where it has one, still supplies the fstab, the
+    // touchscreen and the phone's details. If the embedded tree cannot be
+    // used, the other slot's key services remain the fallback.
+    let found = if active_empty && system != slot {
+        let embedded = keys::extract_embedded().and_then(|root| {
+            let _ = skyward_sys::set_prop("vendor.gatekeeper.is_security_level_spu", "0");
+            let properties = skyward_sys::props("").into_iter().collect();
+            keys::found_embedded(&root, properties, &cfg.keys.leave_out)
+        });
+        match embedded {
+            Ok(found) => {
+                skyward_sys::kmsg(&format!("slot {} uses the embedded vendor/keymint for its keys", slot.letter()))?;
+                Ok(found)
+            }
+            Err(e) => {
+                skyward_sys::kmsg(&format!(
+                    "the embedded vendor/keymint could not be used: {e:#}; using slot {}'s key services",
+                    system.letter()
+                ))?;
+                keys::found(system, libraries.as_deref(), &cfg.keys.leave_out)
+            }
+        }
+    } else {
+        keys::found(system, libraries.as_deref(), &cfg.keys.leave_out)
+    };
     let steps = found.as_ref().ok().and_then(|found| found.steps.as_deref().ok());
     let programs = steps.map(keys::programs).unwrap_or_default();
     // Without them the screen still shows and the keys still work, so this

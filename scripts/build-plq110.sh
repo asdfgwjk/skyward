@@ -212,6 +212,16 @@ set -- recovery \
     --also resources/aera-media/LICENSE.libjpeg-turbo.md:skyward/licenses/aera-media/LICENSE.libjpeg-turbo.md:0644 \
     --also resources/aera-media/README.ijg:skyward/licenses/aera-media/README.ijg:0644 \
     --out "$OUT"
+# The vendor/keymint programs and their libraries, for a slot whose own
+# super has no logical partitions. Extracted into /skyward/embedded at
+# runtime; the fstab is the one the source recovery uses.
+if [ -f resources/vendor-keymint/root.tar.xz ]; then
+    set -- "$@" \
+        --also resources/vendor-keymint/root.tar.xz:skyward/vendor-keymint.tar.xz:0644 \
+        --also resources/vendor-keymint/fstab.qcom:vendor/etc/fstab.qcom:0644 \
+        --also resources/vendor-keymint/README.md:skyward/licenses/vendor-keymint/README.md:0644
+    say "also: embedded vendor/keymint"
+fi
 # The Debian BlueZ and D-Bus userland for the Bluetooth stack, with the
 # libc it was built against, under /lib and /usr of the ramdisk.
 if [ -d resources/bluez/root ]; then
