@@ -196,6 +196,7 @@ set -- recovery \
     --also resources/cellular/libpm_log.so:system/lib64/libpm_log.so:0644 \
     --also resources/cellular/libqcrild_binder_init.so:system/lib64/libqcrild_binder_init.so:0644 \
     --also resources/cellular/skyward-qmi:system/bin/skyward-qmi:0755 \
+    --also resources/cellular/skyward-storage-ready:system/bin/skyward-storage-ready:0755 \
     --also resources/cellular/skyward-radio:system/bin/skyward-radio:0755 \
     --also target/aarch64-linux-android/release/aera-audio-service:system/bin/aera-audio-service:0755 \
     --also resources/aera-audio/aera-audio-bootstrap:system/bin/aera-audio-bootstrap:0755 \

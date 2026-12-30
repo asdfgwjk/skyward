@@ -61,6 +61,8 @@ const QMI_DATA_HOLD: &str = "/skyward/run/qmi-data.hold";
 /// The first data-call probe, built from the installed Android 17 AIDL V3
 /// radio interfaces. It asks each slot to bring up China Mobile's `cmnet`.
 const QMI_DATA: &str = "/system/bin/skyward-qmi";
+/// A read-only probe that waits for the modem's RMTFS and TFTP services.
+const STORAGE_READY: &str = "/system/bin/skyward-storage-ready";
 const CELLULAR_APN: &str = "cmnet";
 /// An optional APN override for the recovery: a property first, then a
 /// file in the recovery root or the radio's persistent folder. The stock
@@ -532,6 +534,40 @@ struct BasebandStart {
     modem_started: bool,
 }
 
+/// Run the storage probe and let it finish, or stop it at the deadline.
+/// A missing or failed probe is not fatal: the caller falls back to the old
+/// fixed wait.
+fn wait_storage_ready(libraries: &str, limit: Duration) -> bool {
+    let mut cmd = Command::new(STORAGE_READY);
+    environment(&mut cmd, libraries);
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            note(&format!("storage readiness probe could not start: {e}"));
+            return false;
+        }
+    };
+    let until = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {}
+            Err(e) => {
+                note(&format!("storage readiness probe could not be watched: {e}"));
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+        if Instant::now() >= until {
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// Start the storage services and modem, then load the rmnet/TIPC modules
 /// and put DMS online with the short-lived init-only helper. This part does
 /// not need /data, so it runs during the boot animation while the lock is
@@ -571,8 +607,30 @@ fn start_baseband(
         }
     }
     note(&format!("storage helpers started ({} ms since worker start)", since.elapsed().as_millis()));
-    std::thread::sleep(Duration::from_secs(2));
-    note(&format!("modem power-on after the storage wait ({} ms since worker start)", since.elapsed().as_millis()));
+    // AERA waits 700 ms, then watches the QRTR directory for RMTFS (14) and
+    // TFTP (4096) before powering the modem.  Do the same instead of always
+    // waiting the old two seconds; if the probe cannot see them, the total
+    // wait still reaches two seconds before the modem is started.
+    let wait_started = Instant::now();
+    std::thread::sleep(Duration::from_millis(700));
+    let ready = {
+        let endpoints = wait_storage_ready(&libraries, Duration::from_millis(1300));
+        let helpers = [PD_MAPPER, RMT_STORAGE, TFTP_SERVER]
+            .iter()
+            .all(|path| services::running(path).is_some());
+        endpoints && helpers
+    };
+    if !ready {
+        let spent = wait_started.elapsed();
+        let total = Duration::from_secs(2);
+        if spent < total {
+            std::thread::sleep(total - spent);
+        }
+    }
+    note(&format!(
+        "modem power-on after the storage wait ({} ms since worker start, ready={ready})",
+        since.elapsed().as_millis()
+    ));
     let sim = data_sim.clamp(1, 2).to_string();
     let state_before = fs::read_to_string(modem_path.join("state")).unwrap_or_default();
     let modem_was_offline = state_before.trim() != "running";
