@@ -841,6 +841,51 @@ impl App {
                 self.state.kernel_su_ko = None;
                 self.refresh();
             }
+            Action::RootManagerInstall | Action::RootManagerRemove => {
+                let remove = action == Action::RootManagerRemove;
+                if self.state.data != Data::Open {
+                    self.say(l.among("请先打开数据分区", "請先開啟資料分割區", "Open the data partition first"), now);
+                    return Vec::new();
+                }
+                let manager = self
+                    .state
+                    .kernel_su
+                    .as_ref()
+                    .and_then(|status| status.as_ref().ok())
+                    .and_then(|status| status.manager.clone());
+                let Some(manager) = manager else {
+                    self.say(l.among("还没有保存的管理器 APK", "還沒有儲存的管理器 APK", "No manager APK has been saved"), now);
+                    return Vec::new();
+                };
+                match super::manager_install::stage(&manager, remove) {
+                    Ok(()) => {
+                        let said = if remove {
+                            l.among(
+                                "管理器将在下一次启动 Android 后卸载",
+                                "管理器將在下一次啟動 Android 後解除安裝",
+                                "The manager will be removed when Android next boots",
+                            )
+                        } else {
+                            l.among(
+                                "管理器将在下一次启动 Android 后安装",
+                                "管理器將在下一次啟動 Android 後安裝",
+                                "The manager will be installed when Android next boots",
+                            )
+                        };
+                        self.say(said, now);
+                    }
+                    Err(why) => {
+                        let said = l.among(
+                            format!("无法安排管理器安装或卸载：{why}"),
+                            format!("無法安排管理器安裝或解除安裝：{why}"),
+                            format!("Could not schedule the manager change: {why}"),
+                        );
+                        self.report(&said, now);
+                    }
+                }
+                self.refresh();
+                return Vec::new();
+            }
             Action::RestoreKernelSu => {
                 if self.state.data != Data::Open {
                     self.say(l.pick(texts::kernel_su::NO_DATA), now);

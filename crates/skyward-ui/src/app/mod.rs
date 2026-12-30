@@ -60,6 +60,7 @@ mod install;
 mod kernel_su;
 mod keys;
 mod lock_slide;
+mod manager_install;
 mod lsp;
 mod magisk;
 mod manager;
@@ -950,6 +951,10 @@ pub enum Action {
     /// Write the stock boot image back where KernelSU's record says it
     /// came from.
     RestoreKernelSu,
+    /// Install the saved root manager APK on the next Android boot.
+    RootManagerInstall,
+    /// Remove the installed root manager app on the next Android boot.
+    RootManagerRemove,
     /// Write the stock boot image back where Magisk's record says it came
     /// from.
     RestoreMagisk,

@@ -234,6 +234,20 @@ mod tests {
     }
 
     #[test]
+    fn the_root_page_offers_manager_install_and_removal_when_an_apk_is_saved() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.manager = Some("/sdcard/Download/Skyward/KernelSU.apk".into());
+        st.provider = Some("KernelSU".into());
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerInstall));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove));
+    }
+
+    #[test]
     fn the_root_manager_patches_the_provider_and_slot_chosen_after_a_second_tap() {
         let mut app = App::new(Screen::Root, W, H, PPD);
         let mut st = status();

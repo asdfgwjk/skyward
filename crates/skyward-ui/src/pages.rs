@@ -3466,17 +3466,44 @@ pub fn root(cx: &Ctx) -> Frame {
             ),
         ];
         y = widgets::info_card(&mut c, t, f, y, &facts);
-        y = widgets::footnote(
-            &mut c,
-            t,
-            f,
-            y,
-            l.among(
-                "管理器 APK 保存在内部存储；安装和卸载由 Android 完成。",
-                "管理器 APK 儲存在內部儲存；安裝和解除安裝由 Android 完成。",
-                "The manager APK is kept in internal storage; Android installs and removes it.",
-            ),
-        );
+        if st.manager.is_some() {
+            let install_label = if st.provider.is_some() {
+                l.among("重新安装管理器", "重新安裝管理器", "Reinstall manager")
+            } else {
+                l.among("安装管理器", "安裝管理器", "Install manager")
+            };
+            let button = widgets::button(&mut c, t, f, y, install_label);
+            out.push(Hit { rect: button, action: Action::RootManagerInstall });
+            y = button.y + button.h + m.card_gap;
+            if st.provider.is_some() {
+                let button = widgets::button(&mut c, t, f, y, l.among("卸载管理器", "解除安裝管理器", "Remove manager"));
+                out.push(Hit { rect: button, action: Action::RootManagerRemove });
+                y = button.y + button.h + m.card_gap;
+            }
+            y = widgets::footnote(
+                &mut c,
+                t,
+                f,
+                y,
+                l.among(
+                    "安装或卸载会在下一次启动 Android 后完成。",
+                    "安裝或解除安裝會在下一次啟動 Android 後完成。",
+                    "Installation or removal happens when Android next boots.",
+                ),
+            );
+        } else {
+            y = widgets::footnote(
+                &mut c,
+                t,
+                f,
+                y,
+                l.among(
+                    "还没有保存的管理器 APK；修补内核后会保存官方管理器。",
+                    "還沒有儲存的管理器 APK；修補核心後會儲存官方管理器。",
+                    "No manager APK has been saved yet; patching the kernel saves the official one.",
+                ),
+            );
+        }
     } else if s.kernel_su.is_none() {
         y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::READING));
     }
