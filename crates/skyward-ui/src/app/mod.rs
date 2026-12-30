@@ -761,6 +761,8 @@ pub enum Action {
     NewFile,
     /// Tick the entry at this place in the folder, or take its tick away.
     TickEntry(usize),
+    /// Clear the PIN or password typed on the decrypt page.
+    ClearCode,
     /// Tick every entry of the folder, or none once all are.
     TickAll,
     /// Pick the entries ticked to copy or move, and look for where they

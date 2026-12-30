@@ -2808,14 +2808,95 @@ pub fn keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: 
     keys
 }
 
+/// What a key of the decrypt page's PIN pad does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinKey {
+    Digit(char),
+    /// Take the whole PIN typed so far away.
+    Clear,
+    Backspace,
+}
+
+/// The PIN pad's keys, smaller than a lock screen's code pad so the unlock
+/// button and the way off the page fit under it.
+const PIN_KEY_DP: f32 = 64.0;
+const PIN_GAP_X_DP: f32 = 34.0;
+const PIN_GAP_Y_DP: f32 = 16.0;
+const PIN_TOP_DP: f32 = 8.0;
+
+/// How tall the decrypt page's PIN pad is.
+pub fn pin_keypad_height(t: &Theme) -> f32 {
+    t.m.dp(PIN_TOP_DP + 4.0 * PIN_KEY_DP + 3.0 * PIN_GAP_Y_DP)
+}
+
+/// The decrypt page's PIN pad: 1 to 9, a clear word, 0, and the key that
+/// erases the last digit. Returns where each key answers a touch.
+pub fn pin_keypad(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, pressed: Option<Cap>) -> Vec<(Rect, PinKey)> {
+    let m = &t.m;
+    let (size, gx, gy) = (m.dp(PIN_KEY_DP), m.dp(PIN_GAP_X_DP), m.dp(PIN_GAP_Y_DP));
+    let left = (m.w as f32 - (3.0 * size + 2.0 * gx)) / 2.0;
+    let keys = [
+        PinKey::Digit('1'),
+        PinKey::Digit('2'),
+        PinKey::Digit('3'),
+        PinKey::Digit('4'),
+        PinKey::Digit('5'),
+        PinKey::Digit('6'),
+        PinKey::Digit('7'),
+        PinKey::Digit('8'),
+        PinKey::Digit('9'),
+        PinKey::Clear,
+        PinKey::Digit('0'),
+        PinKey::Backspace,
+    ];
+    let mut out = Vec::with_capacity(keys.len());
+    for (i, key) in keys.into_iter().enumerate() {
+        let (row, col) = (i / 3, i % 3);
+        let r = Rect::new(left + col as f32 * (size + gx), top + m.dp(PIN_TOP_DP) + row as f32 * (size + gy), size, size);
+        out.push((r, key));
+    }
+    for (r, key) in &out {
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        match key {
+            PinKey::Digit(ch) => {
+                let cap = Cap::Char(*ch);
+                let base = t.pal.card;
+                let fill = if pressed == Some(cap) { mix(base, t.pal.text, 0.16) } else { base };
+                c.fill_circle(cx, cy, r.w / 2.0, fill);
+                c.text_center(&f.heading, &ch.to_string(), cx, cy, m.dp(32.0), t.pal.text);
+            }
+            PinKey::Clear => {
+                c.text_center_in(&f.heading, l.among("清除", "清除", "Clear"), cx, cy, m.row_title_px, t.pal.text, r.w);
+            }
+            PinKey::Backspace => {
+                let sw = m.dp(1.8);
+                let (h, w) = (m.dp(8.0), m.dp(11.0));
+                c.line(cx - w, cy, cx - w + m.dp(6.0), cy - h, sw, t.pal.text);
+                c.line(cx - w + m.dp(6.0), cy - h, cx + w, cy - h, sw, t.pal.text);
+                c.line(cx + w, cy - h, cx + w, cy + h, sw, t.pal.text);
+                c.line(cx + w, cy + h, cx - w + m.dp(6.0), cy + h, sw, t.pal.text);
+                c.line(cx - w + m.dp(6.0), cy + h, cx - w, cy, sw, t.pal.text);
+                c.line(cx - m.dp(1.0), cy - m.dp(3.5), cx + m.dp(5.0), cy + m.dp(3.5), sw, t.pal.text);
+                c.line(cx + m.dp(5.0), cy - m.dp(3.5), cx - m.dp(1.0), cy + m.dp(3.5), sw, t.pal.text);
+            }
+        }
+    }
+    out
+}
+
 /// The code typed so far, as a dot for each character. Nothing is drawn
 /// for a code not started.
 pub fn code_dots(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, typed: usize) {
+    code_dots_in(c, t, cx, cy, typed, t.pal.accent);
+}
+
+/// [`code_dots`] in `color`.
+pub fn code_dots_in(c: &mut Canvas, t: &Theme, cx: f32, cy: f32, typed: usize, color: Rgba) {
     let m = &t.m;
     let pitch = m.dp(26.0);
     let left = cx - (typed.saturating_sub(1) as f32) * pitch / 2.0;
     for i in 0..typed {
-        c.fill_circle(left + i as f32 * pitch, cy, m.dp(7.0), t.pal.accent);
+        c.fill_circle(left + i as f32 * pitch, cy, m.dp(7.0), color);
     }
 }
 

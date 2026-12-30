@@ -29,7 +29,7 @@ use crate::term::{self, Term};
 use crate::texts;
 use crate::theme::{Theme, ThemeKind};
 use crate::widgets::{
-    self, Caption, Detail, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail,
+    self, Cap, Caption, Detail, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail,
 };
 use skyward_info::{build_number, DeviceInfo, VERSION};
 use skyward_install::{Outcome, Place as FlashPlace, Reflash, Refusal, Stage};
@@ -4828,7 +4828,13 @@ pub fn specs(cx: &Ctx) -> Frame {
 pub fn decrypt(cx: &Ctx) -> Frame {
     let (c, l) = (page(cx), cx.state.lang);
     match &cx.state.data {
-        Data::Locked { user, keys, checking } => code(cx, c, *user, *keys, *checking),
+        Data::Locked { user, keys, checking } => {
+            if *keys == Keys::Digits {
+                pin_code(cx, c, *user, *checking)
+            } else {
+                code(cx, c, *user, *keys, *checking)
+            }
+        }
         Data::Closed | Data::Opening => data_status(
             cx,
             c,
@@ -4892,6 +4898,96 @@ fn data_status(cx: &Ctx, mut c: Canvas, icon: Icon, title: &str, note: Option<&s
     let leave = l.pick(if matches!(cx.state.data, Data::Open | Data::Erased) { texts::common::DONE } else { texts::decrypt::NOT_NOW });
     c.text_center(&f.heading, leave, x, leave_cy, m.row_title_px, t.pal.accent);
     out.push(Hit { rect: Rect::new(x - m.dp(80.0), leave_cy - m.dp(24.0), m.dp(160.0), m.dp(48.0)), action: Action::Skip });
+    Frame { header: false, ..Frame::new(t, c, out, l.pick(texts::page::DECRYPT), 0.0) }
+}
+
+/// The decrypt page for a PIN: a lock over the title, the keypad clear of
+/// an unlock button, and the ways off the page under it, as AERA lays it
+/// out. The code stays on the dots while it is checked.
+fn pin_code(cx: &Ctx, mut c: Canvas, user: u32, checking: bool) -> Frame {
+    use crate::app::TurnedDown;
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let x = m.w as f32 / 2.0;
+    // A taller page, as the phone's is, keeps the PIN block lower in it, as
+    // AERA does; the shorter test page keeps the whole block in view.
+    let shift = ((m.h as f32 - m.dp(800.0)) * 0.5).max(0.0);
+    let mut out = Vec::new();
+    let title = if user == 0 {
+        l.among("解锁您的存储", "解鎖您的儲存", "Unlock your storage").to_string()
+    } else {
+        l.among(format!("解锁用户 {user} 的存储"), format!("解鎖使用者 {user} 的儲存"), format!("Unlock user {user}'s storage"))
+    };
+    let subtitle = if user == 0 {
+        l.among("使用手机 PIN 码继续。", "使用手機 PIN 碼繼續。", "Use your phone PIN to continue.").to_string()
+    } else {
+        l.among(format!("使用用户 {user} 的 PIN 码继续。"), format!("使用使用者 {user} 的 PIN 碼繼續。"), format!("Use user {user}'s PIN to continue."))
+    };
+    let held_off = matches!(s.turned_down, Some(TurnedDown::Wait { .. }));
+    let takes = !checking && !held_off;
+    let badge = m.dp(42.0);
+    let badge_y = m.dp(84.0) + shift;
+    c.fill_round_rect(x - badge / 2.0, badge_y - badge / 2.0, badge, badge, m.dp(12.0), t.pal.accent);
+    icons::glyph(&mut c, Icon::Lock, x, badge_y, m.dp(26.0), Rgba::rgb(255, 255, 255));
+    let room = m.w as f32 - m.title_x * 2.0;
+    let more = widgets::centred(&mut c, &f.heading, &title, x, m.dp(130.0) + shift, m.dp(24.0), m.dp(TITLE_PITCH), t.pal.text, room);
+    let more = more + widgets::centred(&mut c, &f.body, &subtitle, x, m.dp(166.0) + shift + more, m.sub_px, m.sub_pitch, t.pal.subtitle, room);
+    widgets::code_dots_in(&mut c, t, x, m.dp(208.0) + shift + more, s.code.chars().count(), t.pal.text);
+    let (status, ink) = match s.turned_down {
+        _ if checking => (
+            Some(l.among("正在解锁并准备 /data...", "正在解鎖並準備 /data...", "Unlocking and preparing /data...").to_string()),
+            t.pal.subtitle,
+        ),
+        Some(TurnedDown::Wrong) => (Some(l.among("PIN 码错误", "PIN 碼錯誤", "Wrong PIN").to_string()), t.pal.danger),
+        Some(TurnedDown::Later) => (Some(l.pick(texts::decrypt::TRY_LATER).to_string()), t.pal.danger),
+        Some(TurnedDown::Wait { left, .. }) => (Some(texts::decrypt::retry_in(l, left)), t.pal.danger),
+        None => (None, t.pal.subtitle),
+    };
+    if let Some(status) = &status {
+        c.text_center(&f.body, status, x, m.dp(234.0) + shift + more, m.sub_px, ink);
+    }
+    let keypad_top = m.dp(262.0) + shift + more;
+    let caps = widgets::pin_keypad(&mut c, t, f, l, keypad_top, s.key_held());
+    if takes {
+        for (rect, key) in caps {
+            let action = match key {
+                widgets::PinKey::Digit(ch) => Action::Type(Cap::Char(ch)),
+                widgets::PinKey::Clear => Action::ClearCode,
+                widgets::PinKey::Backspace => Action::Type(Cap::Backspace),
+            };
+            out.push(Hit { rect, action });
+        }
+    }
+    if held_off {
+        widgets::resting(&mut c, t, Rect::new(0.0, keypad_top, m.w as f32, widgets::pin_keypad_height(t)));
+    }
+    let button_top = keypad_top + widgets::pin_keypad_height(t) + m.dp(12.0);
+    let button = if checking {
+        widgets::button(&mut c, t, f, button_top, l.among("正在解锁...", "正在解鎖...", "Unlocking..."))
+    } else {
+        widgets::button(&mut c, t, f, button_top, l.among("解锁", "解鎖", "Unlock"))
+    };
+    widgets::chevron(&mut c, t, button.x + button.w - m.dp(22.0), button.y + button.h / 2.0, Rgba::rgb(255, 255, 255));
+    if takes {
+        out.push(Hit { rect: button, action: Action::Type(Cap::Enter) });
+    }
+    let skip_cy = button.y + button.h + m.dp(30.0);
+    c.text_center(&f.heading, l.among("暂时跳过", "暫時跳過", "Skip for now"), x, skip_cy, m.row_title_px, t.pal.text);
+    out.push(Hit { rect: Rect::new(x - m.dp(80.0), skip_cy - m.dp(24.0), m.dp(160.0), m.dp(48.0)), action: Action::Skip });
+    c.text_center(
+        &f.body,
+        l.among("跳过会保持内部存储锁定。", "跳過會保持內部儲存鎖定。", "Skipping keeps internal storage locked."),
+        x,
+        skip_cy + m.dp(40.0),
+        m.sub_px,
+        t.pal.subtitle,
+    );
+    if takes {
+        let row = widgets::list(&mut c, t, f, skip_cy + m.dp(66.0), &[
+            Row::new(l.pick(texts::page::REMEMBER_PASSWORD)).trail(Trail::Switch(s.remember_password)),
+        ]);
+        out.extend(hits(&row.rows, &[Action::Toggle(Switch::RememberPassword)]));
+    }
     Frame { header: false, ..Frame::new(t, c, out, l.pick(texts::page::DECRYPT), 0.0) }
 }
 

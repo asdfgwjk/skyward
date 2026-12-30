@@ -126,6 +126,7 @@ impl App {
     /// length of is counted down, with nothing entered meanwhile. Any other
     /// failure is shown as it says itself.
     pub fn unlock_failed(&mut self, why: NotUnlocked, now: u64) {
+        self.state.code.clear();
         if let Data::Locked { checking, .. } = &mut self.state.data {
             *checking = false;
         }
@@ -346,10 +347,11 @@ mod tests {
         assert_eq!(app.state.code, "123");
         let fx = tap(&mut app, &f, &i, Action::Type(Cap::Enter));
         assert_eq!(fx, vec![Effect::Unlock { user: 0, code: "123".into() }]);
-        assert_eq!(app.state.code, "", "what was typed is gone once it is sent");
+        assert_eq!(app.state.code, "123", "the dots stay while the code is checked");
         assert_eq!(app.state.data, Data::Locked { user: 0, keys: Keys::Digits, checking: true });
         assert!(!keys_shown(&mut app, &f, &i), "nothing more is taken while it is checked");
         app.unlock_failed(NotUnlocked::Failed("KeyMint is not running".into()), 0);
+        assert!(app.state.code.is_empty(), "a failed try clears what was typed");
         assert!(keys_shown(&mut app, &f, &i), "not opened, it is asked for again");
         assert_eq!(app.toast.as_ref().map(|t| t.0.as_str()), Some("KeyMint 未运行"), "with why, as the failure says itself");
         assert_eq!((app.deadline(0), app.state.turned_down), (Some(TOAST_MS), None));
@@ -387,7 +389,9 @@ mod tests {
             // what went wrong.
             let said = |app: &mut App| {
                 let t = app.theme();
-                let rows = (t.m.dp(150.0) as usize * W as usize * 4)..(t.m.dp(182.0) as usize * W as usize * 4);
+                // The PIN page says it under the dots; a password's page says
+                // it under the title. Either way it is in this band.
+                let rows = (t.m.dp(150.0) as usize * W as usize * 4)..(t.m.dp(320.0) as usize * W as usize * 4);
                 let danger = [t.pal.danger.r, t.pal.danger.g, t.pal.danger.b, 255];
                 app.whole_frame(&f, &i).canvas.data[rows].as_chunks::<4>().0.contains(&danger)
             };
@@ -567,6 +571,35 @@ mod tests {
         assert!(keys_shown(&mut app, &f, &i), "with no end to count to, the keypad stays");
         tap_at(&mut app, &f, &i, Action::Type(Cap::Char('2')), 2000);
         assert_eq!(app.state.turned_down, None);
+    }
+
+    #[test]
+    fn the_pin_page_clears_and_unlocks_with_its_button() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.data_waiting(Some((0, Keys::Digits)));
+        let fr = app.frame(&f, &i);
+        assert!(fr.hits.iter().any(|h| h.action == Action::ClearCode), "the clear key is on the pad");
+        assert!(fr.hits.iter().any(|h| h.action == Action::Type(Cap::Backspace)), "the delete key is on the pad");
+        assert!(fr.hits.iter().any(|h| h.action == Action::Type(Cap::Enter)), "the unlock button is under it");
+        assert!(fr.hits.iter().any(|h| h.action == Action::Skip), "and a way off the page under that");
+        assert!(fr.hits.iter().any(|h| h.action == Action::Toggle(Switch::RememberPassword)), "the remembered password stays available");
+        for ch in "12".chars() {
+            tap(&mut app, &f, &i, Action::Type(Cap::Char(ch)));
+        }
+        tap(&mut app, &f, &i, Action::ClearCode);
+        assert_eq!(app.state.code, "", "clear takes the whole PIN away");
+        for ch in "345".chars() {
+            tap(&mut app, &f, &i, Action::Type(Cap::Char(ch)));
+        }
+        assert_eq!(tap(&mut app, &f, &i, Action::Type(Cap::Enter)), vec![Effect::Unlock { user: 0, code: "345".into() }]);
+        assert_eq!(app.state.code, "345", "the dots stay while the code is checked");
+        let fr = app.frame(&f, &i);
+        assert!(!fr.hits.iter().any(|h| h.action == Action::Toggle(Switch::RememberPassword)), "the switch goes while the code is checked");
+        assert!(!keys_shown(&mut app, &f, &i), "no more keys are taken meanwhile");
+        app.unlock_failed(NotUnlocked::Wrong, 1000);
+        assert!(app.state.code.is_empty(), "a failed try clears the dots");
+        assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Toggle(Switch::RememberPassword)), "and the switch comes back");
     }
 
     #[test]

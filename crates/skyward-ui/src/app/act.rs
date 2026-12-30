@@ -1266,6 +1266,14 @@ impl App {
             }
             // A key let go once the screen lock takes nothing types nothing.
             Action::Type(_) if self.screen() == Screen::Decrypt && !self.lock_takes() => {}
+            Action::ClearCode => {
+                if self.screen() == Screen::Decrypt {
+                    self.state.code.clear();
+                    self.entering();
+                    self.refresh();
+                }
+                return Vec::new();
+            }
             Action::Type(cap) if self.screen() == Screen::BrowserPage => return self.browser_typed(cap),
             Action::Type(cap) if self.screen() == Screen::Terminal => return self.term_typed(cap),
             Action::Type(cap) if self.screen() == Screen::Editor => self.edit_typed(cap),
@@ -2022,7 +2030,9 @@ impl App {
                 },
                 Screen::Decrypt if self.state.code.is_empty() => self.say(l.pick(texts::toast::ENTER_LOCK), now),
                 Screen::Decrypt => {
-                    let code = std::mem::take(&mut self.state.code);
+                    // The dots stay while the code is checked, as the phone
+                    // shows how many digits it has; a failed try clears it.
+                    let code = self.state.code.clone();
                     return self.unlock(code);
                 }
                 // A name the folder cannot take is turned down here, in

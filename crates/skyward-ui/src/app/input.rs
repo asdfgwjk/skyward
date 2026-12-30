@@ -425,7 +425,15 @@ impl App {
                 let row = hit
                     .filter(|&(a, r)| self.frame.as_ref().is_some_and(|fr| fr.hits.contains(&Hit { rect: r, action: a })))
                     .filter(|&(a, r)| {
-                        row_wide(&t, r) && !matches!(a, Action::Open(Screen::Search) | Action::Confirm(_) | Action::TypeInto(_) | Action::Edit(_))
+                        row_wide(&t, r)
+                            && !matches!(
+                                a,
+                                Action::Open(Screen::Search)
+                                    | Action::Confirm(_)
+                                    | Action::TypeInto(_)
+                                    | Action::Edit(_)
+                                    | Action::Type(Cap::Enter)
+                            )
                     })
                     .map(|(_, r)| r);
                 // A finger held on a control center tile turns the panel
