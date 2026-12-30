@@ -75,6 +75,16 @@ impl App {
                         let dt = now.saturating_sub(at).max(1) as f32 / 1000.0;
                         (self.lock_away - was) / dt > h * FLING
                     });
+                    if (self.lock_away > h * KEEP || fast) && self.state.lock_credential.is_some() {
+                        // The gesture reaches the credential page rather than
+                        // putting the lock away.
+                        self.lock_away = 0.0;
+                        self.lock_drag = None;
+                        self.lock_last = None;
+                        self.lock_slide = None;
+                        self.dirty = true;
+                        return self.act(Action::Back, now);
+                    }
                     let to = if self.lock_away > h * KEEP || fast { h } else { 0.0 };
                     self.lock_slide = Some(LockSlide { from: self.lock_away, to, at: now });
                     self.lock_last = None;
@@ -98,6 +108,13 @@ impl App {
         if q >= 1.0 {
             self.lock_slide = None;
             if slide.to >= h {
+                if self.state.lock_credential.is_some() {
+                    self.lock_away = 0.0;
+                    self.lock_drag = None;
+                    self.dirty = true;
+                    self.act(Action::Back, now);
+                    return true;
+                }
                 // The page under the lock is the page again.
                 if self.stack.len() > 1 {
                     self.stack.pop();

@@ -249,6 +249,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::Lock => lock(cx),
         Screen::LockSettings => lock_settings(cx),
         Screen::LockOwner => lock_owner(cx),
+        Screen::LockCredential => lock_credential(cx),
         Screen::Root => root(cx),
         Screen::KernelSu => kernel_su(cx),
         Screen::KernelSuKmi => kernel_su_kmi(cx),
@@ -4746,6 +4747,45 @@ pub fn lock_settings(cx: &Ctx) -> Frame {
                 out.push(Hit { rect: card.track, action: Action::Slider(Slider::LockAodBrightness) });
                 y = card.bottom + m.card_gap;
             }
+            y = widgets::section(&mut c, t, f, y, l.among("屏幕锁", "螢幕鎖", "Screen lock"));
+            let status = match &s.lock_credential {
+                Some(credential) => match credential.kind {
+                    crate::lock::LockKind::Pin => l.among("已启用 AERA PIN", "已啟用 AERA PIN", "AERA PIN enabled").to_string(),
+                    crate::lock::LockKind::Password => l.among("已启用 AERA 密码", "已啟用 AERA 密碼", "AERA password enabled").to_string(),
+                },
+                None => l.among("未设置 AERA PIN 或密码", "未設定 AERA PIN 或密碼", "No AERA PIN or password set").to_string(),
+            };
+            y = widgets::footnote(&mut c, t, f, y, &status);
+            let mut rows: Vec<Row> = Vec::new();
+            let mut acts: Vec<Action> = Vec::new();
+            if s.lock_credential.is_some() {
+                rows.push(Row::new(l.among("改为 PIN", "改為 PIN", "Change to PIN")));
+                acts.push(Action::LockAsk(crate::lock::LockAskKind::SetPin));
+                rows.push(Row::new(l.among("改为密码", "改為密碼", "Change to password")));
+                acts.push(Action::LockAsk(crate::lock::LockAskKind::SetPassword));
+                rows.push(Row::new(l.among("移除屏幕锁", "移除螢幕鎖", "Remove screen lock")).tint(t.pal.danger));
+                acts.push(Action::LockAsk(crate::lock::LockAskKind::Remove));
+            } else {
+                rows.push(Row::new(l.among("设置 PIN", "設定 PIN", "Set PIN")));
+                acts.push(Action::LockAsk(crate::lock::LockAskKind::SetPin));
+                rows.push(Row::new(l.among("设置密码", "設定密碼", "Set password")));
+                acts.push(Action::LockAsk(crate::lock::LockAskKind::SetPassword));
+            }
+            let security = widgets::list(&mut c, t, f, y, &rows);
+            out.extend(hits(&security.rows, &acts));
+            y = security.bottom;
+            y = widgets::footnote(
+                &mut c,
+                t,
+                f,
+                y,
+                l.among(
+                    "AERA 屏幕锁独立于 Android 锁屏；每次唤醒锁屏都需要它。忘记后需要清除 /metadata 中的 Skyward 设置。",
+                    "AERA 螢幕鎖獨立於 Android 鎖屏；每次喚醒鎖屏都需要它。忘記後需要清除 /metadata 中的 Skyward 設定。",
+                    "The AERA screen lock is separate from Android's and is asked for every time the lock wakes. Forgetting it needs the Skyward settings in /metadata cleared.",
+                ),
+            );
+            y += m.card_gap;
             let owner = if s.lock_skin.owner.trim().is_empty() {
                 l.among("没有机主文字", "沒有機主文字", "No owner text").to_string()
             } else {
@@ -4806,6 +4846,119 @@ pub fn lock_owner(cx: &Ctx) -> Frame {
         caret: s.typing.then_some(caret),
         text_field: Some(field),
         ..Frame::new(t, fit(c, t, y), out, l.among("机主文字", "機主文字", "Owner text"), top)
+    }
+}
+
+/// The title of a question on the AERA screen lock's page.
+fn lock_ask_title(l: crate::Lang, ask: &crate::lock::LockAsk) -> String {
+    match ask.kind {
+        crate::lock::LockAskKind::Verify => l.among("解锁 AERA", "解鎖 AERA", "Unlock AERA").to_string(),
+        crate::lock::LockAskKind::Remove => l.among("移除 AERA 屏幕锁", "移除 AERA 螢幕鎖", "Remove AERA screen lock").to_string(),
+        crate::lock::LockAskKind::SetPin => {
+            if ask.existing {
+                l.among("更改 AERA PIN", "變更 AERA PIN", "Change AERA PIN").to_string()
+            } else {
+                l.among("设置 AERA PIN", "設定 AERA PIN", "Set AERA PIN").to_string()
+            }
+        }
+        crate::lock::LockAskKind::SetPassword => {
+            if ask.existing {
+                l.among("更改 AERA 密码", "變更 AERA 密碼", "Change AERA password").to_string()
+            } else {
+                l.among("设置 AERA 密码", "設定 AERA 密碼", "Set AERA password").to_string()
+            }
+        }
+    }
+}
+
+/// What the credential page asks for at this step.
+fn lock_ask_prompt(l: crate::Lang, ask: &crate::lock::LockAsk) -> String {
+    if ask.current() {
+        return match ask.kind {
+            crate::lock::LockAskKind::Verify => l.among("输入 AERA PIN 或密码。", "輸入 AERA PIN 或密碼。", "Enter the AERA PIN or password.").to_string(),
+            crate::lock::LockAskKind::Remove => l
+                .among("输入当前 AERA PIN 或密码以移除屏幕锁。", "輸入目前 AERA PIN 或密碼以移除螢幕鎖。", "Enter the current AERA PIN or password to remove the screen lock.")
+                .to_string(),
+            _ => l.among("先输入当前 AERA PIN 或密码。", "先輸入目前 AERA PIN 或密碼。", "Enter the current AERA PIN or password first.").to_string(),
+        };
+    }
+    if ask.confirm() {
+        return l.among("再次输入以确认。", "再次輸入以確認。", "Enter it again to confirm.").to_string();
+    }
+    match ask.kind {
+        crate::lock::LockAskKind::SetPin => l.among("输入新的 PIN（4 到 16 位数字）。", "輸入新的 PIN（4 到 16 位數字）。", "Enter a new PIN of 4 to 16 digits.").to_string(),
+        crate::lock::LockAskKind::SetPassword => l
+            .among("输入新的密码（6 到 128 个字符）。", "輸入新的密碼（6 到 128 個字元）。", "Enter a new password of 6 to 128 characters.")
+            .to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The button that submits the credential page's question.
+fn lock_ask_button(l: crate::Lang, ask: &crate::lock::LockAsk) -> String {
+    match ask.kind {
+        crate::lock::LockAskKind::Verify => l.among("解锁", "解鎖", "Unlock").to_string(),
+        crate::lock::LockAskKind::Remove => l.among("移除", "移除", "Remove").to_string(),
+        crate::lock::LockAskKind::SetPin | crate::lock::LockAskKind::SetPassword => {
+            if ask.current() {
+                l.among("继续", "繼續", "Continue").to_string()
+            } else if ask.confirm() {
+                l.among("确认", "確認", "Confirm").to_string()
+            } else {
+                l.among("下一步", "下一步", "Next").to_string()
+            }
+        }
+    }
+}
+
+/// The AERA screen lock's own page: the PIN or password question, a field
+/// that keeps what is typed hidden, and the button that answers it.
+pub fn lock_credential(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let top = m.content_top;
+    let mut out = Vec::new();
+    let Some(ask) = s.lock_ask.as_ref() else {
+        return Frame::new(t, c, out, l.among("AERA 屏幕锁", "AERA 螢幕鎖", "AERA screen lock"), top);
+    };
+    let title = lock_ask_title(l, ask);
+    let mut y = widgets::footnote(&mut c, t, f, top, &lock_ask_prompt(l, ask));
+    let shown = "•".repeat(ask.entry.chars().count());
+    let typed = typing_text(s, &shown, s.typing);
+    let at = if s.typing { s.caret + s.composing.chars().count() } else { shown.chars().count() };
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, y, &typed, at);
+    let field = Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, m.dp(56.0));
+    out.push(Hit { rect: field, action: Action::TypeInto(Field::LockCredential) });
+    y = below + m.card_gap;
+    let button_label = lock_ask_button(l, ask);
+    let button = widgets::button(&mut c, t, f, y, &button_label);
+    out.push(Hit { rect: button, action: Action::LockAskSubmit });
+    y = button.y + button.h;
+    if let Some(error) = &ask.error {
+        y = widgets::footnote(&mut c, t, f, y, error);
+    }
+    let note = match ask.kind {
+        crate::lock::LockAskKind::Verify => l
+            .among("AERA 屏幕锁独立于 Android 锁屏。", "AERA 螢幕鎖獨立於 Android 鎖屏。", "The AERA screen lock is separate from Android's.")
+            .to_string(),
+        crate::lock::LockAskKind::Remove => l.among("移除后，锁屏将直接上滑打开。", "移除後，鎖屏將直接上滑開啟。", "After removal, swiping the lock opens it directly.").to_string(),
+        _ => l
+            .among(
+                "请记住这个 PIN/密码。忘记后需要清除 /metadata 中的 Skyward 设置。",
+                "請記住這個 PIN/密碼。忘記後需要清除 /metadata 中的 Skyward 設定。",
+                "Remember this PIN/password. Forgetting it needs the Skyward settings in /metadata cleared.",
+            )
+            .to_string(),
+    };
+    y = widgets::footnote(&mut c, t, f, y, &note);
+    if s.typing {
+        keyboard_hits(&mut c, t, f, s, &button_label, &mut out);
+    }
+    Frame {
+        caret: s.typing.then_some(caret),
+        text_field: Some(field),
+        ..Frame::new(t, fit(c, t, y), out, title, top)
     }
 }
 

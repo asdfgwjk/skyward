@@ -203,6 +203,8 @@ pub enum Screen {
     /// The owner's words, edited on a page of their own so the keyboard
     /// has room.
     LockOwner,
+    /// The AERA screen lock's question: unlock, set, change or remove.
+    LockCredential,
     /// The root the phone runs, and which one patches a new slot's boot.
     Root,
     /// KernelSU's page: what the phone runs, the KMI to write, and the
@@ -612,6 +614,10 @@ pub enum Action {
     LockAnimation(usize),
     /// Put the lock editor's open tab back as it starts.
     LockReset,
+    /// Open the AERA screen lock's credential page for this action.
+    LockAsk(crate::lock::LockAskKind),
+    /// Submit the AERA screen lock's current question.
+    LockAskSubmit,
     /// Take the wallpaper at that place in the folder's list.
     WallpaperPick(usize),
     /// Turn the wallpaper page to another page of the pictures.
@@ -2547,6 +2553,20 @@ impl App {
         if !unlock_first && !lock_over_decrypt {
             return;
         }
+        // With the AERA screen lock set, what opens below it does not open
+        // the lock: the page that was the unlock page becomes home, and
+        // the lock (and a credential question above it) stays.
+        let protected = self.state.lock_credential.is_some() && self.stack.iter().any(|(screen, ..)| *screen == Screen::Lock);
+        if protected && lock_over_decrypt {
+            if let Some((screen, ..)) = self.stack.first_mut()
+                && *screen == Screen::Decrypt
+            {
+                *screen = Screen::Home;
+            }
+            self.lock_under = Some((Screen::Home, 0.0));
+            self.lock_under_canvas = None;
+            return;
+        }
         self.stack.clear();
         self.stack.push((Screen::Home, 0.0, Focus::Unset));
         self.clear_lock();
@@ -2573,6 +2593,13 @@ impl App {
             self.lock_away = 0.0;
             self.lock_drag = None;
             self.lock_slide = None;
+            return;
+        }
+        if self.screen() == Screen::LockCredential
+            && self.state.lock_ask.as_ref().is_some_and(|ask| ask.kind == crate::lock::LockAskKind::Verify)
+        {
+            // The credential page is the lock screen's own gate; it stays
+            // where it is when the panel comes back.
             return;
         }
         if self.screen() == Screen::Control {

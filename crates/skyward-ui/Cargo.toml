@@ -31,6 +31,9 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 # The settings are kept between starts as a JSON file.
 serde = { workspace = true }
+# The AERA screen-lock credential: a salted scrypt hash, as AERA keeps it.
+scrypt = { version = "0.11.0", default-features = false }
+getrandom = "0.2.17"
 serde_json = "1.0.154"
 skyward-info = { path = "../skyward-info" }
 skyward-install = { path = "../skyward-install" }

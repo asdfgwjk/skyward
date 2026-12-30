@@ -45,6 +45,8 @@ pub enum Field {
     ModulesSearch,
     /// The owner's words on the lock screen.
     LockOwner,
+    /// The secret typed on the AERA screen lock's page.
+    LockCredential,
 }
 
 impl crate::settings::StaticV4 {

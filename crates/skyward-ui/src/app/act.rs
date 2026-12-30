@@ -213,6 +213,12 @@ impl App {
                     self.go_home();
                 }
             }
+            // A lock with the AERA screen lock set does not open: its
+            // swipe asks for the credential first.
+            Action::Back if self.screen() == Screen::Lock && self.state.lock_credential.is_some() => {
+                self.open_lock_ask(crate::lock::LockAskKind::Verify);
+                return Vec::new();
+            }
             // The lock screen and the control center come and go at once,
             // over the page under them, with no slide across.
             Action::Back if matches!(self.screen(), Screen::Lock | Screen::Control) && self.stack.len() > 1 => {
@@ -244,6 +250,11 @@ impl App {
                 self.state.typing = false;
                 self.refresh();
                 return Vec::new();
+            }
+            // Leaving the credential page takes its question with it.
+            Action::Back if self.screen() == Screen::LockCredential => {
+                self.state.lock_ask = None;
+                return self.back(now);
             }
             Action::Back
                 if self.state.bluetooth_prompt.is_some()
@@ -880,6 +891,13 @@ impl App {
                     self.refresh();
                 }
             }
+            Action::LockAsk(kind) => {
+                if kind != crate::lock::LockAskKind::Verify {
+                    self.open_lock_ask(kind);
+                }
+                return Vec::new();
+            }
+            Action::LockAskSubmit => return self.lock_ask_submit(now),
             Action::LockTab(tab) => {
                 if tab < 4 {
                     self.state.lock_tab = tab;
@@ -1633,7 +1651,8 @@ impl App {
                     | Screen::Fetch
                     | Screen::Modules
                     | Screen::LockSettings
-                    | Screen::LockOwner => {
+                    | Screen::LockOwner
+                    | Screen::LockCredential => {
                         self.state.typing = true;
                         self.state.caret = self.typing().chars().count();
                         // The keypad is drawn at the foot of the screen
@@ -2031,7 +2050,8 @@ impl App {
                     | Field::ServeDir
                     | Field::FetchUrl
                     | Field::ModulesSearch
-                    | Field::LockOwner => {
+                    | Field::LockOwner
+                    | Field::LockCredential => {
                         unreachable!("the network page has no address field")
                     }
                 }
@@ -2041,12 +2061,15 @@ impl App {
             Screen::Fetch => &mut self.state.fetch_url,
             Screen::Modules => &mut self.state.modules_search,
             Screen::LockSettings | Screen::LockOwner => &mut self.state.lock_skin.owner,
+            Screen::LockCredential => {
+                &mut self.state.lock_ask.as_mut().expect("the credential page has a question").entry
+            }
             Screen::WlanStatic => match self.state.static_field {
                 Field::Address => &mut self.state.static_ip.address,
                 Field::Mask => &mut self.state.static_ip.mask,
                 Field::Gateway => &mut self.state.static_ip.gateway,
                 Field::Dns => &mut self.state.static_ip.dns,
-                Field::Name | Field::Password | Field::WallpaperDir | Field::ServeDir | Field::FetchUrl | Field::ModulesSearch | Field::LockOwner => {
+                Field::Name | Field::Password | Field::WallpaperDir | Field::ServeDir | Field::FetchUrl | Field::ModulesSearch | Field::LockOwner | Field::LockCredential => {
                     unreachable!("the address page has no name or password")
                 }
             },
@@ -2307,6 +2330,8 @@ impl App {
                     self.state.typing = false;
                     self.refresh();
                 }
+                // The credential page's Enter submits its question.
+                Screen::LockCredential => return self.lock_ask_submit(now),
                 // The address page's keyboard takes the address; a field
                 // that is wrong keeps the page up and points at it.
                 Screen::WlanStatic => {
@@ -2327,6 +2352,162 @@ impl App {
             self.refresh_rows(0, (t.m.h as f32 - widgets::keyboard_height(&t)).floor() as u32);
         } else {
             self.refresh();
+        }
+        Vec::new()
+    }
+
+    /// Open the AERA screen lock's question page for `kind`.
+    fn open_lock_ask(&mut self, kind: crate::lock::LockAskKind) {
+        let existing = self.state.lock_credential.is_some();
+        self.state.lock_ask = Some(crate::lock::LockAsk::new(kind, existing));
+        let digits = match kind {
+            crate::lock::LockAskKind::SetPin | crate::lock::LockAskKind::SetPassword if existing => self
+                .state
+                .lock_credential
+                .as_ref()
+                .map(|credential| credential.kind == crate::lock::LockKind::Pin),
+            crate::lock::LockAskKind::SetPin => Some(true),
+            crate::lock::LockAskKind::SetPassword => Some(false),
+            crate::lock::LockAskKind::Verify | crate::lock::LockAskKind::Remove => self
+                .state
+                .lock_credential
+                .as_ref()
+                .map(|credential| credential.kind == crate::lock::LockKind::Pin),
+        };
+        if let Some(digits) = digits {
+            self.state.layer = if digits { Layer::Digits } else { Layer::Letters };
+        }
+        self.open(Screen::LockCredential);
+        self.state.typing = true;
+        self.state.caret = 0;
+        self.refresh();
+    }
+
+    /// Put a wrong or malformed answer on the credential page, ready to be
+    /// typed again.
+    fn lock_ask_refused(&mut self, mut ask: crate::lock::LockAsk, message: String) {
+        ask.entry.clear();
+        ask.error = Some(message);
+        self.state.lock_ask = Some(ask);
+        self.state.typing = true;
+        self.state.caret = 0;
+        self.refresh();
+    }
+
+    /// Leave the credential page after setting or removing the credential,
+    /// back to the page it was opened from.
+    fn finish_lock_ask(&mut self) {
+        self.state.lock_ask = None;
+        self.state.typing = false;
+        if self.screen() == Screen::LockCredential {
+            self.stack.pop();
+            if !self.stack.iter().skip(1).any(|(screen, ..)| sheet_screen(*screen)) {
+                self.sheet_base = None;
+            }
+            self.settle_page();
+        }
+        self.refresh();
+    }
+
+    /// The credential was right at the lock screen: take the question and
+    /// the lock away together, showing the page that was under them.
+    fn unlock_from_lock_ask(&mut self) {
+        self.state.lock_ask = None;
+        self.state.typing = false;
+        if self.screen() == Screen::LockCredential {
+            self.stack.pop();
+        }
+        if self.screen() == Screen::Lock {
+            self.stack.pop();
+            self.clear_lock();
+        }
+        if !self.stack.iter().skip(1).any(|(screen, ..)| sheet_screen(*screen)) {
+            self.sheet_base = None;
+        }
+        self.settle_page();
+        self.refresh();
+    }
+
+    /// Submit the credential page's current step.
+    fn lock_ask_submit(&mut self, now: u64) -> Vec<Effect> {
+        let Some(mut ask) = self.state.lock_ask.clone() else { return Vec::new() };
+        let l = self.state.lang;
+        let secret = ask.entry.clone();
+        let current = self.state.lock_credential.clone();
+        let wrong = l.among("PIN 或密码不正确", "PIN 或密碼不正確", "Incorrect PIN or password");
+        match ask.kind {
+            crate::lock::LockAskKind::Verify => {
+                if !current.as_ref().is_some_and(|credential| credential.verify(&secret)) {
+                    self.lock_ask_refused(ask, wrong.to_string());
+                    return Vec::new();
+                }
+                self.unlock_from_lock_ask();
+            }
+            crate::lock::LockAskKind::Remove => {
+                if !current.as_ref().is_some_and(|credential| credential.verify(&secret)) {
+                    self.lock_ask_refused(ask, wrong.to_string());
+                    return Vec::new();
+                }
+                self.state.lock_credential = None;
+                self.say(l.among("已移除 AERA 屏幕锁", "已移除 AERA 螢幕鎖", "AERA screen lock removed"), now);
+                self.finish_lock_ask();
+            }
+            crate::lock::LockAskKind::SetPin | crate::lock::LockAskKind::SetPassword => {
+                let kind = ask.new_kind().expect("a setting question has a new kind");
+                if ask.current() {
+                    if !current.as_ref().is_some_and(|credential| credential.verify(&secret)) {
+                        self.lock_ask_refused(ask, wrong.to_string());
+                        return Vec::new();
+                    }
+                    ask.step = 1;
+                    ask.entry.clear();
+                    ask.error = None;
+                    self.state.lock_ask = Some(ask);
+                    self.state.typing = true;
+                    self.state.caret = 0;
+                    self.state.layer = if kind == crate::lock::LockKind::Pin { Layer::Digits } else { Layer::Letters };
+                    self.refresh();
+                    return Vec::new();
+                }
+                if ask.confirm() {
+                    if secret != ask.pending {
+                        self.lock_ask_refused(ask, l.among("两次输入不一致", "兩次輸入不一致", "The two entries do not match").to_string());
+                        return Vec::new();
+                    }
+                    let Some(credential) = crate::lock::LockCredential::new(kind, &secret) else {
+                        self.lock_ask_refused(ask, l.among("无法保存这个 AERA 屏幕锁", "無法儲存這個 AERA 螢幕鎖", "The AERA screen lock could not be saved").to_string());
+                        return Vec::new();
+                    };
+                    self.state.lock_credential = Some(credential);
+                    self.say(
+                        l.among(
+                            if kind == crate::lock::LockKind::Pin { "已设置 AERA PIN" } else { "已设置 AERA 密码" },
+                            if kind == crate::lock::LockKind::Pin { "已設定 AERA PIN" } else { "已設定 AERA 密碼" },
+                            if kind == crate::lock::LockKind::Pin { "AERA PIN set" } else { "AERA password set" },
+                        ),
+                        now,
+                    );
+                    self.finish_lock_ask();
+                    return Vec::new();
+                }
+                if !crate::lock::LockCredential::secret_ok(kind, &secret) {
+                    let message = match kind {
+                        crate::lock::LockKind::Pin => l.among("PIN 必须是 4 到 16 位数字", "PIN 必須是 4 到 16 位數字", "A PIN must be 4 to 16 digits"),
+                        crate::lock::LockKind::Password => l.among("密码必须是 6 到 128 个字符", "密碼必須是 6 到 128 個字元", "A password must be 6 to 128 characters"),
+                    };
+                    self.lock_ask_refused(ask, message.to_string());
+                    return Vec::new();
+                }
+                ask.pending = secret;
+                ask.step += 1;
+                ask.entry.clear();
+                ask.error = None;
+                self.state.lock_ask = Some(ask);
+                self.state.typing = true;
+                self.state.caret = 0;
+                self.state.layer = if kind == crate::lock::LockKind::Pin { Layer::Digits } else { Layer::Letters };
+                self.refresh();
+            }
         }
         Vec::new()
     }

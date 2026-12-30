@@ -972,6 +972,7 @@ mod tests {
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|h| h.action == Action::Toggle(Switch::LockAod)), "the always-on clock is offered");
         assert!(frame.hits.iter().any(|h| h.action == Action::Open(Screen::LockOwner)), "the owner text has its page");
+        assert!(frame.hits.iter().any(|h| h.action == Action::LockAsk(crate::lock::LockAskKind::SetPin)), "the screen lock can be set");
         tap(&mut app, &f, &i, Action::Toggle(Switch::LockAod));
         assert!(app.state.lock_skin.aod);
         assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Slider(Slider::LockAodBrightness)), "the AOD brightness is offered");
@@ -985,6 +986,110 @@ mod tests {
         let mut back = State::default();
         kept.apply(&mut back);
         assert_eq!(back.lock_skin, app.state.lock_skin);
+    }
+
+
+    #[test]
+    fn the_aera_screen_lock_wizard_sets_changes_and_removes_its_credential() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::LockSettings));
+        tap(&mut app, &f, &i, Action::LockTab(3));
+        tap(&mut app, &f, &i, Action::LockAsk(crate::lock::LockAskKind::SetPin));
+        assert_eq!(app.screen(), Screen::LockCredential);
+        assert!(app.state.lock_ask.as_ref().is_some_and(|ask| ask.kind == crate::lock::LockAskKind::SetPin && !ask.existing));
+        type_text(&mut app, &f, &i, "1234");
+        tap(&mut app, &f, &i, Action::LockAskSubmit);
+        assert!(app.state.lock_ask.as_ref().is_some_and(|ask| ask.step == 1), "the PIN is asked for again");
+        type_text(&mut app, &f, &i, "1234");
+        tap(&mut app, &f, &i, Action::LockAskSubmit);
+        assert_eq!(app.screen(), Screen::LockSettings, "the wizard closes after the PIN is set");
+        assert_eq!(app.state.lock_credential.as_ref().map(|credential| credential.kind), Some(crate::lock::LockKind::Pin));
+        assert_eq!(app.settings().lock_credential, app.state.lock_credential, "the credential is kept");
+
+        tap(&mut app, &f, &i, Action::LockAsk(crate::lock::LockAskKind::SetPassword));
+        assert!(app.state.lock_ask.as_ref().is_some_and(|ask| ask.existing), "changing asks for the old credential first");
+        type_text(&mut app, &f, &i, "1234");
+        tap(&mut app, &f, &i, Action::LockAskSubmit);
+        assert!(app.state.lock_ask.as_ref().is_some_and(|ask| ask.step == 1));
+        type_text(&mut app, &f, &i, "secret");
+        tap(&mut app, &f, &i, Action::LockAskSubmit);
+        type_text(&mut app, &f, &i, "secret");
+        tap(&mut app, &f, &i, Action::LockAskSubmit);
+        assert_eq!(app.state.lock_credential.as_ref().map(|credential| credential.kind), Some(crate::lock::LockKind::Password));
+        assert!(app.state.lock_credential.as_ref().is_some_and(|credential| credential.verify("secret")));
+
+        tap(&mut app, &f, &i, Action::LockAsk(crate::lock::LockAskKind::Remove));
+        type_text(&mut app, &f, &i, "secret");
+        tap(&mut app, &f, &i, Action::LockAskSubmit);
+        assert_eq!(app.state.lock_credential, None, "removing the credential clears it");
+        assert_eq!(app.screen(), Screen::LockSettings);
+    }
+
+    #[test]
+    fn the_lock_screen_asks_for_its_aera_credential_before_opening() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.state.lock_credential = Some(crate::lock::LockCredential::new(crate::lock::LockKind::Pin, "1234").expect("a test PIN"));
+        app.tick(0);
+        press(&mut app, Key::Power, 1000);
+        app.key(Key::Power, 3000);
+        assert_eq!(app.screen(), Screen::Lock);
+        app.touch(Touch::Down(W as f32 / 2.0, 2400.0), &f, 4000);
+        app.touch(Touch::Move(W as f32 / 2.0, 1600.0), &f, 4010);
+        app.touch(Touch::Up, &f, 4020);
+        assert_eq!(app.screen(), Screen::LockCredential, "swiping the lock asks instead of opening it");
+        assert!(app.state.lock_ask.as_ref().is_some_and(|ask| ask.kind == crate::lock::LockAskKind::Verify));
+        for ch in "0000".chars() {
+            app.act(Action::Type(Cap::Char(ch)), 5000);
+        }
+        app.act(Action::LockAskSubmit, 5000);
+        assert_eq!(app.screen(), Screen::LockCredential, "the wrong PIN does not open the lock");
+        assert!(app.state.lock_ask.as_ref().is_some_and(|ask| ask.error.is_some()));
+        for ch in "1234".chars() {
+            app.act(Action::Type(Cap::Char(ch)), 5000);
+        }
+        app.act(Action::LockAskSubmit, 5000);
+        assert_eq!(app.screen(), Screen::Home, "the right PIN opens the lock");
+        assert!(app.state.lock_ask.is_none());
+        assert!(app.state.lock_credential.is_some(), "the credential stays set for the next wake");
+    }
+
+
+    #[test]
+    fn the_aera_screen_lock_stays_when_data_opens_below_it() {
+        let (_f, _i) = (fonts(), info());
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.state.lock_credential = Some(crate::lock::LockCredential::new(crate::lock::LockKind::Pin, "1234").expect("a test PIN"));
+        app.show_lock();
+        assert_eq!(app.screen(), Screen::Lock);
+        app.state.data = Data::Open;
+        app.data_opened();
+        assert_eq!(app.screen(), Screen::Lock, "opening the data partition does not take the AERA lock away");
+        app.act(Action::Back, 1000);
+        assert_eq!(app.screen(), Screen::LockCredential);
+        for ch in "1234".chars() {
+            app.act(Action::Type(Cap::Char(ch)), 2000);
+        }
+        app.act(Action::LockAskSubmit, 2000);
+        assert_eq!(app.screen(), Screen::Home, "unlocking the AERA lock shows home once the data has opened");
+    }
+
+
+    #[test]
+    fn leaving_the_aera_prompt_returns_to_the_still_locked_screen() {
+        let (_f, _i) = (fonts(), info());
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.state.lock_credential = Some(crate::lock::LockCredential::new(crate::lock::LockKind::Pin, "1234").expect("a test PIN"));
+        app.show_lock();
+        app.act(Action::Back, 1000);
+        assert_eq!(app.screen(), Screen::LockCredential);
+        app.act(Action::Back, 1000);
+        assert_eq!(app.screen(), Screen::LockCredential, "the first back only puts the keyboard away");
+        app.act(Action::Back, 1000);
+        assert_eq!(app.screen(), Screen::Lock, "the lock is still there after leaving the prompt");
+        assert!(app.state.lock_ask.is_none());
     }
 
 }

@@ -89,6 +89,9 @@ pub struct Settings {
     /// The look of the lock screen, as the AERA-style editor left it.
     #[serde(default)]
     pub lock: crate::lock::LockSkin,
+    /// The AERA screen lock, independent of Android's own.
+    #[serde(default)]
+    pub lock_credential: Option<crate::lock::LockCredential>,
     /// How blurred the lock screen's backdrop is, from 0 to 1.
     pub lock_blur: f32,
     /// How opaque the cards are, from 0 to 1.
@@ -323,6 +326,7 @@ impl Settings {
             wlan_remember: state.wlan_remember,
             wlan_static: state.static_on.then(|| state.static_ip.clone()),
             lock: state.lock_skin.clone().sanitized(),
+            lock_credential: state.lock_credential.clone().filter(crate::lock::LockCredential::valid),
             lock_blur: state.lock_blur,
             card_opacity: state.card_opacity,
             auto_root: ["off", "kernelsu", "magisk"].get(state.auto_root).copied().unwrap_or("off").to_string(),
@@ -465,6 +469,7 @@ impl Settings {
             state.static_ip = st.clone();
         }
         state.lock_skin = self.lock.clone().sanitized();
+        state.lock_credential = self.lock_credential.clone().filter(crate::lock::LockCredential::valid);
         if (0.0..=1.0).contains(&self.lock_blur) {
             state.lock_blur = self.lock_blur;
         }
