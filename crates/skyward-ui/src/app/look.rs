@@ -1185,4 +1185,24 @@ mod tests {
         assert_eq!(app.screen(), Screen::Decrypt, "the page under the lock is back");
     }
 
+    #[test]
+    fn resetting_the_behaviour_tab_stays_on_the_lock_page() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::LockSettings));
+        tap(&mut app, &f, &i, Action::LockTab(3));
+        tap(&mut app, &f, &i, Action::Toggle(Switch::LockAod));
+        tap(&mut app, &f, &i, Action::LockUnlock(2));
+        tap(&mut app, &f, &i, Action::LockAnimation(1));
+        assert_eq!(tap(&mut app, &f, &i, Action::LockReset), Vec::<Effect>::new());
+        assert_eq!(app.screen(), Screen::LockSettings);
+        assert_eq!(app.state.lock_tab, 3);
+        assert_eq!((app.state.lock_skin.unlock, app.state.lock_skin.animation), (1, 1));
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::LockReset));
+        // A section reset can remove rows above the one held down. Its next
+        // frame must clamp the held row rather than wrapping a band.
+        let mut c = Canvas::new(W, H);
+        app.compose(&mut c, &f, &i, "12:00", 1000);
+    }
 }

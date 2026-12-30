@@ -2046,7 +2046,10 @@ fn row_wide(t: &Theme, r: Rect) -> bool {
 fn row_part(r: Rect, canvas: &Canvas) -> (u32, u32, u32, u32) {
     let (x0, y0) = (r.x.floor().max(0.0) as u32, r.y.floor().max(0.0) as u32);
     let (x1, y1) = (((r.x + r.w).ceil() as u32).min(canvas.w), ((r.y + r.h).ceil() as u32).min(canvas.h));
-    (x0, y0, x1 - x0, y1 - y0)
+    // Resetting a section can take rows away above the one held down, or
+    // scroll a long sheet so that the held row is off the canvas. Its rect
+    // then ends before it starts; clamp instead of wrapping to a huge band.
+    (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
 }
 
 /// The keyboard at the foot of a typing page's `frame`, and where it rests.

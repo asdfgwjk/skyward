@@ -415,4 +415,30 @@ mod tests {
         assert!(frame.hits.iter().any(|hit| hit.action == Action::CheckRootUpdates), "the root page offers an online check");
     }
 
+
+    #[test]
+    fn a_built_in_kernel_shows_the_aera_patch_card_without_offering_a_patch() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.built_in = true;
+        st.has_backup = true;
+        st.boot = Some(BootKind::KernelSu);
+        st.provider = Some("KernelSU".into());
+        st.manager = Some("/sdcard/Download/Skyward/KernelSU.apk".into());
+        st.version = Some("2.2.2 (uapi: 7) (32772)".into());
+        let mut slot = status();
+        slot.slots = vec![
+            SlotRow { slot: "A".into(), target: "init_boot".into(), boot: Some(BootKind::KernelSu) },
+            SlotRow { slot: "B".into(), target: "init_boot".into(), boot: Some(BootKind::KernelSu) },
+        ];
+        st.slots = slot.slots;
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CheckRootUpdates), "the patch card still checks online");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::RestoreKernelSu), "the patch card still restores a backup");
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootPatch), "a built-in kernel is not offered a patch");
+    }
+
 }

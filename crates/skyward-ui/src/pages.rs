@@ -3307,7 +3307,7 @@ fn root_manager_card(
     let m = &t.m;
     let card = Rect::new(m.margin, top, m.w as f32 - m.margin * 2.0, m.dp(96.0));
     c.fill_round_rect(card.x, card.y, card.w, card.h, m.card_radius, t.pal.card);
-    icons::tile(c, t, card.x + m.dp(16.0), card.y + m.dp(20.0), BLUE, Icon::KernelSu);
+    icons::tile(c, t, card.x + m.dp(16.0), card.y + m.dp(20.0), BLUE, Icon::Install);
     let text_x = card.x + m.dp(16.0) + m.dp(40.0) + m.dp(14.0);
     let px = m.dp(11.0);
     let btn_w = c.text_width(&f.value, button_label, px) + m.dp(28.0);
@@ -3315,9 +3315,10 @@ fn root_manager_card(
     let button = Rect::new(card.x + card.w - m.dp(16.0) - btn_w, card.y + m.dp(30.0), btn_w, btn_h);
     let room = (button.x - text_x - m.dp(10.0)).max(m.dp(24.0));
     c.text_top(&f.heading, title, text_x, card.y + m.dp(22.0), m.row_title_px, t.pal.text, Some(room));
-    c.text_top(&f.body, subtitle, text_x, card.y + m.dp(51.0), m.sub_px, t.pal.subtitle, Some(room));
+    c.text_top(&f.body, subtitle, text_x, card.y + m.dp(51.0), m.dp(11.0), t.pal.subtitle, Some(room));
     c.fill_round_rect(button.x, button.y, button.w, button.h, button.h / 2.0, mix(t.pal.card, t.pal.text, 0.08));
-    c.text_center_in(&f.value, button_label, button.x + button.w / 2.0, button.y + button.h / 2.0, px, t.pal.text, button.w - m.dp(8.0));
+    let ink = if action == Action::RootManagerRemove { t.pal.danger } else { t.pal.text };
+    c.text_center_in(&f.value, button_label, button.x + button.w / 2.0, button.y + button.h / 2.0, px, ink, button.w - m.dp(8.0));
     out.push(Hit { rect: button, action });
     card.y + card.h
 }
@@ -3328,7 +3329,7 @@ fn root_manager_card(
 fn root_modules(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, top: f32, out: &mut Vec<Hit>) -> f32 {
     let m = &t.m;
     let l = s.lang;
-    let mut y = top;
+    let mut y = widgets::section(c, t, f, top, l.among("模块", "模組", "Modules"));
     let rows = s.modules.as_ref().and_then(|r| r.as_ref().ok());
     let count = rows.map(|rows| rows.len());
     let count_label = count.map_or_else(
@@ -3433,6 +3434,168 @@ fn root_modules(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, top: f32, out: 
     }
 }
 
+/// The kernel compatibility card at the top of Root's page, as AERA draws
+/// it: one gear, one title, then the release and KMI/slot on two lines.
+fn root_kernel_card(c: &mut Canvas, t: &Theme, f: &Fonts, l: Lang, top: f32, kernel: &str, kmi: &str, slot: &str) -> f32 {
+    let m = &t.m;
+    let card = Rect::new(m.margin, top, m.w as f32 - m.margin * 2.0, m.dp(108.0));
+    c.fill_round_rect(card.x, card.y, card.w, card.h, m.card_radius, t.pal.card);
+    icons::tile(c, t, card.x + m.dp(16.0), card.y + m.dp(18.0), BLUE, Icon::Gear);
+    let text_x = card.x + m.dp(16.0) + m.dp(40.0) + m.dp(14.0);
+    let room = (card.x + card.w - m.dp(16.0) - text_x).max(m.dp(24.0));
+    c.text_top(
+        &f.heading,
+        l.among("内核兼容", "核心相容", "Kernel compatibility"),
+        text_x,
+        card.y + m.dp(17.0),
+        m.row_title_px,
+        t.pal.text,
+        Some(room),
+    );
+    c.text_top(&f.body, kernel, text_x, card.y + m.dp(48.0), m.dp(9.0), t.pal.subtitle, Some(room));
+    let line = l.among(
+        format!("精确 KMI：{kmi} · 当前启动槽 {slot}"),
+        format!("精確 KMI：{kmi} · 目前啟動槽 {slot}"),
+        format!("Exact KMI: {kmi} · active slot {slot}"),
+    );
+    c.text_top(&f.body, &line, text_x, card.y + m.dp(72.0), m.dp(9.0), t.pal.subtitle, Some(room));
+    card.y + card.h
+}
+
+/// A rounded button in Root's patch card. Disabled buttons still draw in
+/// the place the target has them, but answer no touch.
+fn root_patch_button(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    rect: Rect,
+    label: &str,
+    enabled: bool,
+    action: Option<Action>,
+    out: &mut Vec<Hit>,
+) {
+    let fill = if enabled { mix(t.pal.card, t.pal.text, 0.07) } else { t.pal.track };
+    c.fill_round_rect(rect.x, rect.y, rect.w, rect.h, rect.h / 2.0, fill);
+    let ink = if enabled { t.pal.text } else { t.pal.value };
+    c.text_center_in(&f.value, label, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0, t.m.dp(11.0), ink, rect.w - t.m.dp(8.0));
+    if enabled && let Some(action) = action {
+        out.push(Hit { rect, action });
+    }
+}
+
+/// The patch card: the selected target's state, a compact explanation, and
+/// the three actions AERA puts in one row.
+#[allow(clippy::too_many_arguments)]
+fn root_patch_card(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    l: Lang,
+    top: f32,
+    target: &str,
+    state: &str,
+    provider: &str,
+    kmi: &str,
+    version: &str,
+    built_in: bool,
+    patched: bool,
+    armed: bool,
+    can_restore: bool,
+    bundled: bool,
+    out: &mut Vec<Hit>,
+) -> f32 {
+    let m = &t.m;
+    let card = Rect::new(m.margin, top, m.w as f32 - m.margin * 2.0, m.dp(160.0));
+    c.fill_round_rect(card.x, card.y, card.w, card.h, m.card_radius, t.pal.card);
+    let room = card.w - m.dp(32.0);
+    c.text_top(
+        &f.heading,
+        &format!("{target} {state}"),
+        card.x + m.dp(16.0),
+        card.y + m.dp(17.0),
+        m.row_title_px,
+        t.pal.text,
+        Some(room),
+    );
+    let detail1 = if built_in {
+        l.among(
+            format!("已内置 {provider} · KMI {kmi}"),
+            format!("已內建 {provider} · KMI {kmi}"),
+            format!("{provider} built in · KMI {kmi}"),
+        )
+    } else if patched {
+        l.among(
+            format!("已检测到修补 · {provider} 兼容 · KMI {kmi}"),
+            format!("已偵測到修補 · {provider} 相容 · KMI {kmi}"),
+            format!("Patched LKM detected · {provider}-compatible · KMI {kmi}"),
+        )
+    } else {
+        l.among(
+            format!("未检测到修补 · KMI {kmi}"),
+            format!("未偵測到修補 · KMI {kmi}"),
+            format!("No patch detected · KMI {kmi}"),
+        )
+    };
+    let detail2 = if built_in {
+        l.among(
+            format!("{provider} {version} · 已内置"),
+            format!("{provider} {version} · 已內建"),
+            format!("{provider} {version} · Built in"),
+        )
+    } else if bundled {
+        l.among(
+            format!("{provider} {version} · 已打包，可离线使用"),
+            format!("{provider} {version} · 已封裝，可離線使用"),
+            format!("{provider} {version} · Bundled and ready offline"),
+        )
+    } else {
+        format!("{provider} {version}")
+    };
+    c.text_top(&f.body, &detail1, card.x + m.dp(16.0), card.y + m.dp(45.0), m.dp(9.0), t.pal.subtitle, Some(room));
+    c.text_top(&f.body, &detail2, card.x + m.dp(16.0), card.y + m.dp(65.0), m.dp(9.0), t.pal.subtitle, Some(room));
+    let gap = m.dp(8.0);
+    let inner = card.w - m.dp(32.0);
+    let usable = inner - gap * 2.0;
+    let (first_w, check_w) = (usable * 0.46, usable * 0.26);
+    let restore_w = usable - first_w - check_w;
+    let btn_y = card.y + m.dp(96.0);
+    let btn_h = m.dp(48.0);
+    let first = Rect::new(card.x + m.dp(16.0), btn_y, first_w, btn_h);
+    let check = Rect::new(first.x + first.w + gap, btn_y, check_w, btn_h);
+    let restore = Rect::new(check.x + check.w + gap, btn_y, restore_w, btn_h);
+    let (first_label, first_action, first_enabled) = if built_in {
+        (l.among("已修补", "已修補", "Patched"), None, false)
+    } else if armed {
+        (l.among("确认修补", "確認修補", "Confirm patch"), Some(Action::RootPatch), true)
+    } else if patched {
+        (l.among("已修补", "已修補", "Patched"), Some(Action::RootPatch), true)
+    } else {
+        (l.among("修补", "修補", "Patch"), Some(Action::RootPatch), true)
+    };
+    root_patch_button(c, t, f, first, first_label, first_enabled, first_action, out);
+    root_patch_button(
+        c,
+        t,
+        f,
+        check,
+        l.among("请在线检查", "請線上檢查", "Check online"),
+        true,
+        Some(Action::CheckRootUpdates),
+        out,
+    );
+    root_patch_button(
+        c,
+        t,
+        f,
+        restore,
+        l.among("恢复备份", "還原備份", "Restore backup"),
+        can_restore,
+        can_restore.then_some(Action::RestoreKernelSu),
+        out,
+    );
+    card.y + card.h
+}
+
 /// Root's own page: the provider to patch with, the boot image it goes
 /// into, the manager, and the modules the phone keeps.
 pub fn root(cx: &Ctx) -> Frame {
@@ -3468,13 +3631,7 @@ pub fn root(cx: &Ctx) -> Frame {
         let kernel = i.kernel.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
         let target_kmi = picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
         let current = st.slot.clone().map(|slot| format!("_{}", slot.to_lowercase())).unwrap_or_default();
-        let facts = [
-            (l.among("内核版本", "核心版本", "Kernel"), kernel),
-            (l.among("精确 KMI", "精確 KMI", "Exact KMI"), target_kmi),
-            (l.among("当前启动槽", "目前啟動槽", "Current slot"), current),
-        ];
-        y = widgets::section(&mut c, t, f, y, l.among("内核兼容", "核心相容", "Kernel compatibility"));
-        y = widgets::info_card(&mut c, t, f, y, &facts);
+        y = root_kernel_card(&mut c, t, f, l, y, &kernel, &target_kmi, &current);
         y = widgets::section(&mut c, t, f, y, l.among("根提供者", "根提供者", "Root provider"));
         let labels: Vec<String> = provider_names.iter().map(|name| (*name).to_string()).collect();
         let actions: Vec<Action> = provider_channels.iter().map(|channel| Action::PickRootProvider(*channel)).collect();
@@ -3515,15 +3672,26 @@ pub fn root(cx: &Ctx) -> Frame {
             None => l.pick(texts::common::UNREADABLE).to_string(),
         };
         let provider = provider_names[selected_provider];
-        y = widgets::section(&mut c, t, f, y, l.among("修补状态", "修補狀態", "Patch state"));
-        let facts = [
-            (l.among("目标分区", "目標分割區", "Target"), target_label.clone()),
-            (l.among("启动镜像", "啟動映像", "Boot image"), state),
-            (l.among("写入提供者", "寫入提供者", "Provider"), provider.to_string()),
-            (l.among("KMI", "KMI", "KMI"), picked.map(|k| k.id.clone()).unwrap_or_default()),
-            (l.pick(texts::fonts::VERSION), st.version.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string())),
-        ];
-        y = widgets::info_card(&mut c, t, f, y, &facts);
+        let version = st.version.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
+        y = root_patch_card(
+            &mut c,
+            t,
+            f,
+            l,
+            y,
+            &target_label,
+            &state,
+            provider,
+            &target_kmi,
+            &version,
+            st.built_in,
+            patched,
+            s.root_patch_armed,
+            st.has_backup || patched,
+            st.manager.is_some(),
+            &mut out,
+        );
+        y += m.card_gap;
 
         if let Some(job) = &s.kernel_su_job {
             let (title, detail, done) = match &job.outcome {
@@ -3558,65 +3726,11 @@ pub fn root(cx: &Ctx) -> Frame {
             }
         }
 
-        if st.has_backup || patched {
-            let restore_target = st.backup_target.as_deref().or_else(|| picked.map(|k| k.target.as_str())).unwrap_or("boot");
-            let restore_label = texts::kernel_su::restore_target(l, restore_target);
-            let restore = widgets::list(&mut c, t, f, y, &[Row::new(&restore_label).icon(BLUE, Icon::Restore)]);
-            out.extend(hits(&restore.rows, &[Action::RestoreKernelSu]));
-            y = restore.bottom + m.card_gap;
-        }
-
-        if !st.built_in {
-            let (label, footnote) = if s.root_patch_armed {
-                (
-                    l.among("确认修补", "確認修補", "Confirm patch"),
-                    Some(l.among(
-                        format!("再点一次，确认修补 {target_label}。"),
-                        format!("再點一次，確認修補 {target_label}。"),
-                        format!("Tap again to confirm patching {target_label}."),
-                    )),
-                )
-            } else if patched {
-                (
-                    l.among("重新修补", "重新修補", "Patch again"),
-                    Some(l.among(
-                        "修补会在线获取所选提供者的最新版本；需要网络。",
-                        "修補會線上取得所選提供者的最新版本；需要網路。",
-                        "Patching fetches the selected provider's latest release; a network is needed.",
-                    ).to_string()),
-                )
-            } else {
-                (
-                    l.among("修补", "修補", "Patch"),
-                    Some(l.among(
-                        "修补会在线获取所选提供者的最新版本，并写入所选槽位。",
-                        "修補會線上取得所選提供者的最新版本，並寫入所選槽位。",
-                        "Patching fetches the selected provider's latest release and writes the selected slot.",
-                    ).to_string()),
-                )
-            };
-            let button = widgets::button(&mut c, t, f, y, label);
-            out.push(Hit { rect: button, action: Action::RootPatch });
-            y = button.y + button.h;
-            if let Some(footnote) = footnote {
-                y = widgets::footnote(&mut c, t, f, y, &footnote);
-            }
-        } else {
-            y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::IN_KERNEL));
-        }
-
-        let check = widgets::list(
-            &mut c,
-            t,
-            f,
-            y,
-            &[Row::new(l.among("请在线检查", "請線上檢查", "Check online")).icon(BLUE, Icon::Globe)],
-        );
-        out.extend(hits(&check.rows, &[Action::CheckRootUpdates]));
-        y = check.bottom + m.card_gap;
-
         if let Some(provider) = st.provider.as_ref() {
-            let subtitle = format!("{provider} · {}", l.pick(texts::kernel_su::INSTALLED));
+            let subtitle = format!(
+                "{provider} {}",
+                l.among("已安装在 Android 中。", "已安裝在 Android 中。", "is installed in Android.")
+            );
             y = root_manager_card(
                 &mut c,
                 t,

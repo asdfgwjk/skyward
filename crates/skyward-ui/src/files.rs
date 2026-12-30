@@ -58,7 +58,7 @@ pub fn rows_top(t: &Theme) -> f32 {
 /// toolbar and its path: the AERA-style header leaves more room for files
 /// than the old path capsules and two chip rows.
 pub fn tools_rows_top(t: &Theme) -> f32 {
-    strip_top(t) + t.m.dp(100.0)
+    strip_top(t) + t.m.dp(108.0)
 }
 const ROW_DP: f32 = 72.0;
 /// The height of a row in the grid view.
@@ -642,7 +642,7 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out:
     let m = &t.m;
     let l = s.lang;
     let compact = tools;
-    let y0 = if compact { strip_top(t) } else { strip_top(t) + m.dp(STRIP_DP + 6.0) };
+    let y0 = if compact { strip_top(t) + m.dp(8.0) } else { strip_top(t) + m.dp(STRIP_DP + 6.0) };
     let in_sdcard = folder.starts_with("/sdcard");
     let in_sd = folder.starts_with(SD_CARD);
     let in_usb = folder.starts_with("/mnt/usb");
@@ -658,7 +658,7 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out:
         // internal storage, card and drive.  All of it sits in one row.
         let storage = if folder == "/mnt/usb" { 1 } else if folder == SD_CARD { 3 } else if folder == "/sdcard" { 2 } else { 1 };
         let row = [
-            ("Storage ▾".to_string(), false, Action::FileStorage(storage)),
+            ("Storage".to_string(), false, Action::FileStorage(storage)),
             ("Root".to_string(), false, Action::FileStorage(0)),
             (l.among("排序", "排序", "Sort").to_string(), false, Action::OpenSortMenu),
             (l.among("新建", "新增", "New").to_string(), false, Action::OpenFolderMenu),
