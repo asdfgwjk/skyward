@@ -441,4 +441,45 @@ mod tests {
         assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootPatch), "a built-in kernel is not offered a patch");
     }
 
+    #[test]
+    fn the_root_sheet_has_room_for_all_its_modules_and_footer() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, 1272, 2800, 3.0);
+        tap(&mut app, &f, &i, Action::Open(Screen::Root));
+        let mut st = status();
+        st.built_in = true;
+        st.has_backup = true;
+        st.boot = Some(BootKind::KernelSu);
+        st.provider = Some("KernelSU".into());
+        st.manager = Some("/sdcard/x.apk".into());
+        st.version = Some("2.2.2".into());
+        st.slots = vec![
+            SlotRow { slot: "A".into(), target: "init_boot".into(), boot: Some(BootKind::KernelSu) },
+            SlotRow { slot: "B".into(), target: "init_boot".into(), boot: Some(BootKind::KernelSu) },
+        ];
+        app.set_kernel_su(Ok(st));
+        app.set_modules(Ok((0..8)
+            .map(|k| crate::app::ModuleRow {
+                id: format!("m{k}"),
+                name: format!("Module {k}"),
+                note: "v1.0 · author".into(),
+                about: "does a thing".into(),
+                enabled: true,
+                removing: false,
+                pending: false,
+                editable: true,
+            })
+            .collect()));
+        let t = app.theme();
+        let frame = app.frame(&f, &i);
+        assert!(frame.canvas.h > t.m.h * 3, "root content can exceed three sheet heights; the page must grow past that");
+        let footer = frame
+            .hits
+            .iter()
+            .filter(|hit| matches!(hit.action, Action::AutoRoot(_)))
+            .map(|hit| hit.rect.y + hit.rect.h)
+            .fold(0.0, f32::max);
+        assert!(footer <= frame.canvas.h as f32, "the auto-patch footer is inside the page and can be scrolled to");
+    }
+
 }

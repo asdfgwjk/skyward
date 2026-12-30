@@ -3601,7 +3601,10 @@ fn root_patch_card(
 pub fn root(cx: &Ctx) -> Frame {
     let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
     let m = &t.m;
-    let mut c = long_page(cx);
+    // The sheet's own height is shorter than the screen and the module cards
+    // plus the settings under them can run past three of it; give Root enough
+    // canvas that fit() keeps the whole page, footer included.
+    let mut c = sheet(cx, cx.t.m.h * 6, cx.t.pal.bg);
     let top = m.content_top;
     let mut out = Vec::new();
     let mut y = top;
