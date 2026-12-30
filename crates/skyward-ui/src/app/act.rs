@@ -6,6 +6,11 @@ impl App {
     /// Carry out a tapped control.
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
         let l = self.state.lang;
+        // A patch armed on the Root page is for the next tap there and
+        // nowhere else: any other control takes it back first.
+        if self.state.root_patch_armed && action != Action::RootPatch {
+            self.state.root_patch_armed = false;
+        }
         match action {
             // The baseband experiment is started only when asked, and its
             // switch does nothing while the runtime is working on it.
@@ -161,6 +166,7 @@ impl App {
                         self.state.modules = None;
                         self.state.module_at = None;
                     }
+                    Screen::Root => self.state.root_patch_armed = false,
                     _ => {}
                 }
                 if s == Screen::Search && self.screen() == Screen::Home {
@@ -871,6 +877,72 @@ impl App {
                     self.state.kernel_su_channel = at;
                     self.refresh();
                 }
+            }
+            Action::PickRootProvider(at) => {
+                if at < 4 {
+                    self.state.root_provider = at;
+                    self.state.root_patch_armed = false;
+                    self.refresh();
+                }
+                return Vec::new();
+            }
+            Action::PickRootSlot(at) => {
+                if at < 2 {
+                    self.state.root_slot = Some(if at == 0 { Slot::A } else { Slot::B });
+                    self.state.root_patch_armed = false;
+                    self.refresh();
+                }
+                return Vec::new();
+            }
+            Action::RootPatch => {
+                let armed = std::mem::take(&mut self.state.root_patch_armed);
+                let status = self.state.kernel_su.as_ref().and_then(|s| s.as_ref().ok());
+                let Some(status) = status else {
+                    self.say(l.pick(texts::kernel_su::NOT_READ), now);
+                    return Vec::new();
+                };
+                let other_root = self.state.magisk.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.installed));
+                let other_busy = self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none());
+                if status.built_in {
+                    self.say(l.pick(texts::kernel_su::IN_KERNEL), now);
+                    return Vec::new();
+                }
+                if other_root {
+                    self.say(l.pick(texts::root::OTHER_ROOT), now);
+                    return Vec::new();
+                }
+                if other_busy {
+                    self.say(l.pick(texts::magisk::BUSY), now);
+                    return Vec::new();
+                }
+                if !status.unlocked {
+                    self.say(l.pick(texts::kernel_su::LOCKED), now);
+                    return Vec::new();
+                }
+                if self.state.data != Data::Open {
+                    self.say(l.pick(texts::kernel_su::NO_DATA), now);
+                    return Vec::new();
+                }
+                if self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
+                    self.say(l.pick(texts::kernel_su::BUSY), now);
+                    return Vec::new();
+                }
+                if !armed {
+                    self.state.root_patch_armed = true;
+                    self.refresh();
+                    return Vec::new();
+                }
+                if let Some(kmi) = self.kernel_su_kmi().map(|k| k.id.clone()) {
+                    self.kernel_su_started();
+                    self.refresh();
+                    return vec![Effect::InstallKernelSuLatestOn {
+                        kmi,
+                        module: None,
+                        channel: self.state.root_provider,
+                        slot: self.state.root_slot,
+                    }];
+                }
+                self.refresh();
             }
             Action::ModuleRemove(at) => {
                 if let Some(Ok(list)) = &self.state.modules

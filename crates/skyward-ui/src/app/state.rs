@@ -309,6 +309,13 @@ pub struct State {
     /// Which upstream KernelSU channel the online fetch takes its release
     /// from: 0 KernelSU, 1 FinaSU.
     pub kernel_su_channel: usize,
+    /// Which provider the Root manager patches with: 0 KernelSU, 1 FinaSU,
+    /// 2 SukiSU Ultra, 3 BakaSU.
+    pub root_provider: usize,
+    /// The slot the Root manager patches; none means the active one.
+    pub root_slot: Option<skyward_vab::Slot>,
+    /// Whether the Root manager's patch button waits for its second tap.
+    pub root_patch_armed: bool,
     /// Writing KernelSU, or how it last ended.
     pub kernel_su_job: Option<KernelSuJob>,
     /// What the phone runs and Magisk's payloads say, as its page last read
@@ -685,6 +692,9 @@ impl Default for State {
             kernel_su_ko: None,
             kernel_su_online: false,
             kernel_su_channel: 0,
+            root_provider: 0,
+            root_slot: None,
+            root_patch_armed: false,
             kernel_su_job: None,
             magisk: None,
             magisk_job: None,

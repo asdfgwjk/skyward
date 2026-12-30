@@ -3252,12 +3252,293 @@ fn systems_value(cx: &Ctx) -> Option<String> {
 
 /// A module the phone's root keeps in its data partition, as its folder and
 /// its `module.prop` say it.
-/// Root's own page: the managers installed, their modules, and the switch
-/// that patches the new slot after an install.
+/// One row of the Root manager's choices: equal-width pills filling the
+/// page, the chosen one outlined in the accent. Returns where the next
+/// section starts and the touch targets.
+fn root_chips(c: &mut Canvas, t: &Theme, f: &Fonts, y: f32, labels: &[String], selected: Option<usize>, actions: &[Action]) -> (f32, Vec<Hit>) {
+    let m = &t.m;
+    if labels.is_empty() {
+        return (y, Vec::new());
+    }
+    let gap = m.dp(9.0);
+    let h = m.dp(44.0);
+    let room = m.w as f32 - m.margin * 2.0;
+    let w = (room - gap * labels.len().saturating_sub(1) as f32) / labels.len() as f32;
+    let mut x = m.margin;
+    let mut out = Vec::new();
+    for (i, label) in labels.iter().enumerate() {
+        let on = selected == Some(i);
+        c.fill_round_rect(x, y, w, h, h / 2.0, t.pal.card);
+        if on {
+            c.stroke_round_rect(x, y, w, h, h / 2.0, m.dp(1.8), t.pal.accent);
+        }
+        let ink = if on { t.pal.accent } else { t.pal.text };
+        c.text_center_in(&f.heading, label, x + w / 2.0, y + h / 2.0, m.dp(14.0), ink, w - m.dp(12.0));
+        if let Some(action) = actions.get(i) {
+            out.push(Hit { rect: Rect::new(x, y, w, h), action: *action });
+        }
+        x += w + gap;
+    }
+    (y + h + gap, out)
+}
+
+/// Root's own page: the provider to patch with, the boot image it goes
+/// into, the manager, and the modules the phone keeps.
 pub fn root(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
+    let m = &t.m;
     let mut c = long_page(cx);
-    let top = t.m.content_top;
+    let top = m.content_top;
+    let mut out = Vec::new();
+    let mut y = top;
+    y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        y,
+        l.among("内核修补与模块管理。", "內核修補與模組管理。", "Kernel patching and module control."),
+    );
+    if let Some(Err(why)) = &s.kernel_su {
+        y = widgets::footnote(&mut c, t, f, y, why);
+    }
+    let status = s.kernel_su.as_ref().and_then(|r| r.as_ref().ok());
+    let picked = status.and_then(|st| st.kmis.get(s.kernel_su_kmi.or(st.default).unwrap_or(0)));
+    let provider_channels = [3usize, 1, 2, 0];
+    let provider_names = ["BakaSU", "FinaSU", "SukiSU Ultra", "KernelSU"];
+    let selected_provider = provider_channels
+        .iter()
+        .position(|channel| *channel == s.root_provider)
+        .unwrap_or(3);
+    let mut selected_letter = String::new();
+    let mut patched = false;
+    if let Some(st) = status {
+        let kernel = i.kernel.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
+        let target_kmi = picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
+        let current = st.slot.clone().map(|slot| format!("_{}", slot.to_lowercase())).unwrap_or_default();
+        let facts = [
+            (l.among("内核版本", "核心版本", "Kernel"), kernel),
+            (l.among("精确 KMI", "精確 KMI", "Exact KMI"), target_kmi),
+            (l.among("当前启动槽", "目前啟動槽", "Current slot"), current),
+        ];
+        y = widgets::section(&mut c, t, f, y, l.among("内核兼容", "核心相容", "Kernel compatibility"));
+        y = widgets::info_card(&mut c, t, f, y, &facts);
+        y = widgets::section(&mut c, t, f, y, l.among("根提供者", "根提供者", "Root provider"));
+        let labels: Vec<String> = provider_names.iter().map(|name| (*name).to_string()).collect();
+        let actions: Vec<Action> = provider_channels.iter().map(|channel| Action::PickRootProvider(*channel)).collect();
+        let (next, chip_hits) = root_chips(&mut c, t, f, y, &labels, Some(selected_provider), &actions);
+        out.extend(chip_hits);
+        y = next;
+
+        selected_letter = s
+            .root_slot
+            .map(|slot| slot.letter().to_string())
+            .or_else(|| st.slot.clone())
+            .unwrap_or_default();
+        if !st.slots.is_empty() {
+            y = widgets::section(&mut c, t, f, y, l.among("目标槽位", "目標槽位", "Target slot"));
+            let labels: Vec<String> = st
+                .slots
+                .iter()
+                .map(|slot| format!("{}_{}", slot.target, slot.slot.to_lowercase()))
+                .collect();
+            let selected = st.slots.iter().position(|slot| slot.slot == selected_letter);
+            let actions: Vec<Action> = (0..st.slots.len()).map(Action::PickRootSlot).collect();
+            let (next, chip_hits) = root_chips(&mut c, t, f, y, &labels, selected, &actions);
+            out.extend(chip_hits);
+            y = next;
+        }
+
+        let slot_row = st.slots.iter().find(|slot| slot.slot == selected_letter);
+        let target_label = slot_row
+            .map(|slot| format!("{}_{}", slot.target, slot.slot.to_lowercase()))
+            .or_else(|| picked.map(|k| k.target.clone()))
+            .unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
+        let boot = slot_row.and_then(|slot| slot.boot).or(st.boot);
+        patched = matches!(boot, Some(BootKind::KernelSu));
+        let state = match boot {
+            Some(BootKind::KernelSu) => l.among("已修补", "已修補", "Patched").to_string(),
+            Some(BootKind::Magisk) => l.among("已检测到 Magisk", "已偵測到 Magisk", "Magisk detected").to_string(),
+            Some(BootKind::Stock) => l.among("原厂未修补", "原廠未修補", "Stock, unpatched").to_string(),
+            None => l.pick(texts::common::UNREADABLE).to_string(),
+        };
+        let provider = provider_names[selected_provider];
+        y = widgets::section(&mut c, t, f, y, l.among("修补状态", "修補狀態", "Patch state"));
+        let facts = [
+            (l.among("目标分区", "目標分割區", "Target"), target_label.clone()),
+            (l.among("启动镜像", "啟動映像", "Boot image"), state),
+            (l.among("写入提供者", "寫入提供者", "Provider"), provider.to_string()),
+            (l.among("KMI", "KMI", "KMI"), picked.map(|k| k.id.clone()).unwrap_or_default()),
+            (l.pick(texts::fonts::VERSION), st.version.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string())),
+        ];
+        y = widgets::info_card(&mut c, t, f, y, &facts);
+
+        if let Some(job) = &s.kernel_su_job {
+            let (title, detail, done) = match &job.outcome {
+                None => (l.pick(texts::kernel_su::WORKING), provider.to_string(), None),
+                Some(KernelSuEnd::Failed(_)) => (l.pick(texts::kernel_su::FAILED), String::new(), Some(0.0)),
+                Some(KernelSuEnd::Installed { target, .. } | KernelSuEnd::Restored { target }) => {
+                    (l.pick(texts::common::DONE), target.clone(), Some(1.0))
+                }
+            };
+            y = widgets::progress_card(&mut c, t, f, y, title, &detail, done);
+            if let Some(outcome) = &job.outcome {
+                let said = match outcome {
+                    KernelSuEnd::Installed { target, backup, manager } => {
+                        let mut said = format!("{} {target} · {backup}", l.pick(texts::kernel_su::INSTALLED_TO));
+                        if !manager.is_empty() {
+                            said.push_str(&format!(" · {manager}"));
+                        }
+                        said
+                    }
+                    KernelSuEnd::Restored { target } => format!("{} {target}", l.pick(texts::kernel_su::RESTORED)),
+                    KernelSuEnd::Failed(why) => format!("{} {why}", l.pick(texts::kernel_su::FAILED)),
+                };
+                y = widgets::footnote(&mut c, t, f, y, &said);
+            }
+            if let Some(version) = &job.fetched {
+                let said = format!("{} {version}", l.pick(texts::kernel_su::DOWNLOADED));
+                y = widgets::footnote(&mut c, t, f, y, &said);
+            }
+            if let Some(why) = &job.fallback {
+                let said = format!("{} {why}", l.pick(texts::kernel_su::FALLBACK));
+                y = widgets::footnote(&mut c, t, f, y, &said);
+            }
+        }
+
+        if st.has_backup || patched {
+            let restore_target = st.backup_target.as_deref().or_else(|| picked.map(|k| k.target.as_str())).unwrap_or("boot");
+            let restore_label = texts::kernel_su::restore_target(l, restore_target);
+            let restore = widgets::list(&mut c, t, f, y, &[Row::new(&restore_label).icon(BLUE, Icon::Restore)]);
+            out.extend(hits(&restore.rows, &[Action::RestoreKernelSu]));
+            y = restore.bottom + m.card_gap;
+        }
+
+        if !st.built_in {
+            let (label, footnote) = if s.root_patch_armed {
+                (
+                    l.among("确认修补", "確認修補", "Confirm patch"),
+                    Some(l.among(
+                        format!("再点一次，确认修补 {target_label}。"),
+                        format!("再點一次，確認修補 {target_label}。"),
+                        format!("Tap again to confirm patching {target_label}."),
+                    )),
+                )
+            } else if patched {
+                (
+                    l.among("重新修补", "重新修補", "Patch again"),
+                    Some(l.among(
+                        "修补会在线获取所选提供者的最新版本；需要网络。",
+                        "修補會線上取得所選提供者的最新版本；需要網路。",
+                        "Patching fetches the selected provider's latest release; a network is needed.",
+                    ).to_string()),
+                )
+            } else {
+                (
+                    l.among("修补", "修補", "Patch"),
+                    Some(l.among(
+                        "修补会在线获取所选提供者的最新版本，并写入所选槽位。",
+                        "修補會線上取得所選提供者的最新版本，並寫入所選槽位。",
+                        "Patching fetches the selected provider's latest release and writes the selected slot.",
+                    ).to_string()),
+                )
+            };
+            let button = widgets::button(&mut c, t, f, y, label);
+            out.push(Hit { rect: button, action: Action::RootPatch });
+            y = button.y + button.h;
+            if let Some(footnote) = footnote {
+                y = widgets::footnote(&mut c, t, f, y, &footnote);
+            }
+        } else {
+            y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::IN_KERNEL));
+        }
+
+        y = widgets::section(&mut c, t, f, y, l.among("管理器", "管理器", "Manager"));
+        let facts = [
+            (l.among("已安装", "已安裝", "Installed"), st.provider.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NOT_INSTALLED).to_string())),
+            (
+                l.among("管理器 APK", "管理器 APK", "Manager APK"),
+                st.manager.clone().unwrap_or_else(|| l.among("未保存", "未儲存", "Not saved").to_string()),
+            ),
+        ];
+        y = widgets::info_card(&mut c, t, f, y, &facts);
+        y = widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            l.among(
+                "管理器 APK 保存在内部存储；安装和卸载由 Android 完成。",
+                "管理器 APK 儲存在內部儲存；安裝和解除安裝由 Android 完成。",
+                "The manager APK is kept in internal storage; Android installs and removes it.",
+            ),
+        );
+    } else if s.kernel_su.is_none() {
+        y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::READING));
+    }
+
+    y = widgets::section(&mut c, t, f, y, l.among("模块", "模組", "Modules"));
+    let modules = s.modules.as_ref();
+    let count = modules.and_then(|r| r.as_ref().ok()).map(|rows| rows.len());
+    if let Some(count) = count {
+        y = widgets::footnote(
+            &mut c,
+            t,
+            f,
+            y,
+            &l.among(format!("{count} 个模块"), format!("{count} 個模組"), format!("{count} modules")),
+        );
+    }
+    let manage = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[Row::new(l.among("管理模块", "管理模組", "Manage modules")).icon(BLUE, Icon::Layers)],
+    );
+    out.extend(hits(&manage.rows, &[Action::Open(Screen::Modules)]));
+    y = manage.bottom + m.card_gap;
+    let mut rows = Vec::new();
+    let mut shown = Vec::new();
+    match modules {
+        None => rows.push(Row::new(l.pick(texts::modules::READING))),
+        Some(Err(why)) => {
+            let mut row = Row::new(l.pick(texts::modules::NOT_READ));
+            row.sub = Some(why.as_str());
+            rows.push(row);
+        }
+        Some(Ok(list)) if list.is_empty() => rows.push(Row::new(l.pick(texts::modules::EMPTY))),
+        Some(Ok(list)) => {
+            for (at, module) in list.iter().enumerate() {
+                shown.push(at);
+                let sub = match (module.editable, module.enabled, module.removing, module.pending, module.note.is_empty()) {
+                    (false, ..) => l.pick(texts::modules::READ_ONLY),
+                    (true, _, true, _, _) => l.pick(texts::modules::REMOVING),
+                    (true, true, false, true, _) => l.pick(texts::modules::PENDING),
+                    (true, false, false, _, _) => l.among("未启动", "未啟動", "Not started"),
+                    (true, true, false, false, false) => module.note.as_str(),
+                    (true, true, false, false, true) => module.about.as_str(),
+                };
+                let trail = if module.editable { Trail::Switch(module.enabled) } else { Trail::None };
+                rows.push(Row::new(&module.name).icon(BLUE, Icon::Layers).subtitle(sub).trail(trail));
+            }
+        }
+    }
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    if rows.len() == shown.len() {
+        let opens: Vec<Action> = shown.iter().map(|&at| Action::ModuleOpen(at)).collect();
+        out.extend(hits(&list.rows, &opens));
+    }
+    for (k, row) in list.rows.iter().enumerate() {
+        if let Some(&at) = shown.get(k)
+            && matches!(s.modules.as_ref(), Some(Ok(list)) if list.get(at).is_some_and(|module| module.editable))
+        {
+            let w = m.dp(88.0);
+            out.push(Hit { rect: Rect::new(row.x + row.w - w, row.y, w, row.h), action: Action::ModuleToggle(at) });
+        }
+    }
+    y = list.bottom + m.card_gap;
+
+    y = widgets::section(&mut c, t, f, y, l.among("详细设置", "詳細設定", "More root settings"));
     let mut rows = Vec::new();
     let mut acts = Vec::new();
     let kernel = kernel_su_value(cx);
@@ -3274,9 +3555,11 @@ pub fn root(cx: &Ctx) -> Frame {
             .trail(magisk.as_deref().map_or(Trail::Arrow, Trail::Value)),
     );
     acts.push(Action::Open(Screen::Magisk));
-    let list = widgets::list(&mut c, t, f, top, &rows);
-    let mut out = hits(&list.rows, &acts);
-    let section = widgets::section(&mut c, t, f, list.bottom + t.m.card_gap, l.pick(texts::root::AUTO_PATCH));
+    let list = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(&list.rows, &acts));
+    y = list.bottom + m.card_gap;
+
+    let section = widgets::section(&mut c, t, f, y, l.pick(texts::root::AUTO_PATCH));
     let choices = [0usize, 1, 2];
     let labels = [l.pick(texts::root::NONE), l.pick(texts::kernel_su::TITLE), l.pick(texts::magisk::TITLE)];
     let auto_rows: Vec<Row> = choices
@@ -3287,7 +3570,7 @@ pub fn root(cx: &Ctx) -> Frame {
     let auto = widgets::list(&mut c, t, f, section, &auto_rows);
     out.extend(hits(&auto.rows, &choices.map(Action::AutoRoot)));
     let y = widgets::footnote(&mut c, t, f, auto.bottom, l.pick(texts::root::AUTO_PATCH_NOTE));
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::root::TITLE), top)
+    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::ROOT_MANAGER), top)
 }
 
 /// What the page says beside its KernelSU entry once it has been read.

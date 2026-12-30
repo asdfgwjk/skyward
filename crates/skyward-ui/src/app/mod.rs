@@ -745,6 +745,12 @@ pub enum Action {
     FileView,
     /// Pick up the entries ticked to make an archive of them.
     CompressSelected,
+    /// Choose the root provider the Root manager patches with.
+    PickRootProvider(usize),
+    /// Choose the slot the Root manager patches.
+    PickRootSlot(usize),
+    /// Patch the selected slot, or wait for a second tap first.
+    RootPatch,
     /// Search the folder the file manager shows.
     FileSearch,
     /// Close the file manager's create or sort sheet.
@@ -1287,6 +1293,8 @@ pub enum Effect {
     Delete(Vec<String>),
     /// Make a zip archive of these paths at `into`.
     Compress { paths: Vec<String>, into: String },
+    /// Fetch the selected provider's latest release and patch `slot`.
+    InstallKernelSuLatestOn { kmi: String, module: Option<String>, channel: usize, slot: Option<skyward_vab::Slot> },
     /// Stop the work on files under way.
     StopJob,
     /// Give the data partition's files the SELinux labels the installed

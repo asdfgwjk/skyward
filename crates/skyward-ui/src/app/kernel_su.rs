@@ -23,6 +23,17 @@ pub enum BootKind {
     Magisk,
 }
 
+/// One slot's boot partition, as the root manager offers it to patch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlotRow {
+    /// The slot's letter, as the phone names it: `A` or `B`.
+    pub slot: String,
+    /// The partition this KMI patches: `init_boot` or `boot`.
+    pub target: String,
+    /// What that partition holds now.
+    pub boot: Option<BootKind>,
+}
+
 /// What the phone and KernelSU's payloads say before anything is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernelSuStatus {
@@ -45,6 +56,13 @@ pub struct KernelSuStatus {
     /// The row the kernel's own version picks, where it picks one.
     pub default: Option<usize>,
     pub kmis: Vec<KmiRow>,
+    /// The manager Android has installed, its package's own name, where one
+    /// of the known providers' managers is there.
+    pub provider: Option<String>,
+    /// The manager APK the last write kept in internal storage.
+    pub manager: Option<String>,
+    /// Both slots, with what each boot image holds.
+    pub slots: Vec<SlotRow>,
 }
 
 /// How far writing KernelSU has come.
@@ -86,10 +104,18 @@ impl KernelSuStage {
 impl App {
     /// What the phone and KernelSU's payloads say, read as the page opens.
     pub fn set_kernel_su(&mut self, status: Result<KernelSuStatus, String>) {
-        if let Ok(s) = &status
-            && self.state.kernel_su_kmi.is_none()
-        {
-            self.state.kernel_su_kmi = s.default;
+        if let Ok(s) = &status {
+            if self.state.kernel_su_kmi.is_none() {
+                self.state.kernel_su_kmi = s.default;
+            }
+            if let Some(provider) = s.provider.as_deref() {
+                self.state.root_provider = match provider {
+                    "FinaSU" => 1,
+                    "SukiSU Ultra" => 2,
+                    "BakaSU" => 3,
+                    _ => 0,
+                };
+            }
         }
         self.state.kernel_su = Some(status);
         self.refresh();
@@ -201,7 +227,41 @@ mod tests {
                 KmiRow { id: "android13-5.10".into(), android: 13, kernel: "5.10".into(), target: "boot".into() },
                 KmiRow { id: "android17-6.18".into(), android: 17, kernel: "6.18".into(), target: "init_boot".into() },
             ],
+            provider: None,
+            manager: None,
+            slots: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_root_manager_patches_the_provider_and_slot_chosen_after_a_second_tap() {
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.provider = Some("BakaSU".into());
+        st.unlocked = true;
+        st.slots = vec![
+            SlotRow { slot: "A".into(), target: "init_boot".into(), boot: Some(BootKind::Stock) },
+            SlotRow { slot: "B".into(), target: "init_boot".into(), boot: Some(BootKind::Stock) },
+        ];
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        assert_eq!(app.state.root_provider, 3, "the installed manager chooses its provider");
+        app.act(Action::PickRootProvider(2), 0);
+        app.act(Action::PickRootSlot(1), 0);
+        assert_eq!((app.state.root_provider, app.state.root_slot), (2, Some(skyward_vab::Slot::B)));
+        assert!(app.act(Action::RootPatch, 0).is_empty(), "the first tap only arms the patch");
+        assert!(app.state.root_patch_armed);
+        let fx = app.act(Action::RootPatch, 0);
+        assert_eq!(
+            fx,
+            vec![Effect::InstallKernelSuLatestOn {
+                kmi: "android17-6.18".into(),
+                module: None,
+                channel: 2,
+                slot: Some(skyward_vab::Slot::B),
+            }]
+        );
+        assert!(!app.state.root_patch_armed && app.state.kernel_su_job.is_some());
     }
 
     #[test]
