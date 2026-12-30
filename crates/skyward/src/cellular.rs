@@ -541,6 +541,7 @@ fn start_baseband(
     modem_path: PathBuf,
     modem_name: String,
     data_sim: u8,
+    since: Instant,
 ) -> BasebandStart {
     let libraries = libraries();
     let vendor_libs = vendor_libraries();
@@ -569,7 +570,9 @@ fn start_baseband(
             }
         }
     }
+    note(&format!("storage helpers started ({} ms since worker start)", since.elapsed().as_millis()));
     std::thread::sleep(Duration::from_secs(2));
+    note(&format!("modem power-on after the storage wait ({} ms since worker start)", since.elapsed().as_millis()));
     let sim = data_sim.clamp(1, 2).to_string();
     let state_before = fs::read_to_string(modem_path.join("state")).unwrap_or_default();
     let modem_was_offline = state_before.trim() != "running";
@@ -588,7 +591,10 @@ fn start_baseband(
                 std::thread::sleep(Duration::from_millis(100));
             }
             let state = fs::read_to_string(modem_path.join("state")).unwrap_or_default();
-            note(&format!("modem {modem_name} state {state:?} after direct start"));
+            note(&format!(
+                "modem {modem_name} state {state:?} after direct start ({} ms since worker start)",
+                since.elapsed().as_millis()
+            ));
             parts.push(format!("modem: direct start ({})", state.trim()));
         }
         Err(e) => {
@@ -616,9 +622,15 @@ fn start_baseband(
             }
             if alive(pid) {
                 terminate(pid);
-                note("qmi init-only helper timed out; continuing to qcrild");
+                note(&format!(
+                    "qmi init-only helper timed out; continuing to qcrild ({} ms since worker start)",
+                    since.elapsed().as_millis()
+                ));
             } else {
-                note("qmi init-only helper finished before qcrild");
+                note(&format!(
+                    "qmi init-only helper finished before qcrild ({} ms since worker start)",
+                    since.elapsed().as_millis()
+                ));
             }
         }
         Err(e) => {
@@ -727,6 +739,7 @@ fn run_direct_qmi(
     baseband: BasebandStart,
     data_sim: u8,
     sim_enabled: [bool; 2],
+    since: Instant,
 ) -> Outcome {
     let BasebandStart { mut started, mut parts, modem_path, modem_started } = baseband;
     let apn = cellular_apn();
@@ -735,7 +748,10 @@ fn run_direct_qmi(
     let mut qmi = None;
     start_ril_stack(known, &mut started, &mut parts);
     if wait_for_ril_service(data_sim) {
-        note("ril: radio services ready before the direct QMI helper starts");
+        note(&format!(
+            "ril: radio services ready before the direct QMI helper starts ({} ms since worker start)",
+            since.elapsed().as_millis()
+        ));
         std::thread::sleep(RIL_INIT_GRACE);
     } else {
         note("ril: radio services were not ready before the direct QMI helper starts");
@@ -778,7 +794,10 @@ fn run_direct_qmi(
         }
     }
     let report = parts.join("; ");
-    note(&format!("direct baseband start finished: {report}"));
+    note(&format!(
+        "direct baseband start finished after {} ms: {report}",
+        since.elapsed().as_millis()
+    ));
     let qcrild = [
         started.iter().find(|(label, _)| *label == "qcrild").map(|(_, pid)| *pid),
         started.iter().find(|(label, _)| *label == "qcrild2").map(|(_, pid)| *pid),
@@ -814,6 +833,8 @@ fn wait_for_data_open() {
 }
 
 fn run(data_sim: u8, data_on: bool, sim_enabled: [bool; 2]) -> Outcome {
+    let started = Instant::now();
+    note("cellular: worker start");
     let mut data_on = data_on;
     if data_on && !sim_enabled[(data_sim.saturating_sub(1) as usize).min(1)] {
         note(&format!("cellular: slot {data_sim} is disabled; starting the baseband with data off"));
@@ -854,7 +875,7 @@ fn run(data_sim: u8, data_on: bool, sim_enabled: [bool; 2]) -> Outcome {
         }
     };
     note(&format!("modem {modem_name} state {:?}; using the signal-only QMI helper and the RIL/DSI stack", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));
-    let baseband = start_baseband(&known, modem_path, modem_name, data_sim);
+    let baseband = start_baseband(&known, modem_path, modem_name, data_sim, started);
     wait_for_data_open();
     // The stock database holds the same line numbers its mobile-network
     // page shows; read it off the startup path.
@@ -862,11 +883,12 @@ fn run(data_sim: u8, data_on: bool, sim_enabled: [bool; 2]) -> Outcome {
     if let Err(e) = prepare(&known) {
         note(&format!("prepare radio data files: {e:#}"));
     }
-    let mut outcome = run_direct_qmi(&known, baseband, data_sim, sim_enabled);
+    let mut outcome = run_direct_qmi(&known, baseband, data_sim, sim_enabled, started);
     if data_on {
         note("cellular: starting the RIL/DSI data call on the qcrild stack");
         try_ril_data(&known, &mut outcome, data_sim);
     }
+    note(&format!("cellular: worker done after {} ms", started.elapsed().as_millis()));
     outcome
 }
 
