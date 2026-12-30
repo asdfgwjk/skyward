@@ -31,6 +31,8 @@ pub struct LockSkin {
     pub date_placement: usize,
     /// The words the lock screen keeps under the time.
     pub owner: String,
+    /// Slider, swipe up, or hold.
+    pub unlock: usize,
     /// None or fade when the lock is put away.
     pub animation: usize,
     /// Keep a dim clock on black while the screen is off.
@@ -52,6 +54,7 @@ impl Default for LockSkin {
             date_colour: 0,
             date_placement: 0,
             owner: String::new(),
+            unlock: 1,
             animation: 1,
             aod: false,
             aod_brightness: 2,
@@ -78,6 +81,7 @@ impl LockSkin {
             .filter(|c| !c.is_control())
             .take(160)
             .collect();
+        self.unlock = self.unlock.min(2);
         self.animation = self.animation.min(1);
         self.aod_brightness = self.aod_brightness.clamp(1, 100);
         self

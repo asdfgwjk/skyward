@@ -14,12 +14,28 @@ const KEEP: f32 = 0.18;
 const AWAY_MS: u64 = 520;
 const BACK_MS: u64 = 340;
 const FLING: f32 = 1.2;
+/// How long the hold gesture keeps the finger before it unlocks.
+const HOLD_MS: u64 = 900;
+/// How long a fade takes.
+const FADE_MS: u64 = 220;
 
 /// A lock let go: where it was, where it goes, and since when.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct LockSlide {
     pub(super) from: f32,
     pub(super) to: f32,
+    pub(super) at: u64,
+}
+
+/// A finger on the hold gesture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LockHold {
+    pub(super) at: u64,
+}
+
+/// The lock fading away after a slider or hold unlock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct LockFade {
     pub(super) at: u64,
 }
 
@@ -33,6 +49,10 @@ impl App {
         self.lock_drag = None;
         self.lock_last = None;
         self.lock_slide = None;
+        self.lock_hold = None;
+        self.lock_fade = None;
+        self.lock_alpha = 1.0;
+        self.state.lock_progress = 0.0;
     }
 
     /// The lock is gone: the page under it is the page again.
@@ -43,52 +63,139 @@ impl App {
         self.lock_drag = None;
         self.lock_last = None;
         self.lock_slide = None;
+        self.lock_hold = None;
+        self.lock_fade = None;
+        self.lock_alpha = 1.0;
+        self.state.lock_progress = 0.0;
     }
 
-    /// A finger on the lock: it drags the lock up one for one, and letting
-    /// go past the mark sends it away, else it comes back.
+    /// Take the lock away, or ask for its credential first.  Slider and hold
+    /// unlock with a fade when the theme asks for one; swipe up has its own
+    /// slide.
+    fn lock_release(&mut self, now: u64, fade: bool) -> Vec<Effect> {
+        self.lock_drag = None;
+        self.lock_hold = None;
+        self.state.lock_progress = 0.0;
+        self.dirty = true;
+        if self.state.lock_credential.is_some() {
+            return self.act(Action::Back, now);
+        }
+        if fade && self.state.lock_skin.animation == 1 && self.state.lock_skin.unlock != 1 {
+            self.lock_slide = None;
+            self.lock_fade = Some(LockFade { at: now });
+            self.lock_alpha = 1.0;
+            return Vec::new();
+        }
+        self.lock_slide = None;
+        self.act(Action::Back, now)
+    }
+
+    /// A finger on the lock: the gesture the theme asked for.
     pub(super) fn lock_touch(&mut self, ev: Touch, now: u64) -> Vec<Effect> {
+        if self.lock_fade.is_some() {
+            return Vec::new();
+        }
         let h = self.h as f32;
+        let gesture = self.state.lock_skin.unlock.min(2);
+        let m = self.theme().m;
+        let area = pages::lock_gesture_rect(&m, self.w, self.h, 1.0);
         match ev {
             Touch::Down(x, y) => {
-                // The words over the swipe are a way out too: a tap there
-                // puts the lock away at once.
+                // The words over the swipe and the credential fallback are a
+                // way out too: a tap there puts the lock away (or asks) at once.
                 if self.frame.as_ref().and_then(|fr| fr.hit(x, y + self.top().1)).is_some_and(|h| h.action == Action::Back) {
                     return self.act(Action::Back, now);
                 }
-                self.lock_drag = Some(y);
-                self.lock_last = Some((now, 0.0));
-                self.lock_slide = None;
-            }
-            Touch::Move(_, y) => {
-                if let Some(from) = self.lock_drag {
-                    self.lock_away = (from - y).clamp(0.0, h);
-                    self.lock_last = Some((now, self.lock_away));
+                if gesture == 1 {
+                    self.lock_drag = Some(y);
+                    self.lock_last = Some((now, 0.0));
+                    self.lock_slide = None;
+                    return Vec::new();
+                }
+                if !area.contains(x, y) {
+                    return Vec::new();
+                }
+                if gesture == 0 {
+                    self.lock_drag = Some(x);
+                    self.lock_last = None;
+                    self.lock_slide = None;
+                    self.state.lock_progress = 0.0;
+                    self.dirty = true;
+                } else {
+                    self.lock_hold = Some(LockHold { at: now });
+                    self.lock_drag = None;
+                    self.lock_last = None;
+                    self.lock_slide = None;
+                    self.state.lock_progress = 0.0;
                     self.dirty = true;
                 }
             }
-            Touch::Up => {
-                if self.lock_drag.take().is_some() {
-                    // A quick flick puts it away short of the mark, as a
-                    // thumb pushing the screen up reads as meant.
-                    let fast = self.lock_last.is_some_and(|(at, was)| {
-                        let dt = now.saturating_sub(at).max(1) as f32 / 1000.0;
-                        (self.lock_away - was) / dt > h * FLING
-                    });
-                    if (self.lock_away > h * KEEP || fast) && self.state.lock_credential.is_some() {
-                        // The gesture reaches the credential page rather than
-                        // putting the lock away.
-                        self.lock_away = 0.0;
-                        self.lock_drag = None;
-                        self.lock_last = None;
-                        self.lock_slide = None;
-                        self.dirty = true;
-                        return self.act(Action::Back, now);
+            Touch::Move(x, y) => {
+                match gesture {
+                    1 => {
+                        if let Some(from) = self.lock_drag {
+                            self.lock_away = (from - y).clamp(0.0, h);
+                            self.lock_last = Some((now, self.lock_away));
+                            self.dirty = true;
+                        }
                     }
-                    let to = if self.lock_away > h * KEEP || fast { h } else { 0.0 };
-                    self.lock_slide = Some(LockSlide { from: self.lock_away, to, at: now });
-                    self.lock_last = None;
-                    self.dirty = true;
+                    0 => {
+                        if let Some(start) = self.lock_drag {
+                            let travel = (area.w - area.h).max(1.0);
+                            self.state.lock_progress = ((x - start) / travel).clamp(0.0, 1.0);
+                            self.dirty = true;
+                        }
+                    }
+                    _ => {
+                        if self.lock_hold.is_some() && !area.contains(x, y) {
+                            self.lock_hold = None;
+                            self.state.lock_progress = 0.0;
+                            self.dirty = true;
+                        }
+                    }
+                }
+            }
+            Touch::Up => {
+                match gesture {
+                    1 => {
+                        if self.lock_drag.take().is_some() {
+                            // A quick flick puts it away short of the mark, as a
+                            // thumb pushing the screen up reads as meant.
+                            let fast = self.lock_last.is_some_and(|(at, was)| {
+                                let dt = now.saturating_sub(at).max(1) as f32 / 1000.0;
+                                (self.lock_away - was) / dt > h * FLING
+                            });
+                            if (self.lock_away > h * KEEP || fast) && self.state.lock_credential.is_some() {
+                                // The gesture reaches the credential page rather than
+                                // putting the lock away.
+                                self.lock_away = 0.0;
+                                self.lock_drag = None;
+                                self.lock_last = None;
+                                self.lock_slide = None;
+                                self.dirty = true;
+                                return self.act(Action::Back, now);
+                            }
+                            let to = if self.lock_away > h * KEEP || fast { h } else { 0.0 };
+                            self.lock_slide = Some(LockSlide { from: self.lock_away, to, at: now });
+                            self.lock_last = None;
+                            self.dirty = true;
+                        }
+                    }
+                    0 => {
+                        if self.lock_drag.take().is_some() {
+                            if self.state.lock_progress >= 0.75 {
+                                return self.lock_release(now, true);
+                            }
+                            self.state.lock_progress = 0.0;
+                            self.dirty = true;
+                        }
+                    }
+                    _ => {
+                        if self.lock_hold.take().is_some() {
+                            self.state.lock_progress = 0.0;
+                            self.dirty = true;
+                        }
+                    }
                 }
             }
         }
@@ -98,6 +205,34 @@ impl App {
     /// The lock's slide, a frame at a time; true while it moves. A slide
     /// that reaches the end puts the lock away.
     pub(super) fn lock_tick(&mut self, now: u64) -> bool {
+        if self.lock_fade.is_some() {
+            let fade = self.lock_fade.expect("the fade was just checked");
+            let q = ((now.saturating_sub(fade.at)) as f32 / FADE_MS as f32).clamp(0.0, 1.0);
+            self.lock_alpha = 1.0 - q;
+            self.dirty = true;
+            if q >= 1.0 {
+                self.lock_fade = None;
+                self.lock_alpha = 1.0;
+                if self.stack.len() > 1 {
+                    self.stack.pop();
+                }
+                self.clear_lock();
+                self.settle_page();
+                self.refresh();
+            }
+            return true;
+        }
+        if let Some(hold) = self.lock_hold {
+            let q = ((now.saturating_sub(hold.at)) as f32 / HOLD_MS as f32).clamp(0.0, 1.0);
+            if q >= 1.0 {
+                self.lock_hold = None;
+                let _ = self.lock_release(now, true);
+                return true;
+            }
+            self.state.lock_progress = q;
+            self.dirty = true;
+            return true;
+        }
         let Some(slide) = self.lock_slide else { return false };
         let h = self.h as f32;
         let span = if slide.to >= h { AWAY_MS } else { BACK_MS };
@@ -149,7 +284,13 @@ impl App {
         }
         let cx = Ctx { t: &t, f, info, state: &self.state, term: self.term.as_ref(), band: None };
         let frame = pages::render(Screen::Lock, &cx);
-        out.put(&frame.canvas, -(self.lock_away.round() as i32));
+        if self.lock_alpha < 0.999 {
+            let mut layer = Canvas::new(m.w, self.h);
+            layer.put(&frame.canvas, -(self.lock_away.round() as i32));
+            out.lay(&layer, 0, 0, self.lock_alpha);
+        } else {
+            out.put(&frame.canvas, -(self.lock_away.round() as i32));
+        }
         self.height = m.h as f32;
         self.frame = Some(frame);
         // The lock's ground is dark whether it is a picture, the main

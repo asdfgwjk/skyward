@@ -610,6 +610,8 @@ pub enum Action {
     LockDateStyle(usize),
     LockDateColour(usize),
     LockDatePlace(usize),
+    /// Slider, swipe up, or hold to unlock.
+    LockUnlock(usize),
     /// None or fade when the lock goes away.
     LockAnimation(usize),
     /// Put the lock editor's open tab back as it starts.
@@ -2116,6 +2118,9 @@ pub struct App {
     lock_drag: Option<f32>,
     lock_last: Option<(u64, f32)>,
     lock_slide: Option<lock_slide::LockSlide>,
+    lock_hold: Option<lock_slide::LockHold>,
+    lock_fade: Option<lock_slide::LockFade>,
+    lock_alpha: f32,
     /// The page scrolling of its own accord, to show the control the keys
     /// moved to or to fold its search bar whole or not at all: where it
     /// comes to rest, and the spring taking it there.
@@ -2339,6 +2344,9 @@ impl App {
             lock_drag: None,
             lock_last: None,
             lock_slide: None,
+            lock_hold: None,
+            lock_fade: None,
+            lock_alpha: 1.0,
             seek: None,
             knob: None,
             adjusting: false,
@@ -2593,6 +2601,10 @@ impl App {
             self.lock_away = 0.0;
             self.lock_drag = None;
             self.lock_slide = None;
+            self.lock_hold = None;
+            self.lock_fade = None;
+            self.lock_alpha = 1.0;
+            self.state.lock_progress = 0.0;
             return;
         }
         if self.screen() == Screen::LockCredential
@@ -2775,6 +2787,8 @@ impl App {
                 || self.turn.is_some()
                 || self.shrink.is_some()
                 || self.lock_slide.is_some()
+                || self.lock_hold.is_some()
+                || self.lock_fade.is_some()
                 || self.power_menu_moving(now)
                 || self.control_slide.is_some()
                 || self.row_press.is_some_and(|p| p.changing(now) || p.gone(now))

@@ -122,6 +122,13 @@ pub struct State {
     pub lock_credential: Option<crate::lock::LockCredential>,
     /// The credential page's current question, for this run only.
     pub lock_ask: Option<crate::lock::LockAsk>,
+    /// How far the lock's slider or hold gesture has travelled, for this
+    /// run only.
+    pub lock_progress: f32,
+    /// Failed AERA credential checks and when the next one may be tried,
+    /// for this run only.
+    pub lock_failures: u32,
+    pub lock_retry_at: u64,
     /// Wallpaper behind the home page: 0 none, 1 ridge, 2 orbit, 3 dots.
     pub wallpaper: u8,
     /// The installed system's dark mode, once the data partition is open
@@ -611,6 +618,9 @@ impl Default for State {
             lock_tab: 0,
             lock_credential: None,
             lock_ask: None,
+            lock_progress: 0.0,
+            lock_failures: 0,
+            lock_retry_at: 0,
             wallpaper: 0,
             system_dark: None,
             serve: Serving::Off,

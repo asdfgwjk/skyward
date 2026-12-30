@@ -941,6 +941,11 @@ impl App {
                 self.refresh();
                 return Vec::new();
             }
+            Action::LockUnlock(unlock) => {
+                self.state.lock_skin.unlock = unlock.min(2);
+                self.refresh();
+                return Vec::new();
+            }
             Action::LockAnimation(animation) => {
                 self.state.lock_skin.animation = animation.min(1);
                 self.refresh();
@@ -971,8 +976,8 @@ impl App {
                     }
                     _ => {
                         let skin = &mut self.state.lock_skin;
-                        (skin.aod, skin.aod_brightness, skin.owner, skin.animation) =
-                            (defaults.aod, defaults.aod_brightness, defaults.owner, defaults.animation);
+                        (skin.aod, skin.aod_brightness, skin.owner, skin.unlock, skin.animation) =
+                            (defaults.aod, defaults.aod_brightness, defaults.owner, defaults.unlock, defaults.animation);
                     }
                 }
                 self.refresh();
@@ -2385,6 +2390,24 @@ impl App {
 
     /// Put a wrong or malformed answer on the credential page, ready to be
     /// typed again.
+    /// A wrong AERA credential: wait a second for the first few attempts,
+    /// then back off to five minutes, as AERA's lock security does.
+    fn lock_failed(&mut self, now: u64) {
+        self.state.lock_failures = self.state.lock_failures.saturating_add(1);
+        let failures = self.state.lock_failures;
+        let delay = if failures < 5 {
+            1_000
+        } else {
+            (30_000u64 << failures.saturating_sub(5).saturating_div(5).min(4)).min(300_000)
+        };
+        self.state.lock_retry_at = now.saturating_add(delay);
+    }
+
+    fn lock_cleared(&mut self) {
+        self.state.lock_failures = 0;
+        self.state.lock_retry_at = 0;
+    }
+
     fn lock_ask_refused(&mut self, mut ask: crate::lock::LockAsk, message: String) {
         ask.entry.clear();
         ask.error = Some(message);
@@ -2411,15 +2434,24 @@ impl App {
 
     /// The credential was right at the lock screen: take the question and
     /// the lock away together, showing the page that was under them.
-    fn unlock_from_lock_ask(&mut self) {
+    fn unlock_from_lock_ask(&mut self, now: u64) {
         self.state.lock_ask = None;
         self.state.typing = false;
         if self.screen() == Screen::LockCredential {
             self.stack.pop();
         }
         if self.screen() == Screen::Lock {
-            self.stack.pop();
-            self.clear_lock();
+            if self.state.lock_skin.animation == 1 && self.state.lock_skin.unlock != 1 {
+                self.lock_fade = Some(crate::app::lock_slide::LockFade { at: now });
+                self.lock_alpha = 1.0;
+                self.lock_drag = None;
+                self.lock_hold = None;
+                self.lock_slide = None;
+                self.state.lock_progress = 0.0;
+            } else {
+                self.stack.pop();
+                self.clear_lock();
+            }
         }
         if !self.stack.iter().skip(1).any(|(screen, ..)| sheet_screen(*screen)) {
             self.sheet_base = None;
@@ -2435,19 +2467,37 @@ impl App {
         let secret = ask.entry.clone();
         let current = self.state.lock_credential.clone();
         let wrong = l.among("PIN 或密码不正确", "PIN 或密碼不正確", "Incorrect PIN or password");
+        let verifies = match ask.kind {
+            crate::lock::LockAskKind::Verify | crate::lock::LockAskKind::Remove => true,
+            crate::lock::LockAskKind::SetPin | crate::lock::LockAskKind::SetPassword => ask.current(),
+        };
+        if verifies && now < self.state.lock_retry_at {
+            let wait = (self.state.lock_retry_at - now).div_ceil(1000);
+            let message = l.among(
+                format!("尝试次数过多，请等待 {wait} 秒后再试"),
+                format!("嘗試次數過多，請等待 {wait} 秒後再試"),
+                format!("Too many attempts. Wait {wait} seconds before trying again."),
+            );
+            self.lock_ask_refused(ask, message);
+            return Vec::new();
+        }
         match ask.kind {
             crate::lock::LockAskKind::Verify => {
                 if !current.as_ref().is_some_and(|credential| credential.verify(&secret)) {
+                    self.lock_failed(now);
                     self.lock_ask_refused(ask, wrong.to_string());
                     return Vec::new();
                 }
-                self.unlock_from_lock_ask();
+                self.lock_cleared();
+                self.unlock_from_lock_ask(now);
             }
             crate::lock::LockAskKind::Remove => {
                 if !current.as_ref().is_some_and(|credential| credential.verify(&secret)) {
+                    self.lock_failed(now);
                     self.lock_ask_refused(ask, wrong.to_string());
                     return Vec::new();
                 }
+                self.lock_cleared();
                 self.state.lock_credential = None;
                 self.say(l.among("已移除 AERA 屏幕锁", "已移除 AERA 螢幕鎖", "AERA screen lock removed"), now);
                 self.finish_lock_ask();
@@ -2456,9 +2506,11 @@ impl App {
                 let kind = ask.new_kind().expect("a setting question has a new kind");
                 if ask.current() {
                     if !current.as_ref().is_some_and(|credential| credential.verify(&secret)) {
+                        self.lock_failed(now);
                         self.lock_ask_refused(ask, wrong.to_string());
                         return Vec::new();
                     }
+                    self.lock_cleared();
                     ask.step = 1;
                     ask.entry.clear();
                     ask.error = None;
@@ -2479,6 +2531,7 @@ impl App {
                         return Vec::new();
                     };
                     self.state.lock_credential = Some(credential);
+                    self.lock_cleared();
                     self.say(
                         l.among(
                             if kind == crate::lock::LockKind::Pin { "已设置 AERA PIN" } else { "已设置 AERA 密码" },

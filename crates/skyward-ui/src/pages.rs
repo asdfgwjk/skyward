@@ -4254,6 +4254,55 @@ pub(crate) fn lock_face(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crat
 
 /// The lock screen editor's little phone: the same face as the screen,
 /// drawn small, with the bar that brings the lock away under it.
+/// The lock's unlock control: the pill at the bottom of the screen.  The
+/// page and the touch handler use the same rectangle, so what the eye sees
+/// is what the finger hits.
+pub(crate) fn lock_gesture_rect(m: &crate::theme::Metrics, w: u32, h: u32, scale: f32) -> Rect {
+    let pw = (w as f32 * 0.62).min(w as f32 - m.dp(64.0) * scale);
+    let ph = m.dp(58.0) * scale;
+    Rect::new((w as f32 - pw) / 2.0, h as f32 - m.dp(78.0) * scale - ph, pw, ph)
+}
+
+fn lock_gesture_hint(l: crate::Lang, gesture: usize) -> &'static str {
+    match gesture {
+        0 => l.among("滑动解锁", "滑動解鎖", "Slide to unlock"),
+        2 => l.among("按住解锁", "按住解鎖", "Hold to unlock"),
+        _ => l.among("上滑解锁", "上滑解鎖", "Swipe up to unlock"),
+    }
+}
+
+fn lock_gesture(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang, w: u32, h: u32, scale: f32, preview: bool) -> Option<Hit> {
+    let m = &t.m;
+    let r = lock_gesture_rect(m, w, h, scale);
+    let gesture = s.lock_skin.unlock.min(2);
+    let progress = s.lock_progress.clamp(0.0, 1.0);
+    let accent = t.pal.accent;
+    c.shadow_round_rect(r.x, r.y, r.w, r.h, r.h / 2.0, m.dp(8.0) * scale, Rgba::rgb(0, 0, 0).with_alpha(40));
+    c.fill_round_rect(r.x, r.y, r.w, r.h, r.h / 2.0, Rgba::rgb(0x20, 0x23, 0x28).with_alpha(0xcc));
+    if gesture == 2 {
+        let inset = m.dp(14.0) * scale;
+        let barh = (m.dp(5.0) * scale).max(2.0);
+        let barw = ((r.w - inset * 2.0) * progress).max(0.0);
+        if barw > 0.0 {
+            c.fill_round_rect(r.x + inset, r.y + r.h - m.dp(14.0) * scale, barw, barh, barh / 2.0, accent);
+        }
+    }
+    if !preview {
+        let hint = lock_gesture_hint(l, gesture);
+        c.text_center(&f.body, hint, w as f32 / 2.0, r.y + r.h / 2.0, m.sub_px * 1.1 * scale, Rgba::rgb(0xff, 0xff, 0xff));
+    }
+    if gesture == 0 {
+        let head = r.h / 2.0;
+        let kx = r.x + head + (r.w - r.h).max(0.0) * progress;
+        c.fill_circle(kx, r.y + r.h / 2.0, head, accent);
+    }
+    if !preview && gesture == 1 {
+        Some(Hit { rect: r, action: Action::Back })
+    } else {
+        None
+    }
+}
+
 fn lock_preview(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang, top: f32) -> f32 {
     let m = &t.m;
     let (pw, ph) = (m.dp(152.0), m.dp(300.0));
@@ -4262,11 +4311,7 @@ fn lock_preview(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang,
     let mut pv = Canvas::new(px_w, px_h);
     lock_backdrop(&mut pv, t, s, px_w, px_h, scale);
     lock_face(&mut pv, t, f, s, l, px_w, px_h, scale, false);
-    let bar_w = px_w as f32 * 0.55;
-    let bar_h = (px_w as f32 * 0.045).max(3.0);
-    let (bx, by) = ((px_w as f32 - bar_w) / 2.0, px_h as f32 - bar_h - px_w as f32 * 0.10);
-    pv.fill_round_rect(bx, by, bar_w, bar_h, bar_h / 2.0, Rgba::rgb(0x20, 0x23, 0x28).with_alpha(0xd8));
-    pv.fill_circle(bx + bar_h / 2.0, by + bar_h / 2.0, bar_h / 2.0, t.pal.accent);
+    let _ = lock_gesture(&mut pv, t, f, s, l, px_w, px_h, scale, true);
     let x = (m.w as f32 - pw) / 2.0;
     c.shadow_round_rect(x, top + m.dp(6.0), pw, ph, m.dp(22.0), m.dp(8.0), Rgba::rgb(0, 0, 0).with_alpha(38));
     c.paint_picture_round_in(&pv, x, top, pw, ph, m.dp(22.0));
@@ -4283,14 +4328,24 @@ pub fn lock(cx: &Ctx) -> Frame {
     lock_backdrop(&mut c, t, s, m.w, m.h, 1.0);
     lock_face(&mut c, t, f, s, l, m.w, m.h, 1.0, false);
     let mut out = Vec::new();
-    let w = m.w as f32;
-    // The swipe up, at the bottom, and the way it takes.
-    let hint = l.pick(texts::page::SWIPE_UP_UNLOCK);
-    let hy = m.h as f32 - m.dp(90.0);
-    let hw = c.text_width(&f.body, hint, m.sub_px * 1.1);
-    c.text_center(&f.body, hint, w / 2.0, hy, m.sub_px * 1.1, Rgba::rgb(0xe8, 0xe8, 0xe8));
-    out.push(Hit { rect: Rect::new(w / 2.0 - hw / 2.0 - m.dp(24.0), hy - m.dp(30.0), hw + m.dp(48.0), m.dp(60.0)), action: Action::Back });
-    Frame { back: false, header: false, ..Frame::new(t, c, out, l.pick(texts::page::SWIPE_UP_UNLOCK), m.content_top) }
+    let gesture = s.lock_skin.unlock.min(2);
+    let hint = lock_gesture_hint(l, gesture);
+    if let Some(hit) = lock_gesture(&mut c, t, f, s, l, m.w, m.h, 1.0, false) {
+        out.push(hit);
+    }
+    if let Some(credential) = &s.lock_credential {
+        let label = match credential.kind {
+            crate::lock::LockKind::Pin => l.among("使用 PIN", "使用 PIN", "Use PIN"),
+            crate::lock::LockKind::Password => l.among("使用密码", "使用密碼", "Use password"),
+        };
+        let px = m.sub_px * 0.95;
+        let cy = m.h as f32 - m.dp(48.0);
+        let tw = c.text_width(&f.body, label, px);
+        let w = m.w as f32;
+        c.text_center(&f.body, label, w / 2.0, cy, px, Rgba::rgb(0xe8, 0xe8, 0xe8));
+        out.push(Hit { rect: Rect::new(w / 2.0 - tw / 2.0 - m.dp(24.0), cy - m.dp(24.0), tw + m.dp(48.0), m.dp(48.0)), action: Action::Back });
+    }
+    Frame { back: false, header: false, ..Frame::new(t, c, out, hint, m.content_top) }
 }
 
 /// The control center, as the phone's own opens: the time and date, the tiles
@@ -4786,6 +4841,24 @@ pub fn lock_settings(cx: &Ctx) -> Frame {
                 ),
             );
             y += m.card_gap;
+            y = widgets::section(&mut c, t, f, y, l.among("解锁手势", "解鎖手勢", "Unlock gesture"));
+            let labels: Vec<String> = [l.among("滑块", "滑塊", "Slider"), l.among("上滑", "上滑", "Swipe up"), l.among("长按", "長按", "Hold")]
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect();
+            let actions: Vec<Action> = (0..3).map(Action::LockUnlock).collect();
+            let (next, gesture_hits) = choice_chips(&mut c, t, f, y, &labels, Some(s.lock_skin.unlock.min(2)), &actions);
+            out.extend(gesture_hits);
+            y = next;
+            y = widgets::section(&mut c, t, f, y, l.among("解锁动画", "解鎖動畫", "Unlock animation"));
+            let labels: Vec<String> = [l.among("无", "無", "None"), l.among("淡入淡出", "淡入淡出", "Fade")]
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect();
+            let actions: Vec<Action> = (0..2).map(Action::LockAnimation).collect();
+            let (next, animation_hits) = choice_chips(&mut c, t, f, y, &labels, Some(s.lock_skin.animation.min(1)), &actions);
+            out.extend(animation_hits);
+            y = next + m.card_gap;
             let owner = if s.lock_skin.owner.trim().is_empty() {
                 l.among("没有机主文字", "沒有機主文字", "No owner text").to_string()
             } else {

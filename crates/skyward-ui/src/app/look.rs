@@ -973,6 +973,11 @@ mod tests {
         assert!(frame.hits.iter().any(|h| h.action == Action::Toggle(Switch::LockAod)), "the always-on clock is offered");
         assert!(frame.hits.iter().any(|h| h.action == Action::Open(Screen::LockOwner)), "the owner text has its page");
         assert!(frame.hits.iter().any(|h| h.action == Action::LockAsk(crate::lock::LockAskKind::SetPin)), "the screen lock can be set");
+        assert!(frame.hits.iter().any(|h| h.action == Action::LockUnlock(0)), "the unlock gestures are offered");
+        assert!(frame.hits.iter().any(|h| h.action == Action::LockAnimation(0)), "the unlock animation is offered");
+        tap(&mut app, &f, &i, Action::LockUnlock(0));
+        tap(&mut app, &f, &i, Action::LockAnimation(0));
+        assert_eq!((app.state.lock_skin.unlock, app.state.lock_skin.animation), (0, 0));
         tap(&mut app, &f, &i, Action::Toggle(Switch::LockAod));
         assert!(app.state.lock_skin.aod);
         assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Slider(Slider::LockAodBrightness)), "the AOD brightness is offered");
@@ -1047,11 +1052,19 @@ mod tests {
         app.act(Action::LockAskSubmit, 5000);
         assert_eq!(app.screen(), Screen::LockCredential, "the wrong PIN does not open the lock");
         assert!(app.state.lock_ask.as_ref().is_some_and(|ask| ask.error.is_some()));
+        assert_eq!(app.state.lock_failures, 1, "the wrong PIN is counted");
         for ch in "1234".chars() {
             app.act(Action::Type(Cap::Char(ch)), 5000);
         }
         app.act(Action::LockAskSubmit, 5000);
-        assert_eq!(app.screen(), Screen::Home, "the right PIN opens the lock");
+        assert_eq!(app.screen(), Screen::LockCredential, "the next attempt waits for the throttle");
+        assert!(app.state.lock_ask.as_ref().is_some_and(|ask| ask.error.as_deref().is_some_and(|error| error.contains("尝试次数过多"))));
+        for ch in "1234".chars() {
+            app.act(Action::Type(Cap::Char(ch)), 6200);
+        }
+        app.act(Action::LockAskSubmit, 6200);
+        assert_eq!(app.screen(), Screen::Home, "the right PIN opens the lock once the wait is over");
+        assert_eq!(app.state.lock_failures, 0, "a successful unlock clears the throttle");
         assert!(app.state.lock_ask.is_none());
         assert!(app.state.lock_credential.is_some(), "the credential stays set for the next wake");
     }
@@ -1090,6 +1103,86 @@ mod tests {
         app.act(Action::Back, 1000);
         assert_eq!(app.screen(), Screen::Lock, "the lock is still there after leaving the prompt");
         assert!(app.state.lock_ask.is_none());
+    }
+
+    #[test]
+    fn the_lock_screen_offers_its_credential_fallback() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.state.lock_credential = Some(crate::lock::LockCredential::new(crate::lock::LockKind::Pin, "1234").expect("a test PIN"));
+        app.state.lock_skin.unlock = 0;
+        app.show_lock();
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::Back), "a credential can always be asked for");
+        tap_at(&mut app, &f, &i, Action::Back, 1000);
+        assert_eq!(app.screen(), Screen::LockCredential, "the fallback opens the credential page");
+    }
+
+    #[test]
+    fn a_slider_lock_unlocks_with_a_fade() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.state.lock_skin.unlock = 0;
+        app.state.lock_skin.animation = 1;
+        app.show_lock();
+        let area = {
+            let m = app.theme().m;
+            crate::pages::lock_gesture_rect(&m, W, H, 1.0)
+        };
+        let y = area.y + area.h / 2.0;
+        app.touch(Touch::Down(area.x + area.h / 2.0, y), &f, 1000);
+        app.touch(Touch::Move(area.x + area.w - area.h / 2.0, y), &f, 1100);
+        app.touch(Touch::Up, &f, 1200);
+        assert_eq!(app.screen(), Screen::Lock, "the fade keeps the lock up for now");
+        assert!(app.lock_fade.is_some());
+        app.tick(1500);
+        assert_eq!(app.screen(), Screen::Decrypt, "the page under the lock comes back");
+    }
+
+    #[test]
+    fn a_hold_lock_unlocks_after_the_hold() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.state.lock_skin.unlock = 2;
+        app.state.lock_skin.animation = 0;
+        app.show_lock();
+        let area = {
+            let m = app.theme().m;
+            crate::pages::lock_gesture_rect(&m, W, H, 1.0)
+        };
+        app.touch(Touch::Down(area.x + area.w / 2.0, area.y + area.h / 2.0), &f, 1000);
+        assert_eq!(app.screen(), Screen::Lock);
+        app.tick(1500);
+        assert_eq!(app.screen(), Screen::Lock, "too short a hold keeps the lock");
+        app.tick(2000);
+        assert_eq!(app.screen(), Screen::Decrypt, "the hold reaches the unlock");
+    }
+
+    #[test]
+    fn a_slider_lock_asks_then_fades_after_the_credential() {
+        let (_f, _i) = (fonts(), info());
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.state.lock_credential = Some(crate::lock::LockCredential::new(crate::lock::LockKind::Pin, "1234").expect("a test PIN"));
+        app.state.lock_skin.unlock = 0;
+        app.state.lock_skin.animation = 1;
+        app.show_lock();
+        let area = {
+            let m = app.theme().m;
+            crate::pages::lock_gesture_rect(&m, W, H, 1.0)
+        };
+        let y = area.y + area.h / 2.0;
+        app.touch(Touch::Down(area.x + area.h / 2.0, y), &_f, 1000);
+        app.touch(Touch::Move(area.x + area.w - area.h / 2.0, y), &_f, 1100);
+        app.touch(Touch::Up, &_f, 1200);
+        assert_eq!(app.screen(), Screen::LockCredential, "the slider reaches the credential page");
+        for ch in "1234".chars() {
+            app.act(Action::Type(Cap::Char(ch)), 2000);
+        }
+        app.act(Action::LockAskSubmit, 2000);
+        assert_eq!(app.screen(), Screen::Lock, "the verified lock fades instead of vanishing");
+        assert!(app.lock_fade.is_some());
+        app.tick(2400);
+        assert_eq!(app.screen(), Screen::Decrypt, "the page under the lock is back");
     }
 
 }
