@@ -124,6 +124,14 @@ fn locate(app: &mut App, f: &Fonts, i: &DeviceInfo, action: Action) -> Option<(f
     }
     let rows = fr.rows.as_ref()?;
     let answer = rows.action?;
+    if let (Some(cols), Some(cells)) = (rows.cols, rows.cells) {
+        let cols = cols as usize;
+        let at = (0..cells).find(|&k| answer(k) == action)?;
+        let (row, col) = (at / cols, at % cols);
+        let r = rows.rect(row, fr.canvas.w as f32);
+        let x = (col as f32 + 0.5) * fr.canvas.w as f32 / cols as f32;
+        return Some(put(x, r.centre().1 - scroll));
+    }
     let k = (0..rows.count()).find(|&k| answer(k) == action)?;
     let (x, y) = rows.rect(k, fr.canvas.w as f32).centre();
     Some(put(x, y - scroll))

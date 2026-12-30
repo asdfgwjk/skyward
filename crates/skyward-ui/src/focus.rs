@@ -68,7 +68,7 @@ pub fn spots(t: &Theme, frame: &Frame) -> Vec<Spot> {
     let mut page: Vec<Spot> = frame
         .hits
         .iter()
-        .filter(|h| !matches!(h.action, Action::Pattern | Action::CloseChoices | Action::FileStorage(_) | Action::FileSort | Action::FileOrder | Action::FileDirs | Action::FileMulti | Action::Edit(EditPart::Handle(_) | EditPart::Thumb)))
+        .filter(|h| !matches!(h.action, Action::Pattern | Action::CloseChoices | Action::FileStorage(_) | Action::FileSort | Action::FileOrder | Action::FileDirs | Action::FileMulti | Action::OpenFolderMenu | Action::OpenSortMenu | Action::FileSearch | Action::FileRefresh | Action::FileView | Action::Edit(EditPart::Handle(_) | EditPart::Thumb)))
         .map(|h| Spot { stop: Stop::Hit(h.action), group: Group::Page, rect: h.rect })
         .collect();
     if let Some((cx, cy, span)) = frame.pattern {
@@ -182,7 +182,7 @@ mod tests {
         ];
         let mut frame = Frame::new(&t, Canvas::new(1440, 3200), page, "页面", 300.0);
         frame.pinned = Some(Pinned { canvas: Canvas::new(1440, 100), top: 300.0, hits: vec![hit(400.0, 10.0, Action::OpenAncestor(1)), hit(50.0, 10.0, Action::OpenAncestor(0))] });
-        frame.rows = Some(Rows { edges: vec![1000.0, 1100.0, 1200.0], action: Some(Action::OpenEntry) });
+        frame.rows = Some(Rows { edges: vec![1000.0, 1100.0, 1200.0], action: Some(Action::OpenEntry), cols: None, cells: None });
         frame.dock = Some(Dock { canvas: Canvas::new(1440, 200), hits: vec![hit(800.0, 20.0, Action::Paste), hit(100.0, 20.0, Action::Unpick)] });
         let order: Vec<(Stop, Group)> = spots(&t, &frame).iter().map(|s| (s.stop, s.group)).collect();
         assert_eq!(order, [

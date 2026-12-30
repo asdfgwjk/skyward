@@ -594,7 +594,8 @@ impl App {
             Action::FileSort => {
                 self.state.file_sort_set = true;
                 self.state.file_sort = match self.state.file_sort {
-                    FileSort::Name => FileSort::Changed,
+                    FileSort::Name => FileSort::Size,
+                    FileSort::Size => FileSort::Changed,
                     FileSort::Changed => FileSort::Type,
                     FileSort::Type => FileSort::Name,
                 };
@@ -1014,14 +1015,71 @@ impl App {
             // folder it is in stays put: the entry stays picked for another
             // folder.
             Action::NewFolder | Action::NewFile => {
-                self.state.folder_menu = false;
+                self.state.file_menu = None;
                 self.state.new_name.clear();
                 self.state.layer = Layer::Letters;
                 self.open(if action == Action::NewFolder { Screen::NewFolder } else { Screen::NewFile });
             }
             Action::OpenFolderMenu => {
-                self.state.folder_menu = true;
+                self.state.file_menu = Some(FileMenu::Create);
                 self.refresh();
+            }
+            Action::OpenSortMenu => {
+                self.state.file_menu = Some(FileMenu::Sort);
+                self.refresh();
+            }
+            Action::FileSortPick(sort) => {
+                self.state.file_sort_set = true;
+                self.state.file_sort = sort;
+                self.state.file_selected.clear();
+                self.state.file_menu = None;
+                self.refresh();
+                return Vec::new();
+            }
+            Action::FileRefresh => {
+                self.state.file_menu = None;
+                let screen = self.screen();
+                let folder = self.state.folder(screen).path.clone();
+                return vec![match screen {
+                    Screen::Choose(place) => Effect::ReadPlace(place, folder),
+                    Screen::ChooseKo(place) => Effect::ReadKoPlace(place, folder),
+                    _ => Effect::ReadDir(folder),
+                }];
+            }
+            Action::FileView => {
+                self.state.file_grid = !self.state.file_grid;
+                self.state.file_menu = None;
+                self.refresh();
+                return Vec::new();
+            }
+            Action::CompressSelected => {
+                if self.state.file_selected.is_empty() {
+                    return Vec::new();
+                }
+                let paths = std::mem::take(&mut self.state.file_selected);
+                let folder = self.state.files.path.clone();
+                let into = archive_path(l, &folder, &paths);
+                self.state.file_multi = false;
+                self.state.file_delete_armed = false;
+                self.refresh();
+                return vec![Effect::Compress { paths, into }];
+            }
+            Action::FileSearch => {
+                self.state.file_menu = None;
+                self.state.search_scope = SearchScope::Files;
+                self.state.search.clear();
+                return self.act(Action::Open(Screen::Search), now);
+            }
+            Action::CloseFileMenu => {
+                self.state.file_menu = None;
+                self.refresh();
+                return Vec::new();
+            }
+            Action::OpenFoundEntry(i) => {
+                let fx = self.back(now);
+                let mut out = fx;
+                out.extend(self.act(Action::OpenEntry(i), now));
+                return out;
             }
             Action::TickEntries | Action::TickEntry(_) | Action::TickAll | Action::PickTicked(_) | Action::DeleteTicked => {}
             Action::Paste => {
@@ -1956,6 +2014,11 @@ impl App {
                             return self.act(Action::OpenDataApp(first), now);
                         }
                     }
+                    SearchScope::Files => {
+                        if let Some(first) = self.first_file_match(&self.state.search) {
+                            return self.act(Action::OpenFoundEntry(first), now);
+                        }
+                    }
                 },
                 Screen::Decrypt if self.state.code.is_empty() => self.say(l.pick(texts::toast::ENTER_LOCK), now),
                 Screen::Decrypt => {
@@ -2506,4 +2569,26 @@ mod tests {
         assert_eq!(app.state.held, None);
         assert_eq!(app.state.search, "q");
     }
+}
+
+/// A fresh zip archive for `paths`, in `folder`: named after the one entry
+/// when there is one, and a plain archive otherwise.
+fn archive_path(l: Lang, folder: &str, paths: &[String]) -> String {
+    let base = if paths.len() == 1 {
+        std::path::Path::new(&paths[0])
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .map(str::to_owned)
+    } else {
+        None
+    }
+    .unwrap_or_else(|| l.among("压缩包", "壓縮包", "Archive").to_string());
+    let mut name = format!("{base}.zip");
+    let mut n = 1;
+    while std::path::Path::new(folder).join(&name).exists() {
+        name = format!("{base} ({n}).zip");
+        n += 1;
+    }
+    std::path::Path::new(folder).join(name).to_string_lossy().into_owned()
 }

@@ -788,7 +788,7 @@ mod tests {
         let mut app = in_sdcard(&f, &i);
         tap(&mut app, &f, &i, Action::OpenFolderMenu);
         assert!(tap(&mut app, &f, &i, Action::NewFile).is_empty());
-        assert_eq!((app.screen(), app.state.new_name.as_str(), app.state.folder_menu), (Screen::NewFile, "", false));
+        assert_eq!((app.screen(), app.state.new_name.as_str(), app.state.file_menu.is_none()), (Screen::NewFile, "", true));
         assert_eq!(&*app.frame(&f, &i).title, "新建文件");
         for (name, why) in [("", "请输入名称"), ("..", "名称不能为\".\"或\"..\""), ("a/b", "名称不能包含\"/\""), ("DCIM", "该文件夹中已有\"DCIM\"")] {
             app.state.new_name = name.into();
@@ -834,7 +834,7 @@ mod tests {
         let mut app = in_sdcard(&f, &i);
         tap(&mut app, &f, &i, Action::OpenFolderMenu);
         assert!(tap(&mut app, &f, &i, Action::NewFolder).is_empty());
-        assert_eq!((app.screen(), app.state.new_name.as_str(), app.state.folder_menu), (Screen::NewFolder, "", false));
+        assert_eq!((app.screen(), app.state.new_name.as_str(), app.state.file_menu.is_none()), (Screen::NewFolder, "", true));
         assert_eq!(&*app.frame(&f, &i).title, "新建文件夹");
         for (name, why) in [("", "请输入名称"), ("..", "名称不能为\".\"或\"..\""), ("a/b", "名称不能包含\"/\""), ("DCIM", "该文件夹中已有\"DCIM\"")] {
             app.state.new_name = name.into();

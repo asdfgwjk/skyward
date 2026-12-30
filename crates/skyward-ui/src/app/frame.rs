@@ -97,6 +97,11 @@ pub struct Rows {
     /// pixels, so the rows meet without seams.
     pub edges: Vec<f32>,
     pub action: Option<fn(usize) -> Action>,
+    /// How many cells a row holds, where the list is a grid; none for rows
+    /// that are one entry each.
+    pub cols: Option<u16>,
+    /// How many cells the grid holds, where the last row may be short.
+    pub cells: Option<usize>,
 }
 
 impl Rows {
@@ -286,6 +291,15 @@ impl Frame {
         let rows = self.rows.as_ref()?;
         let action = rows.action?;
         let i = rows.at(y)?;
+        let cols = rows.cols.map(usize::from);
+        if let Some(cols) = cols {
+            let col = (x / (self.canvas.w as f32 / cols as f32)).floor().max(0.0) as usize;
+            let at = i * cols + col.min(cols - 1);
+            if rows.cells.is_some_and(|cells| at >= cells) {
+                return None;
+            }
+            return Some(Hit { rect: rows.rect(i, self.canvas.w as f32), action: action(at) });
+        }
         Some(Hit { rect: rows.rect(i, self.canvas.w as f32), action: action(i) })
     }
 
@@ -314,7 +328,7 @@ mod tests {
 
     #[test]
     fn rows_are_found_by_where_they_lie() {
-        let rows = Rows { edges: vec![100.0, 352.0, 682.0, 934.0], action: Some(Action::OpenEntry) };
+        let rows = Rows { edges: vec![100.0, 352.0, 682.0, 934.0], action: Some(Action::OpenEntry), cols: None, cells: None };
         assert_eq!(rows.count(), 3);
         assert_eq!(rows.at(99.0), None);
         assert_eq!(rows.at(100.0), Some(0));

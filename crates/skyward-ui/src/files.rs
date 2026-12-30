@@ -54,6 +54,8 @@ pub fn rows_top(t: &Theme) -> f32 {
     strip_top(t) + t.m.dp(ROWS_BELOW_STRIP_DP)
 }
 const ROW_DP: f32 = 72.0;
+/// The height of a row in the grid view.
+const GRID_ROW_DP: f32 = 124.0;
 /// What a second line of name adds to a row.
 const NAME_LINE_DP: f32 = 22.33;
 const SIDE_DP: f32 = 28.0;
@@ -180,7 +182,7 @@ fn sheet(kind: FileType) -> Rgba {
     }
 }
 
-fn side(t: &Theme) -> f32 {
+pub(crate) fn side(t: &Theme) -> f32 {
     t.m.margin + t.m.inner + t.m.dp(SIDE_DP - 28.0)
 }
 
@@ -256,7 +258,76 @@ pub fn rows(t: &Theme, f: &Fonts, entries: &[FileRow], action: fn(usize) -> Acti
         y += (m.dp(ROW_DP) + m.dp(NAME_LINE_DP) * (lines - 1) as f32).round();
         edges.push(y);
     }
-    Rows { edges, action: Some(action) }
+    Rows { edges, action: Some(action), cols: None, cells: None }
+}
+
+/// How many cells the folder's grid holds across the page.
+fn grid_cols(t: &Theme) -> usize {
+    ((t.m.w as f32 / t.m.dp(150.0)).floor() as usize).clamp(2, 4)
+}
+
+/// The grid view's rows for `entries`: each cell is one entry, and `action`
+/// takes its place in the list the entries are shown in.
+pub fn grid_rows(t: &Theme, entries: &[FileRow], action: fn(usize) -> Action) -> Rows {
+    let cols = grid_cols(t);
+    let rows = (entries.len() + cols - 1) / cols;
+    let mut edges = Vec::with_capacity(rows + 1);
+    let mut y = rows_top(t).round();
+    edges.push(y);
+    for _ in 0..rows {
+        y += t.m.dp(GRID_ROW_DP).round();
+        edges.push(y);
+    }
+    Rows { edges, action: Some(action), cols: Some(cols as u16), cells: Some(entries.len()) }
+}
+
+/// The cells of grid row `row` over the whole of `c`: each entry's icon
+/// centred above its name, with the tick of a picked entry at its corner.
+pub fn grid_row(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, entries: &[FileRow], order: &[usize], row: usize) {
+    let m = &t.m;
+    let p = palette(t);
+    c.clear(p.page);
+    let cols = grid_cols(t);
+    let cell_w = m.w as f32 / cols as f32;
+    // Rows are drawn on a canvas of their own, from its top.
+    let top = 0.0;
+    let size = m.dp(ICON_DP);
+    let name_px = m.dp(NAME_DP);
+    let name_w = cell_w - m.dp(16.0);
+    for col in 0..cols {
+        let at = row * cols + col;
+        let Some(&k) = order.get(at) else { break };
+        let e = &entries[k];
+        let cx = col as f32 * cell_w + cell_w / 2.0;
+        let folder = matches!(e.kind, FileKind::Folder { .. } | FileKind::Link { folder: true, .. });
+        let (ix, iy) = (cx - size / 2.0, top + m.dp(12.0));
+        if folder {
+            folder_icon(c, ix, iy, size);
+        } else {
+            let kind = match e.kind {
+                FileKind::Special => FileType::Other,
+                _ => file_type(&e.name),
+            };
+            file_icon(c, f, ix, iy, size, p.page, kind);
+        }
+        let lines = name_lines(&f.heading, name_px, &e.name, name_w);
+        for (n, line) in lines.iter().take(2).enumerate() {
+            c.text_center(&f.heading, line, cx, top + m.dp(72.0 + 22.33 * n as f32), name_px, p.name);
+        }
+        if s.file_multi {
+            let path = std::path::Path::new(&s.files.path).join(&e.name).to_string_lossy().into_owned();
+            let on = s.file_selected.contains(&path);
+            let r = m.dp(11.0);
+            let (ccx, ccy) = (col as f32 * cell_w + cell_w - m.dp(18.0), top + m.dp(18.0));
+            if on {
+                c.fill_circle(ccx, ccy, r, t.pal.accent);
+                c.line(ccx - r * 0.45, ccy, ccx - r * 0.1, ccy + r * 0.35, m.dp(2.0), Rgba::rgb(255, 255, 255));
+                c.line(ccx - r * 0.1, ccy + r * 0.35, ccx + r * 0.45, ccy - r * 0.35, m.dp(2.0), Rgba::rgb(255, 255, 255));
+            } else {
+                c.fill_circle(ccx, ccy, r, p.pill);
+            }
+        }
+    }
 }
 
 /// Entry `e`'s row over the whole of `c`, sized for it: its icon, its name
@@ -501,6 +572,7 @@ pub fn order(s: &State, entries: &[FileRow]) -> Vec<usize> {
         let (ea, eb) = (&entries[a], &entries[b]);
         let mut ord = match s.file_sort {
             FileSort::Name => ea.name.cmp(&eb.name),
+            FileSort::Size => ea.size.cmp(&eb.size).then_with(|| ea.name.cmp(&eb.name)),
             FileSort::Changed => ea.modified.cmp(&eb.modified).then_with(|| ea.name.cmp(&eb.name)),
             FileSort::Type => folder(ea).cmp(&folder(eb)).reverse().then_with(|| ea.name.cmp(&eb.name)),
         };
@@ -515,17 +587,43 @@ pub fn order(s: &State, entries: &[FileRow]) -> Vec<usize> {
     idx
 }
 
-/// The chips under the path: the storage to look in, the field and the way
-/// the list is ordered, and the way into selecting several entries.
-pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out: &mut Vec<Hit>) -> f32 {
+/// One row of the file manager's chips, filling the page's width, its
+/// labels separated by `gap`. Returns where the next row starts.
+fn chip_row(c: &mut Canvas, t: &Theme, f: &Fonts, row: &[(String, bool, Action)], out: &mut Vec<Hit>, mut y: f32, pad_dp: f32, px_dp: f32) -> f32 {
     let m = &t.m;
     let p = palette(t);
-    let l = s.lang;
-    let y0 = strip_top(t) + m.dp(STRIP_DP + 6.0);
     let h = m.dp(30.0);
     let gap = m.dp(7.0);
-    let px = m.dp(11.0);
+    let px = m.dp(px_dp);
+    let pad = m.dp(pad_dp);
     let here = |on: bool| if on { (p.here, p.here_text) } else { (p.pill, p.pill_text) };
+    // `pad_dp` is the whole room a chip leaves for its name, not each side.
+    let widths: Vec<f32> = row.iter().map(|(name, _, _)| c.text_width(&f.value, name, px) + pad).collect();
+    let room = m.w as f32 - side(t) * 2.0;
+    let total: f32 = widths.iter().sum();
+    let fits = total + gap * row.len().saturating_sub(1) as f32 <= room;
+    let step = if fits && row.len() > 1 { ((room - total) / (row.len() as f32 - 1.0)).max(gap) } else { gap };
+    let mut x = side(t);
+    for ((name, on, action), w) in row.iter().zip(&widths) {
+        if !fits && x + w > m.w as f32 - side(t) && x > side(t) {
+            x = side(t);
+            y += h + gap;
+        }
+        let (fill, ink) = here(*on);
+        c.fill_round_rect(x, y, *w, h, h / 2.0, fill);
+        c.text_center(&f.value, name, x + w / 2.0, y + h / 2.0, px, ink);
+        out.push(Hit { rect: Rect::new(x, y, *w, h), action: *action });
+        x += w + step;
+    }
+    y + h + gap
+}
+
+/// The chips under the path: the storage to look in and either the file
+/// manager's tools or the way the chooser orders and selects entries.
+pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out: &mut Vec<Hit>, tools: bool) -> f32 {
+    let m = &t.m;
+    let l = s.lang;
+    let y0 = strip_top(t) + m.dp(STRIP_DP + 6.0);
     let in_sdcard = folder.starts_with("/sdcard");
     let in_sd = folder.starts_with(SD_CARD);
     let in_usb = folder.starts_with("/mnt/usb");
@@ -538,6 +636,7 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out:
     ];
     let sort = match s.file_sort {
         FileSort::Name => l.among("名称", "名稱", "Name"),
+        FileSort::Size => l.among("大小", "大小", "Size"),
         FileSort::Changed => l.among("修改时间", "修改時間", "Modified"),
         FileSort::Type => l.among("类型", "類型", "Type"),
     };
@@ -547,34 +646,21 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out:
         ((if s.file_dirs_first { l.among("文件夹置顶", "資料夾置頂", "Folders first") } else { l.among("混合排列", "混合排列", "Mixed") }).to_string(), false, Action::FileDirs),
         (l.among("多选", "多選", "Select").to_string(), s.file_multi, Action::FileMulti),
     ];
-    let mut y = y0;
+    let tool = [
+        ("Root".to_string(), false, Action::FileStorage(0)),
+        (l.among("排序", "排序", "Sort").to_string(), false, Action::OpenSortMenu),
+        (l.among("新建", "新增", "New").to_string(), false, Action::OpenFolderMenu),
+        (l.among("多选", "多選", "Select").to_string(), s.file_multi, Action::FileMulti),
+        (l.among("搜索", "搜尋", "Search").to_string(), false, Action::FileSearch),
+        (l.among("刷新", "重新整理", "Refresh").to_string(), false, Action::FileRefresh),
+        (l.among("视图", "檢視", "View").to_string(), s.file_grid, Action::FileView),
+    ];
     let picking = s.serve_picking || s.wallpaper_picking;
-    let rows: Vec<&[(String, bool, Action)]> = if picking { vec![&storage[..]] } else { vec![&storage[..], &other[..]] };
-    for row in rows {
-        // A row that fits on one line fills it: the room left over by the
-        // chips is shared out between them as wider gaps.
-        let widths: Vec<f32> = row.iter().map(|(name, _, _)| c.text_width(&f.value, name, px) + m.dp(24.0)).collect();
-        let room = m.w as f32 - side(t) * 2.0;
-        let total: f32 = widths.iter().sum();
-        let fits = total + gap * row.len().saturating_sub(1) as f32 <= room;
-        let step = if fits && row.len() > 1 {
-            ((room - total) / (row.len() as f32 - 1.0)).max(gap)
-        } else {
-            gap
-        };
-        let mut x = side(t);
-        for ((name, on, action), w) in row.iter().zip(&widths) {
-            if !fits && x + w > m.w as f32 - side(t) && x > side(t) {
-                x = side(t);
-                y += h + gap;
-            }
-            let (fill, ink) = here(*on);
-            c.fill_round_rect(x, y, *w, h, h / 2.0, fill);
-            c.text_center(&f.value, name, x + w / 2.0, y + h / 2.0, px, ink);
-            out.push(Hit { rect: Rect::new(x, y, *w, h), action: *action });
-            x += w + step;
-        }
-        y += h + gap;
+    let mut y = y0;
+    y = chip_row(c, t, f, &storage, out, y, 24.0, 11.0);
+    if !picking {
+        let row: &[(String, bool, Action)] = if tools { &tool } else { &other };
+        y = chip_row(c, t, f, row, out, y, if tools { 14.0 } else { 24.0 }, if tools { 10.5 } else { 11.0 });
     }
     y + m.dp(4.0) - y0
 }
@@ -670,7 +756,7 @@ mod tests {
         let m = &t.m;
         let mut c = Canvas::new(m.w, m.h);
         let mut hits = Vec::new();
-        chips(&mut c, &t, &f, &s, "/", &mut hits);
+        chips(&mut c, &t, &f, &s, "/", &mut hits, true);
         let top = hits.iter().map(|h| h.rect.y).fold(f32::INFINITY, f32::min);
         let mut row: Vec<&Hit> = hits.iter().filter(|h| (h.rect.y - top).abs() < 1.0).collect();
         assert!(row.len() > 1, "a row of chips");
@@ -693,7 +779,7 @@ mod tests {
         t.m.content_top = t.m.dp(66.0);
         let mut c = Canvas::new(t.m.w, t.m.h);
         let mut hits = Vec::new();
-        chips(&mut c, &t, &f, &s, "/", &mut hits);
+        chips(&mut c, &t, &f, &s, "/", &mut hits, true);
         let bottom = hits.iter().map(|h| h.rect.y + h.rect.h).fold(0.0, f32::max);
         let top = rows_top(&t);
         let gap = top - bottom;

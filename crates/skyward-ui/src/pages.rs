@@ -3,7 +3,7 @@ use crate::app::{
     BackupField, BackupJob, BootKind, BrowserDownloadStatus, BrowserPhase, Check, ClashChoice, FRAME_HEIGHT, FRAME_WIDTH,
     Confirm, Cellular, DATA_PART, DATA_PARTITION, DOWNLOADS, Damage,
     Data, Dock, DownloadEnd, Entry, EraseStop,
-    FASTBOOT_CHOICES, Fetch, Field, FileKind, FileOp,
+    FASTBOOT_CHOICES, Fetch, Field, FileMenu, FileKind, FileOp, FileSort,
     FileTask, Folder, Frame, FsAction, FsChoice,
     FsRow, Have, Hit, HomeGroupId,
     Install, ItemState, JobEnd, Keep, KernelSuEnd,
@@ -5418,7 +5418,7 @@ fn script_output(c: &mut Canvas, cx: &Ctx, y: f32, rows: &mut Option<Rows>) -> f
         return y;
     }
     let y = widgets::section(c, cx.t, cx.f, y, cx.state.lang.pick(texts::installing::SCRIPT_OUTPUT));
-    *rows = Some(Rows { edges: widgets::output_edges(c, cx.t, cx.f, y, lines), action: None });
+    *rows = Some(Rows { edges: widgets::output_edges(c, cx.t, cx.f, y, lines), action: None, cols: None, cells: None });
     y
 }
 
@@ -6152,6 +6152,7 @@ pub fn search(cx: &Ctx) -> Frame {
     let hint = match s.search_scope {
         SearchScope::Features => l.pick(texts::search::HINT),
         SearchScope::Apps => l.among("搜索应用", "搜尋應用程式", "Search apps"),
+        SearchScope::Files => l.among("搜索当前文件夹", "搜尋目前資料夾", "Search this folder"),
     };
     let field = widgets::search_field(&mut c, t, f, at.x, at.w, at.y + at.h / 2.0, &typed, hint);
     widgets::cancel_button(&mut c, t, cancel);
@@ -6165,6 +6166,11 @@ pub fn search(cx: &Ctx) -> Frame {
                 "输入应用名称或包名筛选，例如输入 chrome 可找到 Chrome。",
                 "輸入應用程式名稱或套件名稱篩選，例如輸入 chrome 可找到 Chrome。",
                 "Type an app's name or package, such as chrome to find Chrome.",
+            ),
+            SearchScope::Files => l.among(
+                "输入文件名或其中的一部分，在当前文件夹中查找。",
+                "輸入檔名或其中的一部分，在目前資料夾中尋找。",
+                "Type a file name or part of one to find it in the folder shown.",
             ),
         };
         widgets::footnote(&mut c, t, f, top, how);
@@ -6199,6 +6205,28 @@ pub fn search(cx: &Ctx) -> Frame {
                     let none = texts::search::none(l, s.search.trim());
                     widgets::list(&mut c, t, f, top, &[Row::new(&none).trail(Trail::None)]);
                 } else {
+                    let list = widgets::list(&mut c, t, f, top, &rows);
+                    let shown = list.rows.iter().zip(&acts).filter(|(r, _)| r.y + r.h <= kb_top);
+                    out.extend(shown.map(|(&rect, &action)| Hit { rect, action }));
+                }
+            }
+            SearchScope::Files => {
+                let query = s.search.trim().to_lowercase();
+                let mut found: Vec<(usize, String, String)> = Vec::new();
+                if let Ok(entries) = &s.files.entries {
+                    for (at, &k) in crate::files::order(s, entries).iter().enumerate() {
+                        let entry = &entries[k];
+                        if entry.name.to_lowercase().contains(&query) {
+                            found.push((at, entry.name.clone(), fmt::file_line(l, entry, s.files.listed, &s.zone())));
+                        }
+                    }
+                }
+                if found.is_empty() {
+                    let none = texts::search::none(l, s.search.trim());
+                    widgets::list(&mut c, t, f, top, &[Row::new(&none).trail(Trail::None)]);
+                } else {
+                    let rows: Vec<Row> = found.iter().map(|(_, name, sub)| Row::new(name).subtitle(sub)).collect();
+                    let acts: Vec<Action> = found.iter().map(|(at, _, _)| Action::OpenFoundEntry(*at)).collect();
                     let list = widgets::list(&mut c, t, f, top, &rows);
                     let shown = list.rows.iter().zip(&acts).filter(|(r, _)| r.y + r.h <= kb_top);
                     out.extend(shown.map(|(&rect, &action)| Hit { rect, action }));
@@ -6823,7 +6851,7 @@ fn bluetooth_rows(t: &Theme, f: &Fonts, s: &State, y: f32, hint: &str) -> Rows {
     }
     let bottom = widgets::footnote(&mut probe, t, f, 0.0, hint).ceil();
     edges.push((edges.last().copied().unwrap_or(y) + bottom).round());
-    Rows { edges, action: Some(Action::BluetoothTap) }
+    Rows { edges, action: Some(Action::BluetoothTap), cols: None, cells: None }
 }
 
 /// One device on the pairing page: its name, its address, and the action
@@ -7400,6 +7428,7 @@ fn task_detail(task: Task, s: &State, l: Lang) -> String {
                     FileTask::Copy { .. } => l.among("复制", "複製", "Copying"),
                     FileTask::Move { .. } => l.among("移动", "移動", "Moving"),
                     FileTask::Delete { .. } => l.among("删除", "刪除", "Deleting"),
+                    FileTask::Compress { .. } => l.among("压缩", "壓縮", "Compressing"),
                 };
                 match job.progress {
                     Some(((done, of), _)) => format!("{what} · {}", texts::common::share_done(l, percent(share(done, of)))),
@@ -8238,7 +8267,7 @@ pub fn part_work(cx: &Ctx) -> Frame {
     }
     if !work.output.is_empty() {
         let below = widgets::section(&mut c, t, f, y, l.pick(texts::parts::OUTPUT));
-        rows = Some(Rows { edges: widgets::output_edges(&c, t, f, below, &work.output), action: None });
+        rows = Some(Rows { edges: widgets::output_edges(&c, t, f, below, &work.output), action: None, cols: None, cells: None });
         y = below;
     }
     // Work carries on when its page is left; what the system asked for
@@ -8858,10 +8887,23 @@ fn file_page(cx: &Ctx, otg: bool) -> Frame {
             l.among("全选", "全選", "All"),
             l.among("复制", "複製", "Copy"),
             l.among("移动", "移動", "Move"),
+            l.among("压缩", "壓縮", "Compress"),
             l.among("删除", "刪除", "Delete"),
         ];
         let (canvas, rects) = widgets::dock_bar(t, f, files::page(t), &labels);
-        Some(Dock { canvas, hits: hits(&rects, &[Action::FileSelectAll, Action::ClipSelected(FileOp::Copy), Action::ClipSelected(FileOp::Move), Action::DeleteSelected]) })
+        Some(Dock {
+            canvas,
+            hits: hits(
+                &rects,
+                &[
+                    Action::FileSelectAll,
+                    Action::ClipSelected(FileOp::Copy),
+                    Action::ClipSelected(FileOp::Move),
+                    Action::CompressSelected,
+                    Action::DeleteSelected,
+                ],
+            ),
+        })
     } else {
         s.clip.as_ref().map(|clip| {
             let go = l.pick(match clip.op {
@@ -8892,9 +8934,9 @@ fn file_page(cx: &Ctx, otg: bool) -> Frame {
         None
     };
     let title = if otg { l.among("U 盘", "USB 隨身碟", "USB drive") } else { l.pick(texts::page::FILES) };
-    let second = (!s.serve_picking && !s.wallpaper_picking).then_some((widgets::Glyph::More, Action::OpenFolderMenu));
-    let menu = s.folder_menu.then(|| folder_menu(t, f, s));
-    Frame { dock, button, second, menu, ..listing(cx, &s.files, root, "", absent, l.pick(texts::files::NONE), Action::OpenEntry, title) }
+    let tools = !s.serve_picking && !s.wallpaper_picking;
+    let menu = s.file_menu.map(|kind| file_menu(t, f, s, kind));
+    Frame { dock, button, menu, ..listing(cx, &s.files, root, "", absent, l.pick(texts::files::NONE), Action::OpenEntry, title, tools) }
 }
 
 /// A place's folders and the files in them that can be installed, to
@@ -8917,7 +8959,7 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
     } else {
         l.pick(texts::choose::TITLE)
     };
-    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), place_root(place), absent, empty, Action::ChooseEntry, title)
+    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), place_root(place), absent, empty, Action::ChooseEntry, title, false)
 }
 
 /// A place's folders and the `.ko` modules in them, to choose one as
@@ -8943,6 +8985,7 @@ pub fn choose_ko(cx: &Ctx, place: Place) -> Frame {
         empty,
         Action::ChooseKoEntry,
         l.pick(texts::kernel_su::LOCAL_MODULE),
+        false,
     )
 }
 
@@ -8961,6 +9004,7 @@ fn listing(
     empty: &str,
     action: fn(usize) -> Action,
     title: &'static str,
+    tools: bool,
 ) -> Frame {
     let (t, f) = (cx.t, cx.f);
     let bg = files::page(t);
@@ -8973,7 +9017,28 @@ fn listing(
     } else {
         format!("{}/{}", root.trim_end_matches('/'), folder.path)
     };
-    files::chips(&mut c, t, f, cx.state, &shown, &mut chips);
+    files::chips(&mut c, t, f, cx.state, &shown, &mut chips, tools);
+    if tools {
+        let l = cx.state.lang;
+        let m = &t.m;
+        let mut parts: Vec<String> = Vec::new();
+        if let Ok(entries) = &folder.entries {
+            parts.push(texts::files::line::items(l, entries.len() as u64));
+        }
+        if let Some(free) = folder.free {
+            parts.push(format!("{} {}", fmt::gb(free), l.among("可用", "可用", "free")));
+        }
+        if !parts.is_empty() {
+            let px = m.dp(10.5);
+            let y = files::rows_top(t) - m.dp(4.0);
+            let (left, right) = (&parts[0], parts.get(1));
+            c.text(&f.value, left, files::side(t), y, px, t.pal.subtitle, None);
+            if let Some(right) = right {
+                let w = c.text_width(&f.value, right, px);
+                c.text(&f.value, right, m.w as f32 - files::side(t) - w, y, px, t.pal.subtitle, None);
+            }
+        }
+    }
     let action = if cx.state.file_multi { Action::FileSelect } else { action };
     let rows = match (absent, &folder.entries) {
         (Some((note, why)), _) => {
@@ -8991,7 +9056,7 @@ fn listing(
         (None, Ok(entries)) => {
             let order = files::order(cx.state, entries);
             let shown: Vec<_> = order.iter().map(|&k| entries[k].clone()).collect();
-            Some(files::rows(t, f, &shown, action))
+            Some(if tools && cx.state.file_grid { files::grid_rows(t, &shown, action) } else { files::rows(t, f, &shown, action) })
         }
     };
     let (strip_top, skip) = match root.is_empty() {
@@ -9010,6 +9075,10 @@ pub fn row(screen: Screen, cx: &Ctx, i: usize, c: &mut Canvas) {
             let folder = cx.state.folder(screen);
             let entries = folder.entries.as_ref().expect("a folder listed draws its rows");
             let order = files::order(cx.state, entries);
+            if screen == Screen::Files && cx.state.file_grid && !cx.state.serve_picking && !cx.state.wallpaper_picking {
+                files::grid_row(c, cx.t, cx.f, cx.state, entries, &order, i);
+                return;
+            }
             let entry = &entries[order.get(i).copied().unwrap_or(i)];
             let check = cx.state.file_multi.then(|| {
                 let path = std::path::Path::new(&folder.path).join(&entry.name).to_string_lossy().into_owned();
@@ -9201,22 +9270,70 @@ pub fn new_file(cx: &Ctx) -> Frame {
     Frame { caret: Some(caret), ..Frame::new(t, c, out, l.pick(texts::files::NEW_FILE), top) }
 }
 
-/// The list open under the file manager's second round button: what can
-/// be done in the folder shown.
-pub fn folder_menu(t: &Theme, f: &Fonts, s: &State) -> Menu {
+/// The sheet the file manager's create and sort controls open, laid over
+/// the page: a rounded card from the bottom, with its choices as rows.
+fn file_menu(t: &Theme, f: &Fonts, s: &State, kind: FileMenu) -> Menu {
     let l = s.lang;
-    let items = s.folder_menu_items();
-    let names: Vec<&str> = items
-        .iter()
-        .map(|item| match item {
-            Action::NewFolder => l.pick(texts::files::NEW_FOLDER),
-            Action::NewFile => l.pick(texts::files::NEW_FILE),
-            other => unreachable!("{other:?} is not in the folder's list"),
-        })
-        .collect();
-    let held = items.iter().position(|item| s.held == Some(*item));
-    let (canvas, at, rects) = widgets::button_menu(t, f, 1, &names, held);
-    Menu { canvas, at, hits: hits(&rects, &items), outside_closes: true }
+    let sort = s.file_sort;
+    let mut rows: Vec<(String, Action, bool)> = Vec::new();
+    let title = match kind {
+        FileMenu::Create => {
+            rows.push((l.pick(texts::files::NEW_FOLDER).to_string(), Action::NewFolder, false));
+            rows.push((l.pick(texts::files::NEW_FILE).to_string(), Action::NewFile, false));
+            l.among("创建", "建立", "Create")
+        }
+        FileMenu::Sort => {
+            for (value, name) in [
+                (FileSort::Name, l.among("名称", "名稱", "Name")),
+                (FileSort::Size, l.among("大小", "大小", "Size")),
+                (FileSort::Changed, l.among("修改时间", "修改時間", "Modified")),
+                (FileSort::Type, l.among("类型", "類型", "Type")),
+            ] {
+                rows.push((name.to_string(), Action::FileSortPick(value), sort == value));
+            }
+            rows.push((
+                if s.file_desc { l.among("降序 ↓", "降序 ↓", "Down ↓") } else { l.among("升序 ↑", "升序 ↑", "Up ↑") }.to_string(),
+                Action::FileOrder,
+                false,
+            ));
+            rows.push((
+                if s.file_dirs_first { l.among("文件夹置顶", "資料夾置頂", "Folders first") } else { l.among("混合排列", "混合排列", "Mixed") }.to_string(),
+                Action::FileDirs,
+                false,
+            ));
+            l.among("对文件进行排序", "對檔案進行排序", "Sort files")
+        }
+    };
+    let m = &t.m;
+    let pad = m.dp(18.0);
+    let gap = m.dp(7.0);
+    let row_h = m.dp(50.0);
+    let title_h = m.dp(30.0);
+    let sheet_w = m.w as f32 - m.dp(24.0);
+    let sheet_h = pad * 2.0 + title_h + m.dp(10.0) + rows.len() as f32 * (row_h + gap) - gap;
+    let (x, y) = ((m.w as f32 - sheet_w) / 2.0, m.h as f32 - sheet_h - m.dp(8.0));
+    let mut c = Canvas::new(m.w, m.h);
+    c.fill_rect(0.0, 0.0, m.w as f32, m.h as f32, Rgba::rgb(0, 0, 0).with_alpha(120));
+    c.shadow_round_rect(x, y, sheet_w, sheet_h, m.dp(22.0), m.dp(12.0), t.pal.shadow);
+    c.fill_round_rect(x, y, sheet_w, sheet_h, m.dp(22.0), t.pal.popup);
+    let close = Rect::new(x + sheet_w - pad - m.dp(34.0), y + pad - m.dp(4.0), m.dp(34.0), m.dp(34.0));
+    c.text_top(&f.heading, title, x + pad, y + pad, m.dp(21.0), t.pal.text, Some(sheet_w - pad * 2.0 - m.dp(40.0)));
+    widgets::cancel_button(&mut c, t, close);
+    let mut out = vec![Hit { rect: close, action: Action::CloseFileMenu }];
+    let mut ry = y + pad + title_h + m.dp(10.0);
+    for (name, action, chosen) in rows {
+        let r = Rect::new(x + pad, ry, sheet_w - pad * 2.0, row_h);
+        c.fill_round_rect(r.x, r.y, r.w, r.h, m.dp(15.0), if chosen { t.pal.badge } else { t.pal.search });
+        c.text_vc(&f.heading, &name, r.x + m.dp(16.0), r.y + r.h / 2.0, m.dp(17.0), if chosen { t.pal.accent } else { t.pal.text }, Some(r.w - m.dp(48.0)));
+        if chosen {
+            let (cx, cy) = (r.x + r.w - m.dp(22.0), r.y + r.h / 2.0);
+            c.line(cx - m.dp(6.0), cy, cx - m.dp(1.0), cy + m.dp(5.0), m.dp(2.4), t.pal.accent);
+            c.line(cx - m.dp(1.0), cy + m.dp(5.0), cx + m.dp(7.0), cy - m.dp(5.0), m.dp(2.4), t.pal.accent);
+        }
+        out.push(Hit { rect: r, action });
+        ry += row_h + gap;
+    }
+    Menu { canvas: c, at: (0, 0), hits: out, outside_closes: true }
 }
 
 pub fn clash(cx: &Ctx) -> Frame {
@@ -9256,6 +9373,7 @@ pub fn file_job(cx: &Ctx) -> Frame {
         FileTask::Copy { paths, .. } | FileTask::Move { paths, .. } | FileTask::Delete { paths } => {
             paths.first().cloned().unwrap_or_default()
         }
+        FileTask::Compress { into, .. } => into.clone(),
     };
     use texts::files::job as said;
     let name = Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
@@ -9270,6 +9388,14 @@ pub fn file_job(cx: &Ctx) -> Frame {
         (Some((_, entries)), FileTask::Copy { .. }) => (said::copied_items(l, entries.0, entries.1), share(entries)),
         (Some((_, entries)), FileTask::Move { .. }) => (said::moved_items(l, entries.0, entries.1), share(entries)),
         (Some((_, entries)), FileTask::Delete { .. }) => (said::deleted_items(l, entries.0, entries.1), share(entries)),
+        (Some((bytes, _)), FileTask::Compress { .. }) if bytes.1 > 0 => {
+            let what = l.among("压缩", "壓縮", "Compressing");
+            (format!("{what} · {}", texts::common::share_done(l, percent(share(bytes)))), share(bytes))
+        }
+        (Some((_, entries)), FileTask::Compress { .. }) => {
+            let what = l.among("压缩", "壓縮", "Compressing");
+            (format!("{what} · {}", texts::common::share_done(l, percent(share(entries)))), share(entries))
+        }
     };
     let mut c = page(cx);
     let top = t.m.content_top;
@@ -9291,6 +9417,10 @@ pub fn file_job(cx: &Ctx) -> Frame {
                 (JobEnd::Failed(why), FileTask::Copy { .. }) => said::copy_failed(l, why),
                 (JobEnd::Failed(why), FileTask::Move { .. }) => said::move_failed(l, why),
                 (JobEnd::Failed(why), FileTask::Delete { .. }) => said::delete_failed(l, why),
+                (JobEnd::Stopped, FileTask::Compress { .. }) => l.among("压缩已停止", "壓縮已停止", "Compression stopped").to_string(),
+                (JobEnd::Failed(why), FileTask::Compress { .. }) => {
+                    l.among(format!("压缩失败：{why}"), format!("壓縮失敗：{why}"), format!("Compression failed: {why}")).to_string()
+                }
                 (JobEnd::Done, _) => unreachable!("work done leaves its page"),
             };
             let y = widgets::footnote(&mut c, t, f, y, &why);
@@ -9298,14 +9428,16 @@ pub fn file_job(cx: &Ctx) -> Frame {
             out.extend(hits(&finish.rows, &[Action::Back]));
         }
     }
-    let title = l.pick(match (&job.task, job.outcome.is_none()) {
-        (FileTask::Copy { .. }, true) => said::COPYING,
-        (FileTask::Copy { .. }, false) => said::COPY_INCOMPLETE,
-        (FileTask::Move { .. }, true) => said::MOVING,
-        (FileTask::Move { .. }, false) => said::MOVE_INCOMPLETE,
-        (FileTask::Delete { .. }, true) => said::DELETING,
-        (FileTask::Delete { .. }, false) => said::DELETE_INCOMPLETE,
-    });
+    let title = match (&job.task, job.outcome.is_none()) {
+        (FileTask::Copy { .. }, true) => l.pick(said::COPYING),
+        (FileTask::Copy { .. }, false) => l.pick(said::COPY_INCOMPLETE),
+        (FileTask::Move { .. }, true) => l.pick(said::MOVING),
+        (FileTask::Move { .. }, false) => l.pick(said::MOVE_INCOMPLETE),
+        (FileTask::Delete { .. }, true) => l.pick(said::DELETING),
+        (FileTask::Delete { .. }, false) => l.pick(said::DELETE_INCOMPLETE),
+        (FileTask::Compress { .. }, true) => l.among("正在压缩", "正在壓縮", "Compressing"),
+        (FileTask::Compress { .. }, false) => l.among("压缩未完成", "壓縮未完成", "Compression incomplete"),
+    };
     Frame::new(t, c, out, title, top)
 }
 

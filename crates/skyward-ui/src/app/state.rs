@@ -22,6 +22,8 @@ pub enum Missing {
 pub enum SearchScope {
     Features,
     Apps,
+    /// The folder the file manager shows, by its entries' names.
+    Files,
 }
 
 /// One of the modules LSPosed loads: the package it is installed from, what
@@ -504,8 +506,10 @@ pub struct State {
     /// The entry picked to copy or move, while a folder for it is looked
     /// for.
     pub clip: Option<Clip>,
-    /// Whether the list under the file manager's round button is open.
-    pub folder_menu: bool,
+    /// Whether the file manager's create or sort sheet is open.
+    pub file_menu: Option<crate::app::FileMenu>,
+    /// Whether the file manager lays its entries out as a grid.
+    pub file_grid: bool,
     /// What is typed as an entry's new name, or as the name of a folder or
     /// a file to make.
     pub new_name: String,
@@ -767,7 +771,8 @@ impl Default for State {
             erase: Erase::default(),
             asked: Asked::default(),
             clip: None,
-            folder_menu: false,
+            file_menu: None,
+            file_grid: false,
             new_name: String::new(),
             editor: None,
             text_clip: None,
@@ -947,14 +952,6 @@ impl State {
     /// Whether Skyward is being updated.
     pub fn updating_skyward(&self) -> bool {
         self.skyward_job.as_ref().is_some_and(|j| j.outcome.is_none())
-    }
-
-    /// What the list open under the file manager's round button offers in
-    /// the folder shown, from the top: having its entries ticked, where it
-    /// lists any and none is picked already, and making a folder or a file
-    /// in it.
-    pub fn folder_menu_items(&self) -> Vec<Action> {
-        [Action::NewFolder, Action::NewFile].into_iter().collect()
     }
 
     /// What the list open under the editor's round button offers, from

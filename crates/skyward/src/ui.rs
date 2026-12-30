@@ -399,7 +399,9 @@ fn asked(request: &bcb::Request) -> Asked {
 /// Read a folder for the file manager, as it is now.
 fn list(app: &mut App, folder: String) -> Result<()> {
     let files = read_folder(Path::new(&folder)).map_err(|e| format!("{e:#}"));
+    let free = mount::space(Path::new(&folder)).ok().map(|space| space.available);
     app.set_files(folder, files, unix_now()?);
+    app.set_file_space(free);
     Ok(())
 }
 
@@ -5154,6 +5156,16 @@ impl Pages<'_> {
                 let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
                 self.worker = Some(filework::Worker::start(filework::Task::Delete { paths: paths.clone() })?);
                 self.app.file_job_started(FileTask::Delete { paths: paths.iter().map(|p| p.to_string_lossy().into_owned()).collect() });
+            }
+            Effect::Compress { paths, into } => {
+                ensure!(self.worker.is_none(), "work on files is under way already");
+                let paths: Vec<String> = paths;
+                let into_path = PathBuf::from(&into);
+                self.worker = Some(filework::Worker::start(filework::Task::Compress {
+                    paths: paths.iter().map(PathBuf::from).collect(),
+                    into: into_path,
+                })?);
+                self.app.file_job_started(FileTask::Compress { paths, into });
             }
             Effect::StopJob => self.worker.as_ref().context("there is no work on files to stop")?.stop(),
             Effect::Relabel => self.relabel(now)?,

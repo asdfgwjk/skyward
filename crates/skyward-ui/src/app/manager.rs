@@ -76,6 +76,7 @@ pub enum FileTask {
     Copy { paths: Vec<String>, into: String },
     Move { paths: Vec<String>, into: String },
     Delete { paths: Vec<String> },
+    Compress { paths: Vec<String>, into: String },
 }
 
 /// How work on files ended.
@@ -134,6 +135,8 @@ pub struct Folder {
     pub path: String,
     pub entries: Result<Vec<FileRow>, String>,
     pub listed: i64,
+    /// The room left on the filesystem the folder is on, once read.
+    pub free: Option<u64>,
     /// The folders left for one inside them, outermost first, with how far
     /// each was scrolled.
     left: Vec<(String, f32)>,
@@ -142,7 +145,7 @@ pub struct Folder {
 impl Folder {
     /// The folder at `path`, not read yet.
     pub fn new(path: &str) -> Folder {
-        Folder { path: path.into(), entries: Ok(Vec::new()), listed: 0, left: Vec::new() }
+        Folder { path: path.into(), entries: Ok(Vec::new()), listed: 0, free: None, left: Vec::new() }
     }
 
     /// Another folder in place of this one, as a storage chip moves it: the
@@ -151,6 +154,7 @@ impl Folder {
         self.path = path.into();
         self.entries = Ok(Vec::new());
         self.listed = 0;
+        self.free = None;
         self.left.clear();
     }
 
@@ -238,6 +242,17 @@ pub(super) fn file_name(path: &str) -> Option<String> {
 }
 
 impl App {
+    /// The first entry of the file manager's folder the query names, in the
+    /// order the list shows them, for the search page's return key.
+    pub fn first_file_match(&self, query: &str) -> Option<usize> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return None;
+        }
+        let entries = self.state.files.entries.as_ref().ok()?;
+        crate::files::order(&self.state, entries).iter().position(|&k| entries[k].name.to_lowercase().contains(&query))
+    }
+
     /// Open what can be done with entry `i` of the folder shown, held long
     /// enough to, with a tap of the motor.
     pub(super) fn held_entry(&mut self, i: usize) -> Vec<Effect> {
@@ -255,13 +270,13 @@ impl App {
 
     /// Whether a list is open under a round button of the bar.
     pub(super) fn menu_open(&self) -> bool {
-        self.state.folder_menu || self.state.editor.as_ref().is_some_and(|ed| ed.menu)
+        self.state.file_menu.is_some() || self.state.editor.as_ref().is_some_and(|ed| ed.menu)
     }
 
     /// Close the list open under the file manager's or the editor's round
     /// button, if one is open.
     pub(super) fn close_menu(&mut self) {
-        if std::mem::take(&mut self.state.folder_menu) {
+        if self.state.file_menu.take().is_some() {
             if self.screen() == Screen::Files
                 && let Some(frame) = &mut self.frame
             {
@@ -344,10 +359,12 @@ impl App {
     pub fn file_job_ended(&mut self, end: JobEnd, now: u64) {
         let job = self.state.job.as_mut().expect("only work under way ends");
         job.stopping = false;
+        let l = self.state.lang;
         let done = match (&end, &job.task) {
-            (JobEnd::Done, FileTask::Copy { .. }) => Some(texts::toast::COPIED),
-            (JobEnd::Done, FileTask::Move { .. }) => Some(texts::toast::MOVED),
-            (JobEnd::Done, FileTask::Delete { .. }) => Some(texts::toast::DELETED),
+            (JobEnd::Done, FileTask::Copy { .. }) => Some(l.pick(texts::toast::COPIED)),
+            (JobEnd::Done, FileTask::Move { .. }) => Some(l.pick(texts::toast::MOVED)),
+            (JobEnd::Done, FileTask::Delete { .. }) => Some(l.pick(texts::toast::DELETED)),
+            (JobEnd::Done, FileTask::Compress { .. }) => Some(l.among("压缩完成", "壓縮完成", "Compressed")),
             _ => None,
         };
         job.outcome = Some(end);
@@ -360,7 +377,7 @@ impl App {
                     self.settle_page();
                 }
                 self.refresh();
-                self.say(self.state.lang.pick(said), now);
+                self.say(said, now);
             }
             None => {
                 self.wake(now);
@@ -373,6 +390,15 @@ impl App {
     /// seconds, or could not: it becomes the folder shown.
     pub fn set_files(&mut self, folder: String, files: Result<Vec<FileRow>, String>, listed: i64) {
         self.show_folder(Screen::Files, folder, files, listed);
+    }
+
+    /// How much room is left where the file manager's folder is, after the
+    /// runtime read it.
+    pub fn set_file_space(&mut self, free: Option<u64>) {
+        if self.state.files.free != free {
+            self.state.files.free = free;
+            self.refresh();
+        }
     }
 
     /// The runtime listed a folder of `place` at `listed`, its path from
@@ -950,5 +976,52 @@ mod tests {
         assert_eq!(app.key(Key::Back, 6000), vec![Effect::ReadDir("/".into())]);
         app.set_files("/".into(), Ok(folders), LISTED);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::OpenEntry(40))), "back up, the folder left is lit");
+    }
+
+    #[test]
+    fn the_file_manager_can_show_a_folder_as_a_grid() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        tap(&mut app, &f, &i, Action::FileView);
+        let rows = app.frame(&f, &i).rows.as_ref().expect("the folder lists").clone();
+        assert_eq!((rows.cols, rows.cells), (Some(2), Some(2)));
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenEntry(0)), vec![Effect::ReadDir("/sdcard/DCIM".into())]);
+    }
+
+    #[test]
+    fn the_file_manager_sorts_by_size_from_its_sheet() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        tap(&mut app, &f, &i, Action::OpenSortMenu);
+        assert!(app.frame(&f, &i).menu.is_some(), "the sort sheet is open");
+        tap(&mut app, &f, &i, Action::FileSortPick(FileSort::Size));
+        assert_eq!(app.state.file_sort, FileSort::Size);
+        assert!(app.state.file_menu.is_none(), "picking a field puts the sheet away");
+    }
+
+    #[test]
+    fn searching_the_file_manager_finds_an_entry_and_opens_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        tap(&mut app, &f, &i, Action::FileSearch);
+        assert_eq!((app.screen(), app.state.search_scope), (Screen::Search, SearchScope::Files));
+        type_text(&mut app, &f, &i, "dcim");
+        assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::OpenFoundEntry(0)), "the folder is a result");
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenFoundEntry(0)), vec![Effect::ReadDir("/sdcard/DCIM".into())]);
+        assert_eq!(app.screen(), Screen::Files);
+    }
+
+    #[test]
+    fn the_file_manager_compresses_what_is_picked() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        tap(&mut app, &f, &i, Action::FileMulti);
+        tap(&mut app, &f, &i, Action::FileSelect(0));
+        tap(&mut app, &f, &i, Action::FileSelect(1));
+        let fx = tap(&mut app, &f, &i, Action::CompressSelected);
+        let [Effect::Compress { paths, into }] = fx.as_slice() else { panic!("an archive is started: {fx:?}") };
+        assert_eq!(paths, &vec!["/sdcard/DCIM".to_string(), "/sdcard/a.zip".to_string()]);
+        assert_eq!(into, "/sdcard/压缩包.zip");
+        assert!(!app.state.file_multi && app.state.file_selected.is_empty());
     }
 }

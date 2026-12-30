@@ -381,8 +381,17 @@ pub enum Screen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileSort {
     Name,
+    Size,
     Changed,
     Type,
+}
+
+/// The sheet a file manager's control opens: making an entry, or choosing
+/// how the folder is ordered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileMenu {
+    Create,
+    Sort,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -726,6 +735,23 @@ pub enum Action {
     /// Open the list of what can be done in the folder the file manager
     /// shows, under the round button that opens it.
     OpenFolderMenu,
+    /// Open the folder listing's sort choice.
+    OpenSortMenu,
+    /// Order the folder listing by this field, from the sort choice.
+    FileSortPick(FileSort),
+    /// Read the folder shown again.
+    FileRefresh,
+    /// Show the folder's entries as a grid or as a list.
+    FileView,
+    /// Pick up the entries ticked to make an archive of them.
+    CompressSelected,
+    /// Search the folder the file manager shows.
+    FileSearch,
+    /// Close the file manager's create or sort sheet.
+    CloseFileMenu,
+    /// Open the entry at this place in the current folder from a search
+    /// result, leaving the search first.
+    OpenFoundEntry(usize),
     /// Have the file manager's entries ticked, to copy, move or delete
     /// several at once.
     TickEntries,
@@ -1257,6 +1283,8 @@ pub enum Effect {
     SaveText { path: String, bytes: Vec<u8> },
     /// Delete entries, folders whole.
     Delete(Vec<String>),
+    /// Make a zip archive of these paths at `into`.
+    Compress { paths: Vec<String>, into: String },
     /// Stop the work on files under way.
     StopJob,
     /// Give the data partition's files the SELinux labels the installed
