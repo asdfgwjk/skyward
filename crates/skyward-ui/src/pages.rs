@@ -3289,6 +3289,150 @@ fn choice_chips(c: &mut Canvas, t: &Theme, f: &Fonts, y: f32, labels: &[String],
     (y + h + gap, out)
 }
 
+/// Root's manager in a card with one action: remove it when installed, or
+/// install the saved APK when it is not.
+#[allow(clippy::too_many_arguments)]
+fn root_manager_card(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    l: Lang,
+    top: f32,
+    title: &str,
+    subtitle: &str,
+    button_label: &str,
+    action: Action,
+    out: &mut Vec<Hit>,
+) -> f32 {
+    let m = &t.m;
+    let card = Rect::new(m.margin, top, m.w as f32 - m.margin * 2.0, m.dp(96.0));
+    c.fill_round_rect(card.x, card.y, card.w, card.h, m.card_radius, t.pal.card);
+    icons::tile(c, t, card.x + m.dp(16.0), card.y + m.dp(20.0), BLUE, Icon::KernelSu);
+    let text_x = card.x + m.dp(16.0) + m.dp(40.0) + m.dp(14.0);
+    let px = m.dp(11.0);
+    let btn_w = c.text_width(&f.value, button_label, px) + m.dp(28.0);
+    let btn_h = m.dp(36.0);
+    let button = Rect::new(card.x + card.w - m.dp(16.0) - btn_w, card.y + m.dp(30.0), btn_w, btn_h);
+    let room = (button.x - text_x - m.dp(10.0)).max(m.dp(24.0));
+    c.text_top(&f.heading, title, text_x, card.y + m.dp(22.0), m.row_title_px, t.pal.text, Some(room));
+    c.text_top(&f.body, subtitle, text_x, card.y + m.dp(51.0), m.sub_px, t.pal.subtitle, Some(room));
+    c.fill_round_rect(button.x, button.y, button.w, button.h, button.h / 2.0, mix(t.pal.card, t.pal.text, 0.08));
+    c.text_center_in(&f.value, button_label, button.x + button.w / 2.0, button.y + button.h / 2.0, px, t.pal.text, button.w - m.dp(8.0));
+    out.push(Hit { rect: button, action });
+    card.y + card.h
+}
+
+/// The modules on Root's page: a count and the check-updates button, then
+/// one card per module with its enable and remove actions, as AERA shows
+/// them.  A module's own page is still reached by touching the card.
+fn root_modules(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, top: f32, out: &mut Vec<Hit>) -> f32 {
+    let m = &t.m;
+    let l = s.lang;
+    let mut y = top;
+    let rows = s.modules.as_ref().and_then(|r| r.as_ref().ok());
+    let count = rows.map(|rows| rows.len());
+    let count_label = count.map_or_else(
+        || l.pick(texts::modules::READING).to_string(),
+        |count| l.among(format!("{count} 安装的模块"), format!("{count} 個已安裝模組"), format!("{count} installed modules")),
+    );
+    let check_label = l.among("检查更新", "檢查更新", "Check updates");
+    let check_px = m.dp(11.0);
+    let check_w = c.text_width(&f.value, check_label, check_px) + m.dp(28.0);
+    let check_h = m.dp(36.0);
+    let check = Rect::new(m.w as f32 - m.margin - check_w, y, check_w, check_h);
+    c.fill_round_rect(check.x, check.y, check.w, check.h, check.h / 2.0, t.pal.card);
+    c.text_center(&f.value, check_label, check.x + check.w / 2.0, check.y + check.h / 2.0, check_px, t.pal.text);
+    out.push(Hit { rect: check, action: Action::ModulesCheckUpdates });
+    c.text_vc(
+        &f.body,
+        &count_label,
+        m.margin,
+        y + check_h / 2.0,
+        m.sub_px,
+        t.pal.subtitle,
+        Some(check.x - m.margin - m.dp(10.0)),
+    );
+    y += check_h + m.card_gap;
+    match s.modules.as_ref() {
+        None => return widgets::footnote(c, t, f, y, l.pick(texts::modules::READING)),
+        Some(Err(why)) => {
+            let top = widgets::footnote(c, t, f, y, l.pick(texts::modules::NOT_READ));
+            return widgets::footnote(c, t, f, top, why);
+        }
+        Some(Ok(list)) if list.is_empty() => {
+            return widgets::footnote(c, t, f, y, l.pick(texts::modules::EMPTY));
+        }
+        Some(Ok(list)) => {
+            let card_x = m.margin;
+            let card_w = m.w as f32 - m.margin * 2.0;
+            let card_h = m.dp(124.0);
+            let icon = m.dp(40.0);
+            let text_x = card_x + m.dp(16.0) + icon + m.dp(14.0);
+            for (at, module) in list.iter().enumerate() {
+                let card = Rect::new(card_x, y, card_w, card_h);
+                c.fill_round_rect(card.x, card.y, card.w, card.h, m.card_radius, t.pal.card);
+                let (tile, tile_x, tile_y) = (m.dp(40.0), card_x + m.dp(16.0), y + m.dp(18.0));
+                c.fill_round_rect(tile_x, tile_y, tile, tile, m.dp(11.0), if module.enabled { BLUE } else { t.pal.track });
+                if module.enabled {
+                    let (cx, cy) = (tile_x + tile / 2.0, tile_y + tile / 2.0);
+                    c.line(cx - m.dp(9.0), cy, cx - m.dp(2.5), cy + m.dp(6.0), m.dp(2.1), Rgba::rgb(255, 255, 255));
+                    c.line(cx - m.dp(2.5), cy + m.dp(6.0), cx + m.dp(9.0), cy - m.dp(6.0), m.dp(2.1), Rgba::rgb(255, 255, 255));
+                }
+                let (btn_h, toggle_w, trash_w, gap) = (m.dp(34.0), m.dp(58.0), m.dp(40.0), m.dp(8.0));
+                let btn_y = y + m.dp(16.0);
+                let trash = Rect::new(card_x + card_w - m.dp(16.0) - trash_w, btn_y, trash_w, btn_h);
+                let toggle = Rect::new(trash.x - gap - toggle_w, btn_y, toggle_w, btn_h);
+                let button = mix(t.pal.card, t.pal.text, 0.08);
+                let title_w = if module.editable {
+                    card.w - (text_x - card_x) - (card.w - toggle.x) - m.dp(10.0)
+                } else {
+                    card.w - (text_x - card_x) - m.dp(16.0)
+                };
+                c.text_top(&f.heading, &module.name, text_x, y + m.dp(17.0), m.row_title_px, t.pal.text, Some(title_w.max(m.dp(24.0))));
+                let note = if module.note.is_empty() { module.about.as_str() } else { module.note.as_str() };
+                c.text_top(&f.body, note, text_x, y + m.dp(45.0), m.sub_px, t.pal.subtitle, Some(title_w.max(m.dp(24.0))));
+                c.text_top(
+                    &f.body,
+                    &module.about,
+                    text_x,
+                    y + m.dp(78.0),
+                    m.sub_px,
+                    t.pal.subtitle,
+                    Some((card.w - (text_x - card_x) - m.dp(16.0)).max(m.dp(24.0))),
+                );
+                if module.editable {
+                    c.fill_round_rect(toggle.x, toggle.y, toggle.w, toggle.h, toggle.h / 2.0, button);
+                    c.fill_round_rect(trash.x, trash.y, trash.w, trash.h, trash.h / 2.0, button);
+                    let toggle_label = if module.enabled {
+                        l.among("禁用", "停用", "Disable")
+                    } else {
+                        l.among("启用", "啟用", "Enable")
+                    };
+                    c.text_center_in(&f.value, toggle_label, toggle.x + toggle.w / 2.0, toggle.y + toggle.h / 2.0, m.dp(10.5), t.pal.text, toggle.w - m.dp(8.0));
+                    icons::glyph(c, Icon::Wipe, trash.x + trash.w / 2.0, trash.y + trash.h / 2.0, m.dp(17.0), t.pal.text);
+                } else {
+                    c.text_vc(
+                        &f.value,
+                        l.among("只读", "唯讀", "Read only"),
+                        card_x + card_w - m.dp(16.0) - c.text_width(&f.value, l.among("只读", "唯讀", "Read only"), m.dp(10.5)),
+                        y + m.dp(30.0),
+                        m.dp(10.5),
+                        t.pal.subtitle,
+                        None,
+                    );
+                }
+                out.push(Hit { rect: card, action: Action::ModuleOpen(at) });
+                if module.editable {
+                    out.push(Hit { rect: toggle, action: Action::ModuleToggle(at) });
+                    out.push(Hit { rect: trash, action: Action::ModuleRemove(at) });
+                }
+                y += card_h + m.card_gap;
+            }
+            y - m.card_gap
+        }
+    }
+}
+
 /// Root's own page: the provider to patch with, the boot image it goes
 /// into, the manager, and the modules the phone keeps.
 pub fn root(cx: &Ctx) -> Frame {
@@ -3303,7 +3447,11 @@ pub fn root(cx: &Ctx) -> Frame {
         t,
         f,
         y,
-        l.among("内核修补与模块管理。", "內核修補與模組管理。", "Kernel patching and module control."),
+        l.among(
+            "由 ksud 提供内核修补与模块管理功能。",
+            "由 ksud 提供核心修補與模組管理功能。",
+            "Kernel patching and module control provided by ksud.",
+        ),
     );
     if let Some(Err(why)) = &s.kernel_su {
         y = widgets::footnote(&mut c, t, f, y, why);
@@ -3457,39 +3605,57 @@ pub fn root(cx: &Ctx) -> Frame {
             y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::IN_KERNEL));
         }
 
-        y = widgets::section(&mut c, t, f, y, l.among("管理器", "管理器", "Manager"));
-        let facts = [
-            (l.among("已安装", "已安裝", "Installed"), st.provider.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NOT_INSTALLED).to_string())),
-            (
-                l.among("管理器 APK", "管理器 APK", "Manager APK"),
-                st.manager.clone().unwrap_or_else(|| l.among("未保存", "未儲存", "Not saved").to_string()),
-            ),
-        ];
-        y = widgets::info_card(&mut c, t, f, y, &facts);
-        if st.manager.is_some() {
-            let install_label = if st.provider.is_some() {
-                l.among("重新安装管理器", "重新安裝管理器", "Reinstall manager")
-            } else {
-                l.among("安装管理器", "安裝管理器", "Install manager")
-            };
-            let button = widgets::button(&mut c, t, f, y, install_label);
-            out.push(Hit { rect: button, action: Action::RootManagerInstall });
-            y = button.y + button.h + m.card_gap;
-            if st.provider.is_some() {
-                let button = widgets::button(&mut c, t, f, y, l.among("卸载管理器", "解除安裝管理器", "Remove manager"));
-                out.push(Hit { rect: button, action: Action::RootManagerRemove });
-                y = button.y + button.h + m.card_gap;
-            }
+        let check = widgets::list(
+            &mut c,
+            t,
+            f,
+            y,
+            &[Row::new(l.among("请在线检查", "請線上檢查", "Check online")).icon(BLUE, Icon::Globe)],
+        );
+        out.extend(hits(&check.rows, &[Action::CheckRootUpdates]));
+        y = check.bottom + m.card_gap;
+
+        if let Some(provider) = st.provider.as_ref() {
+            let subtitle = format!("{provider} · {}", l.pick(texts::kernel_su::INSTALLED));
+            y = root_manager_card(
+                &mut c,
+                t,
+                f,
+                l,
+                y,
+                l.among("已安装的管理器", "已安裝的管理器", "Installed manager"),
+                &subtitle,
+                l.among("卸载", "解除安裝", "Remove"),
+                Action::RootManagerRemove,
+                &mut out,
+            );
             y = widgets::footnote(
                 &mut c,
                 t,
                 f,
                 y,
-                l.among(
-                    "安装或卸载会在下一次启动 Android 后完成。",
-                    "安裝或解除安裝會在下一次啟動 Android 後完成。",
-                    "Installation or removal happens when Android next boots.",
-                ),
+                l.among("卸载会在下一次启动 Android 后完成。", "解除安裝會在下一次啟動 Android 後完成。", "Removal happens when Android next boots."),
+            );
+        } else if st.manager.is_some() {
+            let subtitle = st.manager.as_deref().unwrap_or_default();
+            y = root_manager_card(
+                &mut c,
+                t,
+                f,
+                l,
+                y,
+                l.among("未安装的管理器", "未安裝的管理器", "Manager not installed"),
+                subtitle,
+                l.among("安装", "安裝", "Install"),
+                Action::RootManagerInstall,
+                &mut out,
+            );
+            y = widgets::footnote(
+                &mut c,
+                t,
+                f,
+                y,
+                l.among("安装会在下一次启动 Android 后完成。", "安裝會在下一次啟動 Android 後完成。", "Installation happens when Android next boots."),
             );
         } else {
             y = widgets::footnote(
@@ -3508,67 +3674,8 @@ pub fn root(cx: &Ctx) -> Frame {
         y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::READING));
     }
 
-    y = widgets::section(&mut c, t, f, y, l.among("模块", "模組", "Modules"));
-    let modules = s.modules.as_ref();
-    let count = modules.and_then(|r| r.as_ref().ok()).map(|rows| rows.len());
-    if let Some(count) = count {
-        y = widgets::footnote(
-            &mut c,
-            t,
-            f,
-            y,
-            &l.among(format!("{count} 个模块"), format!("{count} 個模組"), format!("{count} modules")),
-        );
-    }
-    let manage = widgets::list(
-        &mut c,
-        t,
-        f,
-        y,
-        &[Row::new(l.among("管理模块", "管理模組", "Manage modules")).icon(BLUE, Icon::Layers)],
-    );
-    out.extend(hits(&manage.rows, &[Action::Open(Screen::Modules)]));
-    y = manage.bottom + m.card_gap;
-    let mut rows = Vec::new();
-    let mut shown = Vec::new();
-    match modules {
-        None => rows.push(Row::new(l.pick(texts::modules::READING))),
-        Some(Err(why)) => {
-            let mut row = Row::new(l.pick(texts::modules::NOT_READ));
-            row.sub = Some(why.as_str());
-            rows.push(row);
-        }
-        Some(Ok(list)) if list.is_empty() => rows.push(Row::new(l.pick(texts::modules::EMPTY))),
-        Some(Ok(list)) => {
-            for (at, module) in list.iter().enumerate() {
-                shown.push(at);
-                let sub = match (module.editable, module.enabled, module.removing, module.pending, module.note.is_empty()) {
-                    (false, ..) => l.pick(texts::modules::READ_ONLY),
-                    (true, _, true, _, _) => l.pick(texts::modules::REMOVING),
-                    (true, true, false, true, _) => l.pick(texts::modules::PENDING),
-                    (true, false, false, _, _) => l.among("未启动", "未啟動", "Not started"),
-                    (true, true, false, false, false) => module.note.as_str(),
-                    (true, true, false, false, true) => module.about.as_str(),
-                };
-                let trail = if module.editable { Trail::Switch(module.enabled) } else { Trail::None };
-                rows.push(Row::new(&module.name).icon(BLUE, Icon::Layers).subtitle(sub).trail(trail));
-            }
-        }
-    }
-    let list = widgets::list(&mut c, t, f, y, &rows);
-    if rows.len() == shown.len() {
-        let opens: Vec<Action> = shown.iter().map(|&at| Action::ModuleOpen(at)).collect();
-        out.extend(hits(&list.rows, &opens));
-    }
-    for (k, row) in list.rows.iter().enumerate() {
-        if let Some(&at) = shown.get(k)
-            && matches!(s.modules.as_ref(), Some(Ok(list)) if list.get(at).is_some_and(|module| module.editable))
-        {
-            let w = m.dp(88.0);
-            out.push(Hit { rect: Rect::new(row.x + row.w - w, row.y, w, row.h), action: Action::ModuleToggle(at) });
-        }
-    }
-    y = list.bottom + m.card_gap;
+    y = root_modules(&mut c, t, f, s, y, &mut out);
+    y += m.card_gap;
 
     y = widgets::section(&mut c, t, f, y, l.among("详细设置", "詳細設定", "More root settings"));
     let mut rows = Vec::new();
@@ -4790,6 +4897,7 @@ pub fn lock_settings(cx: &Ctx) -> Frame {
             out.extend(hits(&list.rows, &[Action::WallpaperSystem]));
             y = list.bottom;
             if s.wallpaper_file.is_some() {
+                y += m.card_gap;
                 let adjust = widgets::list(&mut c, t, f, y, &[Row::new(l.among("调整图片", "調整圖片", "Adjust image"))]);
                 out.extend(hits(&adjust.rows, &[Action::OpenWallpaper]));
                 y = adjust.bottom;
@@ -5907,10 +6015,23 @@ fn pin_code(cx: &Ctx, mut c: Canvas, user: u32, checking: bool) -> Frame {
         t.pal.subtitle,
     );
     if takes {
-        let row = widgets::list(&mut c, t, f, skip_cy + m.dp(66.0), &[
-            Row::new(l.pick(texts::page::REMEMBER_PASSWORD)).trail(Trail::Switch(s.remember_password)),
-        ]);
-        out.extend(hits(&row.rows, &[Action::Toggle(Switch::RememberPassword)]));
+        // Keep the switch's card under the keypad and unlock button, at the
+        // same width, rather than letting it span the whole page.
+        let top = skip_cy + m.dp(66.0);
+        let h = m.row_h;
+        let card = Rect::new(button.x, top, button.w, h);
+        c.fill_round_rect(card.x, card.y, card.w, card.h, m.card_radius, t.pal.card);
+        c.text_vc(
+            &f.heading,
+            l.pick(texts::page::REMEMBER_PASSWORD),
+            card.x + m.dp(18.0),
+            card.y + card.h / 2.0,
+            m.row_title_px,
+            t.pal.text,
+            Some(card.w - m.dp(84.0)),
+        );
+        widgets::switch(&mut c, t, card.x + card.w - m.dp(16.0), card.y + card.h / 2.0, s.remember_password);
+        out.push(Hit { rect: card, action: Action::Toggle(Switch::RememberPassword) });
     }
     Frame { header: false, ..Frame::new(t, c, out, l.pick(texts::page::DECRYPT), 0.0) }
 }
@@ -10046,9 +10167,22 @@ fn listing(
         format!("{}/{}", root.trim_end_matches('/'), folder.path)
     };
     files::chips(&mut c, t, f, cx.state, &shown, &mut chips, tools);
+    let compact = tools;
+    let list_top = if compact { files::tools_rows_top(t) } else { files::rows_top(t) };
     if tools {
         let l = cx.state.lang;
         let m = &t.m;
+        if compact {
+            c.text(
+                &f.value,
+                &shown,
+                files::side(t),
+                list_top - m.dp(44.0),
+                m.dp(10.5),
+                t.pal.subtitle,
+                Some(m.w as f32 - files::side(t) * 2.0),
+            );
+        }
         let mut parts: Vec<String> = Vec::new();
         if let Ok(entries) = &folder.entries {
             parts.push(texts::files::line::items(l, entries.len() as u64));
@@ -10058,7 +10192,7 @@ fn listing(
         }
         if !parts.is_empty() {
             let px = m.dp(10.5);
-            let y = files::rows_top(t) - m.dp(4.0);
+            let y = list_top - m.dp(4.0);
             let (left, right) = (&parts[0], parts.get(1));
             c.text(&f.value, left, files::side(t), y, px, t.pal.subtitle, None);
             if let Some(right) = right {
@@ -10070,28 +10204,28 @@ fn listing(
     let action = if cx.state.file_multi { Action::FileSelect } else { action };
     let rows = match (absent, &folder.entries) {
         (Some((note, why)), _) => {
-            files::note(&mut c, t, f, note, Some(why));
+            files::note_at(&mut c, t, f, note, Some(why), list_top);
             None
         }
         (None, Err(why)) => {
-            files::note(&mut c, t, f, cx.state.lang.pick(texts::files::UNREADABLE), Some(why));
+            files::note_at(&mut c, t, f, cx.state.lang.pick(texts::files::UNREADABLE), Some(why), list_top);
             None
         }
         (None, Ok(entries)) if entries.is_empty() => {
-            files::note(&mut c, t, f, empty, None);
+            files::note_at(&mut c, t, f, empty, None, list_top);
             None
         }
         (None, Ok(entries)) => {
             let order = files::order(cx.state, entries);
             let shown: Vec<_> = order.iter().map(|&k| entries[k].clone()).collect();
-            Some(if tools && cx.state.file_grid { files::grid_rows(t, &shown, action) } else { files::rows(t, f, &shown, action) })
+            Some(if tools && cx.state.file_grid { files::grid_rows_at(t, &shown, action, list_top) } else { files::rows_at(t, f, &shown, action, list_top) })
         }
     };
     let (strip_top, skip) = match root.is_empty() {
         true => (top.to_string(), 0),
         false => files::root_of(cx.state.lang, &shown),
     };
-    let pinned = Some(files::strip(t, f, &strip_top, &shown, skip));
+    let pinned = if compact { None } else { Some(files::strip(t, f, &strip_top, &shown, skip)) };
     Frame { bg, rows, pinned, hits: chips, ..Frame::new(t, c, Vec::new(), title, files::strip_top(t)) }
 }
 
@@ -10327,6 +10461,11 @@ fn file_menu(t: &Theme, f: &Fonts, s: &State, kind: FileMenu) -> Menu {
             rows.push((
                 if s.file_dirs_first { l.among("文件夹置顶", "資料夾置頂", "Folders first") } else { l.among("混合排列", "混合排列", "Mixed") }.to_string(),
                 Action::FileDirs,
+                false,
+            ));
+            rows.push((
+                if s.file_grid { l.among("列表视图", "清單檢視", "List view") } else { l.among("网格视图", "網格檢視", "Grid view") }.to_string(),
+                Action::FileView,
                 false,
             ));
             l.among("对文件进行排序", "對檔案進行排序", "Sort files")

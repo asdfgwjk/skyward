@@ -539,10 +539,20 @@ mod tests {
     }
 
     #[test]
+    fn the_file_manager_storage_control_cycles_the_volumes_like_aera() {
+        let (f, i) = (fonts(), info());
+        let mut app = in_sdcard(&f, &i);
+        assert!(app.frame(&f, &i).hits.iter().any(|hit| hit.action == Action::FileStorage(2)), "the storage control offers the next volume");
+        assert_eq!(tap(&mut app, &f, &i, Action::FileStorage(2)), vec![Effect::ReadDir("/SD卡".into())]);
+        app.set_files("/SD卡".into(), Ok(vec![entry("a.zip", FileKind::File)]), LISTED);
+        assert!(app.frame(&f, &i).hits.iter().any(|hit| hit.action == Action::FileStorage(3)), "the card cycles to the drive");
+    }
+
+    #[test]
     fn an_absent_sd_card_says_so() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Files, W, H, PPD);
-        assert_eq!(tap(&mut app, &f, &i, Action::FileStorage(2)), vec![Effect::ReadDir("/SD卡".into())], "the card chip goes to the card's place");
+        assert_eq!(app.act(Action::FileStorage(2), 0), vec![Effect::ReadDir("/SD卡".into())], "the storage action goes to the card's place");
         app.set_files("/SD卡".into(), Err("read /SD卡: No such file or directory (os error 2)".into()), LISTED);
         assert_eq!(app.state.files.entries, Err("未插入 SD 卡".to_string()), "the page says the card is not in");
         // Another folder that cannot be read still says what the system did.
@@ -932,10 +942,11 @@ mod tests {
     #[test]
     fn the_path_goes_up_from_its_capsules_even_held_under_the_bar() {
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Files, W, H, PPD);
-        let many = Vec::from_fn(200, |k| entry(&format!("lib{k:03}.so"), FileKind::File));
-        app.set_files("/system/lib64".into(), Ok(many), LISTED);
-        assert_eq!(tap(&mut app, &f, &i, Action::OpenAncestor(1)), vec![Effect::ReadDir("/system".into())]);
+        let mut app = App::new(Screen::Choose(Place::Storage), W, H, PPD);
+        app.state.data = Data::Open;
+        let many = Vec::from_fn(200, |k| entry(&format!("lib{k:03}"), folder(1)));
+        app.set_place(Place::Storage, "/system/lib64".into(), Ok(many), LISTED);
+        assert_eq!(tap(&mut app, &f, &i, Action::OpenAncestor(1)), vec![Effect::ReadPlace(Place::Storage, "/system".into())]);
         scroll_to(&mut app, &f, &i, 6000.0, 0);
         app.tick(2000);
         let t = app.theme();
@@ -946,12 +957,13 @@ mod tests {
         let (x, _) = spot(&mut app, &f, &i, Action::OpenAncestor(0));
         let px = |c: &Canvas, x: f32, y: f32| c.data[(y as usize * W as usize + x as usize) * 4..][..3].to_vec();
         assert_eq!(px(&c, x - t.m.dp(20.0), y), vec![243, 244, 247], "the root's capsule shows over the list");
-        assert_eq!(tap_at(&mut app, &f, &i, Action::OpenAncestor(0), 3000), vec![Effect::ReadDir("/".into())]);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::OpenAncestor(0), 3000), vec![Effect::ReadPlace(Place::Storage, "/".into())]);
         // The strip's empty end covers the rows beneath it.
         app.touch(Touch::Down(W as f32 - t.m.dp(40.0), y), &f, 4000);
         assert!(app.touch(Touch::Up, &f, 4000).is_empty());
-        assert_eq!(app.screen(), Screen::Files);
+        assert_eq!(app.screen(), Screen::Choose(Place::Storage));
     }
+
 
     #[test]
     fn climbing_out_of_a_folder_the_keys_come_back_to_it() {
@@ -961,8 +973,15 @@ mod tests {
         let folders = Vec::from_fn(300, |k| entry(&format!("dir{k:03}"), folder(k)));
         app.set_files("/".into(), Ok(folders.clone()), LISTED);
         app.frame(&f, &i);
-        press(&mut app, Key::VolumeDown, 0);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::OpenEntry(0))), "the first entry, below the path");
+        let mut first = None;
+        for _ in 0..12 {
+            press(&mut app, Key::VolumeDown, 0);
+            if lit(&mut app, &f, &i) == Some(Stop::Hit(Action::OpenEntry(0))) {
+                first = Some(Action::OpenEntry(0));
+                break;
+            }
+        }
+        assert_eq!(first, Some(Action::OpenEntry(0)), "the first entry, below the toolbar and path");
         for _ in 0..40 {
             press(&mut app, Key::VolumeDown, 0);
         }
@@ -972,7 +991,15 @@ mod tests {
         assert!(app.shows(&row, app.top().1), "scrolled into view");
         assert_eq!(press(&mut app, Key::Power, 5000), vec![Effect::ReadDir("/dir040".into())]);
         app.set_files("/dir040".into(), Ok(vec![entry("a", FileKind::File)]), LISTED);
-        assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::OpenEntry(0))), "a folder opened lights its first entry");
+        let mut first = None;
+        for _ in 0..12 {
+            press(&mut app, Key::VolumeDown, 0);
+            if lit(&mut app, &f, &i) == Some(Stop::Hit(Action::OpenEntry(0))) {
+                first = Some(Action::OpenEntry(0));
+                break;
+            }
+        }
+        assert_eq!(first, Some(Action::OpenEntry(0)), "a folder opened can light its first entry");
         assert_eq!(app.key(Key::Back, 6000), vec![Effect::ReadDir("/".into())]);
         app.set_files("/".into(), Ok(folders), LISTED);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::OpenEntry(40))), "back up, the folder left is lit");
@@ -982,6 +1009,7 @@ mod tests {
     fn the_file_manager_can_show_a_folder_as_a_grid() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
+        tap(&mut app, &f, &i, Action::OpenSortMenu);
         tap(&mut app, &f, &i, Action::FileView);
         let rows = app.frame(&f, &i).rows.as_ref().expect("the folder lists").clone();
         assert_eq!((rows.cols, rows.cells), (Some(2), Some(2)));

@@ -53,6 +53,13 @@ pub const ROWS_TOP_DP: f32 = STRIP_TOP_DP + ROWS_BELOW_STRIP_DP;
 pub fn rows_top(t: &Theme) -> f32 {
     strip_top(t) + t.m.dp(ROWS_BELOW_STRIP_DP)
 }
+
+/// Where the first row starts under the full-page file manager's one-row
+/// toolbar and its path: the AERA-style header leaves more room for files
+/// than the old path capsules and two chip rows.
+pub fn tools_rows_top(t: &Theme) -> f32 {
+    strip_top(t) + t.m.dp(100.0)
+}
 const ROW_DP: f32 = 72.0;
 /// The height of a row in the grid view.
 const GRID_ROW_DP: f32 = 124.0;
@@ -248,9 +255,15 @@ fn middle(c: &Canvas, face: &Face, px: f32, text: &str, w: f32) -> String {
 /// page puts it, each touched for `action`; a row grows by a line for a
 /// name on two.
 pub fn rows(t: &Theme, f: &Fonts, entries: &[FileRow], action: fn(usize) -> Action) -> Rows {
+    rows_at(t, f, entries, action, rows_top(t))
+}
+
+/// [`rows`] at an explicit top, for the full-page file manager whose header
+/// is shorter than the path-capsule pages.
+pub fn rows_at(t: &Theme, f: &Fonts, entries: &[FileRow], action: fn(usize) -> Action, top: f32) -> Rows {
     let m = &t.m;
     let w = name_width(t);
-    let mut y = rows_top(t).round();
+    let mut y = top.round();
     let mut edges = Vec::with_capacity(entries.len() + 1);
     edges.push(y);
     for e in entries {
@@ -269,10 +282,15 @@ fn grid_cols(t: &Theme) -> usize {
 /// The grid view's rows for `entries`: each cell is one entry, and `action`
 /// takes its place in the list the entries are shown in.
 pub fn grid_rows(t: &Theme, entries: &[FileRow], action: fn(usize) -> Action) -> Rows {
+    grid_rows_at(t, entries, action, rows_top(t))
+}
+
+/// [`grid_rows`] at an explicit top, for the full-page file manager.
+pub fn grid_rows_at(t: &Theme, entries: &[FileRow], action: fn(usize) -> Action, top: f32) -> Rows {
     let cols = grid_cols(t);
     let rows = (entries.len() + cols - 1) / cols;
     let mut edges = Vec::with_capacity(rows + 1);
-    let mut y = rows_top(t).round();
+    let mut y = top.round();
     edges.push(y);
     for _ in 0..rows {
         y += t.m.dp(GRID_ROW_DP).round();
@@ -623,10 +641,34 @@ fn chip_row(c: &mut Canvas, t: &Theme, f: &Fonts, row: &[(String, bool, Action)]
 pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out: &mut Vec<Hit>, tools: bool) -> f32 {
     let m = &t.m;
     let l = s.lang;
-    let y0 = strip_top(t) + m.dp(STRIP_DP + 6.0);
+    let compact = tools;
+    let y0 = if compact { strip_top(t) } else { strip_top(t) + m.dp(STRIP_DP + 6.0) };
     let in_sdcard = folder.starts_with("/sdcard");
     let in_sd = folder.starts_with(SD_CARD);
     let in_usb = folder.starts_with("/mnt/usb");
+    let sort = match s.file_sort {
+        FileSort::Name => l.among("名称", "名稱", "Name"),
+        FileSort::Size => l.among("大小", "大小", "Size"),
+        FileSort::Changed => l.among("修改时间", "修改時間", "Modified"),
+        FileSort::Type => l.among("类型", "類型", "Type"),
+    };
+    let mut y = y0;
+    if compact {
+        // The root is the Root button; the storage control cycles the
+        // internal storage, card and drive.  All of it sits in one row.
+        let storage = if folder == "/mnt/usb" { 1 } else if folder == SD_CARD { 3 } else if folder == "/sdcard" { 2 } else { 1 };
+        let row = [
+            ("Storage ▾".to_string(), false, Action::FileStorage(storage)),
+            ("Root".to_string(), false, Action::FileStorage(0)),
+            (l.among("排序", "排序", "Sort").to_string(), false, Action::OpenSortMenu),
+            (l.among("新建", "新增", "New").to_string(), false, Action::OpenFolderMenu),
+            (l.among("多选", "多選", "Select").to_string(), s.file_multi, Action::FileMulti),
+            (l.among("搜索", "搜尋", "Search").to_string(), false, Action::FileSearch),
+            (l.among("刷新", "重新整理", "Refresh").to_string(), false, Action::FileRefresh),
+        ];
+        y = chip_row(c, t, f, &row, out, y, 12.0, 10.5);
+        return y + m.dp(4.0) - y0;
+    }
     let internal = !in_sdcard && !in_sd && !in_usb;
     let storage = [
         (l.among("内部存储", "內部儲存", "Internal").to_string(), internal, Action::FileStorage(0)),
@@ -634,33 +676,16 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out:
         (l.among("SD 卡", "SD 卡", "SD card").to_string(), in_sd, Action::FileStorage(2)),
         (l.among("U 盘", "USB 隨身碟", "USB drive").to_string(), in_usb, Action::FileStorage(3)),
     ];
-    let sort = match s.file_sort {
-        FileSort::Name => l.among("名称", "名稱", "Name"),
-        FileSort::Size => l.among("大小", "大小", "Size"),
-        FileSort::Changed => l.among("修改时间", "修改時間", "Modified"),
-        FileSort::Type => l.among("类型", "類型", "Type"),
-    };
     let other = [
         (sort.to_string(), false, Action::FileSort),
         ((if s.file_desc { l.among("降序 ↓", "降序 ↓", "Down ↓") } else { l.among("升序 ↑", "升序 ↑", "Up ↑") }).to_string(), false, Action::FileOrder),
         ((if s.file_dirs_first { l.among("文件夹置顶", "資料夾置頂", "Folders first") } else { l.among("混合排列", "混合排列", "Mixed") }).to_string(), false, Action::FileDirs),
         (l.among("多选", "多選", "Select").to_string(), s.file_multi, Action::FileMulti),
     ];
-    let tool = [
-        ("Root".to_string(), false, Action::FileStorage(0)),
-        (l.among("排序", "排序", "Sort").to_string(), false, Action::OpenSortMenu),
-        (l.among("新建", "新增", "New").to_string(), false, Action::OpenFolderMenu),
-        (l.among("多选", "多選", "Select").to_string(), s.file_multi, Action::FileMulti),
-        (l.among("搜索", "搜尋", "Search").to_string(), false, Action::FileSearch),
-        (l.among("刷新", "重新整理", "Refresh").to_string(), false, Action::FileRefresh),
-        (l.among("视图", "檢視", "View").to_string(), s.file_grid, Action::FileView),
-    ];
     let picking = s.serve_picking || s.wallpaper_picking;
-    let mut y = y0;
     y = chip_row(c, t, f, &storage, out, y, 24.0, 11.0);
     if !picking {
-        let row: &[(String, bool, Action)] = if tools { &tool } else { &other };
-        y = chip_row(c, t, f, row, out, y, if tools { 14.0 } else { 24.0 }, if tools { 10.5 } else { 11.0 });
+        y = chip_row(c, t, f, &other, out, y, 24.0, 11.0);
     }
     y + m.dp(4.0) - y0
 }
@@ -733,10 +758,15 @@ pub fn strip(t: &Theme, f: &Fonts, top: &str, folder: &str, skip: usize) -> Pinn
 /// What the page says in place of the list, centred below the path, with
 /// the reason under it when there is one.
 pub fn note(c: &mut Canvas, t: &Theme, f: &Fonts, title: &str, why: Option<&str>) {
+    note_at(c, t, f, title, why, rows_top(t));
+}
+
+/// [`note`] at an explicit row top.
+pub fn note_at(c: &mut Canvas, t: &Theme, f: &Fonts, title: &str, why: Option<&str>, top: f32) {
     let m = &t.m;
     let p = palette(t);
     let cx = m.w as f32 / 2.0;
-    let cy = rows_top(t) + m.dp(NOTE_DP);
+    let cy = top + m.dp(NOTE_DP);
     c.text_center(&f.body, title, cx, cy, m.dp(NOTE_TEXT_DP), p.note);
     let Some(why) = why else { return };
     let lines = widgets::wrap(c, &f.body, why, m.sub_px, m.w as f32 - side(t) * 2.0);
@@ -771,20 +801,24 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_starts_the_rows_under_its_chips() {
+    fn a_sheet_file_manager_starts_the_rows_under_its_compact_header() {
         let (f, s) = (crate::font::bundled(), State::default());
         let mut t = Theme::light(1272, 2800, 3.5);
-        assert!((rows_top(&t) - t.m.dp(ROWS_TOP_DP)).abs() < 0.01, "a whole page keeps its rows where they were");
+        assert!((rows_top(&t) - t.m.dp(ROWS_TOP_DP)).abs() < 0.01, "a whole page keeps its old rows where they were");
         t.m.sheet = true;
         t.m.content_top = t.m.dp(66.0);
         let mut c = Canvas::new(t.m.w, t.m.h);
         let mut hits = Vec::new();
         chips(&mut c, &t, &f, &s, "/", &mut hits, true);
         let bottom = hits.iter().map(|h| h.rect.y + h.rect.h).fold(0.0, f32::max);
-        let top = rows_top(&t);
+        let top = tools_rows_top(&t);
         let gap = top - bottom;
-        assert!((0.0..=t.m.dp(24.0)).contains(&gap), "a sheet's first row starts {:.1} dp below its chips", gap / t.m.px_per_dp);
-        assert!(top < t.m.dp(ROWS_TOP_DP), "the sheet's rows move up with its own content top");
+        assert!(
+            (gap - t.m.dp(70.0)).abs() < 0.5,
+            "the path and count sit between the one toolbar and the first row: {:.1} dp",
+            gap / t.m.px_per_dp
+        );
+        assert!(top < rows_top(&t), "the sheet's rows move up with its own content top");
     }
 
     #[test]

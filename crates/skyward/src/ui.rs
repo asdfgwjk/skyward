@@ -1735,10 +1735,14 @@ struct Pages<'a> {
     skyward_updater: Option<updates::Worker>,
     /// Writing KernelSU into the current slot.
     root_worker: Option<root::Worker>,
+    /// Asking the chosen root provider's release page for its newest tag.
+    root_checker: Option<root::Checker>,
     /// Writing Magisk into the current slot.
     magisk_worker: Option<root::Worker>,
     /// Installing a module's zip through the phone's root manager.
     modules_worker: Option<modules::Worker>,
+    /// Asking the modules' update feeds whether newer versions exist.
+    module_checker: Option<modules::Checker>,
     /// Reading the application lists away from the page loop, and the
     /// lists waiting to be read.
     app_reader: Option<apps::Worker>,
@@ -2130,8 +2134,10 @@ impl<'a> Pages<'a> {
             skyward_checker: None,
             skyward_updater: None,
             root_worker: None,
+            root_checker: None,
             magisk_worker: None,
             modules_worker: None,
+            module_checker: None,
             app_reader: None,
             app_reads: VecDeque::new(),
             cellular_worker: None,
@@ -2645,8 +2651,10 @@ impl<'a> Pages<'a> {
         self.updates_told(now)?;
         self.skyward_told(now)?;
         self.root_told(now)?;
+        self.root_checked(now);
         self.magisk_told(now)?;
         self.modules_told(now);
+        self.modules_checked(now);
         self.app_told()?;
         self.cellular_told(now)?;
         self.decrypt_told(now)?;
@@ -3031,10 +3039,16 @@ impl<'a> Pages<'a> {
         if let Some(w) = &self.root_worker {
             fds.push(w.fd());
         }
+        if let Some(w) = &self.root_checker {
+            fds.push(w.fd());
+        }
         if let Some(w) = &self.magisk_worker {
             fds.push(w.fd());
         }
         if let Some(w) = &self.modules_worker {
+            fds.push(w.fd());
+        }
+        if let Some(w) = &self.module_checker {
             fds.push(w.fd());
         }
         if let Some(w) = &self.app_reader {
@@ -3077,8 +3091,10 @@ impl<'a> Pages<'a> {
             || self.skyward_checker.is_some()
             || self.skyward_updater.is_some()
             || self.root_worker.is_some()
+            || self.root_checker.is_some()
             || self.magisk_worker.is_some()
             || self.modules_worker.is_some()
+            || self.module_checker.is_some()
             || self.app_reader.is_some()
             || !self.app_reads.is_empty()
             || self.cellular_worker.is_some()
@@ -3135,8 +3151,10 @@ impl Pages<'_> {
             || self.merger.is_some()
             || self.skyward_updater.is_some()
             || self.root_worker.is_some()
+            || self.root_checker.is_some()
             || self.magisk_worker.is_some()
             || self.modules_worker.is_some()
+            || self.module_checker.is_some()
             || self.systems_worker.as_ref().is_some_and(systems::Worker::busy)
             || self.relabeler.is_some()
             || self.worker.is_some()
@@ -3400,6 +3418,23 @@ impl Pages<'_> {
             self.auto_root_ended(succeeded, failure, now)?;
         }
         Ok(())
+    }
+
+    /// What the provider's release page said about its newest tag.
+    fn root_checked(&mut self, now: u64) {
+        let told = self.root_checker.as_ref().map(root::Checker::events).unwrap_or_default();
+        let mut ended = false;
+        for ev in told {
+            match ev {
+                root::CheckEvent::Ended(result) => {
+                    self.app.root_checked(result, now);
+                    ended = true;
+                }
+            }
+        }
+        if ended {
+            self.root_checker = None;
+        }
     }
 
     /// What writing Magisk told: its page follows the stages, and its end is
@@ -4035,6 +4070,23 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         if ended {
             self.modules_worker = None;
             self.app.set_modules(modules::read());
+        }
+    }
+
+    /// What the modules' update feeds said: checked and newer counts.
+    fn modules_checked(&mut self, now: u64) {
+        let told = self.module_checker.as_ref().map(modules::Checker::events).unwrap_or_default();
+        let mut ended = false;
+        for ev in told {
+            match ev {
+                modules::CheckEvent::Ended(result) => {
+                    self.app.modules_checked(result, now);
+                    ended = true;
+                }
+            }
+        }
+        if ended {
+            self.module_checker = None;
         }
     }
 
@@ -5053,6 +5105,9 @@ impl Pages<'_> {
                 let servers = self.servers.clone();
                 self.root_worker = Some(root::Worker::start(root::Task::InstallKernelSuLatest { kmi, slot, servers, module, channel })?);
             }
+            Effect::CheckRootUpdates { channel } => {
+                self.root_checker = Some(root::Checker::start(self.servers.clone(), channel)?);
+            }
             Effect::RestoreKernelSu => {
                 ensure!(self.root_worker.is_none(), "KernelSU is being written already");
                 ensure!(self.magisk_worker.is_none(), "Magisk is being written already");
@@ -5159,6 +5214,10 @@ impl Pages<'_> {
                 ensure!(self.app.state.data != Data::Closed, "the data partition is not open");
                 skyward_sys::kmsg(&format!("installing {path} as a module"))?;
                 self.modules_worker = Some(modules::Worker::start(path)?);
+            }
+            Effect::CheckModuleUpdates => {
+                ensure!(self.app.state.data != Data::Closed, "the data partition is not open");
+                self.module_checker = Some(modules::Checker::start(self.servers.clone())?);
             }
             Effect::Paste { op, paths, into, clash } => self.paste(op, paths, into, clash, now)?,
             Effect::Delete(paths) => {

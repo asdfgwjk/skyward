@@ -586,7 +586,16 @@ mod tests {
         let (left, right) = caps.fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), b| (l.min(b.x), r.max(b.x + b.w)));
         assert!((button.x - left).abs() < 0.5 && (button.x + button.w - right).abs() < 0.5, "the unlock button lines up with the pad's sides");
         assert!(fr.hits.iter().any(|h| h.action == Action::Skip), "and a way off the page under that");
-        assert!(fr.hits.iter().any(|h| h.action == Action::Toggle(Switch::RememberPassword)), "the remembered password stays available");
+        let remember = fr
+            .hits
+            .iter()
+            .find(|h| h.action == Action::Toggle(Switch::RememberPassword))
+            .expect("the remembered password stays available")
+            .rect;
+        assert!(
+            (remember.x - button.x).abs() < 0.5 && (remember.w - button.w).abs() < 0.5,
+            "the remembered-password card lines up with the unlock button"
+        );
         for ch in "12".chars() {
             tap(&mut app, &f, &i, Action::Type(Cap::Char(ch)));
         }

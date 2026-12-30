@@ -9,6 +9,10 @@
 
 use anyhow::{ensure, Context, Result};
 use skyward_ui::app::ModuleRow;
+#[cfg(target_os = "android")]
+use skyward_net::http::{self, Servers};
+#[cfg(target_os = "android")]
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::fs::File;
@@ -235,6 +239,88 @@ impl Worker {
     }
 }
 
+/// What checking the modules' `updateJson` feeds said: how many modules
+/// carried an update source, and how many have a newer `versionCode`.
+#[cfg(target_os = "android")]
+pub enum CheckEvent {
+    Ended(Result<(usize, usize), String>),
+}
+
+/// Asking each module's update feed runs off the thread that draws the
+/// pages, so a slow feed does not hold the UI.
+#[cfg(target_os = "android")]
+pub struct Checker {
+    worker: skyward_sys::worker::Worker<CheckEvent>,
+}
+
+#[cfg(target_os = "android")]
+impl Checker {
+    pub fn start(servers: Servers) -> Result<Checker> {
+        let worker = skyward_sys::worker::Worker::start("modules-check", move |tell| {
+            let end = check_updates(servers).map_err(|e| format!("{e:#}").chars().take(300).collect::<String>());
+            tell.tell(CheckEvent::Ended(end));
+        })?;
+        Ok(Checker { worker })
+    }
+
+    pub fn fd(&self) -> std::os::fd::RawFd {
+        self.worker.fd()
+    }
+
+    pub fn events(&self) -> Vec<CheckEvent> {
+        self.worker.events()
+    }
+}
+
+/// Ask each module's update feed for its newest `versionCode`, treating a
+/// feed that is missing, unreachable or not JSON as no update source.
+#[cfg(target_os = "android")]
+pub fn check_updates(servers: Servers) -> Result<(usize, usize)> {
+    let root = match Dir::open(Path::new(ADB)) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok((0, 0)),
+        Err(e) => return Err(e).context("open the root managers' directory"),
+    };
+    let Some(modules) = optional_child(&root, "modules")? else { return Ok((0, 0)) };
+    let cached = has_boot_cache(Path::new(METADATA))?;
+    let agent = http::agent(servers);
+    let (mut checked, mut updates) = (0usize, 0usize);
+    for id in modules.names()? {
+        let entry = modules
+            .child(&id)
+            .map_err(anyhow::Error::from)
+            .and_then(|dir| read_module(Path::new(ADB), &root, &dir, &id, cached));
+        let Ok(module) = entry else { continue };
+        let Some(url) = module.update_json else { continue };
+        if !url.starts_with("https://") {
+            continue;
+        }
+        checked += 1;
+        let newest = feed_version(&agent, &url);
+        if newest.is_some_and(|newest| newest > module.version_code) {
+            updates += 1;
+        }
+    }
+    Ok((checked, updates))
+}
+
+/// The update feed's `versionCode`, when the feed answers a JSON object.
+#[cfg(target_os = "android")]
+fn feed_version(agent: &ureq::Agent, url: &str) -> Option<u64> {
+    let mut response = agent
+        .get(url)
+        .header("Accept", "application/json")
+        .header("User-Agent", format!("Skyward/{}", skyward_info::VERSION))
+        .call()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body = response.body_mut().read_to_string().ok()?;
+    let value: Value = serde_json::from_str(&body).ok()?;
+    value.get("versionCode").and_then(Value::as_u64)
+}
+
 /// A module directory and its properties, read without following links.
 struct Dir {
     file: File,
@@ -342,6 +428,10 @@ struct Entry {
     removing: bool,
     pending: bool,
     editable: bool,
+    /// `updateJson` from module.prop, where the module publishes its
+    /// newest version, and the installed `versionCode` to compare it with.
+    update_json: Option<String>,
+    version_code: u64,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -429,6 +519,8 @@ fn read_module(adb: &Path, root: &Dir, dir: &Dir, id: &str, cached: bool) -> Res
         removing: dir.flag("remove")?,
         pending,
         editable: editable(adb, root, dir, id, cached)?,
+        update_json: props.get("updateJson").cloned().filter(|url| !url.is_empty()),
+        version_code: props.get("versionCode").and_then(|code| code.parse().ok()).unwrap_or(0),
     })
 }
 

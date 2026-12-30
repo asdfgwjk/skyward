@@ -886,6 +886,13 @@ impl App {
                 self.refresh();
                 return Vec::new();
             }
+            Action::CheckRootUpdates => {
+                if self.state.data != Data::Open {
+                    self.say(l.pick(texts::kernel_su::NO_DATA), now);
+                    return Vec::new();
+                }
+                return vec![Effect::CheckRootUpdates { channel: self.state.root_provider }];
+            }
             Action::RestoreKernelSu => {
                 if self.state.data != Data::Open {
                     self.say(l.pick(texts::kernel_su::NO_DATA), now);
@@ -1099,6 +1106,11 @@ impl App {
                     && let Some(module) = list.get(at).filter(|module| module.editable)
                 {
                     return vec![Effect::ModuleRemove { id: module.id.clone(), on: !module.removing }];
+                }
+            }
+            Action::ModulesCheckUpdates => {
+                if self.state.data != Data::Closed {
+                    return vec![Effect::CheckModuleUpdates];
                 }
             }
             Action::ChooseKoEntry(i) => {

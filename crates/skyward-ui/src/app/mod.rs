@@ -971,6 +971,10 @@ pub enum Action {
     /// Mark the module at this place to be removed at the next start, or
     /// keep it.
     ModuleRemove(usize),
+    /// Ask every module's update feed for a newer version.
+    ModulesCheckUpdates,
+    /// Ask the chosen root provider's release page for its newest tag.
+    CheckRootUpdates,
     /// Choose the file at this place in a place's folder as the kernel
     /// module to write.
     ChooseKoEntry(usize),
@@ -1197,6 +1201,11 @@ pub enum Effect {
     /// Read the modules the phone's root manager keeps, telling them with
     /// [`App::set_modules`].
     ReadModules,
+    /// Ask the chosen root provider's release page for its newest tag.
+    CheckRootUpdates { channel: usize },
+    /// Ask the modules' update feeds for newer versions, telling the app
+    /// with [`App::modules_checked`].
+    CheckModuleUpdates,
     /// Read the modules LSPosed loads, telling them with [`App::lsp_read`]
     /// or why they could not be read with [`App::lsp_failed`].
     ReadLsp,

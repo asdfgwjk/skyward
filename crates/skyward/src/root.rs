@@ -120,6 +120,57 @@ impl Worker {
     }
 }
 
+/// What asking a provider's GitHub release said.
+pub enum CheckEvent {
+    Ended(Result<String, String>),
+}
+
+/// Asking GitHub for a provider's newest tag runs off the drawing thread.
+pub struct Checker {
+    worker: skyward_sys::worker::Worker<CheckEvent>,
+}
+
+impl Checker {
+    pub fn start(servers: Servers, channel: usize) -> Result<Checker> {
+        let worker = skyward_sys::worker::Worker::start("root-check", move |tell| {
+            let end = check_latest(servers, channel).map_err(|e| format!("{e:#}").chars().take(300).collect::<String>());
+            tell.tell(CheckEvent::Ended(end));
+        })?;
+        Ok(Checker { worker })
+    }
+
+    pub fn fd(&self) -> std::os::fd::RawFd {
+        self.worker.fd()
+    }
+
+    pub fn events(&self) -> Vec<CheckEvent> {
+        self.worker.events()
+    }
+}
+
+/// The newest tag a provider publishes, read from its GitHub release.
+fn check_latest(servers: Servers, channel: usize) -> Result<String> {
+    let provider = Provider::for_channel(channel);
+    let latest = provider.api();
+    let agent = http::agent(servers);
+    let mut response = agent
+        .get(latest)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .header("User-Agent", format!("Skyward/{}", skyward_info::VERSION))
+        .call()
+        .with_context(|| format!("ask {latest}"))?;
+    let status = response.status();
+    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {latest}"))?;
+    ensure!(status.is_success(), "GitHub answered {status}: {}", clip(&body));
+    let release: Value = serde_json::from_str(&body).context("read the root provider's GitHub release")?;
+    release
+        .get("tag_name")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .context("the root provider's release names no tag")
+}
+
 /// What the phone and KernelSU's payloads say, read as the page opens.
 pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String> {
     let suffix = info.slot.map(Slot::suffix).unwrap_or("");

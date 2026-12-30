@@ -204,6 +204,25 @@ impl App {
         let at = self.state.kernel_su_kmi.or(status.default)?;
         status.kmis.get(at)
     }
+
+    /// The provider's newest online tag was asked for: say it, and whether
+    /// the installed provider is already that version.
+    pub fn root_checked(&mut self, result: Result<String, String>, now: u64) {
+        let l = self.state.lang;
+        let said = match result {
+            Ok(tag) => {
+                let installed = self.state.kernel_su.as_ref().and_then(|r| r.as_ref().ok()).and_then(|st| st.version.clone());
+                if installed.as_deref() == Some(tag.as_str()) {
+                    l.among(format!("已是最新版本：{tag}"), format!("已是最新版本：{tag}"), format!("Already the newest version: {tag}"))
+                } else {
+                    l.among(format!("在线最新版本：{tag}"), format!("線上最新版本：{tag}"), format!("Newest online version: {tag}"))
+                }
+            }
+            Err(why) => why,
+        };
+        self.say(&said, now);
+    }
+
 }
 
 #[cfg(test)]
@@ -234,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn the_root_page_offers_manager_install_and_removal_when_an_apk_is_saved() {
+    fn the_root_page_offers_manager_install_or_removal_as_the_manager_stands() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Root, W, H, PPD);
         let mut st = status();
@@ -243,8 +262,15 @@ mod tests {
         app.set_kernel_su(Ok(st));
         app.state.data = Data::Open;
         let frame = app.frame(&f, &i);
-        assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerInstall));
-        assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove));
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove), "an installed manager offers removal");
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerInstall), "an installed manager is not offered for install again");
+
+        let mut st = status();
+        st.manager = Some("/sdcard/Download/Skyward/KernelSU.apk".into());
+        app.set_kernel_su(Ok(st));
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerInstall), "a saved APK is offered while no manager is installed");
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove));
     }
 
     #[test]
@@ -376,4 +402,17 @@ mod tests {
         );
         assert!(matches!(app.state.kernel_su_job.as_ref().unwrap().outcome, Some(KernelSuEnd::Installed { .. })));
     }
+
+    #[test]
+    fn the_root_page_asks_the_runtime_to_check_its_provider_online() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        app.set_kernel_su(Ok(status()));
+        app.state.data = Data::Open;
+        app.state.root_provider = 2;
+        assert_eq!(app.act(Action::CheckRootUpdates, 0), vec![Effect::CheckRootUpdates { channel: 2 }]);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::CheckRootUpdates), "the root page offers an online check");
+    }
+
 }
