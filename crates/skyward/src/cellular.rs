@@ -852,10 +852,9 @@ fn run_direct_qmi(
         }
     }
     let report = parts.join("; ");
-    note(&format!(
-        "direct baseband start finished after {} ms: {report}",
-        since.elapsed().as_millis()
-    ));
+    let startup_ms = since.elapsed().as_millis();
+    note(&format!("direct baseband start finished after {startup_ms} ms: {report}"));
+    let report = format!("{report}; startup_ms={startup_ms}");
     let qcrild = [
         started.iter().find(|(label, _)| *label == "qcrild").map(|(_, pid)| *pid),
         started.iter().find(|(label, _)| *label == "qcrild2").map(|(_, pid)| *pid),

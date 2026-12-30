@@ -8289,6 +8289,14 @@ pub fn cellular(cx: &Ctx) -> Frame {
     if !status.is_empty() {
         y = widgets::footnote(&mut c, t, f, y, &status);
     }
+    if let Some(ms) = s.cellular_startup_ms {
+        let timing = l.among(
+            format!("基带启动用时 {ms} 毫秒（从 worker 开始到 RIL 就绪）。"),
+            format!("基帶啟動用時 {ms} 毫秒（從 worker 開始到 RIL 就緒）。"),
+            format!("Baseband start took {ms} ms (worker start to RIL ready)."),
+        );
+        y = widgets::footnote(&mut c, t, f, y, &timing);
+    }
     if !matches!(s.data, Data::Open) {
         y = widgets::footnote(
             &mut c,

@@ -42,6 +42,7 @@ impl App {
     pub fn cellular_starting(&mut self) {
         if !matches!(self.state.cellular, Cellular::Starting) {
             self.state.cellular = Cellular::Starting;
+            self.state.cellular_startup_ms = None;
             self.refresh();
         }
     }
@@ -65,6 +66,15 @@ impl App {
                 // The status files were read while the baseband started. Keep
                 // the last signal mark: finishing a switch or a data-path
                 // handover must not blink the bars out of the status bar.
+                if let Some(ms) = report
+                    .rsplit("startup_ms=")
+                    .next()
+                    .filter(|tail| *tail != report.as_str())
+                    .and_then(|tail| tail.split(';').next())
+                    .and_then(|digits| digits.trim().parse::<u64>().ok())
+                {
+                    self.state.cellular_startup_ms = Some(ms);
+                }
                 self.state.cellular = Cellular::On(report);
                 if !data_switch {
                     self.say(l.among("基带已启动", "基帶已啟動", "Baseband started"), now);
@@ -132,6 +142,7 @@ impl App {
     /// The baseband experiment was stopped.
     pub fn cellular_stopped(&mut self, now: u64) {
         self.state.cellular = Cellular::Off;
+        self.state.cellular_startup_ms = None;
         self.state.cellular_data_switching = false;
         self.state.cellular_link = CellularLink::default();
         let l = self.state.lang;
@@ -564,6 +575,20 @@ mod tests {
         assert!(matches!(fx.as_slice(), [Effect::CellularData]));
         assert_eq!(app.state.cellular_data, [false, true]);
         assert!(!app.state.cellular_choosing);
+    }
+
+    #[test]
+    fn the_baseband_start_time_is_kept_from_the_worker_report() {
+        let mut app = App::new(Screen::Cellular, W, H, PPD);
+        app.cellular_starting();
+        app.cellular_done(Ok("modem running; startup_ms=1234".into()), 0);
+        assert_eq!(app.state.cellular_startup_ms, Some(1234));
+        // A data switch carries no start time; the last baseband start keeps
+        // its reading instead of making the row disappear.
+        app.cellular_done(Ok("modem running".into()), 0);
+        assert_eq!(app.state.cellular_startup_ms, Some(1234));
+        app.cellular_stopped(0);
+        assert_eq!(app.state.cellular_startup_ms, None);
     }
 
     #[test]
