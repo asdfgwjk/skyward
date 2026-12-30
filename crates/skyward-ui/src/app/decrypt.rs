@@ -581,7 +581,10 @@ mod tests {
         let fr = app.frame(&f, &i);
         assert!(fr.hits.iter().any(|h| h.action == Action::ClearCode), "the clear key is on the pad");
         assert!(fr.hits.iter().any(|h| h.action == Action::Type(Cap::Backspace)), "the delete key is on the pad");
-        assert!(fr.hits.iter().any(|h| h.action == Action::Type(Cap::Enter)), "the unlock button is under it");
+        let button = fr.hits.iter().find(|h| h.action == Action::Type(Cap::Enter)).expect("the unlock button").rect;
+        let caps = fr.hits.iter().filter(|h| matches!(h.action, Action::Type(Cap::Char(_)) | Action::Type(Cap::Backspace) | Action::ClearCode)).map(|h| h.rect);
+        let (left, right) = caps.fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), b| (l.min(b.x), r.max(b.x + b.w)));
+        assert!((button.x - left).abs() < 0.5 && (button.x + button.w - right).abs() < 0.5, "the unlock button lines up with the pad's sides");
         assert!(fr.hits.iter().any(|h| h.action == Action::Skip), "and a way off the page under that");
         assert!(fr.hits.iter().any(|h| h.action == Action::Toggle(Switch::RememberPassword)), "the remembered password stays available");
         for ch in "12".chars() {

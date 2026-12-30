@@ -4962,12 +4962,14 @@ fn pin_code(cx: &Ctx, mut c: Canvas, user: u32, checking: bool) -> Frame {
         widgets::resting(&mut c, t, Rect::new(0.0, keypad_top, m.w as f32, widgets::pin_keypad_height(t)));
     }
     let button_top = keypad_top + widgets::pin_keypad_height(t) + m.dp(12.0);
-    let button = if checking {
-        widgets::button(&mut c, t, f, button_top, l.among("正在解锁...", "正在解鎖...", "Unlocking..."))
-    } else {
-        widgets::button(&mut c, t, f, button_top, l.among("解锁", "解鎖", "Unlock"))
-    };
-    widgets::chevron(&mut c, t, button.x + button.w - m.dp(22.0), button.y + button.h / 2.0, Rgba::rgb(255, 255, 255));
+    // The button matches the width of the pad above it.
+    let button_w = m.dp(3.0 * 64.0 + 2.0 * 34.0);
+    let button_h = m.dp(48.0);
+    let button = Rect::new(x - button_w / 2.0, button_top, button_w, button_h);
+    c.fill_round_rect(button.x, button.y, button.w, button.h, button.h / 2.0, t.pal.accent);
+    let label = if checking { l.among("正在解锁...", "正在解鎖...", "Unlocking...") } else { l.among("解锁", "解鎖", "Unlock") };
+    c.text_center_in(&f.heading, label, x, button.y + button.h / 2.0, m.row_title_px, Rgba::rgb(255, 255, 255), button.w - m.dp(44.0));
+    widgets::chevron(&mut c, t, button.x + button.w - m.dp(18.0), button.y + button.h / 2.0, Rgba::rgb(255, 255, 255));
     if takes {
         out.push(Hit { rect: button, action: Action::Type(Cap::Enter) });
     }
