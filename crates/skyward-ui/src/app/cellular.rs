@@ -43,6 +43,7 @@ impl App {
         if !matches!(self.state.cellular, Cellular::Starting) {
             self.state.cellular = Cellular::Starting;
             self.state.cellular_startup_ms = None;
+            self.state.cellular_worker_ms = None;
             self.refresh();
         }
     }
@@ -74,6 +75,15 @@ impl App {
                     .and_then(|digits| digits.trim().parse::<u64>().ok())
                 {
                     self.state.cellular_startup_ms = Some(ms);
+                }
+                if let Some(ms) = report
+                    .rsplit("worker_ms=")
+                    .next()
+                    .filter(|tail| *tail != report.as_str())
+                    .and_then(|tail| tail.split(';').next())
+                    .and_then(|digits| digits.trim().parse::<u64>().ok())
+                {
+                    self.state.cellular_worker_ms = Some(ms);
                 }
                 self.state.cellular = Cellular::On(report);
                 if !data_switch {
@@ -143,6 +153,7 @@ impl App {
     pub fn cellular_stopped(&mut self, now: u64) {
         self.state.cellular = Cellular::Off;
         self.state.cellular_startup_ms = None;
+        self.state.cellular_worker_ms = None;
         self.state.cellular_data_switching = false;
         self.state.cellular_link = CellularLink::default();
         let l = self.state.lang;
@@ -581,14 +592,17 @@ mod tests {
     fn the_baseband_start_time_is_kept_from_the_worker_report() {
         let mut app = App::new(Screen::Cellular, W, H, PPD);
         app.cellular_starting();
-        app.cellular_done(Ok("modem running; startup_ms=1234".into()), 0);
+        app.cellular_done(Ok("modem running; startup_ms=1234; worker_ms=5678".into()), 0);
         assert_eq!(app.state.cellular_startup_ms, Some(1234));
+        assert_eq!(app.state.cellular_worker_ms, Some(5678));
         // A data switch carries no start time; the last baseband start keeps
         // its reading instead of making the row disappear.
         app.cellular_done(Ok("modem running".into()), 0);
         assert_eq!(app.state.cellular_startup_ms, Some(1234));
+        assert_eq!(app.state.cellular_worker_ms, Some(5678));
         app.cellular_stopped(0);
         assert_eq!(app.state.cellular_startup_ms, None);
+        assert_eq!(app.state.cellular_worker_ms, None);
     }
 
     #[test]

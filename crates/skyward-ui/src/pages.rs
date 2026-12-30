@@ -8555,12 +8555,28 @@ pub fn cellular(cx: &Ctx) -> Frame {
         y = widgets::footnote(&mut c, t, f, y, &status);
     }
     if let Some(ms) = s.cellular_startup_ms {
-        let timing = l.among(
-            format!("基带启动用时 {ms} 毫秒（从 worker 开始到 RIL 就绪）。"),
-            format!("基帶啟動用時 {ms} 毫秒（從 worker 開始到 RIL 就緒）。"),
-            format!("Baseband start took {ms} ms (worker start to RIL ready)."),
-        );
+        let timing = if s.cellular_data_on {
+            l.among(
+                format!("基带数据用时 {ms} 毫秒（从数据分区打开到数据就绪）。"),
+                format!("基帶數據用時 {ms} 毫秒（從資料分割區開啟到資料就緒）。"),
+                format!("Cellular data took {ms} ms (data partition open to data ready)."),
+            )
+        } else {
+            l.among(
+                format!("基带就绪用时 {ms} 毫秒（从数据分区打开到基带就绪）。"),
+                format!("基帶就緒用時 {ms} 毫秒（從資料分割區開啟到基帶就緒）。"),
+                format!("Baseband took {ms} ms (data partition open to baseband ready)."),
+            )
+        };
         y = widgets::footnote(&mut c, t, f, y, &timing);
+        if let Some(worker) = s.cellular_worker_ms {
+            let total = l.among(
+                format!("从 worker 开始共 {worker} 毫秒（含等待数据分区）。"),
+                format!("從 worker 開始共 {worker} 毫秒（含等待資料分割區）。"),
+                format!("{worker} ms from worker start (including the data partition wait)."),
+            );
+            y = widgets::footnote(&mut c, t, f, y, &total);
+        }
     }
     if !matches!(s.data, Data::Open) {
         y = widgets::footnote(

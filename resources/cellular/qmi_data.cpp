@@ -3,6 +3,10 @@
 // mobile_data daemon. Unlike the qcrild/AIDL helper this never calls
 // setRadioPower: it puts the modem's DMS into online mode and starts a WDS
 // data call, as AERA's provider does.
+//
+// Built with NDK r29:
+//   aarch64-linux-android30-clang++ -std=c++20 -Os -fPIE -pie \
+//     -static-libstdc++ -Wl,--gc-sections -s -o skyward-qmi qmi_data.cpp
 #include "qmi.hpp"
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -591,6 +595,77 @@ struct DataCallGuard {
   }
 };
 
+uint16_t RatMode() {
+  std::string value;
+  for (const char *path : {"/skyward/mobile-rat", "/data/media/0/AERA/mobile-rat"}) {
+    std::ifstream file(path);
+    if (file) {
+      std::getline(file, value);
+      if (!value.empty()) break;
+    }
+  }
+  if (value.empty()) {
+    char prop[128] = {};
+    if (__system_property_get("persist.vendor.skyward.mobile.rat", prop) > 0) value = prop;
+  }
+  if (value.empty()) {
+    char prop[128] = {};
+    if (__system_property_get("sys.aera.mobile.rat", prop) > 0) value = prop;
+  }
+  if (value.empty()) return 0x005c;
+  char *end = nullptr;
+  const unsigned long parsed = std::strtoul(value.c_str(), &end, 0);
+  if (end == nullptr || *end != '\0' || parsed > 0x007f) {
+    Log("ignoring invalid RAT mode preference: " + value);
+    return 0x005c;
+  }
+  return static_cast<uint16_t>(parsed);
+}
+
+// Some firmware starts with an LTE-only or CDMA-heavy selection and falls
+// back to LTE during registration. AERA requests GSM/UMTS/LTE/NR5G before
+// DMS ONLINE and again after the SIM bind and after registration.
+void RequestRatMode(QmiClient &nas, const char *when, uint16_t mode) {
+  if (!mode) {
+    Log(std::string("RAT mode preference disabled (") + when + ")");
+    return;
+  }
+  try {
+    Bytes preference;
+    Put16(preference, mode);
+    Bytes request;
+    Tlv(request, 0x11, preference);
+    nas.Call(0x33, request, 8);
+    Log("RAT mode preference " + std::to_string(mode) + " accepted (" + when + ")");
+  } catch (const std::exception &error) {
+    Log(std::string("RAT mode preference ") + std::to_string(mode) + " failed (" + when + "): " +
+        error.what());
+  }
+}
+
+void SimPower(int slot, bool on) {
+  if (slot < 1 || slot > 2) Fail("invalid SIM slot");
+  std::vector<Endpoint> endpoints;
+  Endpoint uim{};
+  bool found = false;
+  for (int attempt = 0; attempt < 20 && !found; ++attempt) {
+    try {
+      endpoints = Discover(nullptr, true);
+      uim = Find(endpoints, 11, UINT32_MAX);
+      found = true;
+    } catch (const std::exception &error) {
+      if (attempt == 0) Log(std::string("UIM lookup failed: ") + error.what());
+      std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+  }
+  if (!found) Fail("the modem's UIM service is not available");
+  QmiClient client(uim);
+  Bytes request;
+  Tlv(request, 1, {static_cast<uint8_t>(slot)});
+  client.Call(on ? 0x31 : 0x30, request, 15);
+  Log("SIM slot " + std::to_string(slot) + " power " + (on ? "on" : "off") + " accepted");
+}
+
 void Connect(const std::string &apn, int subscription, bool data_on) {
   Log("starting direct QMI, APN " + apn + " subscription " + std::to_string(subscription) +
       (data_on ? " data" : " signal-only"));
@@ -641,6 +716,9 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   Log("modem QMI services found on node " + std::to_string(nas_endpoint.node));
   const Endpoint dms_endpoint = Find(endpoints, 2, nas_endpoint.node);
   QmiClient dms(dms_endpoint);
+  QmiClient nas(nas_endpoint);
+  const uint16_t rat_mode = RatMode();
+  RequestRatMode(nas, "pre-online", rat_mode);
   Bytes online;
   Tlv(online, 1, {0});
   try {
@@ -656,12 +734,12 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
     Log("init-only complete; modules and DMS online");
     return;
   }
-  QmiClient nas(nas_endpoint);
   if (subscription) {
     Bytes nas_binding;
     Tlv(nas_binding, 1, {static_cast<uint8_t>(subscription - 1)});
     nas.Call(0x45, nas_binding, 6);
   }
+  RequestRatMode(nas, "post-bind", rat_mode);
   QmiClient nas_other(nas_endpoint);
   bool other_bound = false;
   if (subscription) {
@@ -723,6 +801,7 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
   }
   if (!attached) Fail("SIM did not register for data");
   Log("packet-switched registration is up");
+  RequestRatMode(nas, "post-register", rat_mode);
   const auto endpoint = Ipa({3, 0, 0, 0, 0, 0});
   const auto pipes = Ipa({0x10, 0, 0, 0, 0, 0});
   QmiClient dpm(Find(endpoints, 47, nas_endpoint.node));
@@ -775,7 +854,17 @@ void Connect(const std::string &apn, int subscription, bool data_on) {
       Bytes start;
       Tlv(start, 0x14, Bytes(apn.begin(), apn.end()));
       Tlv(start, 0x19, {family_value});
-      const auto started = wds.Call(0x20, start, 45);
+      Values started;
+      for (int attempt = 0;; ++attempt) {
+        try {
+          started = wds.Call(0x20, start, 45);
+          break;
+        } catch (const QmiError &error) {
+          if (error.code != 14 || attempt >= 2) throw;
+          Log("WDS data call interrupted by RAT change; retrying in 2s");
+          std::this_thread::sleep_for(std::chrono::seconds(2));
+        }
+      }
       const auto &handle_value = Field(started, 1);
       if (handle_value.size() != 4) throw std::runtime_error("modem returned no data session handle");
       candidate = U32(handle_value.data());
@@ -964,6 +1053,15 @@ int main(int argc, char **argv) {
   std::signal(SIGTERM, HandleTerminate);
   if (argc > 1 && std::string(argv[1]) == "--netcfg") return Netcfg(argc, argv);
   if (argc > 1 && std::string(argv[1]) == "--cleanup-rmnet") return CleanupRmnet();
+  if (argc == 4 && std::string(argv[1]) == "--sim-power") {
+    try {
+      SimPower(std::atoi(argv[2]), std::atoi(argv[3]) != 0);
+      return 0;
+    } catch (const std::exception &error) {
+      Log(std::string("SIM power failed: ") + error.what());
+      return 1;
+    }
+  }
   if (argc > 1 && std::string(argv[1]) == "--init-only") {
     g_init_only = true;
     const int subscription = argc > 2 ? std::atoi(argv[2]) : 1;

@@ -1,9 +1,11 @@
-//! The experimental cellular baseband: the modem, `qcrild` and `nicmd`,
-//! started only when the page asks. qcrild/DSI owns the modem's WAN IPA
-//! endpoint and carries the data call; the direct QMI helper runs beside it
-//! signal-only for the status bar. The direct QMI helper cannot allocate its
-//! own WAN IPA endpoint while qcrild/DSI is up (the kernel reports EP 2/23
-//! already allocated), so QMI data cannot coexist with qcrild/DSI data.
+//! The experimental cellular baseband: the modem and the direct QRTR/QMI
+//! helper, started only when the page asks.  The helper itself carries the
+//! data call (WDS + IPA) and the signal reading; unlike the older qcrild/DSI
+//! path it needs no AIDL stack and no setRadioPower.  The qcrild code below
+//! is kept in the tree for the older diagnostics and a possible fallback, but
+//! the startup and data paths no longer start it: its DSI initial attach
+//! competes for the single WAN IPA endpoint and made the data call take tens
+//! of seconds.
 
 use crate::services;
 use anyhow::{Context, Result};
@@ -285,10 +287,11 @@ pub fn active_ril_sim() -> Option<u8> {
     active.then_some(sim).flatten()
 }
 
-/// The DNS servers of the active RIL/DSI data call, as written by the RIL
-/// path. The data call's own servers are used when there is no WLAN.
+/// The DNS servers of the active data call, from the RIL/DSI overlay when it
+/// carries the call and from the direct QMI status otherwise. The data call's
+/// own servers are used when there is no WLAN.
 pub fn active_ril_dns() -> Vec<String> {
-    let Ok(text) = fs::read_to_string(RIL_DATA_STATUS) else { return Vec::new() };
+    let text = fs::read_to_string(RIL_DATA_STATUS).unwrap_or_default();
     let mut active = false;
     let mut dns1 = None;
     let mut dns2 = None;
@@ -301,32 +304,50 @@ pub fn active_ril_dns() -> Vec<String> {
             _ => {}
         }
     }
-    if !active {
-        return Vec::new();
-    }
     let mut out = Vec::new();
-    for value in [dns1, dns2].into_iter().flatten() {
-        if value.parse::<std::net::Ipv4Addr>().is_ok() && !out.contains(&value) {
-            out.push(value);
+    if active {
+        for value in [dns1, dns2].into_iter().flatten() {
+            if value.parse::<std::net::Ipv4Addr>().is_ok() && !out.contains(&value) {
+                out.push(value);
+            }
+        }
+    }
+    if out.is_empty()
+        && let Ok(text) = fs::read_to_string(QMI_STATUS)
+        && qmi_status_connected(&text)
+    {
+        for name in ["dns1", "dns2"] {
+            if let Some(value) = qmi_status_field(&text, name)
+                && value.parse::<std::net::Ipv4Addr>().is_ok()
+                && !out.iter().any(|server| server == value)
+            {
+                out.push(value.to_string());
+            }
         }
     }
     out
 }
 
-/// Whether the active RIL/DSI data call still owns an IPv4 default route.
+/// Whether the active data call still owns an IPv4 default route.  The RIL/DSI
+/// overlay is checked first; the direct QMI path uses `rmnet_aera`.
 pub fn active_ril_route_up() -> bool {
-    let Ok(text) = fs::read_to_string(RIL_DATA_STATUS) else { return false };
-    let mut active = false;
-    let mut ifname = None;
-    for line in text.lines() {
-        let Some((name, value)) = line.split_once('=') else { continue };
-        match name.trim() {
-            "active" => active = value.trim() == "1",
-            "ifname" => ifname = Some(value.trim().to_string()),
-            _ => {}
+    if let Ok(text) = fs::read_to_string(RIL_DATA_STATUS) {
+        let mut active = false;
+        let mut ifname = None;
+        for line in text.lines() {
+            let Some((name, value)) = line.split_once('=') else { continue };
+            match name.trim() {
+                "active" => active = value.trim() == "1",
+                "ifname" => ifname = Some(value.trim().to_string()),
+                _ => {}
+            }
+        }
+        if active && ifname.as_deref().is_some_and(default_route_on) {
+            return true;
         }
     }
-    active && ifname.as_deref().is_some_and(default_route_on)
+    fs::read_to_string(QMI_STATUS).is_ok_and(|text| qmi_status_connected(&text))
+        && default_route_on("rmnet_aera")
 }
 
 /// The call id of an active RIL/DSI data call, as written by the RIL path.
@@ -443,46 +464,40 @@ pub fn switch_data(outcome: &mut Outcome, data_sim: u8, data_on: bool) -> Result
     Ok(())
 }
 
-/// Turn data on for an already running baseband.  qcrild/DSI owns the WAN
-/// IPA endpoint and must carry the data call; the direct QMI helper stays
-/// signal-only.  A failing RIL/DSI setup leaves the baseband and signal
-/// helper running instead of trying a QMI data call that would have no IPA
-/// endpoint.
+/// Turn data on for an already running baseband by replacing the direct QMI
+/// helper with its data mode.  The modem, pd-mapper, storage helpers and both
+/// SIM slots stay up; no qcrild/DSI process is involved.
 fn bring_data(mut outcome: Outcome, data_sim: u8) -> Outcome {
-    if active_ril_sim().is_some() {
-        note("cellular: data is already on the RIL/DSI path");
+    let _ = fs::remove_file(QMI_STATUS);
+    if let Err(e) = switch_data(&mut outcome, data_sim, true) {
+        let why = format!("cellular: direct QMI data did not start: {e:#}");
+        note(&why);
+        outcome.report.push_str(&format!("; {why}"));
         return outcome;
     }
-    let known = accounts();
-    note(&format!("cellular: starting the RIL/DSI data call for slot {data_sim}"));
-    try_ril_data(&known, &mut outcome, data_sim);
+    if wait_for_qmi_ready(data_sim, true, Duration::from_secs(25)) {
+        note(&format!("cellular: direct QMI data is up for slot {data_sim}"));
+    } else {
+        note(&format!("cellular: direct QMI data did not report ready for slot {data_sim}"));
+    }
     outcome
 }
 
-/// Turn data off on a running baseband without stopping qcrild/DSI or the
-/// signal-only helper. The RIL/DSI call is deactivated; if that cannot be
-/// done the baseband is started again, which still leaves QMI and RIL/DSI on.
+/// Turn data off on a running direct-QMI baseband.  The helper is replaced
+/// by its signal-only mode, so the modem, the SIMs and the signal reading
+/// stay up.  There is no separate RIL/DSI call to deactivate.
 fn stop_data(mut outcome: Outcome, data_sim: u8) -> Outcome {
-    if let (Some(sim), Some(cid)) = (active_ril_sim(), active_ril_cid()) {
-        if !deactivate_ril_data(sim, cid) {
-            note("cellular: could not deactivate the RIL data call; starting the baseband again");
-            stop(&outcome);
-            return run(data_sim, false, outcome.sim_enabled);
-        }
-    }
     let _ = fs::remove_file(RIL_DATA_STATUS);
     let _ = fs::remove_file(RIL_STATUS);
     let _ = fs::remove_file(QMI_DATA_HOLD);
     release_ril_holder(&mut outcome, "data off");
-    // With RIL/DSI carrying data the helper is already signal-only. If a
-    // direct data helper is somehow still the one up, reduce it without
-    // removing its status first.
-    if qmi_data_connected(data_sim)
-        && let Err(e) = switch_data(&mut outcome, data_sim, false)
-    {
-        let why = format!("cellular: could not switch the QMI helper to signal-only: {e:#}");
-        note(&why);
-        outcome.report.push_str(&format!("; {why}"));
+    if outcome.qmi.is_some() {
+        let _ = fs::remove_file(QMI_STATUS);
+        if let Err(e) = switch_data(&mut outcome, data_sim, false) {
+            let why = format!("cellular: could not switch the direct QMI helper to signal-only: {e:#}");
+            note(&why);
+            outcome.report.push_str(&format!("; {why}"));
+        }
     }
     outcome
 }
@@ -787,49 +802,24 @@ fn write_stock_sim_numbers() {
     }
 }
 
-/// Finish the baseband once /data is open: bring the RIL/DSI stack up,
-/// then start the signal-only direct QMI helper. qcrild goes first so its
-/// DSI/QMI clients initialize before the helper opens its own QMI clients.
-/// RIL/DSI owns the data path; QMI data is not started beside it because the
-/// WAN IPA endpoint is already allocated to DSI.
+/// Finish the baseband once /data is open: start the direct QMI helper in
+/// data or signal-only mode and wait for its status.  No qcrild/DSI process
+/// is started, so the helper owns the WAN IPA endpoint itself.
 fn run_direct_qmi(
-    known: &HashMap<String, u32>,
     baseband: BasebandStart,
     data_sim: u8,
     sim_enabled: [bool; 2],
+    data_on: bool,
     since: Instant,
+    data_since: Instant,
 ) -> Outcome {
     let BasebandStart { mut started, mut parts, modem_path, modem_started } = baseband;
     let apn = cellular_apn();
     let sim = data_sim.clamp(1, 2).to_string();
     let libraries = libraries();
     let mut qmi = None;
-    start_ril_stack(known, &mut started, &mut parts);
-    if wait_for_ril_service(data_sim) {
-        note(&format!(
-            "ril: radio services ready before the direct QMI helper starts ({} ms since worker start)",
-            since.elapsed().as_millis()
-        ));
-        std::thread::sleep(RIL_INIT_GRACE);
-    } else {
-        note("ril: radio services were not ready before the direct QMI helper starts");
-    }
-    // The modem/qcrild start brings both SIM slots up.  A slot the caller
-    // disabled must be powered down before the signal helper and the data call
-    // read them; enabled slots are left as the baseband start brought them up.
-    for (index, enabled) in sim_enabled.into_iter().enumerate() {
-        if enabled {
-            continue;
-        }
-        let slot = (index + 1) as u8;
-        if let Err(e) = sim_power(slot, false) {
-            let why = format!("sim power slot {slot} off: {e:#}");
-            note(&why);
-            parts.push(why);
-        }
-    }
-    let mode = "0";
-    let what = "signal-only";
+    let mode = if data_on { "1" } else { "0" };
+    let what = if data_on { "data" } else { "signal-only" };
     match spawn(
         QMI_DATA,
         &[&apn, &sim, mode],
@@ -851,38 +841,77 @@ fn run_direct_qmi(
             parts.push(why);
         }
     }
+
+    // Wait for the direct helper to finish its QMI work before reporting the
+    // baseband started.  This is the time the page shows and the same point
+    // AERA's mobile provider calls "connected"; qcrild/DSI is not started.
+    let limit = if data_on { Duration::from_secs(25) } else { Duration::from_secs(10) };
+    let ready = qmi.is_some() && wait_for_qmi_ready(data_sim, data_on, limit);
+    if !ready {
+        let why = if qmi.is_some() {
+            format!("the direct QMI helper did not report {} in time", if data_on { "data" } else { "signal" })
+        } else {
+            "the direct QMI helper could not start".to_string()
+        };
+        note(&why);
+        parts.push(why);
+    }
+
+    // A slot the caller disabled is powered down through the same UIM QMI
+    // service; enabled slots are left as the modem brought them up.  This
+    // happens after the data helper is started so it cannot delay the call.
+    for (index, enabled) in sim_enabled.into_iter().enumerate() {
+        if enabled {
+            continue;
+        }
+        let slot = (index + 1) as u8;
+        if let Err(e) = sim_power(slot, false) {
+            let why = format!("sim power slot {slot} off: {e:#}");
+            note(&why);
+            parts.push(why);
+        }
+    }
+
+    let startup_ms = data_since.elapsed().as_millis();
+    let worker_ms = since.elapsed().as_millis();
     let report = parts.join("; ");
-    let startup_ms = since.elapsed().as_millis();
-    note(&format!("direct baseband start finished after {startup_ms} ms: {report}"));
-    let report = format!("{report}; startup_ms={startup_ms}");
-    let qcrild = [
-        started.iter().find(|(label, _)| *label == "qcrild").map(|(_, pid)| *pid),
-        started.iter().find(|(label, _)| *label == "qcrild2").map(|(_, pid)| *pid),
-    ];
+    note(&format!(
+        "direct baseband start {} after {startup_ms} ms from data open ({worker_ms} ms from worker start): {report}",
+        if ready {
+            if data_on { "reached data ready" } else { "reached signal ready" }
+        } else {
+            "timed out"
+        }
+    ));
+    let report = if ready {
+        format!("{report}; startup_ms={startup_ms}; worker_ms={worker_ms}")
+    } else {
+        report
+    };
     Outcome {
-        ok: true,
+        ok: qmi.is_some(),
         report,
         pids: started.iter().map(|(_, pid)| *pid).collect(),
         qmi,
         ril_holder: None,
-        qcrild,
+        qcrild: [None, None],
         sim_enabled,
         modem: Some(modem_path),
         modem_started,
     }
 }
 
-/// qcrild needs `/data/vendor` and its feature map; wait until the lock has
-/// opened the data partition. The modem and TIPC are already being brought
-/// up during the boot animation.
+/// The direct helper needs `/data` for its APN and radio files; wait until
+/// the lock has opened the data partition.  The modem and its QMI services
+/// are already being brought up during the boot animation.
 fn wait_for_data_open() {
     if Path::new(DATA_OPEN_MARKER).exists() {
         return;
     }
-    note("cellular: prewarmed modem; waiting for /data before starting qcrild");
+    note("cellular: prewarmed modem; waiting for /data before starting the direct QMI data helper");
     loop {
         if Path::new(DATA_OPEN_MARKER).exists() {
-            note("cellular: data opened; starting qcrild and RIL/DSI");
+            note("cellular: data opened; starting the direct QMI data helper");
             return;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -931,20 +960,21 @@ fn run(data_sim: u8, data_on: bool, sim_enabled: [bool; 2]) -> Outcome {
             return Outcome { ok: false, report: why, pids: Vec::new(), qmi: None, ril_holder: None, qcrild: [None, None], sim_enabled, modem: None, modem_started: false };
         }
     };
-    note(&format!("modem {modem_name} state {:?}; using the signal-only QMI helper and the RIL/DSI stack", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));
+    note(&format!("modem {modem_name} state {:?}; using the direct QMI data path", fs::read_to_string(modem_path.join("state")).unwrap_or_default()));
+    let data_was_open = Path::new(DATA_OPEN_MARKER).exists();
     let baseband = start_baseband(&known, modem_path, modem_name, data_sim, started);
     wait_for_data_open();
+    // If the partition was already open when the worker started, its modem
+    // bring-up is part of the data time; otherwise the prewarm happened
+    // during the boot animation and only the part after the unlock is shown.
+    let data_since = if data_was_open { started } else { Instant::now() };
     // The stock database holds the same line numbers its mobile-network
     // page shows; read it off the startup path.
     std::thread::spawn(write_stock_sim_numbers);
     if let Err(e) = prepare(&known) {
         note(&format!("prepare radio data files: {e:#}"));
     }
-    let mut outcome = run_direct_qmi(&known, baseband, data_sim, sim_enabled, started);
-    if data_on {
-        note("cellular: starting the RIL/DSI data call on the qcrild stack");
-        try_ril_data(&known, &mut outcome, data_sim);
-    }
+    let outcome = run_direct_qmi(baseband, data_sim, sim_enabled, data_on, started, data_since);
     note(&format!("cellular: worker done after {} ms", started.elapsed().as_millis()));
     outcome
 }
@@ -1597,6 +1627,40 @@ fn qmi_data_connected(data_sim: u8) -> bool {
         .is_ok_and(|text| qmi_status_connected(&text) && qmi_status_data_sim(&text) == Some(data_sim))
 }
 
+/// Whether a direct helper status has reached the state the worker needs:
+/// signal-only ready for data off, or an established data call for data on.
+fn qmi_status_ready(text: &str, data_on: bool) -> bool {
+    if qmi_status_field(text, "state") != Some("up") {
+        return false;
+    }
+    let data_flag = qmi_status_field(text, "data_on") == Some("1");
+    let connected = qmi_status_field(text, "connected") == Some("1");
+    if data_on {
+        data_flag && connected
+    } else {
+        !data_flag
+    }
+}
+
+/// Wait for the direct QMI helper to write the requested state.  The helper
+/// writes its status only after QMI registration and, for data, after the
+/// WDS call and the rmnet link are up.
+fn wait_for_qmi_ready(data_sim: u8, data_on: bool, limit: Duration) -> bool {
+    let until = Instant::now() + limit;
+    loop {
+        if fs::read_to_string(QMI_STATUS).is_ok_and(|text| {
+            qmi_status_ready(&text, data_on)
+                && (!data_on || qmi_status_data_sim(&text) == Some(data_sim))
+        }) {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Whether `/proc/net/route` has a default IPv4 route on `ifname`.
 fn default_route_on(ifname: &str) -> bool {
     let Ok(text) = fs::read_to_string("/proc/net/route") else { return false };
@@ -1628,33 +1692,31 @@ fn wait_for_ril_service(data_sim: u8) -> bool {
     false
 }
 
-/// Run one `radio_probe` setupDataCall mode. On success the probe process is
-/// left alive holding its IRadioData client; qcrild cleans all calls when that
-/// client exits. The probe writes `done=1` after its result, then sleeps.
-/// Power one SIM slot through the radio HAL's IRadioSim.  The process is a
-/// short-lived AIDL client: the data holder already keeps qcrild alive, and
-/// this client exits as soon as the power response arrives.
+/// Power one SIM slot through the direct QMI helper's UIM Power Off/On
+/// request.  It runs beside the data helper, so the modem and the data call
+/// stay up; the data SIM is turned off by the caller before it asks for this.
 fn sim_power(sim: u8, on: bool) -> Result<()> {
     let sim = sim.clamp(1, 2);
     let slot = sim.to_string();
-    let apn = cellular_apn();
-    let out = format!("/skyward/run/sim-power-{sim}.txt");
-    let _ = fs::remove_file(&out);
-    let mode = if on { "simon" } else { "simoff" };
+    let mode = if on { "1" } else { "0" };
     let libraries = libraries();
-    let mut cmd = Command::new(RADIO_PROBE);
-    cmd.args([slot.as_str(), apn.as_str(), out.as_str(), "ngran", mode]);
+    let mut cmd = Command::new(QMI_DATA);
+    cmd.args(["--sim-power", slot.as_str(), mode]);
     environment(&mut cmd, &libraries);
-    let mut child = cmd.spawn().with_context(|| format!("start the {mode} radio probe for slot {sim}"))?;
+    unsafe {
+        cmd.pre_exec(move || set_exec_domain("u:r:rild:s0"));
+    }
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("start the direct SIM power helper for slot {sim}"))?;
     let until = Instant::now() + Duration::from_secs(15);
     loop {
-        if let Some(status) = child.try_wait().context("wait for the SIM power probe")? {
+        if let Some(status) = child.try_wait().context("wait for the SIM power helper")? {
             if status.success() {
-                note(&format!("sim {sim}: power {} finished", if on { "on" } else { "off" }));
+                note(&format!("sim {sim}: direct QMI power {} finished", if on { "on" } else { "off" }));
                 return Ok(());
             }
-            let why = fs::read_to_string(&out).unwrap_or_default();
-            anyhow::bail!("SIM {sim} power {} failed ({status}): {}", if on { "on" } else { "off" }, why.trim());
+            anyhow::bail!("SIM {sim} power {} failed ({status})", if on { "on" } else { "off" });
         }
         if Instant::now() >= until {
             let _ = child.kill();

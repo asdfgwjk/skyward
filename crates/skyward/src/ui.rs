@@ -2171,8 +2171,8 @@ impl<'a> Pages<'a> {
 
     fn begin(&mut self) -> Result<()> {
         // Bring mobile data up with the boot animation. The worker prewarms
-        // the modem and TIPC immediately; qcrild waits for the data marker
-        // so an encrypted /data is never touched before the lock is answered.
+        // the modem and its QMI services immediately and waits for the data
+        // marker before the direct QMI data helper touches an encrypted /data.
         let _ = fs::create_dir_all("/skyward/run");
         let _ = fs::remove_file(cellular::DATA_OPEN_MARKER);
         self.data_open_marked = matches!(self.app.state.data, Data::Open);
@@ -3550,12 +3550,11 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
         Ok(())
     }
 
-    /// A data switch changed. Turning data on starts the RIL/DSI data call
-    /// while the signal-only QMI helper stays beside it; turning it off
-    /// deactivates the RIL call while keeping the modem, qcrild/DSI and the
-    /// signal helper. The work runs in workers so the page stays responsive.
-    /// If the baseband is still starting, the outcome handler applies the
-    /// choice when it arrives.
+    /// A data switch changed. Turning data on replaces the direct QMI helper
+    /// with its data mode; turning it off replaces it with the signal-only
+    /// mode. The modem and both SIM slots stay up. The work runs in workers so
+    /// the page stays responsive. If the baseband is still starting, the
+    /// outcome handler applies the choice when it arrives.
     fn cellular_data(&mut self, _now: u64) -> Result<()> {
         let (sim, on) = self.cellular_settings();
         if fs::metadata(cellular::RIL_DATA_STATUS).is_ok() {
@@ -3595,7 +3594,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                     match cellular::Worker::start_stop_data(outcome, sim) {
                         Ok(worker) => {
                             self.cellular_worker = Some(worker);
-                            skyward_sys::kmsg(&format!("cellular: turning data off for slot {sim}; keeping QMI and RIL/DSI running"))?;
+                            skyward_sys::kmsg(&format!("cellular: turning data off for slot {sim}; keeping the direct QMI signal helper running"))?;
                         }
                         Err(e) => {
                             self.cellular_outcome = Some(backup);
@@ -3617,7 +3616,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 match cellular::Worker::start_data(outcome, sim) {
                     Ok(worker) => {
                         self.cellular_worker = Some(worker);
-                        skyward_sys::kmsg(&format!("cellular: turning data on for slot {sim}; RIL/DSI carries data"))?;
+                        skyward_sys::kmsg(&format!("cellular: turning data on for slot {sim}; the direct QMI helper carries data"))?;
                     }
                     Err(e) => {
                         self.cellular_outcome = Some(backup);
@@ -3862,7 +3861,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             .is_some_and(|j| matches!(j.stage, Joining::Connected(_)))
     }
 
-    /// Whether the RIL/DSI data call still owns an IPv4 default route, and
+    /// Whether the active data call still owns an IPv4 default route, and
     /// the baseband may put the call back when the network dropped it.
     fn cellular_reconnect_if_needed(&mut self) -> Result<()> {
         if !self.app.state.cellular_data_on || self.cellular_restart {
@@ -3889,7 +3888,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
             Ok(worker) => {
                 self.cellular_worker = Some(worker);
                 skyward_sys::kmsg(&format!(
-                    "cellular: the data call's IPv4 route is gone; reconnecting slot {sim}'s RIL/DSI data call"
+                    "cellular: the data call's IPv4 route is gone; reconnecting slot {sim}'s direct QMI data call"
                 ))?;
             }
             Err(e) => {
@@ -3949,7 +3948,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                                 self.cellular_worker = Some(worker);
                                 self.cellular_outcome = None;
                                 self.cellular_status_at = None;
-                                skyward_sys::kmsg(&format!("cellular: pending data off for slot {sim}; keeping QMI and RIL/DSI running"))?;
+                                skyward_sys::kmsg(&format!("cellular: pending data off for slot {sim}; keeping the direct QMI signal helper running"))?;
                                 return Ok(());
                             }
                             Err(e) => {
@@ -3974,7 +3973,7 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                             self.cellular_worker = Some(worker);
                             self.cellular_outcome = None;
                             self.cellular_status_at = None;
-                            skyward_sys::kmsg(&format!("cellular: pending data on for slot {sim}; starting the RIL/DSI data call"))?;
+                            skyward_sys::kmsg(&format!("cellular: pending data on for slot {sim}; starting the direct QMI data helper"))?;
                             return Ok(());
                         }
                         Err(e) => {

@@ -226,9 +226,12 @@ pub struct State {
     pub remember_password: bool,
     /// The experimental cellular baseband, and how starting it went.
     pub cellular: Cellular,
-    /// How long the last baseband start took, from its worker's first
-    /// instruction to the RIL/DSI stack being ready, for this run only.
+    /// How long the last baseband start took, from the data partition being
+    /// open to the direct QMI helper reporting its data or signal ready.
     pub cellular_startup_ms: Option<u64>,
+    /// How long the same start took from the worker's first instruction,
+    /// including any wait for the data partition to open.
+    pub cellular_worker_ms: Option<u64>,
     /// The direct QMI helper's latest mobile-data status.
     pub cellular_link: CellularLink,
     /// How fast cellular data is moving, sampled from the rmnet interfaces.
@@ -673,6 +676,7 @@ impl Default for State {
             remember_password: false,
             cellular: Cellular::Off,
             cellular_startup_ms: None,
+            cellular_worker_ms: None,
             cellular_link: CellularLink::default(),
             cellular_data: [true, false],
             sim_enabled: [true, true],
