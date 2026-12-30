@@ -255,7 +255,7 @@ pub fn fixed_actions() -> [Entry; 5] {
 pub fn default_sections() -> Vec<Section> {
     vec![
         Section::of("@install", &[Entry::Install, Entry::Backup, Entry::Restore, Entry::Mount, Entry::Decrypt]),
-        Section::of("@tools", &[Entry::Tasks, Entry::Files, Entry::Modules, Entry::Partitions, Entry::Usb, Entry::Logs, Entry::Serve, Entry::Fetch, Entry::Browser, Entry::DataApps, Entry::Record]),
+        Section::of("@tools", &[Entry::Tasks, Entry::Files, Entry::Partitions, Entry::Usb, Entry::Logs, Entry::Serve, Entry::Fetch, Entry::Browser, Entry::DataApps, Entry::Record]),
         Section::of("@system", &[Entry::Update, Entry::Avb, Entry::Root, Entry::Advanced]),
         Section::of("@settings", &[Entry::Settings, Entry::Reboot, Entry::Wipe, Entry::SkywardUpdate]),
     ]
@@ -490,12 +490,16 @@ mod tests {
         app.act(Action::HomeGroup(HomeGroupId::More), 0);
         let frame = app.frame(&f, &i);
         let menu = frame.menu.as_ref().expect("the more-tools tile opens as a pop-up");
-        for entry in [Entry::Root, Entry::Files, Entry::Modules] {
+        for entry in [Entry::Root, Entry::Files] {
             assert!(
                 menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(entry)),
                 "the pop-up lists {entry:?}"
             );
         }
+        assert!(
+            !menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(Entry::Modules)),
+            "module management moved into the root manager"
+        );
         assert!(
             !menu.hits.iter().any(|h| h.action == Action::HomeGroupPick(Entry::Browser)),
             "the pop-up no longer repeats the direct browser tile"

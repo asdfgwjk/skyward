@@ -180,6 +180,12 @@ pub struct State {
     pub sys_page: usize,
     /// What the search field is looking through.
     pub search_scope: SearchScope,
+    /// The folder a file search reads: the file manager's folder, or a
+    /// chooser's folder while that chooser's Search button opened it.
+    pub search_folder: Option<Folder>,
+    /// The chooser a file search was opened from, so a result is chosen
+    /// through that chooser instead of the file manager.
+    pub search_pick: Option<Screen>,
     /// The search typed on the module page.
     pub modules_search: String,
     /// The folder the file manager was in before the OTG page borrowed it,
@@ -654,6 +660,8 @@ impl Default for State {
             app_page: 0,
             sys_page: 0,
             search_scope: SearchScope::Features,
+            search_folder: None,
+            search_pick: None,
             modules_search: String::new(),
             files_before_usb: None,
             record: Record::default(),

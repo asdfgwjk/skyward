@@ -638,10 +638,10 @@ fn chip_row(c: &mut Canvas, t: &Theme, f: &Fonts, row: &[(String, bool, Action)]
 
 /// The chips under the path: the storage to look in and either the file
 /// manager's tools or the way the chooser orders and selects entries.
-pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out: &mut Vec<Hit>, tools: bool) -> f32 {
+pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out: &mut Vec<Hit>, tools: bool, picker: bool) -> f32 {
     let m = &t.m;
     let l = s.lang;
-    let compact = tools;
+    let compact = tools || picker;
     let y0 = if compact { strip_top(t) + m.dp(8.0) } else { strip_top(t) + m.dp(STRIP_DP + 6.0) };
     let in_sdcard = folder.starts_with("/sdcard");
     let in_sd = folder.starts_with(SD_CARD);
@@ -657,15 +657,17 @@ pub fn chips(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, folder: &str, out:
         // The root is the Root button; the storage control cycles the
         // internal storage, card and drive.  All of it sits in one row.
         let storage = if folder == "/mnt/usb" { 1 } else if folder == SD_CARD { 3 } else if folder == "/sdcard" { 2 } else { 1 };
-        let row = [
+        let mut row = vec![
             ("Storage".to_string(), false, Action::FileStorage(storage)),
             ("Root".to_string(), false, Action::FileStorage(0)),
             (l.among("排序", "排序", "Sort").to_string(), false, Action::OpenSortMenu),
-            (l.among("新建", "新增", "New").to_string(), false, Action::OpenFolderMenu),
-            (l.among("多选", "多選", "Select").to_string(), s.file_multi, Action::FileMulti),
-            (l.among("搜索", "搜尋", "Search").to_string(), false, Action::FileSearch),
-            (l.among("刷新", "重新整理", "Refresh").to_string(), false, Action::FileRefresh),
         ];
+        if !picker {
+            row.push((l.among("新建", "新增", "New").to_string(), false, Action::OpenFolderMenu));
+            row.push((l.among("多选", "多選", "Select").to_string(), s.file_multi, Action::FileMulti));
+        }
+        row.push((l.among("搜索", "搜尋", "Search").to_string(), false, Action::FileSearch));
+        row.push((l.among("刷新", "重新整理", "Refresh").to_string(), false, Action::FileRefresh));
         y = chip_row(c, t, f, &row, out, y, 12.0, 10.5);
         return y + m.dp(4.0) - y0;
     }
@@ -786,7 +788,7 @@ mod tests {
         let m = &t.m;
         let mut c = Canvas::new(m.w, m.h);
         let mut hits = Vec::new();
-        chips(&mut c, &t, &f, &s, "/", &mut hits, true);
+        chips(&mut c, &t, &f, &s, "/", &mut hits, true, false);
         let top = hits.iter().map(|h| h.rect.y).fold(f32::INFINITY, f32::min);
         let mut row: Vec<&Hit> = hits.iter().filter(|h| (h.rect.y - top).abs() < 1.0).collect();
         assert!(row.len() > 1, "a row of chips");
@@ -809,7 +811,7 @@ mod tests {
         t.m.content_top = t.m.dp(66.0);
         let mut c = Canvas::new(t.m.w, t.m.h);
         let mut hits = Vec::new();
-        chips(&mut c, &t, &f, &s, "/", &mut hits, true);
+        chips(&mut c, &t, &f, &s, "/", &mut hits, true, false);
         let bottom = hits.iter().map(|h| h.rect.y + h.rect.h).fold(0.0, f32::max);
         let top = tools_rows_top(&t);
         let gap = top - bottom;

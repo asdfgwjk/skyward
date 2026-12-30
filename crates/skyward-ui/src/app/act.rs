@@ -1117,7 +1117,9 @@ impl App {
                 let screen = self.screen();
                 let Screen::ChooseKo(place) = screen else { unreachable!("only a place's folder is chosen into a module") };
                 let folder = self.state.folder(screen);
-                let entry = folder.entry(i).clone();
+                let order = folder.entries.as_ref().map(|entries| crate::files::order(&self.state, entries)).unwrap_or_default();
+                let at = order.get(i).copied().unwrap_or(i);
+                let entry = folder.entry(at).clone();
                 let path = folder.inside(&entry.name);
                 match entry.kind {
                     FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {
@@ -1302,6 +1304,16 @@ impl App {
                 self.state.file_menu = None;
                 self.state.search_scope = SearchScope::Files;
                 self.state.search.clear();
+                let screen = self.screen();
+                let (folder, pick) = match screen {
+                    Screen::Files => (Some(self.state.files.clone()), None),
+                    Screen::Choose(_) | Screen::ChooseKo(_) => {
+                        (Some(self.state.folder(screen).clone()), Some(screen))
+                    }
+                    _ => (None, None),
+                };
+                self.state.search_folder = folder;
+                self.state.search_pick = pick;
                 return self.act(Action::Open(Screen::Search), now);
             }
             Action::CloseFileMenu => {
@@ -1310,9 +1322,17 @@ impl App {
                 return Vec::new();
             }
             Action::OpenFoundEntry(i) => {
+                let pick = self.state.search_pick;
+                self.state.search_pick = None;
+                self.state.search_folder = None;
                 let fx = self.back(now);
                 let mut out = fx;
-                out.extend(self.act(Action::OpenEntry(i), now));
+                let action = match (pick, self.screen()) {
+                    (Some(screen), now) if screen == now && matches!(screen, Screen::Choose(_)) => Action::ChooseEntry(i),
+                    (Some(screen), now) if screen == now && matches!(screen, Screen::ChooseKo(_)) => Action::ChooseKoEntry(i),
+                    _ => Action::OpenEntry(i),
+                };
+                out.extend(self.act(action, now));
                 return out;
             }
             Action::TickEntries | Action::TickEntry(_) | Action::TickAll | Action::PickTicked(_) | Action::DeleteTicked => {}
@@ -1572,7 +1592,9 @@ impl App {
                 let screen = self.screen();
                 let Screen::Choose(place) = screen else { unreachable!("only a place's folder is chosen in") };
                 let folder = self.state.folder(screen);
-                let entry = folder.entry(i).clone();
+                let order = folder.entries.as_ref().map(|entries| crate::files::order(&self.state, entries)).unwrap_or_default();
+                let at = order.get(i).copied().unwrap_or(i);
+                let entry = folder.entry(at).clone();
                 let path = folder.inside(&entry.name);
                 match entry.kind {
                     FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {

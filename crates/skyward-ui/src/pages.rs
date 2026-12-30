@@ -3793,39 +3793,16 @@ pub fn root(cx: &Ctx) -> Frame {
 
     y = root_modules(&mut c, t, f, s, y, &mut out);
     y += m.card_gap;
-
-    y = widgets::section(&mut c, t, f, y, l.among("详细设置", "詳細設定", "More root settings"));
-    let mut rows = Vec::new();
-    let mut acts = Vec::new();
-    let kernel = kernel_su_value(cx);
-    let magisk = magisk_value(cx);
-    rows.push(
-        Row::new(l.pick(texts::kernel_su::TITLE))
-            .icon(Rgba::rgb(0x1e, 0x11, 0x0d), Icon::KernelSu)
-            .trail(kernel.as_deref().map_or(Trail::Arrow, Trail::Value)),
+    let lsp = widgets::list(
+        &mut c,
+        t,
+        f,
+        y,
+        &[Row::new(LSPOSED).icon(PURPLE, Icon::Shield)],
     );
-    acts.push(Action::Open(Screen::KernelSu));
-    rows.push(
-        Row::new(l.pick(texts::magisk::TITLE))
-            .icon(Rgba::rgb(0x00, 0xaf, 0x9c), Icon::Magisk)
-            .trail(magisk.as_deref().map_or(Trail::Arrow, Trail::Value)),
-    );
-    acts.push(Action::Open(Screen::Magisk));
-    let list = widgets::list(&mut c, t, f, y, &rows);
-    out.extend(hits(&list.rows, &acts));
-    y = list.bottom + m.card_gap;
+    out.extend(hits(&lsp.rows, &[Action::Open(Screen::Lsp)]));
+    let y = lsp.bottom;
 
-    let section = widgets::section(&mut c, t, f, y, l.pick(texts::root::AUTO_PATCH));
-    let choices = [0usize, 1, 2];
-    let labels = [l.pick(texts::root::NONE), l.pick(texts::kernel_su::TITLE), l.pick(texts::magisk::TITLE)];
-    let auto_rows: Vec<Row> = choices
-        .iter()
-        .zip(labels)
-        .map(|(choice, label)| Row::new(label).trail(Trail::Check(s.auto_root == *choice)))
-        .collect();
-    let auto = widgets::list(&mut c, t, f, section, &auto_rows);
-    out.extend(hits(&auto.rows, &choices.map(Action::AutoRoot)));
-    let y = widgets::footnote(&mut c, t, f, auto.bottom, l.pick(texts::root::AUTO_PATCH_NOTE));
     Frame::new(t, fit(c, t, y), out, l.pick(texts::page::ROOT_MANAGER), top)
 }
 
@@ -4203,9 +4180,7 @@ pub fn modules(cx: &Ctx) -> Frame {
     let mut c = long_page(cx);
     let page_top = m.content_top;
     let mut out = Vec::new();
-    let lsp = widgets::list(&mut c, t, f, page_top, &[Row::new(LSPOSED).icon(PURPLE, Icon::Shield)]);
-    out.extend(hits(&lsp.rows, &[Action::Open(Screen::Lsp)]));
-    let top = lsp.bottom + m.card_gap;
+    let top = page_top;
     // The search narrows the modules while it is typed: a name, or what a
     // module says of itself.
     let field_y = widgets::section_first(&mut c, t, f, top, l.among("搜索", "搜尋", "Search"));
@@ -7471,11 +7446,12 @@ pub fn search(cx: &Ctx) -> Frame {
             SearchScope::Files => {
                 let query = s.search.trim().to_lowercase();
                 let mut found: Vec<(usize, String, String)> = Vec::new();
-                if let Ok(entries) = &s.files.entries {
+                let folder = s.search_folder.as_ref().unwrap_or(&s.files);
+                if let Ok(entries) = &folder.entries {
                     for (at, &k) in crate::files::order(s, entries).iter().enumerate() {
                         let entry = &entries[k];
                         if entry.name.to_lowercase().contains(&query) {
-                            found.push((at, entry.name.clone(), fmt::file_line(l, entry, s.files.listed, &s.zone())));
+                            found.push((at, entry.name.clone(), fmt::file_line(l, entry, folder.listed, &s.zone())));
                         }
                     }
                 }
@@ -10217,8 +10193,8 @@ fn file_page(cx: &Ctx, otg: bool) -> Frame {
     };
     let title = if otg { l.among("U 盘", "USB 隨身碟", "USB drive") } else { l.pick(texts::page::FILES) };
     let tools = !s.serve_picking && !s.wallpaper_picking;
-    let menu = s.file_menu.map(|kind| file_menu(t, f, s, kind));
-    Frame { dock, button, menu, ..listing(cx, &s.files, root, "", absent, l.pick(texts::files::NONE), Action::OpenEntry, title, tools) }
+    let menu = s.file_menu.map(|kind| file_menu(t, f, s, kind, true));
+    Frame { dock, button, menu, ..listing(cx, &s.files, root, "", absent, l.pick(texts::files::NONE), Action::OpenEntry, title, tools, false) }
 }
 
 /// A place's folders and the files in them that can be installed, to
@@ -10241,7 +10217,9 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
     } else {
         l.pick(texts::choose::TITLE)
     };
-    listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), place_root(place), absent, empty, Action::ChooseEntry, title, false)
+    let mut frame = listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), place_root(place), absent, empty, Action::ChooseEntry, title, false, true);
+    frame.menu = s.file_menu.filter(|kind| matches!(kind, FileMenu::Sort)).map(|kind| file_menu(cx.t, cx.f, s, kind, false));
+    frame
 }
 
 /// A place's folders and the `.ko` modules in them, to choose one as
@@ -10258,7 +10236,7 @@ pub fn choose_ko(cx: &Ctx, place: Place) -> Frame {
         _ => None,
     };
     let empty = l.pick(texts::choose::NONE);
-    listing(
+    let mut frame = listing(
         cx,
         s.folder(Screen::ChooseKo(place)),
         place_name(l, place),
@@ -10268,7 +10246,10 @@ pub fn choose_ko(cx: &Ctx, place: Place) -> Frame {
         Action::ChooseKoEntry,
         l.pick(texts::kernel_su::LOCAL_MODULE),
         false,
-    )
+        true,
+    );
+    frame.menu = s.file_menu.filter(|kind| matches!(kind, FileMenu::Sort)).map(|kind| file_menu(cx.t, cx.f, s, kind, false));
+    frame
 }
 
 /// A folder laid out as the stock file manager lays one out: the path as
@@ -10287,6 +10268,7 @@ fn listing(
     action: fn(usize) -> Action,
     title: &'static str,
     tools: bool,
+    picker: bool,
 ) -> Frame {
     let (t, f) = (cx.t, cx.f);
     let bg = files::page(t);
@@ -10299,23 +10281,21 @@ fn listing(
     } else {
         format!("{}/{}", root.trim_end_matches('/'), folder.path)
     };
-    files::chips(&mut c, t, f, cx.state, &shown, &mut chips, tools);
-    let compact = tools;
+    files::chips(&mut c, t, f, cx.state, &shown, &mut chips, tools, picker);
+    let compact = tools || picker;
     let list_top = if compact { files::tools_rows_top(t) } else { files::rows_top(t) };
-    if tools {
+    if compact {
         let l = cx.state.lang;
         let m = &t.m;
-        if compact {
-            c.text(
-                &f.value,
-                &shown,
-                files::side(t),
-                list_top - m.dp(44.0),
-                m.dp(10.5),
-                t.pal.subtitle,
-                Some(m.w as f32 - files::side(t) * 2.0),
-            );
-        }
+        c.text(
+            &f.value,
+            &shown,
+            files::side(t),
+            list_top - m.dp(44.0),
+            m.dp(10.5),
+            t.pal.subtitle,
+            Some(m.w as f32 - files::side(t) * 2.0),
+        );
         let mut parts: Vec<String> = Vec::new();
         if let Ok(entries) = &folder.entries {
             parts.push(texts::files::line::items(l, entries.len() as u64));
@@ -10334,7 +10314,7 @@ fn listing(
             }
         }
     }
-    let action = if cx.state.file_multi { Action::FileSelect } else { action };
+    let action = if cx.state.file_multi && !picker { Action::FileSelect } else { action };
     let rows = match (absent, &folder.entries) {
         (Some((note, why)), _) => {
             files::note_at(&mut c, t, f, note, Some(why), list_top);
@@ -10351,7 +10331,7 @@ fn listing(
         (None, Ok(entries)) => {
             let order = files::order(cx.state, entries);
             let shown: Vec<_> = order.iter().map(|&k| entries[k].clone()).collect();
-            Some(if tools && cx.state.file_grid { files::grid_rows_at(t, &shown, action, list_top) } else { files::rows_at(t, f, &shown, action, list_top) })
+            Some(if tools && !picker && cx.state.file_grid { files::grid_rows_at(t, &shown, action, list_top) } else { files::rows_at(t, f, &shown, action, list_top) })
         }
     };
     let (strip_top, skip) = match root.is_empty() {
@@ -10375,7 +10355,7 @@ pub fn row(screen: Screen, cx: &Ctx, i: usize, c: &mut Canvas) {
                 return;
             }
             let entry = &entries[order.get(i).copied().unwrap_or(i)];
-            let check = cx.state.file_multi.then(|| {
+            let check = (cx.state.file_multi && screen == Screen::Files).then(|| {
                 let path = std::path::Path::new(&folder.path).join(&entry.name).to_string_lossy().into_owned();
                 cx.state.file_selected.contains(&path)
             });
@@ -10567,7 +10547,7 @@ pub fn new_file(cx: &Ctx) -> Frame {
 
 /// The sheet the file manager's create and sort controls open, laid over
 /// the page: a rounded card from the bottom, with its choices as rows.
-fn file_menu(t: &Theme, f: &Fonts, s: &State, kind: FileMenu) -> Menu {
+fn file_menu(t: &Theme, f: &Fonts, s: &State, kind: FileMenu, show_grid: bool) -> Menu {
     let l = s.lang;
     let sort = s.file_sort;
     let mut rows: Vec<(String, Action, bool)> = Vec::new();
@@ -10596,11 +10576,13 @@ fn file_menu(t: &Theme, f: &Fonts, s: &State, kind: FileMenu) -> Menu {
                 Action::FileDirs,
                 false,
             ));
-            rows.push((
-                if s.file_grid { l.among("列表视图", "清單檢視", "List view") } else { l.among("网格视图", "網格檢視", "Grid view") }.to_string(),
-                Action::FileView,
-                false,
-            ));
+            if show_grid {
+                rows.push((
+                    if s.file_grid { l.among("列表视图", "清單檢視", "List view") } else { l.among("网格视图", "網格檢視", "Grid view") }.to_string(),
+                    Action::FileView,
+                    false,
+                ));
+            }
             l.among("对文件进行排序", "對檔案進行排序", "Sort files")
         }
     };

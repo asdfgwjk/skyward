@@ -249,7 +249,8 @@ impl App {
         if query.is_empty() {
             return None;
         }
-        let entries = self.state.files.entries.as_ref().ok()?;
+        let folder = self.state.search_folder.as_ref().unwrap_or(&self.state.files);
+        let entries = folder.entries.as_ref().ok()?;
         crate::files::order(&self.state, entries).iter().position(|&k| entries[k].name.to_lowercase().contains(&query))
     }
 
@@ -940,30 +941,43 @@ mod tests {
     }
 
     #[test]
-    fn the_path_goes_up_from_its_capsules_even_held_under_the_bar() {
+    fn the_file_chooser_uses_the_file_managers_compact_header() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Choose(Place::Storage), W, H, PPD);
         app.state.data = Data::Open;
-        let many = Vec::from_fn(200, |k| entry(&format!("lib{k:03}"), folder(1)));
-        app.set_place(Place::Storage, "/system/lib64".into(), Ok(many), LISTED);
-        assert_eq!(tap(&mut app, &f, &i, Action::OpenAncestor(1)), vec![Effect::ReadPlace(Place::Storage, "/system".into())]);
-        scroll_to(&mut app, &f, &i, 6000.0, 0);
-        app.tick(2000);
-        let t = app.theme();
-        let (_, y) = spot(&mut app, &f, &i, Action::OpenAncestor(0));
-        assert!(y > widgets::bar_bottom(&t) && y < widgets::bar_bottom(&t) + t.m.dp(51.0), "the capsules stay under the bar: {y}");
-        let mut c = Canvas::new(W, H);
-        app.compose(&mut c, &f, &i, "12:00", 2000);
-        let (x, _) = spot(&mut app, &f, &i, Action::OpenAncestor(0));
-        let px = |c: &Canvas, x: f32, y: f32| c.data[(y as usize * W as usize + x as usize) * 4..][..3].to_vec();
-        assert_eq!(px(&c, x - t.m.dp(20.0), y), vec![243, 244, 247], "the root's capsule shows over the list");
-        assert_eq!(tap_at(&mut app, &f, &i, Action::OpenAncestor(0), 3000), vec![Effect::ReadPlace(Place::Storage, "/".into())]);
-        // The strip's empty end covers the rows beneath it.
-        app.touch(Touch::Down(W as f32 - t.m.dp(40.0), y), &f, 4000);
-        assert!(app.touch(Touch::Up, &f, 4000).is_empty());
-        assert_eq!(app.screen(), Screen::Choose(Place::Storage));
+        app.set_place(Place::Storage, "/sdcard".into(), Ok(vec![entry("DCIM", folder(1))]), LISTED);
+        let frame = app.frame(&f, &i);
+        let acts: Vec<Action> = frame.hits.iter().map(|hit| hit.action).collect();
+        for wanted in [Action::FileStorage(2), Action::FileStorage(0), Action::OpenSortMenu, Action::FileSearch, Action::FileRefresh] {
+            assert!(acts.contains(&wanted), "the chooser header keeps {wanted:?}");
+        }
+        assert!(!acts.contains(&Action::FileMulti), "picking one file does not use the file manager's selection mode");
+        assert!(!acts.contains(&Action::OpenFolderMenu), "a chooser does not offer the file manager's create menu");
+        assert!(!acts.iter().any(|action| matches!(action, Action::OpenAncestor(_))), "the compact header replaced the old path capsules");
+        tap(&mut app, &f, &i, Action::OpenSortMenu);
+        let frame = app.frame(&f, &i);
+        let menu = frame.menu.as_ref().expect("the picker's sort chip opens the file manager's sort sheet");
+        assert!(menu.hits.iter().any(|hit| matches!(hit.action, Action::FileSortPick(_))), "sorting fields are offered");
+        assert!(menu.hits.iter().any(|hit| hit.action == Action::FileOrder), "the order toggle is offered");
+        assert!(!menu.hits.iter().any(|hit| hit.action == Action::FileView), "a chooser keeps its list view");
     }
 
+    #[test]
+    fn searching_the_chooser_finds_and_chooses_its_own_file() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Choose(Place::Storage), W, H, PPD);
+        app.state.data = Data::Open;
+        app.state.file_sort_set = true;
+        app.state.file_sort = FileSort::Name;
+        app.set_place(Place::Storage, "/sdcard/AERA".into(), Ok(vec![entry("ramdisk.img", FileKind::File), entry("boot.img", FileKind::File)]), LISTED);
+        tap(&mut app, &f, &i, Action::FileSearch);
+        assert_eq!((app.screen(), app.state.search_scope), (Screen::Search, SearchScope::Files));
+        type_text(&mut app, &f, &i, "boot");
+        assert!(app.frame(&f, &i).hits.iter().any(|hit| hit.action == Action::OpenFoundEntry(0)), "the chooser folder is what Search reads");
+        let fx = tap(&mut app, &f, &i, Action::OpenFoundEntry(0));
+        assert_eq!(fx, vec![Effect::InstallFile(Place::Storage, "/sdcard/AERA/boot.img".into())]);
+        assert_eq!(app.screen(), Screen::Installing);
+    }
 
     #[test]
     fn climbing_out_of_a_folder_the_keys_come_back_to_it() {

@@ -476,10 +476,13 @@ mod tests {
         let footer = frame
             .hits
             .iter()
-            .filter(|hit| matches!(hit.action, Action::AutoRoot(_)))
+            .filter(|hit| hit.action == Action::Open(Screen::Lsp))
             .map(|hit| hit.rect.y + hit.rect.h)
             .fold(0.0, f32::max);
-        assert!(footer <= frame.canvas.h as f32, "the auto-patch footer is inside the page and can be scrolled to");
+        assert!(footer > 0.0, "the LSPosed row moved into the root manager");
+        assert!(footer <= frame.canvas.h as f32, "the LSPosed row is inside the page and can be scrolled to");
+        assert!(!frame.hits.iter().any(|hit| matches!(hit.action, Action::AutoRoot(_))), "the auto-patch section is gone");
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::KernelSu) || hit.action == Action::Open(Screen::Magisk)), "the more-root-settings section is gone");
     }
 
 }

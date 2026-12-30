@@ -81,13 +81,19 @@ mod tests {
     }
 
     #[test]
-    fn the_modules_page_opens_lsposeds_list() {
+    fn the_root_manager_opens_lsposeds_list() {
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Modules, W, H, PPD);
+        let mut app = App::new(Screen::Root, W, H, PPD);
         let frame = app.frame(&f, &i);
         assert!(
             frame.hits.iter().any(|h| h.action == Action::Open(Screen::Lsp)),
-            "the LSPosed row is on the modules page"
+            "the LSPosed row lives in the root manager"
+        );
+        let mut modules = App::new(Screen::Modules, W, H, PPD);
+        let frame = modules.frame(&f, &i);
+        assert!(
+            !frame.hits.iter().any(|h| h.action == Action::Open(Screen::Lsp)),
+            "LSPosed is moved, not repeated on the old modules page"
         );
     }
 
