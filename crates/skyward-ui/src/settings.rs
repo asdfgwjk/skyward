@@ -86,6 +86,9 @@ pub struct Settings {
     pub wlan_remember: bool,
     /// The address given by hand, where one is: taken instead of DHCP's.
     pub wlan_static: Option<StaticV4>,
+    /// The look of the lock screen, as the AERA-style editor left it.
+    #[serde(default)]
+    pub lock: crate::lock::LockSkin,
     /// How blurred the lock screen's backdrop is, from 0 to 1.
     pub lock_blur: f32,
     /// How opaque the cards are, from 0 to 1.
@@ -319,6 +322,7 @@ impl Settings {
             wlan_auto: state.wlan_auto,
             wlan_remember: state.wlan_remember,
             wlan_static: state.static_on.then(|| state.static_ip.clone()),
+            lock: state.lock_skin.clone().sanitized(),
             lock_blur: state.lock_blur,
             card_opacity: state.card_opacity,
             auto_root: ["off", "kernelsu", "magisk"].get(state.auto_root).copied().unwrap_or("off").to_string(),
@@ -460,6 +464,7 @@ impl Settings {
         if let Some(st) = &self.wlan_static {
             state.static_ip = st.clone();
         }
+        state.lock_skin = self.lock.clone().sanitized();
         if (0.0..=1.0).contains(&self.lock_blur) {
             state.lock_blur = self.lock_blur;
         }

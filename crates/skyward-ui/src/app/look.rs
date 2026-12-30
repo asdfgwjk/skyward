@@ -44,6 +44,7 @@ mod tests {
             (Screen::Serve, Field::ServeDir),
             (Screen::Fetch, Field::FetchUrl),
             (Screen::Modules, Field::ModulesSearch),
+            (Screen::LockOwner, Field::LockOwner),
         ] {
             let mut app = App::new(screen, W, H, PPD);
             let frame = app.frame(&f, &i);
@@ -943,5 +944,47 @@ mod tests {
     }
 
 
+
+
+    #[test]
+    fn the_lock_editor_opens_from_settings_and_keeps_the_choices_it_makes() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::LockSettings));
+        assert_eq!(app.screen(), Screen::LockSettings);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::LockClock(1)), "the clock styles are offered");
+        assert!(frame.hits.iter().any(|h| h.action == Action::LockTab(3)), "all four tabs are offered");
+        assert!(frame.hits.iter().any(|h| h.action == Action::Slider(Slider::LockClockSize)), "the clock size is adjustable");
+        tap(&mut app, &f, &i, Action::LockClock(1));
+        tap(&mut app, &f, &i, Action::LockClockPlace(2));
+        assert_eq!((app.state.lock_skin.clock, app.state.lock_skin.clock_placement), (1, 2));
+        tap(&mut app, &f, &i, Action::LockTab(1));
+        assert_eq!(app.state.lock_tab, 1);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::LockDateStyle(4)), "the date styles are offered");
+        tap(&mut app, &f, &i, Action::LockDateStyle(3));
+        tap(&mut app, &f, &i, Action::LockDatePlace(1));
+        assert_eq!((app.state.lock_skin.date_style, app.state.lock_skin.date_placement), (3, 1));
+        tap(&mut app, &f, &i, Action::LockTab(2));
+        assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::OpenWallpaper), "the wallpaper can be chosen");
+        tap(&mut app, &f, &i, Action::LockTab(3));
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|h| h.action == Action::Toggle(Switch::LockAod)), "the always-on clock is offered");
+        assert!(frame.hits.iter().any(|h| h.action == Action::Open(Screen::LockOwner)), "the owner text has its page");
+        tap(&mut app, &f, &i, Action::Toggle(Switch::LockAod));
+        assert!(app.state.lock_skin.aod);
+        assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Slider(Slider::LockAodBrightness)), "the AOD brightness is offered");
+        tap(&mut app, &f, &i, Action::Open(Screen::LockOwner));
+        assert_eq!(app.screen(), Screen::LockOwner);
+        tap(&mut app, &f, &i, Action::TypeInto(Field::LockOwner));
+        type_text(&mut app, &f, &i, "sky");
+        assert_eq!(app.state.lock_skin.owner, "sky");
+        let kept = app.settings();
+        assert_eq!(kept.lock, app.state.lock_skin, "the lock skin is kept with the rest");
+        let mut back = State::default();
+        kept.apply(&mut back);
+        assert_eq!(back.lock_skin, app.state.lock_skin);
+    }
 
 }

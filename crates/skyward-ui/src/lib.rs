@@ -1,4 +1,5 @@
 pub mod app;
+pub mod lock;
 pub mod appicon;
 pub mod canvas;
 pub mod wallpaper;

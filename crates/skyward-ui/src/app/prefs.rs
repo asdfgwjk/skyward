@@ -8,6 +8,10 @@ use jiff::tz::TimeZone;
 /// The settings' sliders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slider {
+    /// The lock screen's clock, date and always-on brightness.
+    LockClockSize,
+    LockDateSize,
+    LockAodBrightness,
     /// The lock screen's backdrop's blur, adjusted on the wallpaper page.
     LockBlur,
     /// The chosen wallpaper's dimming, its zoom, and which part of it.
@@ -66,6 +70,8 @@ pub enum Switch {
     FollowSystemTheme,
     /// Dawn through the day and Obsidian at night.
     NightTheme,
+    /// Keep a dim clock on black while the screen is off.
+    LockAod,
     /// Fetch the latest KernelSU release for the next install.
     KernelSuOnline,
     /// Leave the backups in internal storage when it is wiped.
@@ -449,6 +455,9 @@ impl App {
             Slider::WallpaperPanX => self.state.wallpaper_pan_x,
             Slider::WallpaperPanY => self.state.wallpaper_pan_y,
             Slider::CardOpacity => (self.state.card_opacity - 0.2) / 0.8,
+            Slider::LockClockSize => (self.state.lock_skin.clock_size as f32 - 60.0) / 120.0,
+            Slider::LockDateSize => (self.state.lock_skin.date_size as f32 - 60.0) / 140.0,
+            Slider::LockAodBrightness => (self.state.lock_skin.aod_brightness as f32 - 1.0) / 99.0,
             Slider::BluetoothVolume => self.state.bluetooth_volume.unwrap_or(0.0),
         }
     }
@@ -466,6 +475,9 @@ impl App {
             Slider::WallpaperPanY => self.state.wallpaper_pan_y = level,
             Slider::WallpaperZoom => self.state.wallpaper_zoom = 1.0 + level * 3.0,
             Slider::CardOpacity => self.state.card_opacity = 0.2 + level * 0.8,
+            Slider::LockClockSize => self.state.lock_skin.clock_size = (60.0 + level * 120.0).round() as usize,
+            Slider::LockDateSize => self.state.lock_skin.date_size = (60.0 + level * 140.0).round() as usize,
+            Slider::LockAodBrightness => self.state.lock_skin.aod_brightness = (1.0 + level * 99.0).round() as usize,
             Slider::BluetoothVolume => {
                 if let Some(volume) = self.state.bluetooth_volume.as_mut() {
                     *volume = level;

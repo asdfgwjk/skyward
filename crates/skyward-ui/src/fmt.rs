@@ -664,6 +664,20 @@ pub fn date(l: Lang, unix: i64, zone: &TimeZone) -> String {
     day(l, d.year().into(), d.month().into(), d.day().into())
 }
 
+/// The lock screen's date, in the shape the editor chose: the whole day,
+/// the month and the day, the numbers alone, those stacked, or nothing.
+pub fn lock_date(l: Lang, unix: i64, zone: &TimeZone, style: usize) -> String {
+    let d = local(unix, zone);
+    let (year, month, day) = (d.year(), d.month(), d.day());
+    match style {
+        1 => format!("{} {}", l.pick(MONTHS[(month - 1) as usize]), day),
+        2 => format!("{year:04}-{month:02}-{day:02}"),
+        3 => format!("{year}\n{} {}", l.pick(MONTHS[(month - 1) as usize]), day),
+        4 => String::new(),
+        _ => crate::fmt::date(l, unix, zone),
+    }
+}
+
 /// When a list entry last changed, as the stock file manager tells it
 /// against `now`, when the folder was read: the time for today, month and
 /// day for a file from this year, and the whole date for a folder from this

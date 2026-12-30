@@ -197,6 +197,12 @@ pub enum Screen {
     /// The lock screen the recovery opens on: the time, the date, the
     /// battery, and a swipe up to the page that opens the data partition.
     Lock,
+    /// The AERA-style lock screen editor: its clock, date, wallpaper and
+    /// behaviour, under a preview.
+    LockSettings,
+    /// The owner's words, edited on a page of their own so the keyboard
+    /// has room.
+    LockOwner,
     /// The root the phone runs, and which one patches a new slot's boot.
     Root,
     /// KernelSU's page: what the phone runs, the KMI to write, and the
@@ -591,6 +597,21 @@ pub enum Action {
     HomeWallpaper(u8),
     /// Take the installed system's wallpaper again, dropping the chosen one.
     WallpaperSystem,
+    /// Choose the lock-screen editor's tab.
+    LockTab(usize),
+    /// Pick the lock clock's shape, position, colour or size.
+    LockClock(usize),
+    LockClockPlace(usize),
+    LockClockColour(usize),
+    LockClockRgb([u8; 3]),
+    /// Pick the lock date's style, colour or position.
+    LockDateStyle(usize),
+    LockDateColour(usize),
+    LockDatePlace(usize),
+    /// None or fade when the lock goes away.
+    LockAnimation(usize),
+    /// Put the lock editor's open tab back as it starts.
+    LockReset,
     /// Take the wallpaper at that place in the folder's list.
     WallpaperPick(usize),
     /// Turn the wallpaper page to another page of the pictures.
@@ -2182,6 +2203,8 @@ pub struct App {
     /// while other pages show.
     term: Option<Term>,
     display_on: bool,
+    /// The screen is off to ordinary work and shows the low always-on clock.
+    ambient: bool,
     /// When the screen was last touched or a key pressed; set on the first
     /// tick, so the time before the UI started does not count.
     active: Option<u64>,
@@ -2346,6 +2369,7 @@ impl App {
             glow: None,
             term: None,
             display_on: true,
+            ambient: false,
             active: None,
             woke_at: None,
             bright: full_brightness(),

@@ -114,6 +114,10 @@ pub struct State {
     pub follow_system_theme: bool,
     /// Dawn through the day and Obsidian at night, by the clock's zone.
     pub night_theme: bool,
+    /// The look of the lock screen: clock, date, owner and the always-on clock.
+    pub lock_skin: crate::lock::LockSkin,
+    /// The lock-screen editor's tab, for this run only.
+    pub lock_tab: usize,
     /// Wallpaper behind the home page: 0 none, 1 ridge, 2 orbit, 3 dots.
     pub wallpaper: u8,
     /// The installed system's dark mode, once the data partition is open
@@ -599,6 +603,8 @@ impl Default for State {
             theme: crate::theme::ThemeKind::Dawn,
             follow_system_theme: false,
             night_theme: false,
+            lock_skin: crate::lock::LockSkin::default(),
+            lock_tab: 0,
             wallpaper: 0,
             system_dark: None,
             serve: Serving::Off,

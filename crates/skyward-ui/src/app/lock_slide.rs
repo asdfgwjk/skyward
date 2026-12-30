@@ -135,26 +135,11 @@ impl App {
         out.put(&frame.canvas, -(self.lock_away.round() as i32));
         self.height = m.h as f32;
         self.frame = Some(frame);
-        // The status bar stays with the lock, as the phone's own lock screen
-        // keeps it: white over a picture, the page's own ink otherwise.
-        let wallpaper = self.state.wallpaper_file.is_some();
-        let ink = if wallpaper {
-            Rgba::rgb(0xff, 0xff, 0xff)
-        } else {
-            t.pal.status
-        };
-        // The battery's own inks follow the picture too: the stock bar draws
-        // it light over a wallpaper, and dark on the page's own colour.
-        let status_theme = if wallpaper {
-            Theme::of(
-                crate::theme::ThemeKind::Obsidian,
-                t.m.w,
-                t.m.h,
-                t.m.px_per_dp,
-            )
-        } else {
-            t
-        };
+        // The lock's ground is dark whether it is a picture, the main
+        // wallpaper or plain, so the status bar keeps the light ink the
+        // phone's own lock screen uses.
+        let ink = Rgba::rgb(0xff, 0xff, 0xff);
+        let status_theme = Theme::of(crate::theme::ThemeKind::Obsidian, t.m.w, t.m.h, t.m.px_per_dp);
         widgets::status_bar(out, &status_theme, f, &self.bar(clock, info), ink);
         let _ = now;
     }

@@ -88,6 +88,8 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::SkywardUpdate
         | Screen::Wallpaper
         | Screen::HomeWallpaper
+        | Screen::LockSettings
+        | Screen::LockOwner
         | Screen::Theme => Some(Screen::Settings),
         Screen::Reboot => Some(Screen::Reboot),
         Screen::Home

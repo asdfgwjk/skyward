@@ -3063,7 +3063,8 @@ impl<'a> Pages<'a> {
     /// USB port, whose adb and file transfer stay up.
     fn may_sleep(&self) -> Result<bool> {
         let systems_busy = self.systems_worker.as_ref().is_some_and(systems::Worker::busy);
-        let busy = self.installer.is_some()
+        let busy = self.app.ambient()
+            || self.installer.is_some()
             || self.eraser.is_some()
             || self.worker.is_some()
             || self.relabeler.is_some()

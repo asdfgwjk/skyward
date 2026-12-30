@@ -43,6 +43,8 @@ pub enum Field {
     FetchUrl,
     /// The search typed on the module page.
     ModulesSearch,
+    /// The owner's words on the lock screen.
+    LockOwner,
 }
 
 impl crate::settings::StaticV4 {

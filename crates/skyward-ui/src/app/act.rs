@@ -167,6 +167,7 @@ impl App {
                         self.state.module_at = None;
                     }
                     Screen::Root => self.state.root_patch_armed = false,
+                    Screen::LockSettings => self.state.lock_tab = 0,
                     _ => {}
                 }
                 if s == Screen::Search && self.screen() == Screen::Home {
@@ -323,6 +324,7 @@ impl App {
                     Switch::KeepBackups => &mut self.state.keep_backups,
                     Switch::FollowSystemTheme => &mut self.state.follow_system_theme,
                     Switch::NightTheme => &mut self.state.night_theme,
+                    Switch::LockAod => &mut self.state.lock_skin.aod,
                     Switch::KeepSystems => &mut self.state.keep_systems,
                     Switch::Wlan | Switch::Bluetooth | Switch::SystemTimeZone => {
                         unreachable!("the switch is turned above")
@@ -877,6 +879,86 @@ impl App {
                     self.state.kernel_su_channel = at;
                     self.refresh();
                 }
+            }
+            Action::LockTab(tab) => {
+                if tab < 4 {
+                    self.state.lock_tab = tab;
+                    self.refresh();
+                }
+                return Vec::new();
+            }
+            Action::LockClock(style) => {
+                self.state.lock_skin.clock = style.min(2);
+                self.refresh();
+                return Vec::new();
+            }
+            Action::LockClockPlace(place) => {
+                self.state.lock_skin.clock_placement = place.min(2);
+                self.refresh();
+                return Vec::new();
+            }
+            Action::LockClockColour(colour) => {
+                self.state.lock_skin.clock_colour = colour.min(2);
+                self.refresh();
+                return Vec::new();
+            }
+            Action::LockClockRgb(rgb) => {
+                self.state.lock_skin.clock_rgb = rgb;
+                self.state.lock_skin.clock_colour = 2;
+                self.refresh();
+                return Vec::new();
+            }
+            Action::LockDateStyle(style) => {
+                self.state.lock_skin.date_style = style.min(4);
+                self.refresh();
+                return Vec::new();
+            }
+            Action::LockDateColour(colour) => {
+                self.state.lock_skin.date_colour = colour.min(2);
+                self.refresh();
+                return Vec::new();
+            }
+            Action::LockDatePlace(place) => {
+                self.state.lock_skin.date_placement = place.min(2);
+                self.refresh();
+                return Vec::new();
+            }
+            Action::LockAnimation(animation) => {
+                self.state.lock_skin.animation = animation.min(1);
+                self.refresh();
+                return Vec::new();
+            }
+            Action::LockReset => {
+                let defaults = crate::lock::LockSkin::default();
+                match self.state.lock_tab {
+                    0 => {
+                        let (clock, placement, size, colour, rgb) =
+                            (defaults.clock, defaults.clock_placement, defaults.clock_size, defaults.clock_colour, defaults.clock_rgb);
+                        let skin = &mut self.state.lock_skin;
+                        (skin.clock, skin.clock_placement, skin.clock_size, skin.clock_colour, skin.clock_rgb) =
+                            (clock, placement, size, colour, rgb);
+                    }
+                    1 => {
+                        let skin = &mut self.state.lock_skin;
+                        (skin.date_style, skin.date_size, skin.date_colour, skin.date_placement) =
+                            (defaults.date_style, defaults.date_size, defaults.date_colour, defaults.date_placement);
+                    }
+                    2 => {
+                        self.state.wallpaper_file = None;
+                        self.state.wallpaper_dim = 0.35;
+                        self.state.wallpaper_zoom = 1.0;
+                        self.state.wallpaper_pan_x = 0.5;
+                        self.state.wallpaper_pan_y = 0.5;
+                        self.state.lock_blur = 0.0;
+                    }
+                    _ => {
+                        let skin = &mut self.state.lock_skin;
+                        (skin.aod, skin.aod_brightness, skin.owner, skin.animation) =
+                            (defaults.aod, defaults.aod_brightness, defaults.owner, defaults.animation);
+                    }
+                }
+                self.refresh();
+                return Vec::new();
             }
             Action::PickRootProvider(at) => {
                 if at < 4 {
@@ -1549,7 +1631,9 @@ impl App {
                     Screen::Wallpaper
                     | Screen::Serve
                     | Screen::Fetch
-                    | Screen::Modules => {
+                    | Screen::Modules
+                    | Screen::LockSettings
+                    | Screen::LockOwner => {
                         self.state.typing = true;
                         self.state.caret = self.typing().chars().count();
                         // The keypad is drawn at the foot of the screen
@@ -1946,7 +2030,8 @@ impl App {
                     | Field::WallpaperDir
                     | Field::ServeDir
                     | Field::FetchUrl
-                    | Field::ModulesSearch => {
+                    | Field::ModulesSearch
+                    | Field::LockOwner => {
                         unreachable!("the network page has no address field")
                     }
                 }
@@ -1955,12 +2040,13 @@ impl App {
             Screen::Serve => &mut self.state.serve_dir,
             Screen::Fetch => &mut self.state.fetch_url,
             Screen::Modules => &mut self.state.modules_search,
+            Screen::LockSettings | Screen::LockOwner => &mut self.state.lock_skin.owner,
             Screen::WlanStatic => match self.state.static_field {
                 Field::Address => &mut self.state.static_ip.address,
                 Field::Mask => &mut self.state.static_ip.mask,
                 Field::Gateway => &mut self.state.static_ip.gateway,
                 Field::Dns => &mut self.state.static_ip.dns,
-                Field::Name | Field::Password | Field::WallpaperDir | Field::ServeDir | Field::FetchUrl | Field::ModulesSearch => {
+                Field::Name | Field::Password | Field::WallpaperDir | Field::ServeDir | Field::FetchUrl | Field::ModulesSearch | Field::LockOwner => {
                     unreachable!("the address page has no name or password")
                 }
             },
@@ -2214,6 +2300,12 @@ impl App {
                     self.state.wallpaper_dir = self.state.wallpaper_dir.trim().to_string();
                     self.refresh();
                     return vec![Effect::ReadWallpaper];
+                }
+                // The owner text is kept as it is typed; Enter only puts
+                // the keyboard away.
+                Screen::LockOwner => {
+                    self.state.typing = false;
+                    self.refresh();
                 }
                 // The address page's keyboard takes the address; a field
                 // that is wrong keeps the page up and points at it.

@@ -368,6 +368,13 @@ impl App {
     ) {
         self.state.anim = now;
         self.settle_theme();
+        if self.ambient {
+            self.compose_ambient(out, f);
+            self.frame = None;
+            self.height = self.theme().m.h as f32;
+            self.record_hits = None;
+            return;
+        }
         let charge = self.charging.as_ref().map_or(0.0, |c| c.shown.level(now));
         if charge < 1.0 {
             self.compose_page(out, f, info, clock, now);
@@ -467,6 +474,14 @@ impl App {
         let dot_hit = Rect::new(dot.0 - m.dp(16.0), y, m.dp(32.0), ph);
         let stop_hit = Rect::new(stop.0 - m.dp(16.0), y, m.dp(32.0), ph);
         self.record_hits = Some((body, dot_hit, stop_hit));
+    }
+
+    /// The always-on clock: the page's clock and date at low light, on
+    /// black, with no page furniture or lock hint.
+    fn compose_ambient(&mut self, out: &mut Canvas, f: &Fonts) {
+        let t = self.theme();
+        out.fill_rect(0.0, 0.0, t.m.w as f32, t.m.h as f32, Rgba::rgb(0, 0, 0));
+        crate::pages::lock_face(out, &t, f, &self.state, self.state.lang, t.m.w, t.m.h, 1.0, true);
     }
 
     /// The charging screen, `level` of the way over the page drawn on `out`.

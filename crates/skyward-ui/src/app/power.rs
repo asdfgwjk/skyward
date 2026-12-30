@@ -8,10 +8,20 @@ impl App {
         self.display_on
     }
 
+    /// Whether the screen is dark to ordinary work and showing the low
+    /// always-on clock instead.
+    pub fn ambient(&self) -> bool {
+        self.ambient
+    }
+
     /// The backlight at `now`: off, or this share of the brightness at the
     /// slider's top, which holds as the content goes dark after the panel
     /// is told to go off.
     pub fn panel(&self, now: u64) -> Option<f32> {
+        if self.ambient {
+            let level = self.state.lock_skin.aod_brightness as f32 / 100.0;
+            return Some((self.state.brightness * level).max(0.02));
+        }
         if !self.display_on {
             return self.darkening.filter(|_| self.curtain.level(now) > 0.0);
         }
@@ -49,6 +59,7 @@ impl App {
     pub(super) fn wake(&mut self, now: u64) {
         if !self.display_on {
             self.display_on = true;
+            self.ambient = false;
             self.dirty = true;
             self.darkening = None;
             self.curtain.set(true, now);
@@ -112,7 +123,9 @@ impl App {
     /// now, then the panel goes off. A finger on the glass lets go of what
     /// it held, and the page stops where it is.
     pub(super) fn sleep(&mut self, now: u64) {
-        self.darkening = self.panel(now);
+        let ambient = self.state.lock_skin.aod;
+        self.ambient = ambient;
+        self.darkening = if ambient { None } else { self.panel(now) };
         self.curtain.set(false, now);
         self.display_on = false;
         self.power_menu = None;
@@ -147,6 +160,9 @@ impl App {
             sp.stop_motion();
         }
         self.end_turn();
+        if ambient {
+            self.dirty = true;
+        }
     }
 
     /// A page sliding over another comes to rest at once.
@@ -697,4 +713,25 @@ mod tests {
         assert!(!app.display_on());
         assert_eq!(app.state.install, Install::Idle);
     }
+
+    #[test]
+    fn the_always_on_clock_keeps_the_panel_dim_and_the_power_key_wakes_the_lock() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.state.lock_skin.aod = true;
+        app.state.lock_skin.aod_brightness = 30;
+        app.tick(0);
+        press(&mut app, Key::Power, 1000);
+        assert!(!app.display_on());
+        assert!(app.ambient(), "the panel stays lit as the always-on clock");
+        let level = app.panel(2000).expect("an always-on panel");
+        assert!(level > 0.0 && level < app.state.brightness, "the always-on clock is dim");
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 2000);
+        assert!(app.key(Key::Power, 3000).is_empty());
+        assert!(app.display_on());
+        assert!(!app.ambient(), "the power key leaves the always-on clock");
+        assert_eq!(app.screen(), Screen::Lock, "and brings the lock screen");
+    }
+
 }

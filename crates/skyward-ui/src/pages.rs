@@ -247,6 +247,8 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::FilesOtg => files_otg(cx),
         Screen::Record => record(cx),
         Screen::Lock => lock(cx),
+        Screen::LockSettings => lock_settings(cx),
+        Screen::LockOwner => lock_owner(cx),
         Screen::Root => root(cx),
         Screen::KernelSu => kernel_su(cx),
         Screen::KernelSuKmi => kernel_su_kmi(cx),
@@ -3207,6 +3209,9 @@ pub fn theme_page(cx: &Ctx) -> Frame {
         _ => texts::home_wallpaper::NONE,
     };
     let rows = [
+        Row::new(l.among("锁屏", "鎖屏", "Lock screen"))
+            .subtitle(l.among("时钟、日期、壁纸和行为", "時鐘、日期、桌布和行為", "Clock, date, wallpaper and behaviour"))
+            .trail(Trail::Arrow),
         Row::new(l.pick(texts::page::HOME_WALLPAPER)).trail(Trail::Value(l.pick(wall))),
         Row::new(l.among("跟随系统", "跟隨系統", "Follow system"))
             .subtitle(l.among(
@@ -3227,6 +3232,7 @@ pub fn theme_page(cx: &Ctx) -> Frame {
     out.extend(hits(
         &list.rows,
         &[
+            Action::Open(Screen::LockSettings),
             Action::Open(Screen::HomeWallpaper),
             Action::Toggle(Switch::FollowSystemTheme),
             Action::Toggle(Switch::NightTheme),
@@ -3255,7 +3261,7 @@ fn systems_value(cx: &Ctx) -> Option<String> {
 /// One row of the Root manager's choices: equal-width pills filling the
 /// page, the chosen one outlined in the accent. Returns where the next
 /// section starts and the touch targets.
-fn root_chips(c: &mut Canvas, t: &Theme, f: &Fonts, y: f32, labels: &[String], selected: Option<usize>, actions: &[Action]) -> (f32, Vec<Hit>) {
+fn choice_chips(c: &mut Canvas, t: &Theme, f: &Fonts, y: f32, labels: &[String], selected: Option<usize>, actions: &[Action]) -> (f32, Vec<Hit>) {
     let m = &t.m;
     if labels.is_empty() {
         return (y, Vec::new());
@@ -3309,8 +3315,6 @@ pub fn root(cx: &Ctx) -> Frame {
         .iter()
         .position(|channel| *channel == s.root_provider)
         .unwrap_or(3);
-    let mut selected_letter = String::new();
-    let mut patched = false;
     if let Some(st) = status {
         let kernel = i.kernel.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
         let target_kmi = picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
@@ -3325,11 +3329,11 @@ pub fn root(cx: &Ctx) -> Frame {
         y = widgets::section(&mut c, t, f, y, l.among("根提供者", "根提供者", "Root provider"));
         let labels: Vec<String> = provider_names.iter().map(|name| (*name).to_string()).collect();
         let actions: Vec<Action> = provider_channels.iter().map(|channel| Action::PickRootProvider(*channel)).collect();
-        let (next, chip_hits) = root_chips(&mut c, t, f, y, &labels, Some(selected_provider), &actions);
+        let (next, chip_hits) = choice_chips(&mut c, t, f, y, &labels, Some(selected_provider), &actions);
         out.extend(chip_hits);
         y = next;
 
-        selected_letter = s
+        let selected_letter = s
             .root_slot
             .map(|slot| slot.letter().to_string())
             .or_else(|| st.slot.clone())
@@ -3343,7 +3347,7 @@ pub fn root(cx: &Ctx) -> Frame {
                 .collect();
             let selected = st.slots.iter().position(|slot| slot.slot == selected_letter);
             let actions: Vec<Action> = (0..st.slots.len()).map(Action::PickRootSlot).collect();
-            let (next, chip_hits) = root_chips(&mut c, t, f, y, &labels, selected, &actions);
+            let (next, chip_hits) = choice_chips(&mut c, t, f, y, &labels, selected, &actions);
             out.extend(chip_hits);
             y = next;
         }
@@ -3354,7 +3358,7 @@ pub fn root(cx: &Ctx) -> Frame {
             .or_else(|| picked.map(|k| k.target.clone()))
             .unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
         let boot = slot_row.and_then(|slot| slot.boot).or(st.boot);
-        patched = matches!(boot, Some(BootKind::KernelSu));
+        let patched = matches!(boot, Some(BootKind::KernelSu));
         let state = match boot {
             Some(BootKind::KernelSu) => l.among("已修补", "已修補", "Patched").to_string(),
             Some(BootKind::Magisk) => l.among("已检测到 Magisk", "已偵測到 Magisk", "Magisk detected").to_string(),
@@ -4076,55 +4080,214 @@ pub fn module_info(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, y), out, l.pick(texts::modules::TITLE), top)
 }
 
+/// The colour the lock screen's clock takes.
+fn lock_clock_colour(t: &Theme, skin: &crate::lock::LockSkin) -> Rgba {
+    match skin.clock_colour {
+        0 => t.pal.accent,
+        1 => Rgba::rgb(0xff, 0xff, 0xff),
+        _ => Rgba::rgb(skin.clock_rgb[0], skin.clock_rgb[1], skin.clock_rgb[2]),
+    }
+}
+
+/// The colour the lock screen's date takes.
+fn lock_date_colour(t: &Theme, skin: &crate::lock::LockSkin, clock: Rgba) -> Rgba {
+    match skin.date_colour {
+        0 => Rgba::rgb(0xff, 0xff, 0xff),
+        1 => clock,
+        _ => t.pal.accent,
+    }
+}
+
+/// The lock screen's ground: the picture chosen for it, else the main
+/// wallpaper, else a dark ground so the clock reads whatever the page
+/// theme is.
+fn lock_backdrop(c: &mut Canvas, t: &Theme, s: &State, w: u32, h: u32, scale: f32) {
+    if let Some(bg) = crate::wallpaper::backdrop(
+        s.wallpaper_file.as_deref(),
+        w,
+        h,
+        s.lock_blur,
+        s.wallpaper_dim,
+        s.wallpaper_zoom,
+        s.wallpaper_pan_x,
+        s.wallpaper_pan_y,
+        Rgba::rgb(0x0b, 0x0b, 0x0d),
+    ) {
+        c.blit_at(&bg, 0, 0);
+        return;
+    }
+    if s.wallpaper != 0 {
+        let scaled = Theme::of(s.theme, w, h, t.m.px_per_dp * scale);
+        paint_wallpaper(c, &scaled, s.wallpaper);
+        if s.wallpaper_dim > 0.0 {
+            let keep = 1.0 - s.wallpaper_dim.clamp(0.0, 1.0);
+            for px in c.data.as_chunks_mut::<4>().0 {
+                for channel in &mut px[..3] {
+                    *channel = (*channel as f32 * keep).round() as u8;
+                }
+            }
+        }
+        return;
+    }
+    c.fill_rect(0.0, 0.0, w as f32, h as f32, Rgba::rgb(0x0b, 0x0b, 0x0d));
+}
+
+/// The lock screen's clock, date and owner, on a ground already painted.
+/// `scale` is how much smaller than the phone this face is, so the same
+/// code draws both the screen and the editor's little preview.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lock_face(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang, w: u32, h: u32, scale: f32, ambient: bool) {
+    let m = &t.m;
+    let skin = &s.lock_skin;
+    let zone = s.zone();
+    let clock = fmt::clock(s.now, zone);
+    let clock_colour = lock_clock_colour(t, skin);
+    let date_colour = lock_date_colour(t, skin, clock_colour);
+    let ink = |colour: Rgba| if ambient { colour.with_alpha(145) } else { colour };
+    let (clock_colour, date_colour) = (ink(clock_colour), ink(date_colour));
+    let (w_f, h_f) = (w as f32, h as f32);
+    let centre = w_f / 2.0;
+    let max_w = w_f - m.dp(28.0) * scale;
+    let clock_size = skin.clock_size as f32 / 100.0;
+    let clock_px = m.title_px * 2.4 * clock_size * scale;
+    let analog_d = (m.dp(200.0) * clock_size * scale).min(max_w);
+    let clock_h = match skin.clock {
+        1 => analog_d,
+        2 => clock_px * 0.78 * 2.0,
+        _ => clock_px,
+    };
+    let date = fmt::lock_date(l, s.now, zone, skin.date_style);
+    let date_px = m.sub_px * 1.25 * (skin.date_size as f32 / 100.0) * scale;
+    let date_lines = if date.is_empty() { 0 } else { date.lines().count() };
+    let date_h = date_px * 1.32 * date_lines as f32;
+    let show_date = !date.is_empty();
+    let owner = if ambient { "" } else { skin.owner.as_str() };
+    let owner_px = m.sub_px * 1.05 * scale;
+    let owner_h = if owner.is_empty() { 0.0 } else { owner_px * 1.3 };
+    let gap = m.dp(10.0) * scale;
+    let date_in_group = show_date && skin.date_placement != 2;
+    let mut group_h = clock_h;
+    if date_in_group {
+        group_h += gap + date_h;
+    }
+    if skin.date_placement == 1 && date_in_group {
+        group_h += gap;
+    }
+    if owner_h > 0.0 {
+        group_h += gap + owner_h;
+    }
+    let min_top = m.dp(90.0) * scale;
+    let mut hint_reserve = m.dp(150.0) * scale;
+    if show_date && skin.date_placement == 2 {
+        hint_reserve += date_h + gap;
+    }
+    let max_top = (h_f - hint_reserve - group_h).max(min_top);
+    let mut y = match skin.clock_placement {
+        1 => ((h_f - group_h) / 2.0).clamp(min_top, max_top),
+        2 => max_top,
+        _ => min_top,
+    };
+    let draw_date = |c: &mut Canvas, y: f32| -> f32 {
+        if date.is_empty() {
+            return y;
+        }
+        let mut at = y;
+        for line in date.lines() {
+            c.text_center_in(&f.body, line, centre, at + date_px * 0.66, date_px, date_colour, max_w);
+            at += date_px * 1.32;
+        }
+        at
+    };
+    if skin.date_placement == 1 && date_in_group {
+        y = draw_date(c, y) + gap;
+    }
+    match skin.clock {
+        1 => {
+            let (cx, cy, r) = (centre, y + analog_d / 2.0, analog_d / 2.0);
+            let stroke = (m.dp(2.0) * scale).max(1.0);
+            c.stroke_circle(cx, cy, r * 0.94, stroke, clock_colour);
+            for i in 0..60 {
+                let a = i as f32 * std::f32::consts::TAU / 60.0;
+                let (inner, outer) = if i % 5 == 0 { (0.80, 0.90) } else { (0.86, 0.90) };
+                c.line(cx + a.cos() * r * inner, cy + a.sin() * r * inner, cx + a.cos() * r * outer, cy + a.sin() * r * outer, if i % 5 == 0 { stroke * 1.4 } else { stroke * 0.7 }, clock_colour);
+            }
+            let parts: Vec<&str> = clock.split(':').collect();
+            let hour: f32 = parts.first().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+            let minute: f32 = parts.get(1).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+            let hour_a = (hour % 12.0 + minute / 60.0) / 12.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let minute_a = minute / 60.0 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            c.line(cx, cy, cx + hour_a.cos() * r * 0.46, cy + hour_a.sin() * r * 0.46, (m.dp(5.0) * scale).max(1.0), clock_colour);
+            c.line(cx, cy, cx + minute_a.cos() * r * 0.66, cy + minute_a.sin() * r * 0.66, (m.dp(3.4) * scale).max(1.0), clock_colour);
+            c.fill_circle(cx, cy, (m.dp(4.0) * scale).max(1.0), clock_colour);
+        }
+        2 => {
+            let parts: Vec<&str> = clock.split(':').collect();
+            let hour = parts.first().copied().unwrap_or("00");
+            let minute = parts.get(1).copied().unwrap_or("00");
+            let line_px = clock_px * 0.78;
+            let line_h = line_px * 1.0;
+            c.text_center_in(&f.title, hour, centre, y + line_h / 2.0, line_px, clock_colour, max_w);
+            c.text_center_in(&f.title, minute, centre, y + line_h + line_h / 2.0, line_px, clock_colour, max_w);
+        }
+        _ => {
+            c.text_center_in(&f.title, &clock, centre, y + clock_px * 0.5, clock_px, clock_colour, max_w);
+        }
+    }
+    y += clock_h;
+    if date_in_group {
+        y += gap;
+        if skin.date_placement == 0 {
+            y = draw_date(c, y);
+        }
+    }
+    if owner_h > 0.0 {
+        y += gap;
+        let owner_colour = if ambient { Rgba::rgb(0xff, 0xff, 0xff).with_alpha(145) } else { Rgba::rgb(0xff, 0xff, 0xff) };
+        c.text_center_in(&f.body, owner, centre, y + owner_px * 0.65, owner_px, owner_colour, max_w);
+    }
+    if show_date && skin.date_placement == 2 {
+        let date_y = h_f - m.dp(150.0) * scale - date_h;
+        draw_date(c, date_y);
+    }
+}
+
+/// The lock screen editor's little phone: the same face as the screen,
+/// drawn small, with the bar that brings the lock away under it.
+fn lock_preview(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang, top: f32) -> f32 {
+    let m = &t.m;
+    let (pw, ph) = (m.dp(152.0), m.dp(300.0));
+    let (px_w, px_h) = (pw.round() as u32, ph.round() as u32);
+    let scale = px_w as f32 / m.w as f32;
+    let mut pv = Canvas::new(px_w, px_h);
+    lock_backdrop(&mut pv, t, s, px_w, px_h, scale);
+    lock_face(&mut pv, t, f, s, l, px_w, px_h, scale, false);
+    let bar_w = px_w as f32 * 0.55;
+    let bar_h = (px_w as f32 * 0.045).max(3.0);
+    let (bx, by) = ((px_w as f32 - bar_w) / 2.0, px_h as f32 - bar_h - px_w as f32 * 0.10);
+    pv.fill_round_rect(bx, by, bar_w, bar_h, bar_h / 2.0, Rgba::rgb(0x20, 0x23, 0x28).with_alpha(0xd8));
+    pv.fill_circle(bx + bar_h / 2.0, by + bar_h / 2.0, bar_h / 2.0, t.pal.accent);
+    let x = (m.w as f32 - pw) / 2.0;
+    c.shadow_round_rect(x, top + m.dp(6.0), pw, ph, m.dp(22.0), m.dp(8.0), Rgba::rgb(0, 0, 0).with_alpha(38));
+    c.paint_picture_round_in(&pv, x, top, pw, ph, m.dp(22.0));
+    top + ph + m.card_gap
+}
+
 /// The lock screen: the time and the date, what the battery is doing, and a
 /// swipe up to the page that opens the data partition. Drawn as the phone's
 /// own lock screens are, without the page title.
 pub fn lock(cx: &Ctx) -> Frame {
-    let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let m = &t.m;
-    // The wallpaper the installed system keeps, blurred as the wallpaper page
-    // asks, under the clock; without one the page is painted plain.
-    let photo = crate::wallpaper::backdrop(s.wallpaper_file.as_deref(), m.w, m.h, s.lock_blur, s.wallpaper_dim, s.wallpaper_zoom, s.wallpaper_pan_x, s.wallpaper_pan_y, t.pal.bg);
-    let on_photo = photo.is_some();
-    let mut c = match photo {
-        Some(mut bg) => {
-            // Darkened, so the clock stays white on it.
-            for pixel in bg.data.as_chunks_mut::<4>().0 {
-                pixel[0] = (pixel[0] as u16 * 3 / 4) as u8;
-                pixel[1] = (pixel[1] as u16 * 3 / 4) as u8;
-                pixel[2] = (pixel[2] as u16 * 3 / 4) as u8;
-            }
-            bg
-        }
-        None => page(cx),
-    };
-    let (ink, dim) = if on_photo { (Rgba::rgb(0xff, 0xff, 0xff), Rgba::rgb(0xe8, 0xe8, 0xe8)) } else { (t.pal.text, t.pal.subtitle) };
+    let mut c = page(cx);
+    lock_backdrop(&mut c, t, s, m.w, m.h, 1.0);
+    lock_face(&mut c, t, f, s, l, m.w, m.h, 1.0, false);
     let mut out = Vec::new();
-    let zone = s.zone();
     let w = m.w as f32;
-    // The lock, over the clock as the phone's own shows it.
-    let lock_y = m.content_top + m.dp(26.0);
-    icons::glyph(&mut c, Icon::Lock, w / 2.0, lock_y + m.dp(14.0), m.dp(24.0), ink);
-    // The time, large, in the middle.
-    let clock = fmt::clock(s.now, zone);
-    let clock_px = m.title_px * 2.4;
-    let cy = m.h as f32 * 0.42;
-    c.text_center(&f.title, &clock, w / 2.0, cy, clock_px, ink);
-    let date = fmt::date(l, s.now, zone);
-    c.text_center(&f.body, &date, w / 2.0, cy + clock_px * 0.85, m.sub_px * 1.25, dim);
-    // What the battery is doing under the date.
-    if let Some(battery) = &i.battery {
-        let line = match battery.plugged {
-            true => format!("{}% · {}", battery.level, fmt::charge(l, battery.charge)),
-            false => format!("{}%", battery.level),
-        };
-        c.text_center(&f.body, &line, w / 2.0, cy + clock_px * 0.85 + m.sub_px * 1.9, m.sub_px * 1.1, dim);
-    }
     // The swipe up, at the bottom, and the way it takes.
     let hint = l.pick(texts::page::SWIPE_UP_UNLOCK);
     let hy = m.h as f32 - m.dp(90.0);
     let hw = c.text_width(&f.body, hint, m.sub_px * 1.1);
-    c.text_center(&f.body, hint, w / 2.0, hy, m.sub_px * 1.1, dim);
+    c.text_center(&f.body, hint, w / 2.0, hy, m.sub_px * 1.1, Rgba::rgb(0xe8, 0xe8, 0xe8));
     out.push(Hit { rect: Rect::new(w / 2.0 - hw / 2.0 - m.dp(24.0), hy - m.dp(30.0), hw + m.dp(48.0), m.dp(60.0)), action: Action::Back });
     Frame { back: false, header: false, ..Frame::new(t, c, out, l.pick(texts::page::SWIPE_UP_UNLOCK), m.content_top) }
 }
@@ -4425,6 +4588,227 @@ pub fn control(cx: &Ctx) -> Frame {
     Frame { back: false, header: false, sheet, notice_rect, ..Frame::new(t, c.crop_height(end), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 
+/// The AERA-style lock screen editor: a preview, four tabs, and the
+/// settings the tab in hand shows.
+pub fn lock_settings(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = long_page(cx);
+    let top = m.content_top;
+    let mut out = Vec::new();
+    let mut y = top;
+
+    // The way back to the theme engine, as the phone's own lock editor has.
+    let engine = l.among("主题引擎", "主題引擎", "Theme engine");
+    let engine_px = m.sub_px * 1.05;
+    let engine_w = c.text_width(&f.heading, engine, engine_px) + m.dp(46.0);
+    let engine_h = m.dp(40.0);
+    let engine_x = m.w as f32 - m.margin - engine_w;
+    c.shadow_round_rect(engine_x, y + m.dp(3.0), engine_w, engine_h, engine_h / 2.0, m.dp(6.0), Rgba::rgb(0, 0, 0).with_alpha(22));
+    c.fill_round_rect(engine_x, y, engine_w, engine_h, engine_h / 2.0, t.pal.card);
+    let (cx0, cy0) = (engine_x + m.dp(19.0), y + engine_h / 2.0);
+    c.line(cx0 + m.dp(3.0), cy0 - m.dp(6.0), cx0, cy0, m.dp(2.0), t.pal.accent);
+    c.line(cx0, cy0, cx0 + m.dp(3.0), cy0 + m.dp(6.0), m.dp(2.0), t.pal.accent);
+    c.text_vc(&f.heading, engine, engine_x + m.dp(29.0), cy0, engine_px, t.pal.accent, None);
+    out.push(Hit { rect: Rect::new(engine_x, y, engine_w, engine_h), action: Action::Open(Screen::Theme) });
+    y += engine_h + m.card_gap;
+
+    y = lock_preview(&mut c, t, f, s, l, y);
+
+    let tab_names = [
+        l.among("时钟", "時鐘", "Clock"),
+        l.among("日期", "日期", "Date"),
+        l.among("壁纸", "桌布", "Wallpaper"),
+        l.among("行为", "行為", "Behaviour"),
+    ];
+    let tabs: Vec<String> = tab_names.iter().map(|name| (*name).to_string()).collect();
+    let tab_actions: Vec<Action> = (0..4).map(Action::LockTab).collect();
+    let (next, tab_hits) = choice_chips(&mut c, t, f, y, &tabs, Some(s.lock_tab.min(3)), &tab_actions);
+    out.extend(tab_hits);
+    y = next;
+
+    match s.lock_tab.min(3) {
+        0 => {
+            y = widgets::section(&mut c, t, f, y, l.among("时钟样式", "時鐘樣式", "Clock style"));
+            let labels: Vec<String> = [l.among("经典", "經典", "Classic"), l.among("指针", "指針", "Analogue"), l.among("上下排列", "上下排列", "Stacked")]
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect();
+            let actions: Vec<Action> = (0..3).map(Action::LockClock).collect();
+            let (next, hits) = choice_chips(&mut c, t, f, y, &labels, Some(s.lock_skin.clock.min(2)), &actions);
+            out.extend(hits);
+            y = next;
+            y = widgets::section(&mut c, t, f, y, l.among("时钟位置", "時鐘位置", "Clock position"));
+            let labels: Vec<String> = [l.among("顶部", "頂部", "Top"), l.among("居中", "居中", "Centre"), l.among("底部", "底部", "Bottom")].iter().map(|v| (*v).to_string()).collect();
+            let actions: Vec<Action> = (0..3).map(Action::LockClockPlace).collect();
+            let (next, hits) = choice_chips(&mut c, t, f, y, &labels, Some(s.lock_skin.clock_placement.min(2)), &actions);
+            out.extend(hits);
+            y = next;
+            let card = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.among("时钟大小", "時鐘大小", "Clock size"), (s.lock_skin.clock_size as f32 - 60.0) / 120.0, None);
+            out.push(Hit { rect: card.track, action: Action::Slider(Slider::LockClockSize) });
+            y = card.bottom + m.card_gap;
+            y = widgets::section(&mut c, t, f, y, l.among("时钟颜色", "時鐘顏色", "Clock colour"));
+            let labels: Vec<String> = [l.among("跟随强调色", "跟隨強調色", "Follow accent"), l.among("白色", "白色", "White"), l.among("用户选择", "使用者選擇", "User select")].iter().map(|v| (*v).to_string()).collect();
+            let actions: Vec<Action> = (0..3).map(Action::LockClockColour).collect();
+            let (next, hits) = choice_chips(&mut c, t, f, y, &labels, Some(s.lock_skin.clock_colour.min(2)), &actions);
+            out.extend(hits);
+            y = next;
+            if s.lock_skin.clock_colour == 2 {
+                let swatch = m.dp(30.0);
+                let gap = m.dp(12.0);
+                let total = ACCENTS.len() as f32 * swatch + (ACCENTS.len().saturating_sub(1)) as f32 * gap;
+                let mut x = ((m.w as f32 - total) / 2.0).max(m.margin);
+                for &(r, g, b) in &ACCENTS {
+                    let (cx, cy) = (x + swatch / 2.0, y + swatch / 2.0);
+                    c.fill_circle(cx, cy, swatch / 2.0, Rgba::rgb(r, g, b));
+                    if s.lock_skin.clock_rgb == [r, g, b] {
+                        c.stroke_circle(cx, cy, swatch / 2.0 + m.dp(3.0), m.dp(2.0), t.pal.text);
+                    }
+                    out.push(Hit { rect: Rect::new(x, y, swatch, swatch), action: Action::LockClockRgb([r, g, b]) });
+                    x += swatch + gap;
+                }
+                y += swatch + m.card_gap;
+            }
+        }
+        1 => {
+            y = widgets::section(&mut c, t, f, y, l.among("日期样式", "日期樣式", "Date style"));
+            let labels: Vec<String> = [l.among("全部", "全部", "Full"), l.among("简短", "簡短", "Short"), l.among("数字", "數字", "Numeric"), l.among("上下排列", "上下排列", "Stacked"), l.among("隐藏", "隱藏", "Hidden")].iter().map(|v| (*v).to_string()).collect();
+            let actions: Vec<Action> = (0..5).map(Action::LockDateStyle).collect();
+            let (next, hits) = choice_chips(&mut c, t, f, y, &labels, Some(s.lock_skin.date_style.min(4)), &actions);
+            out.extend(hits);
+            y = next;
+            let card = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.among("日期大小", "日期大小", "Date size"), (s.lock_skin.date_size as f32 - 60.0) / 140.0, None);
+            out.push(Hit { rect: card.track, action: Action::Slider(Slider::LockDateSize) });
+            y = card.bottom + m.card_gap;
+            y = widgets::section(&mut c, t, f, y, l.among("日期颜色", "日期顏色", "Date colour"));
+            let labels: Vec<String> = [l.among("白色", "白色", "White"), l.among("时钟颜色", "時鐘顏色", "Clock colour"), l.among("强调色", "強調色", "Accent")].iter().map(|v| (*v).to_string()).collect();
+            let actions: Vec<Action> = (0..3).map(Action::LockDateColour).collect();
+            let (next, hits) = choice_chips(&mut c, t, f, y, &labels, Some(s.lock_skin.date_colour.min(2)), &actions);
+            out.extend(hits);
+            y = next;
+            y = widgets::section(&mut c, t, f, y, l.among("日期位置", "日期位置", "Date position"));
+            let labels: Vec<String> = [l.among("时钟下方", "時鐘下方", "Below clock"), l.among("时钟上方", "時鐘上方", "Above clock"), l.among("底部", "底部", "Bottom")].iter().map(|v| (*v).to_string()).collect();
+            let actions: Vec<Action> = (0..3).map(Action::LockDatePlace).collect();
+            let (next, hits) = choice_chips(&mut c, t, f, y, &labels, Some(s.lock_skin.date_placement.min(2)), &actions);
+            out.extend(hits);
+            y = next;
+        }
+        2 => {
+            let choose = widgets::button(&mut c, t, f, y, l.among("选择锁屏壁纸", "選擇鎖屏桌布", "Choose lock-screen wallpaper"));
+            out.push(Hit { rect: choose, action: Action::OpenWallpaper });
+            y = choose.y + choose.h + m.card_gap;
+            let list = widgets::list(
+                &mut c,
+                t,
+                f,
+                y,
+                &[Row::new(l.among("使用主壁纸", "使用主桌布", "Use main wallpaper")).trail(Trail::Check(s.wallpaper_file.is_none()))],
+            );
+            out.extend(hits(&list.rows, &[Action::WallpaperSystem]));
+            y = list.bottom;
+            if s.wallpaper_file.is_some() {
+                let adjust = widgets::list(&mut c, t, f, y, &[Row::new(l.among("调整图片", "調整圖片", "Adjust image"))]);
+                out.extend(hits(&adjust.rows, &[Action::OpenWallpaper]));
+                y = adjust.bottom;
+            }
+            y += m.card_gap;
+            let card = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.among("壁纸变暗", "桌布變暗", "Wallpaper dimming"), s.wallpaper_dim, None);
+            out.push(Hit { rect: card.track, action: Action::Slider(Slider::WallpaperDim) });
+            y = card.bottom + m.card_gap;
+            let card = widgets::slider_card(&mut c, t, f, y, Caption::Sun, l.among("壁纸模糊", "桌布模糊", "Wallpaper blur"), s.lock_blur, None);
+            out.push(Hit { rect: card.track, action: Action::Slider(Slider::LockBlur) });
+            y = card.bottom + m.card_gap;
+        }
+        _ => {
+            y = widgets::section(&mut c, t, f, y, l.among("息屏显示", "息屏顯示", "Always-on display"));
+            let aod = widgets::list(
+                &mut c,
+                t,
+                f,
+                y,
+                &[Row::new(l.among("常亮时钟", "常亮時鐘", "Always-on clock"))
+                    .subtitle(l.among("息屏时在黑色背景上低亮度显示时钟", "息屏時在黑色背景上低亮度顯示時鐘", "Shows a dim clock on black while the screen is off"))
+                    .trail(Trail::Switch(s.lock_skin.aod))],
+            );
+            out.extend(hits(&aod.rows, &[Action::Toggle(Switch::LockAod)]));
+            y = aod.bottom + m.card_gap;
+            if s.lock_skin.aod {
+                let card = widgets::slider_card(
+                    &mut c,
+                    t,
+                    f,
+                    y,
+                    Caption::Sun,
+                    l.among("AOD 亮度", "AOD 亮度", "AOD brightness"),
+                    (s.lock_skin.aod_brightness as f32 - 1.0) / 99.0,
+                    None,
+                );
+                out.push(Hit { rect: card.track, action: Action::Slider(Slider::LockAodBrightness) });
+                y = card.bottom + m.card_gap;
+            }
+            let owner = if s.lock_skin.owner.trim().is_empty() {
+                l.among("没有机主文字", "沒有機主文字", "No owner text").to_string()
+            } else {
+                s.lock_skin.owner.clone()
+            };
+            let owner_row = widgets::list(
+                &mut c,
+                t,
+                f,
+                y,
+                &[Row::new(l.among("机主文字", "機主文字", "Owner text")).subtitle(&owner).trail(Trail::Arrow)],
+            );
+            out.extend(hits(&owner_row.rows, &[Action::Open(Screen::LockOwner)]));
+            y = owner_row.bottom + m.card_gap;
+        }
+    }
+
+    let reset = widgets::list(
+        &mut c,
+        t,
+        f,
+        y + m.card_gap,
+        &[Row::new(l.among("重置此部分", "重置此部分", "Reset this section")).trail(Trail::None)],
+    );
+    out.extend(hits(&reset.rows, &[Action::LockReset]));
+    y = reset.bottom;
+
+    Frame::new(t, fit(c, t, y), out, l.among("锁屏", "鎖屏", "Lock screen"), top)
+}
+
+/// The owner's words on the lock screen, edited on a page of their own.
+pub fn lock_owner(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let m = &t.m;
+    let mut c = page(cx);
+    let top = m.content_top;
+    let mut out = Vec::new();
+    let typed = typing_text(s, &s.lock_skin.owner, s.typing);
+    let at = if s.typing { s.caret + s.composing.chars().count() } else { typed.chars().count() };
+    let (below, caret) = widgets::text_field_at(&mut c, t, f, top, &typed, at);
+    let field = Rect::new(m.margin, top, m.w as f32 - m.margin * 2.0, m.dp(56.0));
+    out.push(Hit { rect: field, action: Action::TypeInto(Field::LockOwner) });
+    let y = widgets::footnote(
+        &mut c,
+        t,
+        f,
+        below + m.card_gap,
+        l.among(
+            "显示在时钟下方；留空则不显示。最多 160 个字。",
+            "顯示在時鐘下方；留空則不顯示。最多 160 個字。",
+            "Shown under the clock; empty leaves it out. At most 160 characters.",
+        ),
+    );
+    if s.typing {
+        keyboard_hits(&mut c, t, f, s, l.among("完成", "完成", "Done"), &mut out);
+    }
+    Frame {
+        caret: s.typing.then_some(caret),
+        text_field: Some(field),
+        ..Frame::new(t, fit(c, t, y), out, l.among("机主文字", "機主文字", "Owner text"), top)
+    }
+}
+
 /// The lock screen's wallpaper: the folder its pictures are read from, the
 /// installed system's wallpaper or the picture taken, and the pictures the
 /// folder holds.
@@ -4708,6 +5092,7 @@ pub fn settings(cx: &Ctx) -> Frame {
         y,
         &[
             Row::new(l.among("主题", "主題", "Theme")).icon(GREEN, Icon::Layers),
+            Row::new(l.among("锁屏", "鎖屏", "Lock screen")).icon(t.pal.accent, Icon::Lock),
             Row::new(l.pick(texts::settings::WALLPAPER))
                 .icon(PURPLE, Icon::Layers)
                 .trail(Trail::Value(wallpaper_value)),
@@ -4718,6 +5103,7 @@ pub fn settings(cx: &Ctx) -> Frame {
         &look.rows,
         &[
             Action::Open(Screen::Theme),
+            Action::Open(Screen::LockSettings),
             Action::OpenWallpaper,
             Action::Open(Screen::FontLicense),
         ],
