@@ -32,8 +32,28 @@ for dir in /data/vendor/fingerprint /data/vendor/fingerprint/dump \
     fi
 done
 mkdir -p /mnt/vendor/persist/fingerprint 2>/dev/null && chown system:system /mnt/vendor/persist/fingerprint 2>/dev/null
+# The installed ODM's HBP touch stack creates these on Android boot; its
+# recovery has not run here yet.  The fingerprint HAL routes its touches
+# through that touch AIDL service.
+for dir in /data/vendor/touch /data/vendor/touch/log /data/vendor/touch/upload /data/vendor/touchconfig; do
+    if mkdir -p "$dir" 2>/dev/null; then
+        chown system:system "$dir" 2>/dev/null
+        chmod 0771 "$dir" 2>/dev/null
+    fi
+done
+for node in /dev/tp_misc /dev/tp_misc1 /dev/tcm_hbp0; do
+    [ -e "$node" ] && chmod 0777 "$node" 2>/dev/null
+done
+for node in /dev/hbp_core /dev/hbp0 /dev/hbp1; do
+    if [ -e "$node" ]; then
+        chown system:system "$node" 2>/dev/null
+        chmod 0660 "$node" 2>/dev/null
+    fi
+done
 for node in /sys/kernel/oplus_display/hbm /sys/kernel/oplus_display/nit_brightness; do
     [ -e "$node" ] && chown system:system "$node"
 done
+touch /data/vendor/touch/frameLog.log /data/vendor/touch/touchHealthInfo.log 2>/dev/null
+chmod 0777 /data/vendor/touch/frameLog.log /data/vendor/touch/touchHealthInfo.log 2>/dev/null
 setprop vendor.oplus.biometrics.fingerprint.boot_completed 1
 requested && setprop vendor.skyward.fingerprint.ready 1

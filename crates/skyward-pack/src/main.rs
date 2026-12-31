@@ -213,6 +213,10 @@ fn main() -> Result<()> {
             if rd.find(paths::TASK_PROFILES).is_none() {
                 rd.add(paths::TASK_PROFILES, 0o644, TASK_PROFILES.to_vec())?;
             }
+            // libprocessgroup asks for /etc/task_profiles.json, not the
+            // system partition's copy.  In a recovery ramdisk where /etc is a
+            // real directory, put the same profiles there too.
+            add_root_task_profiles(&mut rd)?;
             put(&mut rd, paths::MTP_RC, 0o644, MTP_RC.to_vec())?;
             // What the device's configuration asks to be carried besides,
             // such as a real 7-Zip an install script calls.
@@ -406,6 +410,18 @@ const REPLACED: [&str; 4] = ["ro.secure", "ro.adb.secure", "ro.debuggable", "ro.
 /// profiles do, only the timer slack applies here.
 const TASK_PROFILES: &[u8] = include_bytes!("task_profiles.json");
 
+/// libprocessgroup reads its profiles from `/etc`, which is a symlink to
+/// `/system/etc` on a booted system but a real folder in a recovery ramdisk.
+/// When it is a folder, give it the same profiles the system partition copy
+/// has.  A symlink already reaches that copy, so leave it alone.
+fn add_root_task_profiles(rd: &mut Ramdisk) -> Result<()> {
+    const ROOT_TASK_PROFILES: &str = "etc/task_profiles.json";
+    if rd.find("etc").is_none_or(|entry| entry.is_dir()) && rd.find(ROOT_TASK_PROFILES).is_none() {
+        rd.add(ROOT_TASK_PROFILES, 0o644, TASK_PROFILES.to_vec())?;
+    }
+    Ok(())
+}
+
 /// The init rules that give the USB port file transfer, beside adb or
 /// alone, which a stock recovery does not offer.
 const MTP_RC: &[u8] = include_bytes!("mtp.rc");
@@ -513,6 +529,7 @@ fn list(image: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use skyward_bootimg::Entry;
 
     #[test]
     fn the_lines_that_set_a_name_are_the_only_ones_left_out() {
@@ -525,6 +542,32 @@ ro.vendor.build.security_patch=2026-10-01\nro.vendor.build.security_patch_level=
         assert!(text.contains("ro.build.version.release_or_codename=13"), "a longer name is left alone");
         assert!(text.contains("ro.vendor.build.security_patch_level=1"), "a longer name is left alone");
         assert!(text.contains("ro.build.id=TQ") && text.contains("ro.product.name=ishtar"));
+    }
+
+    #[test]
+    fn a_real_etc_folder_gets_the_task_profiles_at_the_root() {
+        let entry = |name: &str, mode: u32, data: &[u8]| Entry {
+            name: name.to_string(),
+            mode,
+            uid: 0,
+            gid: 0,
+            mtime: 0,
+            nlink: if mode & 0o170000 == 0o040000 { 2 } else { 1 },
+            dev: (0, 0),
+            rdev: (0, 0),
+            data: data.to_vec(),
+        };
+        let mut folder = Ramdisk { entries: vec![entry("etc", 0o040755, b"")] };
+        add_root_task_profiles(&mut folder).unwrap();
+        assert!(folder.find("etc/task_profiles.json").is_some(), "a real /etc folder gets the profiles libprocessgroup reads");
+
+        let mut link = Ramdisk { entries: vec![entry("etc", 0o120755, b"/system/etc")] };
+        add_root_task_profiles(&mut link).unwrap();
+        assert!(link.find("etc/task_profiles.json").is_none(), "a symlink already reaches the system partition copy");
+
+        let mut absent = Ramdisk { entries: Vec::new() };
+        add_root_task_profiles(&mut absent).unwrap();
+        assert!(absent.find("etc/task_profiles.json").is_some(), "a ramdisk without /etc gets one with the profiles");
     }
 
     #[test]

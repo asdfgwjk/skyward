@@ -1105,6 +1105,24 @@ mod tests {
     }
 
     #[test]
+    fn the_always_on_clock_covers_the_whole_panel_from_a_sheet() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::LockSettings));
+        assert!(app.sheet_card().is_some(), "the lock settings are drawn as a sheet");
+        app.state.lock_skin.aod = true;
+        press(&mut app, Key::Power, 1000);
+        assert!(app.ambient(), "the sheet gives way to the always-on clock");
+        let mut c = Canvas::filled(W, H, crate::color::Rgba::rgb(255, 0, 255));
+        app.compose(&mut c, &f, &i, "12:00", 2000);
+        let at = |x: u32, y: u32| {
+            let k = ((y * W + x) * 4) as usize;
+            c.data[k..k + 4].to_vec()
+        };
+        assert_eq!(at(W - 1, H - 1), vec![0, 0, 0, 255], "the always-on clock paints the whole panel, not the sheet's rectangle");
+    }
+
+    #[test]
     fn the_lock_screen_offers_its_credential_fallback() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Decrypt, W, H, PPD);

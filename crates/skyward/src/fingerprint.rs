@@ -8,7 +8,7 @@ use skyward_ui::app::{App, Data, Screen};
 use skyward_ui::lock::FingerprintError;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 
 const PROGRAM: &str = "/system/bin/aera-fingerprint";
 const START: &str = "vendor.skyward.fingerprint.start";
@@ -21,7 +21,9 @@ pub struct Watcher {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     stdout: Option<ChildStdout>,
+    stderr: Option<ChildStderr>,
     pending: Vec<u8>,
+    errors: Vec<u8>,
     property: bool,
     attempts: u32,
     retry_at: u64,
@@ -36,7 +38,9 @@ impl Watcher {
             child: None,
             stdin: None,
             stdout: None,
+            stderr: None,
             pending: Vec::new(),
+            errors: Vec::new(),
             property: false,
             attempts: 0,
             retry_at: 0,
@@ -124,7 +128,7 @@ impl Watcher {
             .arg("--watch")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("start {PROGRAM}"))
         {
@@ -138,13 +142,19 @@ impl Watcher {
         };
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
         if let Some(pipe) = &stdout {
+            set_nonblocking(pipe.as_raw_fd());
+        }
+        if let Some(pipe) = &stderr {
             set_nonblocking(pipe.as_raw_fd());
         }
         self.child = Some(child);
         self.stdin = stdin;
         self.stdout = stdout;
+        self.stderr = stderr;
         self.pending.clear();
+        self.errors.clear();
         self.attempts += 1;
         self.started = now;
         self.retry_at = 0;
@@ -167,6 +177,25 @@ impl Watcher {
                 break;
             }
         }
+        let mut err = [0u8; 2048];
+        loop {
+            let Some(stderr) = self.stderr.as_mut() else { break };
+            match stderr.read(&mut err) {
+                Ok(0) => break,
+                Ok(n) => self.errors.extend_from_slice(&err[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            }
+            if self.errors.len() > 16384 {
+                self.errors.clear();
+                break;
+            }
+        }
+        while let Some(at) = self.errors.iter().position(|&byte| byte == b'\n') {
+            let line: Vec<u8> = self.errors.drain(..=at).collect();
+            let text = String::from_utf8_lossy(&line[..at]);
+            let _ = skyward_sys::kmsg(&format!("fingerprint helper: {}", text.trim()));
+        }
         while let Some(at) = self.pending.iter().position(|&byte| byte == b'\n') {
             let line: Vec<u8> = self.pending.drain(..=at).collect();
             let text = String::from_utf8_lossy(&line[..at]);
@@ -179,7 +208,12 @@ impl Watcher {
     }
 
     fn event(&mut self, app: &mut App, line: &str, now: u64) {
-        let Ok(value) = serde_json::from_str::<Value>(line) else { return };
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            if !line.is_empty() {
+                let _ = skyward_sys::kmsg(&format!("fingerprint helper: {line}"));
+            }
+            return;
+        };
         let event = value.get("event").and_then(Value::as_str).unwrap_or("");
         match event {
             "sensor" => {
@@ -260,7 +294,9 @@ impl Watcher {
         }
         self.stdin = None;
         self.stdout = None;
+        self.stderr = None;
         self.pending.clear();
+        self.errors.clear();
         if self.property {
             let _ = skyward_sys::set_prop(START, "0");
             self.property = false;
@@ -275,7 +311,9 @@ impl Watcher {
         self.child = None;
         self.stdin = None;
         self.stdout = None;
+        self.stderr = None;
         self.pending.clear();
+        self.errors.clear();
     }
 }
 

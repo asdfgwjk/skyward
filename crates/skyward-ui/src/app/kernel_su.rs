@@ -84,6 +84,16 @@ pub struct KernelSuStatus {
     pub slots: Vec<SlotRow>,
 }
 
+impl KernelSuStatus {
+    /// The provider of the root that is actually on the phone, for the
+    /// status card.  `selected` is the provider chosen for the next patch,
+    /// which may be the other one; it is the fallback only when no installed
+    /// manager reveals the current provider.
+    pub fn current_provider<'a>(&'a self, selected: &'a str) -> &'a str {
+        self.provider.as_deref().unwrap_or(selected)
+    }
+}
+
 /// How far writing KernelSU has come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KernelSuStage {
@@ -183,9 +193,24 @@ impl App {
         self.report(said, now);
     }
 
-    /// The provider the Root page currently uses.
+    /// The provider the Root page currently uses for a write.  The picker is
+    /// free to choose either provider for the next patch.
     pub fn root_provider_name(&self) -> &'static str {
         if self.state.root_provider == 1 { "FinaSU" } else { "SukiSU Ultra" }
+    }
+
+    /// The provider the root on the phone actually came from.  The patch
+    /// card describes this root, while the picker above it chooses the
+    /// provider for the next write; the manager card below follows the
+    /// picker.  With no manager installed the actual provider cannot be
+    /// told apart from the choice.
+    pub fn root_status_provider_name(&self) -> &str {
+        let selected = self.root_provider_name();
+        self.state
+            .kernel_su
+            .as_ref()
+            .and_then(|status| status.as_ref().ok())
+            .map_or(selected, |status| status.current_provider(selected))
     }
 
     /// The selected provider's manager row.
@@ -384,6 +409,27 @@ mod tests {
         assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove), "the installed SukiSU manager is not shown under FinaSU");
         assert!(frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(2)), "the other provider remains selectable");
         assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerDownload), "FinaSU's missing manager offers download");
+    }
+
+    #[test]
+    fn the_status_card_keeps_the_installed_provider_while_the_picker_changes() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.built_in = true;
+        st.installed = true;
+        st.provider = Some("FinaSU".into());
+        st.version = Some("2.2.2 (uapi: 7) (33475)".into());
+        st.managers[0].installed = true;
+        st.managers[0].saved = Some("/sdcard/Download/Skyward/FinaSU.apk".into());
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        assert_eq!(app.root_status_provider_name(), "FinaSU", "the card names the root that is on the phone");
+        app.act(Action::PickRootProvider(2), 0);
+        assert_eq!(app.root_provider_name(), "SukiSU Ultra", "the picker chooses the next patch provider");
+        assert_eq!(app.root_status_provider_name(), "FinaSU", "the status card does not relabel the installed root");
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerDownload), "the selected provider's missing manager is still offered");
     }
 
     #[test]

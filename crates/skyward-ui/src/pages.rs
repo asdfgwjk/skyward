@@ -3567,13 +3567,12 @@ pub fn root(cx: &Ctx) -> Frame {
             None => l.pick(texts::common::UNREADABLE).to_string(),
         };
         let provider = provider_names[selected_provider];
-        let supported_installed = st.provider.as_deref().is_some_and(|provider| matches!(provider, "FinaSU" | "SukiSU Ultra"));
-        let version = if supported_installed || st.built_in {
-            st.version.clone()
-        } else {
-            None
-        }
-        .unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
+        // The card describes the root that is on the phone; the provider
+        // picker is for the next patch and the manager card follows that
+        // picker.  A different installed provider must not be relabelled as
+        // the one selected for a future write.
+        let current_provider = st.current_provider(provider);
+        let version = st.version.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
         y = root_patch_card(
             &mut c,
             t,
@@ -3582,7 +3581,7 @@ pub fn root(cx: &Ctx) -> Frame {
             y,
             &target_label,
             &state,
-            provider,
+            current_provider,
             &target_kmi,
             &version,
             st.built_in,

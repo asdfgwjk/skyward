@@ -356,7 +356,7 @@ impl App {
         if self.ambient {
             self.compose_ambient(out, f);
             self.frame = None;
-            self.height = self.theme().m.h as f32;
+            self.height = self.full_theme().m.h as f32;
             return;
         }
         let charge = self.charging.as_ref().map_or(0.0, |c| c.shown.level(now));
@@ -406,7 +406,10 @@ impl App {
     /// The always-on clock: the page's clock and date at low light, on
     /// black, with no page furniture or lock hint.
     fn compose_ambient(&mut self, out: &mut Canvas, f: &Fonts) {
-        let t = self.theme();
+        // AOD is a full-panel scene.  `theme` is the open sheet's theme when
+        // the screen went off from a sheet (such as the lock settings where
+        // AOD was just turned on), and would paint only that card's size.
+        let t = self.full_theme();
         out.fill_rect(0.0, 0.0, t.m.w as f32, t.m.h as f32, Rgba::rgb(0, 0, 0));
         crate::pages::lock_face(out, &t, f, &self.state, self.state.lang, t.m.w, t.m.h, 1.0, true);
     }

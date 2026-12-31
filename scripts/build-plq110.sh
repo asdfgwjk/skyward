@@ -206,6 +206,8 @@ set -- recovery \
     --also resources/aera-audio/bin/aera-dspservice:system/bin/aera-dspservice:0755 \
     --also resources/aera-audio/bin/aera-audioadsprpcd:system/bin/aera-audioadsprpcd:0755 \
     --also resources/fingerprint/system/bin/logd:system/bin/logd:0755 \
+    --also resources/fingerprint/system/bin/logd.bin:system/bin/logd.bin:0755 \
+    --also resources/fingerprint/system/lib64/aera-logd/libbase.so:system/lib64/aera-logd/libbase.so:0644 \
     --also resources/fingerprint/system/bin/hwservicemanager:system/bin/hwservicemanager:0755 \
     --also resources/fingerprint/system/lib64/libapexsupport.so:system/lib64/libapexsupport.so:0644 \
     --also resources/fingerprint/system/bin/aera-fingerprint:system/bin/aera-fingerprint:0755 \
