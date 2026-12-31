@@ -4,7 +4,7 @@
 
 use anyhow::{Context, Result};
 use serde_json::Value;
-use skyward_ui::app::{App, Screen};
+use skyward_ui::app::{App, Data, Screen};
 use skyward_ui::lock::FingerprintError;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
@@ -55,6 +55,15 @@ impl Watcher {
     /// the frame is drawn, and again whenever the helper's pipe wakes the
     /// loop.
     pub fn sync(&mut self, app: &mut App, now: u64) -> Result<()> {
+        // Like AERA, the ODM HAL only starts after the owner's data is
+        // open: it creates /data/vendor/fingerprint and reads the enrolled
+        // templates under /data/vendor_de/0.  Starting it while data is
+        // still locked made every helper attempt fail before the lock screen
+        // could use it.
+        if !matches!(app.state.data, Data::Open) {
+            self.shutdown(app, true);
+            return Ok(());
+        }
         let wake = if app.ambient() {
             app.state.lock_skin.aod_fingerprint
         } else {
@@ -87,9 +96,14 @@ impl Watcher {
             return Ok(());
         }
         if let Some(status) = self.child.as_mut().and_then(|child| child.try_wait().ok()).flatten() {
+            // The client writes its last JSON error (for example
+            // "unavailable") just before exiting.  Read what is left in the
+            // pipe before closing it, or the reason is lost and the kernel
+            // log only shows the exit status.
+            let _ = self.read(app, now);
             let _ = skyward_sys::kmsg(&format!("fingerprint helper exited: {status}"));
             self.close();
-            if self.attempts < MAX_ATTEMPTS {
+            if self.attempts < MAX_ATTEMPTS && !self.gave_up {
                 self.retry_at = now + RETRY_MS;
             } else {
                 self.fail(app, FingerprintError::Unavailable);
@@ -191,7 +205,8 @@ impl Watcher {
                 app.fingerprint_rejected();
             }
             "unavailable" => {
-                let _ = skyward_sys::kmsg("fingerprint: service unavailable");
+                let message = value.get("message").and_then(Value::as_str).unwrap_or("Fingerprint service is not available.");
+                let _ = skyward_sys::kmsg(&format!("fingerprint: service unavailable: {message}"));
                 if app.state.fingerprint.ready {
                     self.fail(app, FingerprintError::Stopped);
                 }

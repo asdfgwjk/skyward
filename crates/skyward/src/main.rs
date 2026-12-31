@@ -1237,6 +1237,10 @@ fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_co
     for m in &mounts.partitions {
         skyward_sys::kmsg(&format!("mounted {} on {} ({})", m.partition, m.mount_point.display(), m.filesystem))?;
     }
+    // hwservicemanager and vndservicemanager need the installed vendor/odm
+    // VINTF and SELinux contexts.  The init rc starts our copies once this
+    // property says those partitions are in place.
+    let _ = skyward_sys::set_prop("vendor.skyward.partitions.mounted", "1");
     let libraries = secure::libraries_or_none();
     let found = keys::found(system, libraries.as_deref(), &cfg.keys.leave_out);
     let steps = found.as_ref().ok().and_then(|found| found.steps.as_deref().ok());

@@ -8,6 +8,7 @@ export PATH
 requested() { [ "$(getprop vendor.skyward.fingerprint.start)" = 1 ]; }
 fail() { echo "Skyward fingerprint: $*" >&2; exit 1; }
 requested || exit 0
+[ "$(getprop post.decrypt.modules)" = true ] || fail "post-decryption setup is not ready"
 [ -f /odm/firmware/uff_spi.mdt ] || fail "installed fingerprint firmware is missing at /odm/firmware/uff_spi.mdt"
 i=0
 while [ ! -e /dev/fingerprint_dev ] && [ "$i" -lt 30 ]; do

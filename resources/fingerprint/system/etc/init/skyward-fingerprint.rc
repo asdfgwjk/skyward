@@ -19,8 +19,23 @@ service skyward-fingerprint-hal /odm/bin/hw/vendor.oplus.hardware.biometrics.fin
     stdio_to_kmsg
     setenv LD_LIBRARY_PATH /odm/lib64:/vendor/lib64:/system/lib64:/vendor/odm/lib64
 
+# The stock recovery init starts hwservicemanager and vndservicemanager
+# before /vendor is mounted, so neither can load.  Start them again once the
+# installed /odm and /vendor are mounted.  The Android 16 hwservicemanager
+# needs the bootstrap linker symlink.
+on property:vendor.skyward.partitions.mounted=1
+    mkdir /system/bin/bootstrap
+    symlink /system/bin/linker64 /system/bin/bootstrap/linker64
+    restart hwservicemanager
+    restart vndservicemanager
+
 on property:vendor.skyward.fingerprint.start=1
     setprop vendor.skyward.fingerprint.ready 0
+
+# The ODM fingerprint HAL creates files under /data/vendor and reads
+# /data/vendor_de/0.  Start its prepare only after Skyward has opened the
+# owner's data (the same point AERA waits for with post.decrypt.modules).
+on property:vendor.skyward.fingerprint.start=1 && property:post.decrypt.modules=true
     start skyward-fingerprint-prepare
 
 on property:vendor.skyward.fingerprint.ready=1 && property:vendor.skyward.fingerprint.start=1

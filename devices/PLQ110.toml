@@ -213,6 +213,12 @@ partition = "modem"
 [keys]
 leave_out = ["android.hardware.secure_element.", "android.hardware.weaver."]
 
+# The stock recovery carries no logd.  AERA's logd lets the phone's own
+# programs, including the fingerprint HAL, keep their system log for the Logs
+# page and for diagnosing why a HAL did not start.
+[logd]
+libraries = []
+
 [partitions]
 mounted = ["persist"]
 

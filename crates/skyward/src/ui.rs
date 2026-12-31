@@ -1702,6 +1702,8 @@ struct Pages<'a> {
     cellular_auto_started: bool,
     /// Whether the worker has been told that /data is open.
     data_open_marked: bool,
+    /// Whether post.decrypt.modules was set for the current data-open state.
+    post_decrypt_marked: bool,
     /// When the helper's link status file was last read.
     cellular_status_at: Option<Instant>,
     /// When the last attempt was made to put back a dropped data route.
@@ -2086,6 +2088,7 @@ impl<'a> Pages<'a> {
             sim_pending: VecDeque::new(),
             cellular_auto_started: false,
             data_open_marked: false,
+            post_decrypt_marked: false,
             cellular_status_at: None,
             cellular_reconnect_at: None,
             cellular_traffic_at: None,
@@ -2511,6 +2514,19 @@ impl<'a> Pages<'a> {
             if fs::write(cellular::DATA_OPEN_MARKER, b"1").is_ok() {
                 self.data_open_marked = true;
             }
+        }
+        // AERA's prepare and its ODM HAL wait for post.decrypt.modules.
+        // Skyward opens the owner's data itself, so publish the same marker
+        // when that happens; the fingerprint init rc starts prepare only
+        // once this property is true.
+        if matches!(self.app.state.data, Data::Open) {
+            if !self.post_decrypt_marked {
+                let _ = skyward_sys::set_prop("post.decrypt.modules", "true");
+                self.post_decrypt_marked = true;
+            }
+        } else if self.post_decrypt_marked {
+            let _ = skyward_sys::set_prop("post.decrypt.modules", "false");
+            self.post_decrypt_marked = false;
         }
         // AERA's stock AGM/PAL speaker stack waits for the data partition,
         // as it does after FBE in AERA; the browser's Bluetooth path does
