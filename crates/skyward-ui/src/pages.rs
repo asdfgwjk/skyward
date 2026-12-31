@@ -8,7 +8,7 @@ use crate::app::{
     FsRow, Have, Hit, HomeGroupId,
     Install, ItemState, JobEnd, Keep, KernelSuEnd,
     Keys, LOGS, LeftOutWhy, Log, MEDIA_PART,
-    MediaPhase, Menu, Pick, Place, RecordSetting, Region,
+    MediaPhase, Menu, Pick, Place, Region,
     Rows, SCREEN_OFF, Screen, Serving, SkywardCheck,
     SkywardEnd, SkywardJob, SkywardStage, Slider, Source,
     SearchScope, State, Switch, SystemsWork, TARGETS, TIME_ZONES,
@@ -99,8 +99,6 @@ pub(crate) enum TileAction {
     Toggle(Switch),
     Shot,
     Sleep,
-    /// Start or stop the screen recording.
-    Record,
     /// Light the torch LED or put it out.
     Torch,
     /// The power menu, which is laid over the page rather than opened as one.
@@ -132,7 +130,6 @@ pub(crate) const TILES: &[Tile] = &[
     Tile { id: "apps", icon: Icon::Layers, color: SLATE, action: TileAction::Screen(Screen::DataApps) },
     Tile { id: "root", icon: Icon::Shield, color: GREEN, action: TileAction::Screen(Screen::Root) },
     Tile { id: "partitions", icon: Icon::Mount, color: RED, action: TileAction::Screen(Screen::Partitions) },
-    Tile { id: "record", icon: Icon::Record, color: RED, action: TileAction::Record },
     Tile { id: "bt", icon: Icon::Bluetooth, color: BLUE, action: TileAction::Toggle(Switch::Bluetooth) },
     Tile { id: "torch", icon: Icon::Torch, color: ORANGE, action: TileAction::Torch },
     Tile { id: "cellular", icon: Icon::Phone, color: GREEN, action: TileAction::CellularData },
@@ -149,9 +146,6 @@ pub(crate) const TILES: &[Tile] = &[
 fn tile_name(l: Lang, id: &str) -> &'static str {
     if id == "images" {
         return l.among("镜像备份", "映像備份", "Image backup");
-    }
-    if id == "record" {
-        return l.among("录屏", "錄影", "Screen recording");
     }
     if id == "cellular" {
         return l.among("移动数据", "移動數據", "Mobile data");
@@ -245,7 +239,6 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::ImageBackup => image_backup(cx),
         Screen::ImageRestore => image_restore(cx),
         Screen::FilesOtg => files_otg(cx),
-        Screen::Record => record(cx),
         Screen::Lock => lock(cx),
         Screen::LockSettings => lock_settings(cx),
         Screen::LockOwner => lock_owner(cx),
@@ -324,14 +317,6 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
 /// page's as `s` says what it is to do.
 pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
     use texts::confirm;
-    if which == Confirm::Record {
-        let (label, danger) = if s.record.on {
-            (s.lang.among("滑动以停止录制", "滑動以停止錄影", "Slide to stop recording"), true)
-        } else {
-            (s.lang.among("滑动以开始录制", "滑動以開始錄影", "Slide to record"), false)
-        };
-        return (label, danger);
-    }
     if which == Confirm::AppRemove {
         return (s.lang.among("滑动以卸载应用", "滑動以卸載應用程式", "Slide to uninstall"), true);
     }
@@ -371,7 +356,6 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
         Confirm::InstallSystem => (confirm::INSTALL, false),
-        Confirm::Record => unreachable!("the recording slide is labelled above"),
         Confirm::AppRemove => unreachable!("the uninstall slide is labelled above"),
         Confirm::BluetoothForget => unreachable!("the Bluetooth forget slide is labelled above"),
     };
@@ -2315,8 +2299,8 @@ pub fn browser(cx: &Ctx) -> Frame {
 }
 
 /// The browser's bottom-sheet menu, rebuilt over the AERA page: home,
-/// the bookmark of the page shown, its saved lists, downloads, the screen
-/// recorder and the settings.
+/// the bookmark of the page shown, its saved lists, downloads and the
+/// settings.
 fn browser_menu_sheet(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
     let m = &t.m;
     let (w, h) = (m.w as f32, m.h as f32);
@@ -2341,7 +2325,7 @@ fn browser_menu_sheet(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
     c.line(cx + r, cy - r, cx - r, cy + r, m.chevron_stroke, t.pal.text);
     let mut hits = Vec::with_capacity(8);
     hits.push(Hit { rect: Rect::new(close_x, close_y, close, close), action: Action::BrowserMenu });
-    let rows: [(&str, Action, Option<String>, Rgba); 7] = [
+    let rows: [(&str, Action, Option<String>, Rgba); 6] = [
         (
             l.pick(texts::page::HOME),
             Action::BrowserHome,
@@ -2385,27 +2369,13 @@ fn browser_menu_sheet(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
             t.pal.text,
         ),
         (
-            if s.record.on && s.record.paused {
-                l.pick(texts::browser::RECORDING_PAUSED)
-            } else {
-                l.pick(texts::browser::SCREEN_RECORDING)
-            },
-            Action::BrowserRecord,
-            Some(if s.record.on {
-                format!("{} {}", l.pick(texts::browser::STOP_RECORDING), s.record.elapsed)
-            } else {
-                l.pick(texts::browser::START_RECORDING).to_string()
-            }),
-            t.pal.text,
-        ),
-        (
             l.pick(texts::page::SETTINGS),
             Action::Open(Screen::BrowserSettings),
             None,
             t.pal.text,
         ),
     ];
-    let row_h = ((card_h - body_top - pad) / 7.0).max(m.dp(40.0));
+    let row_h = ((card_h - body_top - pad) / 6.0).max(m.dp(40.0));
     for (row, (label, action, right, ink)) in rows.into_iter().enumerate() {
         let y = card_y + body_top + row as f32 * row_h;
         let cy = y + row_h / 2.0;
@@ -3033,89 +3003,6 @@ pub fn image_restore(cx: &Ctx) -> Frame {
     let row = widgets::list(&mut c, t, f, y + t.m.dp(16.0), &[Row::new(label).trail(Trail::None)]);
     out.push(Hit { rect: row.rows[0], action: if job.end.is_some() { Action::Back } else { Action::StopRestore } });
     Frame::new(t, fit(c, t, row.bottom), out, l.among("镜像备份", "映像備份", "Image backup"), top)
-}
-
-/// Screen recording: the take's state, how it records, and the button that
-/// starts or stops it.
-pub fn record(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let m = &t.m;
-    let mut c = long_page(cx);
-    let mut out = Vec::new();
-    let top = m.content_top;
-    let y = widgets::section_first(&mut c, t, f, top, l.among("这一段", "這一段", "This take"));
-    let state = match (s.record.on, s.record.paused) {
-        (true, true) => l.among("已暂停", "已暫停", "Paused"),
-        (true, false) => l.among("正在录制", "正在錄影", "Recording"),
-        _ => l.among("没有在录", "沒有在錄", "Not recording"),
-    };
-    let length = if s.record.on { s.record.elapsed.as_str() } else { "—" };
-    let file = if s.record.file.is_empty() { l.among("还没有录过", "還沒有錄過", "None yet") } else { s.record.file.as_str() };
-    let spec = if s.record.spec.is_empty() { "—" } else { s.record.spec.as_str() };
-    let labels = [l.among("状态", "狀態", "State"), l.among("已录", "已錄", "Length"), l.among("文件", "檔案", "File"), l.among("规格", "規格", "Format")];
-    let details = [state, length, file, spec];
-    let rows: Vec<Row> = labels.iter().zip(&details).map(|(label, detail)| Row::new(label).subtitle(detail)).collect();
-    let card = widgets::list(&mut c, t, f, y, &rows);
-    let y = widgets::section(&mut c, t, f, card.bottom + m.card_gap, l.among("录成什么样", "錄成什麼樣", "How it records"));
-    let panel = (m.w, m.h);
-    let sizes: Vec<String> = (0..crate::record::SCALES.len())
-        .map(|k| {
-            let z = crate::record::Settings::of(panel, k, s.record.quality, s.record.fps);
-            format!("{}×{}", z.width, z.height)
-        })
-        .collect();
-    let scale_names = [l.among("原画", "原畫", "Full"), l.among("高清", "高清", "Sharp"), l.among("标准", "標準", "Std"), l.among("流畅", "流暢", "Smooth")];
-    let quality_names = [l.among("高", "高", "High"), l.among("中", "中", "Mid"), l.among("低", "低", "Low")];
-    let chosen = crate::record::Settings::of(panel, s.record.scale, s.record.quality, s.record.fps);
-    let per_minute = chosen.per_frame() as f64 * chosen.fps as f64 * 60.0 / 1e6;
-    let values = [
-        format!("{} {}", scale_names[s.record.scale.min(3)], sizes[s.record.scale.min(3)]),
-        quality_names[s.record.quality.min(2)].to_string(),
-        format!("{:.0} fps", crate::record::RATES[s.record.fps.min(3)]),
-        if s.record.format == 0 { "AVI".to_string() } else { "MP4".to_string() },
-    ];
-    let sized = format!("{}×{} · 每分钟约 {per_minute:.0} MB", chosen.width, chosen.height);
-    let locked = l.among("正在录制，停下这一段才能改", "正在錄影，停下這一段才能改", "Recording: stop this take to change it");
-    let setting_labels = [l.among("分辨率", "解析度", "Size"), l.among("画质", "畫質", "Quality"), l.among("帧率", "幀率", "Frame rate"), l.among("容器", "容器", "Container")];
-    let setting_notes = [sized.as_str(), l.among("画质越高越清楚，文件也越大", "畫質越高越清楚，檔案也越大", "Higher quality is sharper and bigger"), l.among("60 帧最顺，15 帧最省", "60 幀最順，15 幀最省", "60 is smoothest, 15 the lightest"), l.among("AVI 到处都能放；MP4 相册更认", "AVI 到處都能放；MP4 相簿更認", "AVI plays anywhere; MP4 suits galleries")];
-    let rows: Vec<Row> = setting_labels
-        .iter()
-        .zip(&values)
-        .zip(&setting_notes)
-        .map(|((label, value), note)| Row::new(label).subtitle(if s.record.on { locked } else { note }).trail(Trail::Value(value.as_str())))
-        .collect();
-    let list = widgets::list(&mut c, t, f, y, &rows);
-    out.extend(hits(
-        &list.rows,
-        &[
-            Action::RecordSetting(RecordSetting::Scale),
-            Action::RecordSetting(RecordSetting::Quality),
-            Action::RecordSetting(RecordSetting::Fps),
-            Action::RecordSetting(RecordSetting::Format),
-        ],
-    ));
-    // A take starts, or stops, with a slide, as the glass build's page does.
-    let (label, danger) = confirm_label(Confirm::Record, s);
-    let track = widgets::confirm(&mut c, t, f, list.bottom + m.card_gap + m.dp(18.0), label, danger, s.confirm);
-    out.push(Hit { rect: track, action: Action::Confirm(Confirm::Record) });
-    let y = widgets::footnote(
-        &mut c,
-        t,
-        f,
-        track.y + track.h,
-        l.among(
-            "录好的文件在内部存储的 DCIM/Screenrecords，边录边写：断电最多丢最后一秒。拖动胶囊可以换位置。",
-            "錄好的檔案在內部儲存的 DCIM/Screenrecords，邊錄邊寫：斷電最多丟最後一秒。拖動膠囊可以換位置。",
-            "Takes go to DCIM/Screenrecords on internal storage and are written as they are recorded: a power cut loses the last second at most. Drag the pill anywhere.",
-        ),
-    );
-    Frame::new(
-        t,
-        fit(c, t, y),
-        out,
-        l.among("录屏", "錄影", "Screen recording"),
-        top,
-    )
 }
 
 /// The four themes, the accent colour that overrides the chosen theme's own,
@@ -4414,7 +4301,6 @@ pub fn control(cx: &Ctx) -> Frame {
             TileAction::Toggle(switch) => Action::Toggle(switch),
             TileAction::Shot => Action::Shot,
             TileAction::Sleep => Action::Sleep,
-            TileAction::Record => Action::RecordToggle,
             TileAction::Torch => Action::Torch,
             TileAction::Power => Action::PowerMenu,
             TileAction::CellularData => Action::CellularDataSwitch,
@@ -4425,7 +4311,6 @@ pub fn control(cx: &Ctx) -> Frame {
         let (on, name) = match tile.id {
             "wlan" => (s.wlan.as_ref().is_some_and(|w| w.power == Power::On), tile_name(l, tile.id).to_string()),
             "transfer" => (s.file_transfer, tile_name(l, tile.id).to_string()),
-            "record" => (s.record.on, tile_name(l, tile.id).to_string()),
             "cellular" => (s.cellular_data_on, tile_name(l, tile.id).to_string()),
             "bt" => (s.bluetooth_on, tile_name(l, tile.id).to_string()),
             "torch" => (s.torch, tile_name(l, tile.id).to_string()),
@@ -7665,9 +7550,8 @@ pub fn advanced(cx: &Ctx) -> Frame {
     let (t, f, l) = (cx.t, cx.f, cx.state.lang);
     let mut c = page(cx);
     let top = t.m.content_top;
-    // Tasks, the transfer, downloading, the browser and screen recording are
-    // in the home page's Tools group already; Advanced keeps the two that are
-    // not there.
+    // Tasks, the transfer, downloading and the browser are in the home
+    // page's Tools group already; Advanced keeps the two that are not there.
     let tools = widgets::list(&mut c, t, f, top, &[
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
         Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),

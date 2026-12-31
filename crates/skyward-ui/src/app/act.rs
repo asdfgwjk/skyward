@@ -549,23 +549,6 @@ impl App {
                 self.refresh();
                 return vec![Effect::Torch(self.state.torch)];
             }
-            Action::RecordToggle => {
-                return if self.state.record.on { vec![Effect::RecordStop] } else { vec![Effect::RecordStart] };
-            }
-            Action::RecordPause => {
-                if self.state.record.on {
-                    let paused = !self.state.record.paused;
-                    self.state.record.paused = paused;
-                    self.refresh();
-                    return vec![Effect::RecordPause(paused)];
-                }
-            }
-            Action::RecordStopTake => {
-                if self.state.record.on {
-                    return vec![Effect::RecordStop];
-                }
-            }
-            Action::RecordSetting(which) => self.record_setting(which),
             Action::PickImage(at) => self.choose_image(at),
             Action::RestoreImage => {
                 if let Some(Ok(list)) = &self.state.image_copies
@@ -1934,11 +1917,6 @@ impl App {
             }
             Action::BrowserHome => return self.browser_open_url(crate::app::BROWSER_HOME_URL.to_string()),
             Action::BrowserToggleBookmark => self.browser_toggle_bookmark(),
-            Action::BrowserRecord => {
-                self.state.browser.menu = false;
-                self.refresh();
-                return if self.state.record.on { vec![Effect::RecordStop] } else { vec![Effect::RecordStart] };
-            }
             Action::BrowserMinimize => self.minimize_browser(),
             Action::BrowserOpenBookmark(at) => {
                 let Some(url) = self.state.browser_bookmarks.get(at).cloned() else { return Vec::new() };
@@ -2595,7 +2573,6 @@ impl App {
     pub(super) fn confirmed(&mut self, which: Confirm, now: u64) -> Vec<Effect> {
         let (l, mut fx) = (self.state.lang, Vec::new());
         match which {
-            Confirm::Record => return self.act(Action::RecordToggle, now),
             Confirm::BluetoothForget => fx.extend(self.bluetooth_job(BluetoothJob::Forget)),
             Confirm::AppRemove => match &self.state.app_open {
                 Some(app) if app.system => self.say(l.among("系统应用，不能这样卸载", "系統應用程式，不能這樣卸載", "A system app: not removed here"), now),

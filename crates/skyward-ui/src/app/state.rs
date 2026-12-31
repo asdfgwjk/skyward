@@ -182,8 +182,6 @@ pub struct State {
     /// The folder the file manager was in before the OTG page borrowed it,
     /// to go back to.
     pub files_before_usb: Option<String>,
-    /// The screen recording and its settings.
-    pub record: Record,
     /// The images kept of the partitions, the one chosen, and the one being
     /// written back.
     pub image_copies: Option<Result<Vec<ImageCopy>, String>>,
@@ -623,7 +621,6 @@ impl Default for State {
             search_pick: None,
             modules_search: String::new(),
             files_before_usb: None,
-            record: Record::default(),
             image_copies: None,
             image_pick: None,
             image_restore: None,

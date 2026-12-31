@@ -587,14 +587,6 @@ mod tests {
     }
 
 
-    #[test]
-    fn the_recording_tile_starts_and_stops_the_take() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Control, W, H, PPD);
-        tap(&mut app, &f, &i, Action::RecordToggle);
-        let started = app.act(Action::RecordToggle, 0);
-        assert!(started.iter().any(|e| matches!(e, Effect::RecordStart | Effect::RecordStop)), "the tile answers with the take");
-    }
 
     #[test]
     fn the_pencil_opens_the_page_that_chooses_the_tiles() {
@@ -627,114 +619,10 @@ mod tests {
         assert!(frame.hits.iter().any(|h| h.action == Action::NoticeRow(0)), "the notification is there to sweep");
     }
 
-    #[test]
-    fn the_recording_pill_pauses_drags_and_stops_the_take() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        let mut out = Canvas::new(W, H);
-        app.record_started("a.avi".into(), "spec".into(), 0);
-        app.compose(&mut out, &f, &i, "12:00", 0);
-        let (body, dot, _) = app.record_hits.expect("the pill is drawn over the page");
-        let dot = dot.centre();
-        app.touch(Touch::Down(dot.0, dot.1), &f, 100);
-        let fx = app.touch(Touch::Up, &f, 120);
-        assert!(app.state.record.paused, "the dot pauses the take");
-        assert!(fx.iter().any(|e| matches!(e, Effect::RecordPause(true))), "and the recorder is told");
-        let before = app.record_pill.expect("a place");
-        let body = body.centre();
-        app.touch(Touch::Down(body.0, body.1), &f, 200);
-        app.touch(Touch::Move(body.0 + 60.0, body.1 + 80.0), &f, 220);
-        app.touch(Touch::Up, &f, 240);
-        let after = app.record_pill.expect("a place");
-        assert!(after.0 > before.0 && after.1 > before.1, "the pill follows the finger");
-        app.compose(&mut out, &f, &i, "12:00", 260);
-        let (_, _, stop) = app.record_hits.expect("the pill is drawn again");
-        let stop = stop.centre();
-        app.touch(Touch::Down(stop.0, stop.1), &f, 300);
-        let fx = app.touch(Touch::Up, &f, 320);
-        assert!(fx.iter().any(|e| matches!(e, Effect::RecordStop)), "the square ends the take");
-    }
 
-    #[test]
-    fn the_recording_pill_works_while_a_home_popup_is_open() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        let mut out = Canvas::new(W, H);
-        app.record_started("a.avi".into(), "spec".into(), 0);
-        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
-        app.compose(&mut out, &f, &i, "12:00", 0);
-        let (_, dot, _) = app.record_hits.expect("the pill is drawn over the pop-up");
-        let dot = dot.centre();
-        app.touch(Touch::Down(dot.0, dot.1), &f, 100);
-        let fx = app.touch(Touch::Up, &f, 120);
-        assert!(app.state.record.paused, "the dot pauses the take");
-        assert!(fx.iter().any(|e| matches!(e, Effect::RecordPause(true))), "the recorder is told");
-        assert!(app.state.home_group.is_some(), "the pop-up stays open");
-        let before = app.record_pill.expect("a place");
-        let (body, _, _) = app.record_hits.expect("the pill is still there");
-        let body = body.centre();
-        app.touch(Touch::Down(body.0, body.1), &f, 200);
-        app.touch(Touch::Move(body.0 + 60.0, body.1 + 80.0), &f, 220);
-        app.touch(Touch::Up, &f, 240);
-        let after = app.record_pill.expect("a place");
-        assert!(after.0 > before.0 && after.1 > before.1, "the pill still follows the finger");
-        app.act(Action::HomeGroupClose, 0);
-        app.compose(&mut out, &f, &i, "12:00", 260);
-        let (_, _, stop) = app.record_hits.expect("the pill is drawn after the pop-up");
-        let stop = stop.centre();
-        app.touch(Touch::Down(stop.0, stop.1), &f, 300);
-        let fx = app.touch(Touch::Up, &f, 320);
-        assert!(fx.iter().any(|e| matches!(e, Effect::RecordStop)), "the square ends the take");
-    }
 
-    #[test]
-    fn a_recording_frame_leaves_the_pill_out_and_the_panel_puts_it_back() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        let mut out = Canvas::new(W, H);
-        app.record_started("a.avi".into(), "spec".into(), 0);
-        app.compose_for_recording(&mut out, &f, &i, "12:00", 0);
-        assert!(app.record_hits.is_none(), "the saved frame has no pill to touch");
-        app.paint_record_pill(&mut out, &f);
-        let (body, _, _) = app.record_hits.expect("the panel gets the pill after the frame is recorded");
-        let t = app.theme();
-        assert_eq!(body.y, t.m.status_cy + t.m.dp(14.0), "and it is in its usual place");
-    }
 
-    #[test]
-    fn the_recording_pill_lies_at_the_top_under_the_camera() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Home, W, H, PPD);
-        app.record_started("a.avi".into(), "spec".into(), 0);
-        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 0);
-        let (body, _, _) = app.record_hits.expect("the pill is drawn");
-        let t = app.theme();
-        let m = &t.m;
-        assert_eq!(body.y, m.status_cy + m.dp(14.0), "the pill sits at the top, under the status bar");
-        assert!(body.y + body.h <= crate::widgets::bar_bottom(&t), "and above the page below");
-        assert_eq!((body.w, body.h), (m.dp(100.0), m.dp(27.0)), "small, as the glass build's is");
-    }
 
-    #[test]
-    fn the_record_page_starts_and_stops_a_take() {
-        let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Record, W, H, PPD);
-        assert!(app.frame(&f, &i).hits.iter().any(|h| h.action == Action::Confirm(Confirm::Record)), "the slide is on the page");
-        assert_eq!(app.confirmed(Confirm::Record, 0), vec![Effect::RecordStart], "the slide starts a take");
-        app.record_started("Screenrecord_x.avi".into(), "600x1300 q75 30fps".into(), 0);
-        assert!(app.state.record.on);
-        let scale = app.state.record.scale;
-        tap(&mut app, &f, &i, Action::RecordSetting(RecordSetting::Scale));
-        assert_eq!(app.state.record.scale, scale, "a take under way keeps its settings");
-        assert_eq!(app.confirmed(Confirm::Record, 0), vec![Effect::RecordStop]);
-        app.record_stopped("Screenrecord_x.avi".into(), 3, 0);
-        assert!(!app.state.record.on);
-        tap(&mut app, &f, &i, Action::RecordSetting(RecordSetting::Quality));
-        assert_ne!(app.state.record.quality, 1, "settings step once no take runs");
-        app.record_started("a.avi".into(), "spec".into(), 10_000);
-        assert!(app.record_tick(13_400));
-        assert_eq!(app.state.record.elapsed, "00:03", "the take's length counts up");
-    }
 
     #[test]
     fn the_usb_page_opens_the_drive_as_the_otg_page_and_back_returns() {

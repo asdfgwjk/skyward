@@ -122,9 +122,10 @@ impl Ramdisk {
 
     /// Pack as a newc archive compressed the way AOSP packs boot ramdisks,
     /// with the reference `lz4` tool in legacy framing (the kernel's initramfs
-    /// unpacker reads no other LZ4 framing) at its highest compression. A
-    /// host without that tool writes the same framing in process, which the
-    /// kernel reads just the same.
+    /// unpacker reads no other LZ4 framing) at its highest compression,
+    /// without trading ratio for decode speed. A host without that tool
+    /// writes the same framing in process, which the kernel reads just the
+    /// same.
     pub fn encode(&self) -> Result<Vec<u8>> {
         let archive = self.archive()?;
         if lz4_tool_installed() { lz4_tool(&archive) } else { Ok(lz4_legacy(&archive)) }
@@ -401,7 +402,7 @@ fn lz4_tool_installed() -> bool {
 
 fn lz4_tool(input: &[u8]) -> Result<Vec<u8>> {
     let mut child = Command::new("lz4")
-        .args(["-l", "-12", "--favor-decSpeed", "-c"])
+        .args(["-l", "-12", "-c"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

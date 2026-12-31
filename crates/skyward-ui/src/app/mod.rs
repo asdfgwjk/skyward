@@ -87,7 +87,6 @@ mod wipe;
 mod apps;
 mod fetch;
 mod images;
-mod record;
 mod home;
 mod serve;
 mod look;
@@ -97,7 +96,6 @@ pub use backup::*;
 pub use apps::*;
 pub use fetch::*;
 pub use images::*;
-pub use record::*;
 pub use home::*;
 pub use serve::*;
 pub use decrypt::*;
@@ -184,8 +182,6 @@ pub enum Screen {
     ImageBackup,
     /// The USB drive's files, browsed as the OTG page.
     FilesOtg,
-    /// Screen recording.
-    Record,
     /// Writing one of those images back.
     ImageRestore,
     /// The tiles that open the pages the control center holds.
@@ -396,8 +392,6 @@ pub enum Confirm {
     Slot,
     /// Carry out the factory reset its page has set.
     FactoryReset,
-    /// Start or stop the screen recording.
-    Record,
     /// Delete the entry the file page shows.
     DeleteEntry,
     /// Delete the entries picked on the file page.
@@ -653,13 +647,6 @@ pub enum Action {
     RestoreImage,
     DeleteImage,
     StopRestore,
-    /// Start or stop recording the panel.
-    RecordToggle,
-    /// Pause the take under way, or stop it from the pill.
-    RecordPause,
-    RecordStopTake,
-    /// Step one of the recording's settings.
-    RecordSetting(RecordSetting),
     /// Light the torch LED or put it out.
     Torch,
     /// Take the screen as it is into the gallery's screenshots.
@@ -967,8 +954,6 @@ pub enum Action {
     BrowserHome,
     /// Add the page shown to the bookmarks, or take it out.
     BrowserToggleBookmark,
-    /// Start or stop the screen recording from the browser.
-    BrowserRecord,
     /// Hide the browser, keeping its page and worker alive.
     BrowserMinimize,
     /// Open the bookmark at this place.
@@ -1057,11 +1042,6 @@ pub enum Effect {
     DeleteImage { path: String },
     /// Stop writing the image back.
     StopRestore,
-    /// Start recording the panel, or stop the take under way.
-    RecordStart,
-    RecordStop,
-    /// Pause the take, or carry it on.
-    RecordPause(bool),
     /// Start or stop the experimental cellular baseband.
     Cellular(bool),
     /// Light the torch LED or put it out.
@@ -1391,9 +1371,6 @@ enum Drag {
     Notice { index: usize, x0: f32, y0: f32, scroll0: f32, decided: bool },
     /// A finger scrolling the control center's notifications.
     NoticeScroll { y0: f32, scroll0: f32 },
-    /// The recording pill dragged by a finger: where on it the finger came
-    /// down, where it came down, and whether it has moved since.
-    RecordPill { dx: f32, dy: f32, start: (f32, f32), moved: bool },
     Scroll { last: f32 },
     /// Swiping in from a screen edge, the finger now `x` across; the cue
     /// keeps to height `cy`, set by where the swipe began. Past the
@@ -2207,10 +2184,6 @@ pub struct App {
     /// already turned the panel into its editing.
     tile_hold: Option<(u64, f32, f32)>,
     tile_held: bool,
-    /// Where the recording pill sits, in pixels, and what its parts answer
-    /// to: the whole pill, its dot and its square.
-    record_pill: Option<(f32, f32)>,
-    record_hits: Option<(Rect, Rect, Rect)>,
     row_art: Option<(Canvas, Canvas)>,
     /// How the page showed on the last frame, while it can be drawn so
     /// again: until it is rendered anew.
@@ -2352,8 +2325,6 @@ impl App {
             row_press: None,
             tile_hold: None,
             tile_held: false,
-            record_pill: None,
-            record_hits: None,
             row_art: None,
             shown: None,
             turn: None,
@@ -2828,7 +2799,6 @@ impl App {
             Action::Toggle(Switch::FileTransfer) => Some((Screen::Serve, false)),
             Action::CellularDataSwitch => Some((Screen::Cellular, true)),
             Action::Sleep => Some((Screen::ScreenOff, false)),
-            Action::RecordToggle => Some((Screen::Record, false)),
             _ => None,
         }
     }
@@ -2856,9 +2826,6 @@ impl App {
                     fx.extend(self.act(Action::CellularChooseData, now));
                 }
             }
-        }
-        if self.record_tick(now) {
-            self.dirty = true;
         }
         if self.lock_tick(now) {
             self.dirty = true;

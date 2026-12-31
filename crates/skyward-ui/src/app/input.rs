@@ -140,16 +140,6 @@ impl App {
         } else {
             0.0
         };
-        // The recording pill is drawn over the page, menus included: a
-        // finger on it drags it, and a tap on its dot or square does its
-        // work, whatever is shown beneath it.
-        if let Touch::Down(x, y) = ev
-            && let Some((body, _, _)) = self.record_hits
-            && body.contains(x, y)
-        {
-            self.drag = Drag::RecordPill { dx: x - body.x, dy: y - body.y, start: (x, y), moved: false };
-            return Vec::new();
-        }
         // A card page answers in its own small coordinate space. Its header
         // takes the close X and the page's round buttons; a finger in the
         // body is moved into that space so the page's own controls work.
@@ -258,11 +248,10 @@ impl App {
         }
         // A list open over the page answers first: a choice is pressed, and
         // a touch anywhere else puts it away where the menu allows that.
-        // A recording pill being dragged, or a back gesture already begun,
-        // keeps the touch, as both lie above the list.
+        // A back gesture already begun keeps the touch: it lies above the
+        // list.
         let edge_drag = matches!(self.drag, Drag::Edge { .. } | Drag::Press { edge: Some(_), .. });
-        if !matches!(self.drag, Drag::RecordPill { .. })
-            && !edge_drag
+        if !edge_drag
             && let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref())
         {
             match ev {
@@ -293,8 +282,7 @@ impl App {
         }
         // A finger on the field puts the caret where it is, and slides it
         // along as the finger moves, so letters land where they are aimed.
-        if !matches!(self.drag, Drag::RecordPill { .. })
-            && self.state.typing
+        if self.state.typing
             && self.screen() != Screen::BackupName
             && let Some(r) = self.frame.as_ref().and_then(|fr| fr.text_field)
         {
@@ -679,14 +667,6 @@ impl App {
                     self.reorder_tile(tile, x, y, scroll);
                     self.drag = Drag::Tiles { tile };
                 }
-                Drag::RecordPill { dx, dy, start, moved } => {
-                    let moved = moved || (x - start.0).abs() > slop || (y - start.1).abs() > slop;
-                    if moved {
-                        self.record_pill = Some((x - dx, y - dy));
-                        self.dirty = true;
-                    }
-                    self.drag = Drag::RecordPill { dx, dy, start, moved };
-                }
                 Drag::BrowserMinimize { start_y } => {
                     if start_y - y >= m.dp(super::BROWSER_MINIMIZE_SWIPE_DP) {
                         fx.extend(self.act(Action::BrowserMinimize, now));
@@ -786,15 +766,6 @@ impl App {
                 Drag::MediaSeek { .. } => {
                     if let Some(effect) = self.media_seek_end(now) {
                         fx.push(effect);
-                    }
-                }
-                Drag::RecordPill { moved: false, start, .. } => {
-                    if let Some((_, dot, stop)) = self.record_hits {
-                        if dot.contains(start.0, start.1) {
-                            fx.extend(self.act(Action::RecordPause, now));
-                        } else if stop.contains(start.0, start.1) {
-                            fx.extend(self.act(Action::RecordStopTake, now));
-                        }
                     }
                 }
                 // Let go, the strength slider taps the motor as strongly as

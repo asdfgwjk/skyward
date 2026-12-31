@@ -165,7 +165,6 @@ mod advanced_tests {
             Screen::Tasks,
             Screen::Serve,
             Screen::Fetch,
-            Screen::Record,
             Screen::Files,
             Screen::Root,
             Screen::Partitions,

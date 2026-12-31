@@ -51,7 +51,6 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::AppInfo
         | Screen::ImageBackup
         | Screen::ImageRestore
-        | Screen::Record
         | Screen::Relabel
         | Screen::Filesystems
         | Screen::Filesystem

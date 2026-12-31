@@ -108,15 +108,6 @@ pub struct Settings {
     pub install: Install,
     pub backup: Backup,
     pub logs: Logs,
-    /// The recording's settings, by their place among what its page offers.
-    #[serde(default = "record_scale")]
-    pub record_scale: usize,
-    #[serde(default = "record_quality")]
-    pub record_quality: usize,
-    #[serde(default = "record_fps")]
-    pub record_fps: usize,
-    #[serde(default)]
-    pub record_format: usize,
     /// The control center's tiles, by their names, in the order they are
     /// shown in.
     #[serde(default = "every_tile")]
@@ -191,19 +182,6 @@ fn bluetooth_address(text: &str) -> bool {
 /// How dark a wallpaper starts out, so the clock reads on it.
 fn dim() -> f32 {
     0.35
-}
-
-/// One, for a setting whose first value is the whole of it.
-fn record_scale() -> usize {
-    2
-}
-
-fn record_quality() -> usize {
-    1
-}
-
-fn record_fps() -> usize {
-    1
 }
 
 fn one() -> f32 {
@@ -347,10 +325,6 @@ impl Settings {
                 verify: state.verify,
             },
             logs: Logs { kinds: names(&state.logs, &LOGS), to: LOG_PLACES[state.logs_to].to_string() },
-            record_scale: state.record.scale,
-            record_quality: state.record.quality,
-            record_fps: state.record.fps,
-            record_format: state.record.format,
             tiles: state.tiles.clone(),
             tile_schema: 3,
             tile_colors: state.tile_colors.clone(),
@@ -478,18 +452,6 @@ impl Settings {
         state.file_transfer = self.file_transfer;
         state.adb = self.adb;
         state.fast_charge = self.fast_charge;
-        if self.record_scale < crate::record::SCALES.len() {
-            state.record.scale = self.record_scale;
-        }
-        if self.record_quality < crate::record::QUALITIES.len() {
-            state.record.quality = self.record_quality;
-        }
-        if self.record_fps < crate::record::RATES.len() {
-            state.record.fps = self.record_fps;
-        }
-        if self.record_format < 2 {
-            state.record.format = self.record_format;
-        }
         let mut tiles: Vec<String> = Vec::new();
         for id in &self.tiles {
             if crate::pages::TILES.iter().any(|tile| tile.id == id.as_str()) && !tiles.contains(id) {

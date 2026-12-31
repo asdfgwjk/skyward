@@ -761,7 +761,7 @@ mod tests {
     #[test]
     fn every_unfinished_entry_now_opens_its_page() {
         let (f, i) = (fonts(), DeviceInfo { slot: Some(Slot::B), ..info() });
-        let routes: [(Screen, Screen); 16] = [
+        let routes: [(Screen, Screen); 15] = [
             (Screen::Home, Screen::Search),
             (Screen::Home, Screen::Backup),
             (Screen::Home, Screen::Restore),
@@ -770,7 +770,6 @@ mod tests {
             (Screen::Home, Screen::Tasks),
             (Screen::Home, Screen::Serve),
             (Screen::Home, Screen::Fetch),
-            (Screen::Home, Screen::Record),
             (Screen::Advanced, Screen::Terminal),
             (Screen::Advanced, Screen::Relabel),
             (Screen::Settings, Screen::Language),

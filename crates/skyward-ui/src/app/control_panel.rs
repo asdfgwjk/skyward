@@ -454,7 +454,7 @@ mod tests {
     #[test]
     fn the_clock_lies_on_the_page_under_while_the_panel_is_dragged_open() {
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Record, W, H, PPD);
+        let mut app = App::new(Screen::Settings, W, H, PPD);
         app.state.data = Data::Open;
         let mut under = Canvas::new(W, H);
         app.compose(&mut under, &f, &i, "12:00", 0);
@@ -475,7 +475,7 @@ mod tests {
     #[test]
     fn the_page_shows_below_the_panel_while_it_is_dragged_up() {
         let (f, i) = (fonts(), info());
-        let mut app = App::new(Screen::Record, W, H, PPD);
+        let mut app = App::new(Screen::Settings, W, H, PPD);
         app.state.data = Data::Open;
         let mut under = Canvas::new(W, H);
         app.compose(&mut under, &f, &i, "12:00", 0);

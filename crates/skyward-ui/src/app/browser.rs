@@ -782,17 +782,9 @@ mod tests {
     }
 
     #[test]
-    fn browser_menu_records_the_screen_and_settings_change_the_zoom() {
+    fn browser_menu_opens_settings_and_changes_the_zoom() {
         let (f, i) = (fonts(), info());
         let mut app = ready_browser(&f, &i);
-        assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
-        assert_eq!(tap(&mut app, &f, &i, Action::BrowserRecord), vec![Effect::RecordStart]);
-        assert!(!app.state.browser.menu);
-
-        app.state.record.on = true;
-        assert_eq!(app.act(Action::BrowserRecord, 0), vec![Effect::RecordStop]);
-        app.state.record.on = false;
-
         assert!(tap(&mut app, &f, &i, Action::BrowserMenu).is_empty());
         assert!(tap(&mut app, &f, &i, Action::Open(Screen::BrowserSettings)).is_empty());
         assert_eq!(app.screen(), Screen::BrowserSettings);
