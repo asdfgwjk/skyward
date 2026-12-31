@@ -1,0 +1,257 @@
+//! The AERA screen lock's fingerprint: the helper that asks Android's
+//! enrolled fingerprint through the installed Ophone HAL, and the property
+//! that lets init bring that HAL up only while the lock needs it.
+
+use anyhow::{Context, Result};
+use serde_json::Value;
+use skyward_ui::app::{App, Screen};
+use skyward_ui::lock::FingerprintError;
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, RawFd};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+const PROGRAM: &str = "/system/bin/aera-fingerprint";
+const START: &str = "vendor.skyward.fingerprint.start";
+const MAX_ATTEMPTS: u32 = 24;
+const RETRY_MS: u64 = 500;
+const STARTUP_MS: u64 = 15_000;
+
+/// The helper process and the state the lock screen shows for it.
+pub struct Watcher {
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    stdout: Option<ChildStdout>,
+    pending: Vec<u8>,
+    property: bool,
+    attempts: u32,
+    retry_at: u64,
+    started: u64,
+    gave_up: bool,
+    authenticated: bool,
+}
+
+impl Watcher {
+    pub fn new() -> Self {
+        Watcher {
+            child: None,
+            stdin: None,
+            stdout: None,
+            pending: Vec::new(),
+            property: false,
+            attempts: 0,
+            retry_at: 0,
+            started: 0,
+            gave_up: false,
+            authenticated: false,
+        }
+    }
+
+    /// The pipe init waits on along with the rest of the page's work.
+    pub fn fd(&self) -> Option<RawFd> {
+        self.stdout.as_ref().map(AsRawFd::as_raw_fd)
+    }
+
+    /// Keep the HAL and helper in step with the lock screen. Called before
+    /// the frame is drawn, and again whenever the helper's pipe wakes the
+    /// loop.
+    pub fn sync(&mut self, app: &mut App, now: u64) -> Result<()> {
+        let wake = if app.ambient() {
+            app.state.lock_skin.aod_fingerprint
+        } else {
+            app.display_on() && app.screen() == Screen::Lock
+        };
+        let desired = wake && app.state.lock_credential.as_ref().is_some_and(|credential| credential.fingerprint);
+        if !desired {
+            self.shutdown(app, true);
+            return Ok(());
+        }
+        if self.gave_up {
+            return Ok(());
+        }
+        if self.child.is_none() && now >= self.retry_at {
+            if self.attempts >= MAX_ATTEMPTS {
+                self.fail(app, FingerprintError::Unavailable);
+                return Ok(());
+            }
+            self.start(app, now)?;
+        }
+        if !self.authenticated && self.child.is_some() && now.saturating_sub(self.started) > STARTUP_MS && !app.state.fingerprint.ready {
+            self.fail(app, FingerprintError::Unavailable);
+            return Ok(());
+        }
+        self.read(app, now)?;
+        if self.authenticated {
+            app.fingerprint_unlocked(now);
+            self.shutdown(app, false);
+            self.gave_up = true;
+            return Ok(());
+        }
+        if let Some(status) = self.child.as_mut().and_then(|child| child.try_wait().ok()).flatten() {
+            let _ = skyward_sys::kmsg(&format!("fingerprint helper exited: {status}"));
+            self.close();
+            if self.attempts < MAX_ATTEMPTS {
+                self.retry_at = now + RETRY_MS;
+            } else {
+                self.fail(app, FingerprintError::Unavailable);
+            }
+        }
+        Ok(())
+    }
+
+    fn start(&mut self, app: &mut App, now: u64) -> Result<()> {
+        if !self.property {
+            if let Err(e) = skyward_sys::set_prop(START, "1") {
+                let _ = skyward_sys::kmsg(&format!("fingerprint service start property: {e:#}"));
+            } else {
+                self.property = true;
+            }
+        }
+        let mut child = match Command::new(PROGRAM)
+            .arg("--watch")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .with_context(|| format!("start {PROGRAM}"))
+        {
+            Ok(child) => child,
+            Err(e) => {
+                let _ = skyward_sys::kmsg(&format!("fingerprint helper: {e:#}"));
+                self.attempts = MAX_ATTEMPTS;
+                self.fail(app, FingerprintError::Unavailable);
+                return Ok(());
+            }
+        };
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        if let Some(pipe) = &stdout {
+            set_nonblocking(pipe.as_raw_fd());
+        }
+        self.child = Some(child);
+        self.stdin = stdin;
+        self.stdout = stdout;
+        self.pending.clear();
+        self.attempts += 1;
+        self.started = now;
+        self.retry_at = 0;
+        app.fingerprint_stopped();
+        Ok(())
+    }
+
+    fn read(&mut self, app: &mut App, now: u64) -> Result<()> {
+        let mut bytes = [0u8; 2048];
+        loop {
+            let Some(stdout) = self.stdout.as_mut() else { break };
+            match stdout.read(&mut bytes) {
+                Ok(0) => break,
+                Ok(n) => self.pending.extend_from_slice(&bytes[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break,
+            }
+            if self.pending.len() > 16384 {
+                self.pending.clear();
+                break;
+            }
+        }
+        while let Some(at) = self.pending.iter().position(|&byte| byte == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=at).collect();
+            let text = String::from_utf8_lossy(&line[..at]);
+            self.event(app, text.trim(), now);
+            if self.authenticated {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn event(&mut self, app: &mut App, line: &str, now: u64) {
+        let Ok(value) = serde_json::from_str::<Value>(line) else { return };
+        let event = value.get("event").and_then(Value::as_str).unwrap_or("");
+        match event {
+            "sensor" => {
+                let x = value.get("x").and_then(Value::as_i64).unwrap_or(0).clamp(0, 16384) as i32;
+                let y = value.get("y").and_then(Value::as_i64).unwrap_or(0).clamp(0, 16384) as i32;
+                let radius = value.get("radius").and_then(Value::as_i64).unwrap_or(0).clamp(0, 2048) as i32;
+                let light = value.get("controlsIllumination").and_then(Value::as_bool).unwrap_or(false);
+                app.fingerprint_sensor(x, y, radius, light);
+            }
+            "ready" => {
+                app.fingerprint_ready();
+                self.attempts = 0;
+            }
+            "acquired" => {
+                app.fingerprint_ready();
+            }
+            "authenticated" => {
+                let _ = skyward_sys::kmsg("fingerprint: authenticated");
+                self.authenticated = true;
+                let _ = now;
+            }
+            "rejected" => {
+                app.fingerprint_rejected();
+            }
+            "unavailable" => {
+                let _ = skyward_sys::kmsg("fingerprint: service unavailable");
+                if app.state.fingerprint.ready {
+                    self.fail(app, FingerprintError::Stopped);
+                }
+            }
+            "no_enrollment" => self.fail(app, FingerprintError::NoEnrollment),
+            "lockout" => self.fail(app, FingerprintError::Lockout),
+            "unsupported" => self.fail(app, FingerprintError::Unsupported),
+            "error" => self.fail(app, FingerprintError::Stopped),
+            _ => {}
+        }
+    }
+
+    fn fail(&mut self, app: &mut App, error: FingerprintError) {
+        app.fingerprint_error(Some(error));
+        self.gave_up = true;
+        self.shutdown_service();
+    }
+
+    fn shutdown(&mut self, app: &mut App, reset: bool) {
+        self.shutdown_service();
+        app.fingerprint_stopped();
+        if reset {
+            self.attempts = 0;
+            self.gave_up = false;
+            self.retry_at = 0;
+        }
+        self.authenticated = false;
+    }
+
+    fn shutdown_service(&mut self) {
+        if let Some(mut stdin) = self.stdin.take() {
+            let _ = stdin.write_all(b"cancel\n");
+        }
+        if let Some(mut child) = self.child.take() {
+            if child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+        }
+        self.stdin = None;
+        self.stdout = None;
+        self.pending.clear();
+        if self.property {
+            let _ = skyward_sys::set_prop(START, "0");
+            self.property = false;
+        }
+    }
+
+    fn close(&mut self) {
+        self.stdin = None;
+        self.stdout = None;
+        self.pending.clear();
+    }
+}
+
+fn set_nonblocking(fd: RawFd) {
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        if flags >= 0 {
+            libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+    }
+}

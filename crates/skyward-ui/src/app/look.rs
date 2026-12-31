@@ -923,6 +923,90 @@ mod tests {
     }
 
     #[test]
+    fn the_fingerprint_switch_verifies_the_credential_and_keeps_its_choice() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::LockSettings));
+        tap(&mut app, &f, &i, Action::LockTab(3));
+        app.state.lock_credential = Some(crate::lock::LockCredential::new(crate::lock::LockKind::Pin, "1234").expect("a test PIN"));
+        app.state.lock_skin.aod = true;
+        tap(&mut app, &f, &i, Action::LockAodFingerprint);
+        assert!(!app.state.lock_skin.aod_fingerprint, "AOD scanning needs fingerprint unlock first");
+        tap(&mut app, &f, &i, Action::LockFingerprint);
+        assert_eq!(app.screen(), Screen::LockCredential);
+        assert!(app.state.lock_ask.as_ref().is_some_and(|ask| ask.kind == crate::lock::LockAskKind::EnableFingerprint));
+        type_text(&mut app, &f, &i, "1234");
+        tap(&mut app, &f, &i, Action::LockAskSubmit);
+        assert_eq!(app.screen(), Screen::LockSettings);
+        assert!(app.state.lock_credential.as_ref().is_some_and(|credential| credential.fingerprint));
+        assert!(app.settings().lock_credential.as_ref().is_some_and(|credential| credential.fingerprint), "the choice is saved");
+        let frame = app.frame(&f, &i);
+        assert!(!frame.hits.iter().any(|hit| matches!(hit.action, Action::LockUnlock(_))), "the swipe gesture is put away while fingerprint is on");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::LockAodFingerprint));
+        tap(&mut app, &f, &i, Action::LockAodFingerprint);
+        assert!(app.state.lock_skin.aod_fingerprint);
+        tap(&mut app, &f, &i, Action::LockFingerprint);
+        assert!(app.state.lock_ask.as_ref().is_some_and(|ask| ask.kind == crate::lock::LockAskKind::DisableFingerprint));
+        type_text(&mut app, &f, &i, "1234");
+        tap(&mut app, &f, &i, Action::LockAskSubmit);
+        assert!(app.state.lock_credential.as_ref().is_some_and(|credential| !credential.fingerprint));
+        assert!(!app.state.lock_skin.aod_fingerprint, "without fingerprint unlock, AOD scanning is off too");
+    }
+
+    #[test]
+    fn the_fingerprint_sensor_opens_the_lock_and_can_do_it_from_the_always_on_clock() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut credential = crate::lock::LockCredential::new(crate::lock::LockKind::Pin, "1234").expect("a test PIN");
+        credential.fingerprint = true;
+        app.state.lock_credential = Some(credential);
+        app.state.lock_skin.aod = true;
+        app.state.lock_skin.aod_fingerprint = true;
+        app.state.fingerprint.ready = true;
+        app.state.fingerprint.x = W as i32 / 2;
+        app.state.fingerprint.y = (H as f32 * 0.82) as i32;
+        app.state.fingerprint.radius = 48;
+        app.tick(0);
+        press(&mut app, Key::Power, 1000);
+        app.key(Key::Power, 2000);
+        assert_eq!(app.screen(), Screen::Lock);
+        press(&mut app, Key::Power, 3000);
+        assert!(app.ambient());
+        assert_eq!(app.screen(), Screen::Lock);
+        app.fingerprint_unlocked(4000);
+        assert!(app.display_on(), "the always-on clock lights when the fingerprint opens it");
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.state.lock_credential.is_some(), "the lock credential stays");
+        press(&mut app, Key::Power, 5000);
+        assert!(app.ambient());
+        assert_eq!(app.screen(), Screen::Home, "the clock lies over the open page");
+        app.fingerprint_unlocked(6000);
+        assert!(app.display_on(), "the open page returns from its always-on clock");
+        assert_eq!(app.screen(), Screen::Home);
+    }
+
+    #[test]
+    fn the_lock_screen_uses_fingerprint_without_a_swipe_gesture() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        let mut credential = crate::lock::LockCredential::new(crate::lock::LockKind::Pin, "1234").expect("a test PIN");
+        credential.fingerprint = true;
+        app.state.lock_credential = Some(credential);
+        app.tick(0);
+        press(&mut app, Key::Power, 1000);
+        app.key(Key::Power, 2000);
+        assert_eq!(app.screen(), Screen::Lock);
+        let frame = app.frame(&f, &i);
+        assert!(frame.title.contains("指纹") || frame.title.contains("fingerprint"), "the lock tells of the sensor: {:?}", frame.title);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::Back), "the PIN/password fallback remains");
+        app.fingerprint_unlocked(3000);
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.state.lock_credential.is_some());
+    }
+
+    #[test]
     fn the_lock_screen_asks_for_its_aera_credential_before_opening() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);

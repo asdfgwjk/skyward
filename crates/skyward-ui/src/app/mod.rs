@@ -592,6 +592,10 @@ pub enum Action {
     LockAsk(crate::lock::LockAskKind),
     /// Submit the AERA screen lock's current question.
     LockAskSubmit,
+    /// Turn the AERA screen lock's fingerprint unlock on or off.
+    LockFingerprint,
+    /// Turn fingerprint scanning on the always-on clock on or off.
+    LockAodFingerprint,
     /// Take the wallpaper at that place in the folder's list.
     WallpaperPick(usize),
     /// Turn the wallpaper page to another page of the pictures.

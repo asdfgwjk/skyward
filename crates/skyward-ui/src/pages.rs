@@ -4077,6 +4077,37 @@ pub(crate) fn lock_face(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crat
         let date_y = h_f - m.dp(150.0) * scale - date_h;
         draw_date(c, date_y);
     }
+    if ambient {
+        lock_fingerprint_icon(c, t, s, w, h, scale, true);
+    }
+}
+
+/// The fingerprint sensor's icon, when the AERA lock uses it and the HAL
+/// has placed it. The always-on clock shows it only when its own switch
+/// allows it, dimmer than the lock page.
+fn lock_fingerprint_icon(c: &mut Canvas, t: &Theme, s: &State, w: u32, h: u32, scale: f32, ambient: bool) {
+    if !s.lock_credential.as_ref().is_some_and(|credential| credential.fingerprint) || !s.fingerprint.ready {
+        return;
+    }
+    if ambient && !s.lock_skin.aod_fingerprint {
+        return;
+    }
+    let m = &t.m;
+    let radius = s.fingerprint.radius;
+    let diameter = if radius > 0 { radius as f32 * 2.0 * scale } else { m.dp(56.0) * scale };
+    let (fallback_x, fallback_y) = (w as f32 / 2.0, h as f32 * 0.82);
+    let cx = if s.fingerprint.x > 0 { s.fingerprint.x as f32 * scale } else { fallback_x };
+    let cy = if s.fingerprint.y > 0 { s.fingerprint.y as f32 * scale } else { fallback_y };
+    let r = diameter / 2.0;
+    let cx = cx.clamp(r + m.dp(4.0), (w as f32 - r - m.dp(4.0)).max(r + m.dp(4.0)));
+    let cy = cy.clamp(r + m.dp(4.0), (h as f32 - r - m.dp(4.0)).max(r + m.dp(4.0)));
+    let pulse = if ambient {
+        0.40
+    } else {
+        0.65 + 0.35 * (0.5 + 0.5 * (s.anim as f32 / 650.0).sin())
+    };
+    let ink = t.pal.accent.with_alpha((pulse * 255.0).round() as u8);
+    icons::glyph(c, crate::icons::Icon::Fingerprint, cx, cy, diameter, ink);
 }
 
 /// The lock screen editor's little phone: the same face as the screen,
@@ -4155,10 +4186,29 @@ pub fn lock(cx: &Ctx) -> Frame {
     lock_backdrop(&mut c, t, s, m.w, m.h, 1.0);
     lock_face(&mut c, t, f, s, l, m.w, m.h, 1.0, false);
     let mut out = Vec::new();
+    let fingerprint = s.lock_credential.as_ref().is_some_and(|credential| credential.fingerprint);
     let gesture = s.lock_skin.unlock.min(2);
-    let hint = lock_gesture_hint(l, gesture);
-    if let Some(hit) = lock_gesture(&mut c, t, f, s, l, m.w, m.h, 1.0, false) {
+    let hint = if fingerprint {
+        l.among("触摸指纹传感器，或使用 PIN 码", "觸摸指紋感應器，或使用 PIN 碼", "Touch the fingerprint sensor, or use your PIN")
+    } else {
+        lock_gesture_hint(l, gesture)
+    };
+    if !fingerprint && let Some(hit) = lock_gesture(&mut c, t, f, s, l, m.w, m.h, 1.0, false) {
         out.push(hit);
+    }
+    if fingerprint {
+        lock_fingerprint_icon(&mut c, t, s, m.w, m.h, 1.0, false);
+        if let Some(error) = s.fingerprint.error {
+            let message = match error {
+                crate::lock::FingerprintError::Unavailable => l.among("指纹传感器不可用，请使用 PIN 或密码", "指紋感應器無法使用，請使用 PIN 或密碼", "Fingerprint is unavailable. Use your PIN or password."),
+                crate::lock::FingerprintError::NoEnrollment => l.among("没有已录入的指纹，请使用 PIN 或密码", "沒有已錄入的指紋，請使用 PIN 或密碼", "No fingerprint is enrolled. Use your PIN or password."),
+                crate::lock::FingerprintError::Lockout => l.among("指纹已暂时锁定，请使用 PIN 或密码", "指紋已暫時鎖定，請使用 PIN 或密碼", "Fingerprint is locked. Use your PIN or password."),
+                crate::lock::FingerprintError::Unsupported => l.among("此指纹传感器暂不支持，请使用 PIN 或密码", "此指紋感應器暫不支援，請使用 PIN 或密碼", "This fingerprint sensor is unsupported. Use your PIN or password."),
+                crate::lock::FingerprintError::Rejected => l.among("未能识别指纹，请重试", "未能識別指紋，請重試", "Fingerprint not recognized. Try again."),
+                crate::lock::FingerprintError::Stopped => l.among("指纹已停止，请使用 PIN 或密码", "指紋已停止，請使用 PIN 或密碼", "Fingerprint stopped. Use your PIN or password."),
+            };
+            c.text_center_in(&f.body, message, m.w as f32 / 2.0, m.h as f32 - m.dp(88.0), m.sub_px * 0.85, Rgba::rgb(0xff, 0xb4, 0xaa), m.w as f32 - m.dp(48.0));
+        }
     }
     if let Some(credential) = &s.lock_credential {
         let label = match credential.kind {
@@ -4704,18 +4754,65 @@ pub fn lock_settings(cx: &Ctx) -> Frame {
                 );
                 out.push(Hit { rect: card.track, action: Action::Slider(Slider::LockAodBrightness) });
                 y = card.bottom + m.card_gap;
+                let fp_on = s.lock_credential.as_ref().is_some_and(|credential| credential.fingerprint);
+                let note = if fp_on {
+                    l.among("息屏时也可用指纹解锁", "息屏時也可用指紋解鎖", "Unlock from the always-on clock too")
+                } else {
+                    l.among("请先开启指纹解锁", "請先開啟指紋解鎖", "Turn fingerprint unlock on first")
+                };
+                let row = widgets::list(
+                    &mut c,
+                    t,
+                    f,
+                    y,
+                    &[Row::new(l.among("息屏指纹解锁", "息屏指紋解鎖", "Fingerprint on AOD"))
+                        .subtitle(note)
+                        .trail(Trail::Switch(s.lock_skin.aod_fingerprint && fp_on))],
+                );
+                out.extend(hits(&row.rows, &[Action::LockAodFingerprint]));
+                y = row.bottom + m.card_gap;
             }
             y = lock_screen_lock_card(&mut c, t, f, l, y, s, &mut out);
             y += m.card_gap;
-            y = widgets::section(&mut c, t, f, y, l.among("解锁手势", "解鎖手勢", "Unlock gesture"));
-            let labels: Vec<String> = [l.among("滑块", "滑塊", "Slider"), l.among("上滑", "上滑", "Swipe up"), l.among("长按", "長按", "Hold")]
-                .iter()
-                .map(|value| (*value).to_string())
-                .collect();
-            let actions: Vec<Action> = (0..3).map(Action::LockUnlock).collect();
-            let (next, gesture_hits) = choice_chips(&mut c, t, f, y, &labels, Some(s.lock_skin.unlock.min(2)), &actions);
-            out.extend(gesture_hits);
-            y = next;
+            // The AERA fingerprint card: Android's enrolled fingerprints,
+            // behind the AERA lock, and its keyboard fallback.
+            let fp_on = s.lock_credential.as_ref().is_some_and(|credential| credential.fingerprint);
+            let fp_configured = s.lock_credential.is_some();
+            y = widgets::section(&mut c, t, f, y, l.among("指纹", "指紋", "Fingerprint"));
+            let row = widgets::list(
+                &mut c,
+                t,
+                f,
+                y,
+                &[Row::new(l.among("指纹解锁", "指紋解鎖", "Fingerprint unlock"))
+                    .subtitle(l.among("使用已在 Android 中录入的指纹。", "使用已在 Android 中錄入的指紋。", "Use a fingerprint already enrolled in Android."))
+                    .trail(Trail::Switch(fp_on))],
+            );
+            if fp_configured {
+                out.extend(hits(&row.rows, &[Action::LockFingerprint]));
+            }
+            y = row.bottom;
+            if !fp_configured {
+                y = widgets::footnote(
+                    &mut c,
+                    t,
+                    f,
+                    y,
+                    l.among("请先设置 AERA PIN 或密码以启用指纹解锁。", "請先設定 AERA PIN 或密碼以啟用指紋解鎖。", "Set an AERA PIN or password to enable fingerprint unlock."),
+                );
+            }
+            y += m.card_gap;
+            if !fp_on {
+                y = widgets::section(&mut c, t, f, y, l.among("解锁手势", "解鎖手勢", "Unlock gesture"));
+                let labels: Vec<String> = [l.among("滑块", "滑塊", "Slider"), l.among("上滑", "上滑", "Swipe up"), l.among("长按", "長按", "Hold")]
+                    .iter()
+                    .map(|value| (*value).to_string())
+                    .collect();
+                let actions: Vec<Action> = (0..3).map(Action::LockUnlock).collect();
+                let (next, gesture_hits) = choice_chips(&mut c, t, f, y, &labels, Some(s.lock_skin.unlock.min(2)), &actions);
+                out.extend(gesture_hits);
+                y = next;
+            }
             y = widgets::section(&mut c, t, f, y, l.among("解锁动画", "解鎖動畫", "Unlock animation"));
             let labels: Vec<String> = [l.among("无", "無", "None"), l.among("淡入淡出", "淡入淡出", "Fade")]
                 .iter()
@@ -4793,6 +4890,8 @@ fn lock_ask_title(l: crate::Lang, ask: &crate::lock::LockAsk) -> String {
     match ask.kind {
         crate::lock::LockAskKind::Verify => l.among("解锁 AERA", "解鎖 AERA", "Unlock AERA").to_string(),
         crate::lock::LockAskKind::Remove => l.among("移除 AERA 屏幕锁", "移除 AERA 螢幕鎖", "Remove AERA screen lock").to_string(),
+        crate::lock::LockAskKind::EnableFingerprint => l.among("开启指纹解锁", "開啟指紋解鎖", "Enable fingerprint unlock").to_string(),
+        crate::lock::LockAskKind::DisableFingerprint => l.among("关闭指纹解锁", "關閉指紋解鎖", "Disable fingerprint unlock").to_string(),
         crate::lock::LockAskKind::SetPin => {
             if ask.existing {
                 l.among("更改 AERA PIN", "變更 AERA PIN", "Change AERA PIN").to_string()
@@ -4818,6 +4917,12 @@ fn lock_ask_prompt(l: crate::Lang, ask: &crate::lock::LockAsk) -> String {
             crate::lock::LockAskKind::Remove => l
                 .among("输入当前 AERA PIN 或密码以移除屏幕锁。", "輸入目前 AERA PIN 或密碼以移除螢幕鎖。", "Enter the current AERA PIN or password to remove the screen lock.")
                 .to_string(),
+            crate::lock::LockAskKind::EnableFingerprint => l
+                .among("输入当前 AERA PIN 或密码以开启指纹解锁。", "輸入目前 AERA PIN 或密碼以開啟指紋解鎖。", "Enter the current AERA PIN or password to enable fingerprint unlock.")
+                .to_string(),
+            crate::lock::LockAskKind::DisableFingerprint => l
+                .among("输入当前 AERA PIN 或密码以关闭指纹解锁。", "輸入目前 AERA PIN 或密碼以關閉指紋解鎖。", "Enter the current AERA PIN or password to disable fingerprint unlock.")
+                .to_string(),
             _ => l.among("先输入当前 AERA PIN 或密码。", "先輸入目前 AERA PIN 或密碼。", "Enter the current AERA PIN or password first.").to_string(),
         };
     }
@@ -4838,6 +4943,9 @@ fn lock_ask_button(l: crate::Lang, ask: &crate::lock::LockAsk) -> String {
     match ask.kind {
         crate::lock::LockAskKind::Verify => l.among("解锁", "解鎖", "Unlock").to_string(),
         crate::lock::LockAskKind::Remove => l.among("移除", "移除", "Remove").to_string(),
+        crate::lock::LockAskKind::EnableFingerprint | crate::lock::LockAskKind::DisableFingerprint => {
+            l.among("确认", "確認", "Confirm").to_string()
+        }
         crate::lock::LockAskKind::SetPin | crate::lock::LockAskKind::SetPassword => {
             if ask.current() {
                 l.among("继续", "繼續", "Continue").to_string()
@@ -4882,6 +4990,13 @@ pub fn lock_credential(cx: &Ctx) -> Frame {
             .among("AERA 屏幕锁独立于 Android 锁屏。", "AERA 螢幕鎖獨立於 Android 鎖屏。", "The AERA screen lock is separate from Android's.")
             .to_string(),
         crate::lock::LockAskKind::Remove => l.among("移除后，锁屏将直接上滑打开。", "移除後，鎖屏將直接上滑開啟。", "After removal, swiping the lock opens it directly.").to_string(),
+        crate::lock::LockAskKind::EnableFingerprint | crate::lock::LockAskKind::DisableFingerprint => l
+            .among(
+                "指纹来自 Android 已录入的指纹；PIN/密码仍是备用解锁方式。",
+                "指紋來自 Android 已錄入的指紋；PIN/密碼仍是備用解鎖方式。",
+                "Fingerprints come from Android's enrollment; the PIN/password remains the fallback.",
+            )
+            .to_string(),
         _ => l
             .among(
                 "请记住这个 PIN/密码。忘记后需要清除 /metadata 中的 Skyward 设置。",

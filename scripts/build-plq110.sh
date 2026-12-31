@@ -205,6 +205,10 @@ set -- recovery \
     --also resources/aera-audio/bin/aera-pd-mapper:system/bin/aera-pd-mapper:0755 \
     --also resources/aera-audio/bin/aera-dspservice:system/bin/aera-dspservice:0755 \
     --also resources/aera-audio/bin/aera-audioadsprpcd:system/bin/aera-audioadsprpcd:0755 \
+    --also resources/fingerprint/system/bin/aera-fingerprint:system/bin/aera-fingerprint:0755 \
+    --also resources/fingerprint/system/bin/skyward-fingerprint-prepare:system/bin/skyward-fingerprint-prepare:0755 \
+    --also resources/fingerprint/system/etc/init/skyward-fingerprint.rc:system/etc/init/skyward-fingerprint.rc:0644 \
+    --also resources/fingerprint/README.md:skyward/licenses/fingerprint/README.md:0644 \
     --also resources/aera-audio/README.md:skyward/licenses/aera-audio/README.md:0644 \
     --also resources/aera-media/README.md:skyward/licenses/aera-media/README.md:0644 \
     --also resources/aera-media/LICENSE:skyward/licenses/aera-media/LICENSE:0644 \

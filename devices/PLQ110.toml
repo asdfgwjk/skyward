@@ -140,6 +140,11 @@ optional = [
     "machine_dlkm",
     "oplus_audio_aw882xx",
     "frpc-adsprpc",
+    # The ultrasonic fingerprint driver and the quick-boot handler the
+    # installed ODM's fingerprint HAL asks for. They are optional so a ROM
+    # without them still boots; the AERA lock then falls back to PIN/password.
+    "qbt_handler",
+    "oplus_bsp_uff_fp_driver",
 ]
 
 # The USB port's own modules are left to the phone, as the OnePlus 13 port —

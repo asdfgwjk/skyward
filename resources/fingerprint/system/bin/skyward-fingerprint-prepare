@@ -1,0 +1,24 @@
+#!/system/bin/sh
+# Bring up the installed ODM's ultrasonic fingerprint HAL only while the
+# AERA lock screen wants it. The ODM partition is mounted by Skyward at
+# /odm, so its firmware is already in place; this only hands the device
+# node to the HAL's account and records that preparation finished.
+PATH=/system/bin:/sbin
+export PATH
+requested() { [ "$(getprop vendor.skyward.fingerprint.start)" = 1 ]; }
+fail() { echo "Skyward fingerprint: $*" >&2; exit 1; }
+requested || exit 0
+[ -f /odm/firmware/uff_spi.mdt ] || fail "installed fingerprint firmware is missing at /odm/firmware/uff_spi.mdt"
+i=0
+while [ ! -e /dev/fingerprint_dev ] && [ "$i" -lt 30 ]; do
+    sleep 0.1
+    i=$((i + 1))
+done
+[ -e /dev/fingerprint_dev ] || fail "/dev/fingerprint_dev is missing"
+chown system:system /dev/fingerprint_dev || fail "cannot hand /dev/fingerprint_dev to system"
+chmod 0660 /dev/fingerprint_dev || fail "cannot set /dev/fingerprint_dev's mode"
+for node in /sys/kernel/oplus_display/hbm /sys/kernel/oplus_display/nit_brightness; do
+    [ -e "$node" ] && chown system:system "$node"
+done
+setprop vendor.oplus.biometrics.fingerprint.boot_completed 1
+requested && setprop vendor.skyward.fingerprint.ready 1

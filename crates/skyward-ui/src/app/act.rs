@@ -901,6 +901,24 @@ impl App {
                 return Vec::new();
             }
             Action::LockAskSubmit => return self.lock_ask_submit(now),
+            Action::LockFingerprint => {
+                if let Some(credential) = &self.state.lock_credential {
+                    let kind = if credential.fingerprint {
+                        crate::lock::LockAskKind::DisableFingerprint
+                    } else {
+                        crate::lock::LockAskKind::EnableFingerprint
+                    };
+                    self.open_lock_ask(kind);
+                }
+                return Vec::new();
+            }
+            Action::LockAodFingerprint => {
+                if self.state.lock_credential.as_ref().is_some_and(|credential| credential.fingerprint) {
+                    self.state.lock_skin.aod_fingerprint = !self.state.lock_skin.aod_fingerprint;
+                    self.refresh();
+                }
+                return Vec::new();
+            }
             Action::LockTab(tab) => {
                 if tab < 4 {
                     self.state.lock_tab = tab;
@@ -2362,7 +2380,10 @@ impl App {
                 .map(|credential| credential.kind == crate::lock::LockKind::Pin),
             crate::lock::LockAskKind::SetPin => Some(true),
             crate::lock::LockAskKind::SetPassword => Some(false),
-            crate::lock::LockAskKind::Verify | crate::lock::LockAskKind::Remove => self
+            crate::lock::LockAskKind::Verify
+            | crate::lock::LockAskKind::Remove
+            | crate::lock::LockAskKind::EnableFingerprint
+            | crate::lock::LockAskKind::DisableFingerprint => self
                 .state
                 .lock_credential
                 .as_ref()
@@ -2449,6 +2470,78 @@ impl App {
         self.refresh();
     }
 
+    /// The fingerprint sensor's report, from the runtime's helper.
+    pub fn fingerprint_sensor(&mut self, x: i32, y: i32, radius: i32, illumination: bool) {
+        let fp = &mut self.state.fingerprint;
+        if (fp.x, fp.y, fp.radius, fp.illumination) != (x, y, radius, illumination) {
+            fp.x = x;
+            fp.y = y;
+            fp.radius = radius;
+            fp.illumination = illumination;
+            self.redraw();
+        }
+    }
+
+    /// The fingerprint session is ready to take a finger.
+    pub fn fingerprint_ready(&mut self) {
+        let fp = &mut self.state.fingerprint;
+        if !fp.ready || fp.error.is_some() {
+            fp.ready = true;
+            fp.error = None;
+            self.redraw();
+        }
+    }
+
+    /// The fingerprint session cannot take a finger; the lock keeps its
+    /// PIN/password fallback.
+    pub fn fingerprint_error(&mut self, error: Option<crate::lock::FingerprintError>) {
+        let fp = &mut self.state.fingerprint;
+        if fp.error != error || fp.ready {
+            fp.ready = false;
+            fp.error = error;
+            self.redraw();
+        }
+    }
+
+    /// A finger was seen but did not match; the session stays open for
+    /// another try.
+    pub fn fingerprint_rejected(&mut self) {
+        let fp = &mut self.state.fingerprint;
+        if fp.error != Some(crate::lock::FingerprintError::Rejected) {
+            fp.error = Some(crate::lock::FingerprintError::Rejected);
+            self.redraw();
+        }
+    }
+
+    /// The fingerprint sensor has stopped with the lock away.
+    pub fn fingerprint_stopped(&mut self) {
+        let fp = &mut self.state.fingerprint;
+        if fp.ready || fp.error.is_some() {
+            fp.ready = false;
+            fp.error = None;
+            self.redraw();
+        }
+    }
+
+    /// A fingerprint that matched Android's enrollment opens the AERA lock,
+    /// lighting the panel first when it was the always-on clock.
+    pub fn fingerprint_unlocked(&mut self, now: u64) {
+        if !self.ambient && self.screen() != Screen::Lock {
+            return;
+        }
+        if self.ambient {
+            self.wake(now);
+        }
+        if self.screen() == Screen::Lock {
+            self.lock_cleared();
+            self.unlock_from_lock_ask(now);
+        } else {
+            // The always-on clock lay over a page that was already open;
+            // waking is all the authentication has to do.
+            self.refresh();
+        }
+    }
+
     /// Submit the credential page's current step.
     fn lock_ask_submit(&mut self, now: u64) -> Vec<Effect> {
         let Some(mut ask) = self.state.lock_ask.clone() else { return Vec::new() };
@@ -2457,7 +2550,10 @@ impl App {
         let current = self.state.lock_credential.clone();
         let wrong = l.among("PIN 或密码不正确", "PIN 或密碼不正確", "Incorrect PIN or password");
         let verifies = match ask.kind {
-            crate::lock::LockAskKind::Verify | crate::lock::LockAskKind::Remove => true,
+            crate::lock::LockAskKind::Verify
+            | crate::lock::LockAskKind::Remove
+            | crate::lock::LockAskKind::EnableFingerprint
+            | crate::lock::LockAskKind::DisableFingerprint => true,
             crate::lock::LockAskKind::SetPin | crate::lock::LockAskKind::SetPassword => ask.current(),
         };
         if verifies && now < self.state.lock_retry_at {
@@ -2480,6 +2576,30 @@ impl App {
                 self.lock_cleared();
                 self.unlock_from_lock_ask(now);
             }
+            crate::lock::LockAskKind::EnableFingerprint | crate::lock::LockAskKind::DisableFingerprint => {
+                if !current.as_ref().is_some_and(|credential| credential.verify(&secret)) {
+                    self.lock_failed(now);
+                    self.lock_ask_refused(ask, wrong.to_string());
+                    return Vec::new();
+                }
+                let enabled = ask.enables_fingerprint();
+                if let Some(credential) = self.state.lock_credential.as_mut() {
+                    credential.fingerprint = enabled;
+                }
+                if !enabled {
+                    self.state.lock_skin.aod_fingerprint = false;
+                }
+                self.lock_cleared();
+                self.say(
+                    l.among(
+                        if enabled { "已开启指纹解锁" } else { "已关闭指纹解锁" },
+                        if enabled { "已開啟指紋解鎖" } else { "已關閉指紋解鎖" },
+                        if enabled { "Fingerprint unlock enabled" } else { "Fingerprint unlock disabled" },
+                    ),
+                    now,
+                );
+                self.finish_lock_ask();
+            }
             crate::lock::LockAskKind::Remove => {
                 if !current.as_ref().is_some_and(|credential| credential.verify(&secret)) {
                     self.lock_failed(now);
@@ -2488,6 +2608,7 @@ impl App {
                 }
                 self.lock_cleared();
                 self.state.lock_credential = None;
+                self.state.lock_skin.aod_fingerprint = false;
                 self.say(l.among("已移除 AERA 屏幕锁", "已移除 AERA 螢幕鎖", "AERA screen lock removed"), now);
                 self.finish_lock_ask();
             }
@@ -2520,6 +2641,7 @@ impl App {
                         return Vec::new();
                     };
                     self.state.lock_credential = Some(credential);
+                    self.state.lock_skin.aod_fingerprint = false;
                     self.lock_cleared();
                     self.say(
                         l.among(

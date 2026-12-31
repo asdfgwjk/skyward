@@ -113,6 +113,9 @@ pub struct State {
     pub lock_credential: Option<crate::lock::LockCredential>,
     /// The credential page's current question, for this run only.
     pub lock_ask: Option<crate::lock::LockAsk>,
+    /// The fingerprint sensor as the runtime last reported it, for this
+    /// run only.
+    pub fingerprint: crate::lock::Fingerprint,
     /// How far the lock's slider or hold gesture has travelled, for this
     /// run only.
     pub lock_progress: f32,
@@ -587,6 +590,7 @@ impl Default for State {
             lock_tab: 0,
             lock_credential: None,
             lock_ask: None,
+            fingerprint: crate::lock::Fingerprint::default(),
             lock_progress: 0.0,
             lock_failures: 0,
             lock_retry_at: 0,

@@ -5,6 +5,7 @@ use crate::cellular;
 use crate::credential;
 use crate::decrypt::{self, Decryptor};
 use crate::filework;
+use crate::fingerprint;
 use crate::haptics::Haptics;
 use crate::relabel;
 use crate::input::{monotonic_ms, Event, Inputs};
@@ -1658,6 +1659,7 @@ struct Pages<'a> {
     bluetooth: Option<bt::Worker>,
     /// The pairing page's bluetoothctl worker.
     btpair: Option<btpair::Worker>,
+    fingerprint: fingerprint::Watcher,
     /// When the Bluetooth battery query next runs; none means at once.
     bt_status_at: Option<Instant>,
     scanned_at: Instant,
@@ -2055,6 +2057,7 @@ impl<'a> Pages<'a> {
             wlan: None,
             bluetooth: None,
             btpair: None,
+            fingerprint: fingerprint::Watcher::new(),
             bt_status_at: None,
             scanned_at: Instant::now(),
             checker: None,
@@ -2520,6 +2523,7 @@ impl<'a> Pages<'a> {
         }
         self.aera_browser_told(now);
         self.media_told(now);
+        self.fingerprint.sync(&mut self.app, now)?;
         let (lit, shown) = self.show(now)?;
         self.wait(sleeper, uevents, now, lit, shown)?;
         let now = monotonic_ms();
@@ -2956,6 +2960,9 @@ impl<'a> Pages<'a> {
         }
         if let Some(m) = &self.media {
             fds.push(m.fd());
+        }
+        if let Some(fd) = self.fingerprint.fd() {
+            fds.push(fd);
         }
         if let Some(s) = &self.systems_worker {
             fds.push(s.fd());

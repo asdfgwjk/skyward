@@ -26,6 +26,7 @@ mod cellular;
 mod appstate;
 mod fast_charge;
 mod fetch;
+mod fingerprint;
 mod fileserve;
 mod filework;
 #[cfg(target_os = "android")]

@@ -97,6 +97,8 @@ pub enum Icon {
     Music,
     /// A speaker with sound waves, for the speaker's volume bar.
     Speaker,
+    /// A fingerprint, for the lock screen's sensor.
+    Fingerprint,
 }
 
 /// The stock icons' box: every outline here is laid out in it.
@@ -140,6 +142,21 @@ const TILE: &[Part] = &[add(Shape::Fill(
      C25.327,1.53 26.47,2.673 27.186,4.079C28,5.677 28,7.768 28,11.952V16.048C28,20.232 28,22.323 27.186,23.921C26.47,25.327 25.327,26.47 23.921,27.186\
      C22.323,28 20.232,28 16.048,28H11.952C7.768,28 5.677,28 4.079,27.186C2.673,26.47 1.53,25.327 0.814,23.921C0,22.323 0,20.232 0,16.048V11.952Z",
 ))];
+
+/// AERA's fingerprint mark, its 96-unit outline fitted to this box.
+const FINGERPRINT: &[Part] = &[
+    add(Shape::Line("M 7.302 6.417 C 10.841 2.12 16.907 2.12 20.698 6.669", 0.48)),
+    add(Shape::Line("M 5.533 13.494 C 6.038 7.428 9.324 5.153 13.621 5.153 C 18.676 5.153 22.214 9.197 22.214 13.999 C 22.467 16.274 22.214 18.043 21.709 19.56", 0.48)),
+    add(Shape::Line("M 5.533 15.263 C 7.555 15.01 6.797 12.483 7.808 10.461 C 10.335 5.153 17.918 6.164 19.94 10.966 C 21.709 15.768 19.434 18.549 21.456 20.571", 0.48)),
+    add(Shape::Line("M 5.533 16.779 C 8.819 16.274 8.06 12.988 9.071 10.966 C 11.346 6.669 16.907 7.933 18.423 11.724 C 20.192 16.527 17.412 19.812 20.951 21.582", 0.48)),
+    add(Shape::Line("M 5.786 18.296 C 10.335 17.538 9.577 13.241 10.588 11.219 C 12.357 8.439 15.896 9.45 16.907 12.23 C 18.423 17.032 15.39 20.065 20.445 22.845", 0.48)),
+    add(Shape::Line("M 6.038 19.812 C 11.346 18.549 11.093 14.252 11.852 12.23 C 12.61 10.208 14.885 10.461 15.643 12.988 C 16.401 16.021 14.885 17.79 15.137 19.56 C 15.39 22.087 17.665 23.098 19.181 24.109", 0.48)),
+    add(Shape::Line("M 6.544 21.329 C 12.357 19.56 12.61 15.263 12.863 13.494 C 13.368 11.977 14.379 12.23 14.379 13.999 C 14.885 17.032 13.115 18.296 13.874 19.812", 0.48)),
+    add(Shape::Line("M 7.302 22.845 C 11.852 21.329 13.874 17.538 13.368 13.999", 0.48)),
+    add(Shape::Line("M 8.313 24.109 C 11.093 23.098 12.61 21.834 13.621 21.582 C 15.137 21.329 16.148 22.845 17.918 24.109", 0.48)),
+    add(Shape::Line("M 9.83 24.867 C 12.61 23.351 13.621 22.34 14.632 22.845 C 15.643 23.351 16.148 24.109 16.654 24.615", 0.48)),
+    add(Shape::Line("M 11.599 25.12 C 13.368 23.604 14.126 23.604 15.137 25.12", 0.48)),
+];
 
 const BLUETOOTH: &[Part] = &[
     add(Shape::Line("M14,4.6V23.4", 2.25)),
@@ -638,6 +655,7 @@ fn outline(icon: Icon) -> (&'static [Part], f32) {
         Icon::Media => (MEDIA, 1.0),
         Icon::Music => (MUSIC, 1.0),
         Icon::Speaker => (SPEAKER, 1.0),
+        Icon::Fingerprint => (FINGERPRINT, 1.0),
     }
 }
 
@@ -771,7 +789,7 @@ fn path(d: &str) -> tiny_skia::Path {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 30] = [
+    const ALL: [Icon; 31] = [
         Icon::Install,
         Icon::Backup,
         Icon::Restore,
@@ -802,6 +820,7 @@ mod tests {
         Icon::Media,
         Icon::Music,
         Icon::Speaker,
+        Icon::Fingerprint,
     ];
 
     /// Pixels a unit of the box takes in these tests.

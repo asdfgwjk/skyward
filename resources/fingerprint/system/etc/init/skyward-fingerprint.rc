@@ -1,0 +1,30 @@
+# AERA's fingerprint helper is started only while the lock screen or its
+# always-on clock is showing. The installed ODM carries the HAL, firmware and
+# touch stack; Skyward mounts it at /odm before the pages start.
+service skyward-fingerprint-prepare /system/bin/sh /system/bin/skyward-fingerprint-prepare
+    class hal
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
+service skyward-fingerprint-hal /odm/bin/hw/vendor.oplus.hardware.biometrics.fingerprint@2.1-service_uff
+    class hal
+    disabled
+    user system
+    group system input uhid
+    seclabel u:r:recovery:s0
+    setenv LD_LIBRARY_PATH /odm/lib64:/vendor/lib64:/system/lib64:/vendor/odm/lib64
+
+on property:vendor.skyward.fingerprint.start=1
+    setprop vendor.skyward.fingerprint.ready 0
+    start skyward-fingerprint-prepare
+
+on property:vendor.skyward.fingerprint.ready=1 && property:vendor.skyward.fingerprint.start=1
+    start skyward-fingerprint-hal
+
+on property:vendor.skyward.fingerprint.start=0
+    setprop vendor.skyward.fingerprint.ready 0
+    stop skyward-fingerprint-prepare
+    stop skyward-fingerprint-hal

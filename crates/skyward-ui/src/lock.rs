@@ -37,6 +37,9 @@ pub struct LockSkin {
     pub animation: usize,
     /// Keep a dim clock on black while the screen is off.
     pub aod: bool,
+    /// Allow the fingerprint sensor on the dim always-on clock.
+    #[serde(default)]
+    pub aod_fingerprint: bool,
     /// How bright that clock is, in percent of the panel's range.
     pub aod_brightness: usize,
 }
@@ -57,6 +60,7 @@ impl Default for LockSkin {
             unlock: 1,
             animation: 1,
             aod: false,
+            aod_fingerprint: false,
             aod_brightness: 2,
         }
     }
@@ -112,6 +116,9 @@ pub struct LockCredential {
     pub kind: LockKind,
     pub salt: String,
     pub hash: String,
+    /// Use Android's enrolled fingerprints to open this AERA lock.
+    #[serde(default)]
+    pub fingerprint: bool,
 }
 
 impl LockCredential {
@@ -137,7 +144,7 @@ impl LockCredential {
         let mut hash = [0u8; 32];
         let params = Params::new(15, 8, 3, 32).ok()?;
         scrypt::scrypt(secret.as_bytes(), &salt, &params, &mut hash).ok()?;
-        Some(LockCredential { kind, salt: hex(&salt), hash: hex(&hash) })
+        Some(LockCredential { kind, salt: hex(&salt), hash: hex(&hash), fingerprint: false })
     }
 
     /// Whether the stored salt and hash are shaped as this version reads
@@ -166,6 +173,32 @@ impl LockCredential {
     }
 }
 
+/// What the fingerprint sensor has told the pages about itself, and why
+/// authentication cannot proceed when a message is set.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fingerprint {
+    /// A session is open and the sensor is waiting for a finger.
+    pub ready: bool,
+    /// Where the sensor's icon lies, in panel pixels, from the HAL.
+    pub x: i32,
+    pub y: i32,
+    pub radius: i32,
+    /// The sensor lights the display itself where its touch is reported.
+    pub illumination: bool,
+    /// The last thing that kept authentication from starting.
+    pub error: Option<FingerprintError>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FingerprintError {
+    Unavailable,
+    NoEnrollment,
+    Lockout,
+    Unsupported,
+    Rejected,
+    Stopped,
+}
+
 /// What the credential page is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LockAskKind {
@@ -174,6 +207,9 @@ pub enum LockAskKind {
     SetPin,
     SetPassword,
     Remove,
+    /// Verify the credential and turn AERA fingerprint unlock on or off.
+    EnableFingerprint,
+    DisableFingerprint,
 }
 
 /// The credential page's place in its wizard: what is being asked, what
@@ -200,7 +236,7 @@ impl LockAsk {
     /// Whether this step asks for the credential that stands now.
     pub fn current(&self) -> bool {
         match self.kind {
-            LockAskKind::Verify | LockAskKind::Remove => self.step == 0,
+            LockAskKind::Verify | LockAskKind::Remove | LockAskKind::EnableFingerprint | LockAskKind::DisableFingerprint => self.step == 0,
             LockAskKind::SetPin | LockAskKind::SetPassword => self.existing && self.step == 0,
         }
     }
@@ -220,6 +256,11 @@ impl LockAsk {
             LockAskKind::SetPassword => Some(LockKind::Password),
             _ => None,
         }
+    }
+
+    /// Whether this question turns fingerprint unlock on when it succeeds.
+    pub fn enables_fingerprint(&self) -> bool {
+        self.kind == LockAskKind::EnableFingerprint
     }
 }
 
@@ -258,6 +299,13 @@ fn digit(c: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_credential_saved_before_fingerprint_unlock_is_read_with_it_off() {
+        let json = r#"{"kind":"pin","salt":"0000000000000000000000000000000000000000000000000000000000000000","hash":"0000000000000000000000000000000000000000000000000000000000000000"}"#;
+        let credential: LockCredential = serde_json::from_str(json).unwrap();
+        assert!(!credential.fingerprint);
+    }
 
     #[test]
     fn a_saved_lock_skin_is_brought_into_the_ranges_the_page_offers() {
