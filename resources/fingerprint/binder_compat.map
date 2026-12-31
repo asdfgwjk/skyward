@@ -1,0 +1,6 @@
+LIBBINDER_NDK36 {
+    global:
+        AIBinder_Class_setTransactionCodeToFunctionNameMap;
+    local:
+        *;
+};

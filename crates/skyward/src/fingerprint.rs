@@ -126,6 +126,9 @@ impl Watcher {
         }
         let mut child = match Command::new(PROGRAM)
             .arg("--watch")
+            // AERA's helper is built against Android 16's libbinder_ndk; the
+            // recovery's copy lacks the API 36 trace-name setter it imports.
+            .env("LD_PRELOAD", "/system/lib64/libskyward-binder-compat.so")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

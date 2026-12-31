@@ -177,6 +177,12 @@ say "building the AERA audio service"
     -o target/aarch64-linux-android/release/aera-audio-service \
     resources/aera-audio/aera_audio_service.c -lbinder_ndk -ldl -llog
 
+say "building the fingerprint helper's binder compatibility library"
+"$CC_aarch64_linux_android" -O2 -fPIC -shared -s -Wl,-soname,libskyward-binder-compat.so \
+    -Wl,--version-script=resources/fingerprint/binder_compat.map \
+    -o target/aarch64-linux-android/release/libskyward-binder-compat.so \
+    resources/fingerprint/binder_compat.c
+
 say "building the packer"
 cargo build --release -p skyward-pack
 
@@ -208,7 +214,9 @@ set -- recovery \
     --also resources/fingerprint/system/bin/logd:system/bin/logd:0755 \
     --also resources/fingerprint/system/bin/logd.bin:system/bin/logd.bin:0755 \
     --also resources/fingerprint/system/lib64/aera-logd/libbase.so:system/lib64/aera-logd/libbase.so:0644 \
+    --also target/aarch64-linux-android/release/libskyward-binder-compat.so:system/lib64/libskyward-binder-compat.so:0644 \
     --also resources/fingerprint/system/bin/hwservicemanager:system/bin/hwservicemanager:0755 \
+    --also resources/fingerprint/system/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service:system/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service:0755 \
     --also resources/fingerprint/system/lib64/libapexsupport.so:system/lib64/libapexsupport.so:0644 \
     --also resources/fingerprint/system/bin/aera-fingerprint:system/bin/aera-fingerprint:0755 \
     --also resources/fingerprint/system/bin/skyward-fingerprint-prepare:system/bin/skyward-fingerprint-prepare:0755 \

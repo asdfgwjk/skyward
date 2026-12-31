@@ -2522,6 +2522,9 @@ impl<'a> Pages<'a> {
         if matches!(self.app.state.data, Data::Open) {
             if !self.post_decrypt_marked {
                 let _ = skyward_sys::set_prop("post.decrypt.modules", "true");
+                // Start the stock recovery's HBP touch stack once data is
+                // open, so the fingerprint HAL finds IOplusTouch ready.
+                let _ = skyward_sys::set_prop("vendor.firmware.tp.copy", "1");
                 self.post_decrypt_marked = true;
             }
         } else if self.post_decrypt_marked {

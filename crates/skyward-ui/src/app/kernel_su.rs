@@ -130,7 +130,18 @@ impl KernelSuStage {
 impl App {
     /// What the phone and KernelSU's payloads say, read as the page opens.
     pub fn set_kernel_su(&mut self, status: Result<KernelSuStatus, String>) {
+        let first_read = !matches!(self.state.kernel_su, Some(Ok(_)));
         if let Ok(s) = &status {
+            if first_read {
+                // The picker starts at the manager that is actually installed,
+                // so the status card and the patch choice agree.  A choice
+                // made afterwards is kept when the status is read again.
+                match s.provider.as_deref() {
+                    Some("FinaSU") => self.state.root_provider = 1,
+                    Some("SukiSU Ultra") => self.state.root_provider = 2,
+                    _ => {}
+                }
+            }
             if self.state.kernel_su_kmi.is_none() {
                 self.state.kernel_su_kmi = s.default;
             }
@@ -430,6 +441,26 @@ mod tests {
         assert_eq!(app.root_status_provider_name(), "FinaSU", "the status card does not relabel the installed root");
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerDownload), "the selected provider's missing manager is still offered");
+    }
+
+    #[test]
+    fn the_picker_starts_at_the_installed_manager_and_keeps_a_later_choice() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.managers[1].installed = true;
+        st.provider = Some("SukiSU Ultra".into());
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        assert_eq!(app.state.root_provider, 2, "the picker starts at the installed SukiSU Ultra manager");
+        app.act(Action::PickRootProvider(1), 0);
+        assert_eq!(app.state.root_provider, 1, "the user can still choose FinaSU");
+        let mut st = status();
+        st.provider = Some("SukiSU Ultra".into());
+        app.set_kernel_su(Ok(st));
+        assert_eq!(app.state.root_provider, 1, "a later status read does not take the user's choice away");
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(2)), "the other provider remains selectable");
     }
 
     #[test]

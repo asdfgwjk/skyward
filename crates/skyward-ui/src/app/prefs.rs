@@ -771,6 +771,23 @@ mod tests {
         assert!(tap(&mut app, &f, &i, Action::ExportLogs).is_empty(), "nothing ticked, nothing saved");
     }
 
+    #[test]
+    fn the_logs_page_can_scroll_to_the_export_button() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::Open(Screen::Logs), 0);
+        app.state.log_sources.system = true;
+        app.state.log_sources.kept = 1;
+        let card_h = app.sheet_card().expect("the logs page is a sheet below the home page").h as f32;
+        let (canvas_h, export_bottom) = {
+            let frame = app.frame(&f, &i);
+            let export = frame.hits.iter().find(|hit| hit.action == Action::ExportLogs).expect("the export button is offered");
+            (frame.canvas.h as f32, export.rect.y + export.rect.h)
+        };
+        assert!(app.height > card_h, "the page is taller than the sheet and can be scrolled");
+        assert!(export_bottom <= canvas_h, "the export button lies inside the scrollable canvas");
+    }
+
     /// Where a zone is in [`TIME_ZONES`], by its name in the tz database.
     fn zone(tz: &str) -> usize {
         listed(tz).expect("a zone listed")

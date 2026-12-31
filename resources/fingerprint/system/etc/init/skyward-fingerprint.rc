@@ -10,31 +10,6 @@ service skyward-fingerprint-prepare /system/bin/sh /system/bin/skyward-fingerpri
     seclabel u:r:recovery:s0
     stdio_to_kmsg
 
-# The ultrasonic sensor's routing is set up by the phone's own HBP touch
-# stack.  The fingerprint HAL looks for the IOplusTouch AIDL service when it
-# opens the sensor, so start the installed ODM's touch daemon and its HBP5
-# touch service before the HAL.  They are the installed versions, not the
-# AERA vendor ones, and keep the HBP processor alive across lock/unlock.
-service skyward-touch-daemon /odm/bin/touchDaemon
-    class hal
-    disabled
-    user root
-    group root system input inet misc media_rw sdcard_rw sdcard_r radio
-    seclabel u:r:recovery:s0
-    setenv LD_LIBRARY_PATH /odm/lib64:/vendor/lib64:/system/lib64:/vendor/odm/lib64
-
-service skyward-touch-aidl /odm/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service
-    class hal
-    disabled
-    user root
-    group root system input inet
-    capabilities SYS_NICE
-    socket hidl2touchdaemon_client dgram 0660 root inet
-    socket hidl2touchdaemon_server dgram 0660 root inet
-    interface aidl vendor.oplus.hardware.touch.IOplusTouch/default
-    seclabel u:r:recovery:s0
-    setenv LD_LIBRARY_PATH /odm/lib64:/vendor/lib64:/system/lib64:/vendor/odm/lib64
-
 service skyward-fingerprint-hal /odm/bin/hw/vendor.oplus.hardware.biometrics.fingerprint@2.1-service_uff
     class hal
     disabled
@@ -63,13 +38,17 @@ on property:vendor.skyward.fingerprint.start=1
 on property:vendor.skyward.fingerprint.start=1 && property:post.decrypt.modules=true
     start skyward-fingerprint-prepare
 
+# The installed ODM's HBP touch stack is started by the stock recovery's
+# vendor.firmware.tp.copy action; its service definitions and touchDaemon
+# already exist in system/etc/init/hw/init.rc.  Skyward sets that property
+# when owner data opens, and the installed HBP5 AIDL service binary is
+# carried at the path those rules start, so the fingerprint HAL finds
+# IOplusTouch/default ready.
+
 on property:vendor.skyward.fingerprint.ready=1 && property:vendor.skyward.fingerprint.start=1
-    start skyward-touch-daemon
-    start skyward-touch-aidl
     start skyward-fingerprint-hal
 
 on property:vendor.skyward.fingerprint.start=0
     setprop vendor.skyward.fingerprint.ready 0
     stop skyward-fingerprint-prepare
     stop skyward-fingerprint-hal
-    stop skyward-touch-aidl

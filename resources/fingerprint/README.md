@@ -26,11 +26,19 @@ is a link to `/system/etc`, but the recovery ramdisk's `/etc` is a real
 folder, so the packer adds the same minimal task profiles at
 `/etc/task_profiles.json` as it puts in `/system/etc/task_profiles.json`.
 
+AERA's helper is built against Android 16's `libbinder_ndk` and imports
+`AIBinder_Class_setTransactionCodeToFunctionNameMap@LIBBINDER_NDK36`; the
+recovery's `libbinder_ndk.so` predates that API.  Skyward builds a tiny
+versioned no-op shim, `/system/lib64/libskyward-binder-compat.so`, and
+preloads it only into the fingerprint helper.  Binder transactions are not
+changed.
+
 The ultrasonic fingerprint HAL routes touches through the installed ODM's
-`IOplusTouch` AIDL service.  The recovery does not run the ODM's init, so
-`skyward-fingerprint.rc` starts the ODM's own `touchDaemon` and
-`vendor-oplus-hardware-touch-V2-hbp5-service` (registered as
-`vendor.oplus.hardware.touch.IOplusTouch/default`) before the fingerprint
-HAL.  `touchDaemon` is kept across lock/unlock; the AIDL service is stopped
-with the HAL.  The prepare script creates the `/data/vendor/touch*` folders
+`IOplusTouch` AIDL service.  The stock recovery's `init.rc` already defines
+`touchDaemon`, `vendor.touch-aidl-1` and `vendor.touch-aidl-2`, and starts
+them when `vendor.firmware.tp.copy=1`.  Skyward sets that property when owner
+data opens and carries the installed ODM's
+`vendor-oplus-hardware-touch-V2-hbp5-service` at the path those rules use,
+`/system/bin/hw/`.  `skyward-fingerprint.rc` no longer starts its own touch
+services.  The prepare script still creates the `/data/vendor/touch*` folders
 and fixes the touch device nodes the ODM's `on boot` rules normally handle.

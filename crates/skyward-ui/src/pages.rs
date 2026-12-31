@@ -10721,7 +10721,9 @@ pub fn time_zones(cx: &Ctx, region: Region) -> Frame {
 /// Saving the logs, as a bug report asks for them.
 pub fn logs(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = page(cx);
+    // The export button sits below the lists; the page has to be longer than
+    // the sheet and trimmed to its content so it can be scrolled to.
+    let mut c = long_page(cx);
     let mut out = Vec::new();
     let top = t.m.content_top;
     let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::logs::CONTENTS));
@@ -10753,7 +10755,7 @@ pub fn logs(cx: &Ctx) -> Frame {
     let y = widgets::footnote(&mut c, t, f, places.bottom, l.pick(texts::logs::NOTE));
     let export = widgets::button(&mut c, t, f, y + t.m.dp(24.0), l.pick(texts::logs::EXPORT));
     out.push(Hit { rect: export, action: Action::ExportLogs });
-    Frame::new(t, c, out, l.pick(texts::page::LOGS), top)
+    Frame::new(t, fit(c, t, export.y + export.h), out, l.pick(texts::page::LOGS), top)
 }
 
 /// The words the licence gives for a program's notice, which every
