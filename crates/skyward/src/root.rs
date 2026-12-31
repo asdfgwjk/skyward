@@ -247,11 +247,8 @@ fn read_version() -> Option<String> {
         .or_else(|| program_version("/data/adb/ksu/bin/ksud", "ksud "))
         .or_else(|| fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)).ok().and_then(|text| field(&text, "version")));
     let code = [
-        "me.weishu.kernelsu",
         "me.yuki.fina",
         "com.sukisu.ultra",
-        "com.resukisu.resukisu",
-        "org.bakasu.bakasu",
     ]
     .iter()
     .find_map(|package| package_version_code(package));
@@ -261,9 +258,21 @@ fn read_version() -> Option<String> {
 /// The known root manager installed in Android, by the package its manager
 /// declares.
 fn installed_provider() -> Option<String> {
-    for provider in [Provider::KernelSu, Provider::FinaSu, Provider::SukiSu, Provider::BakaSu] {
+    for provider in [Provider::FinaSu, Provider::SukiSu] {
         if provider.manager_packages().iter().any(|package| package_listed(package)) {
             return Some(provider.name().to_string());
+        }
+    }
+    // These managers are no longer offered by the Root page, but recognizing
+    // them keeps a stale installed manager from being mistaken for a saved
+    // supported APK and put back in front of the user.
+    for (package, name) in [
+        ("me.weishu.kernelsu", "KernelSU"),
+        ("com.resukisu.resukisu", "BakaSU"),
+        ("org.bakasu.bakasu", "BakaSU"),
+    ] {
+        if package_listed(package) {
+            return Some(name.to_string());
         }
     }
     None
@@ -475,7 +484,6 @@ enum Provider {
     KernelSu,
     FinaSu,
     SukiSu,
-    BakaSu,
 }
 
 impl Provider {
@@ -483,7 +491,6 @@ impl Provider {
         match channel {
             1 => Provider::FinaSu,
             2 => Provider::SukiSu,
-            3 => Provider::BakaSu,
             _ => Provider::KernelSu,
         }
     }
@@ -493,7 +500,6 @@ impl Provider {
             Provider::KernelSu => "https://api.github.com/repos/tiann/KernelSU/releases/latest",
             Provider::FinaSu => "https://api.github.com/repos/LyraVoid/FinaSU/releases/latest",
             Provider::SukiSu => "https://api.github.com/repos/SukiSU-Ultra/SukiSU-Ultra/releases/latest",
-            Provider::BakaSu => "https://api.github.com/repos/Baka-SU/BakaSU/releases/latest",
         }
     }
 
@@ -502,7 +508,6 @@ impl Provider {
             Provider::KernelSu => "KernelSU",
             Provider::FinaSu => "FinaSU",
             Provider::SukiSu => "SukiSU Ultra",
-            Provider::BakaSu => "BakaSU",
         }
     }
 
@@ -511,7 +516,6 @@ impl Provider {
             Provider::KernelSu => &["me.weishu.kernelsu"],
             Provider::FinaSu => &["me.yuki.fina"],
             Provider::SukiSu => &["com.sukisu.ultra"],
-            Provider::BakaSu => &["com.resukisu.resukisu", "org.bakasu.bakasu"],
         }
     }
 
@@ -523,7 +527,6 @@ impl Provider {
                 Provider::KernelSu => n.contains("kernelsu") && n.ends_with("-release.apk"),
                 Provider::FinaSu => n.contains("finasu") && n.ends_with("-release.apk") && !n.contains("bundle"),
                 Provider::SukiSu => n.contains("sukisu") && n.contains("arm64-v8a") && n.ends_with("-release.apk"),
-                Provider::BakaSu => n.contains("bakasu") && n.contains("arm64-v8a") && n.ends_with("-release.apk") && !n.contains("wear"),
             }
     }
 
@@ -535,17 +538,9 @@ impl Provider {
         match self {
             Provider::KernelSu | Provider::SukiSu => n == format!("lkm-aarch64-{kmi_id}_kernelsu.ko"),
             Provider::FinaSu => n == format!("aarch64_{kmi_id}_kernelsu.ko") || n == format!("finasu-aarch64_{kmi_id}_kernelsu.ko"),
-            Provider::BakaSu => false,
         }
     }
 }
-
-/// The LKM and bootstrapper BakaSU's release does not ship; AERA carries
-/// them in its own tree. Their SHA-256 is pinned here.
-const BAKASU_KSUD: &str = "https://raw.githubusercontent.com/yjysy2004/Ace6-AERA/a4e6355/assets/bakasu/ksud-baka";
-const BAKASU_KSUD_SHA: &str = "88ffcabbc2528570300c3eda258910d29c55e2e1f940760be119105c602695a9";
-const BAKASU_LKM: &str = "https://raw.githubusercontent.com/yjysy2004/Ace6-AERA/a4e6355/assets/bakasu/android15-6.6_kernelsu.ko";
-const BAKASU_LKM_SHA: &str = "f38a6d67bb11b3edfdde6dd98c3f76f2d872a6bcaf7d453be8336069c4a2c408";
 
 fn download_latest(kmi_id: &str, servers: Servers, channel: usize, stage: &dyn Fn(KernelSuStage)) -> Result<Payload> {
     stage(KernelSuStage::Preparing);
@@ -571,12 +566,6 @@ fn download_latest(kmi_id: &str, servers: Servers, channel: usize, stage: &dyn F
         .with_context(|| format!("the {} release names no manager APK for this phone", provider.name()))?;
     let manager_name = manager.get("name").and_then(Value::as_str).map(ToOwned::to_owned);
     let manager = fetch(&agent, manager, stage).with_context(|| format!("download {}'s manager", provider.name()))?;
-    if provider == Provider::BakaSu {
-        ensure!(kmi_id == "android15-6.6", "BakaSU has no module for KMI {kmi_id}");
-        let ksud = fetch_url(&agent, BAKASU_KSUD, "BakaSU's ksud", Some(BAKASU_KSUD_SHA), stage)?;
-        let module = fetch_url(&agent, BAKASU_LKM, "BakaSU's module", Some(BAKASU_LKM_SHA), stage)?;
-        return Ok(Payload { module, ksud, ksuinit: false, manager: Some(manager), manager_name, version: tag });
-    }
     let named = |name: &str| assets.iter().find(|a| a.get("name").and_then(Value::as_str) == Some(name));
     let (patcher, ksuinit) = match provider {
         Provider::FinaSu => (
@@ -596,7 +585,6 @@ fn download_latest(kmi_id: &str, servers: Servers, channel: usize, stage: &dyn F
                 true,
             ),
         },
-        Provider::BakaSu => unreachable!(),
     };
     let ko = assets
         .iter()
@@ -605,27 +593,6 @@ fn download_latest(kmi_id: &str, servers: Servers, channel: usize, stage: &dyn F
     let ksud = fetch(&agent, patcher, stage).with_context(|| format!("download {}'s bootstrapper", provider.name()))?;
     let module = fetch(&agent, ko, stage).with_context(|| format!("download {}'s module", provider.name()))?;
     Ok(Payload { module, ksud, ksuinit, manager: Some(manager), manager_name, version: tag })
-}
-
-/// Fetch one file from a fixed address, checking it against a SHA-256 when
-/// one is known.
-fn fetch_url(agent: &ureq::Agent, url: &str, name: &str, want_sha: Option<&str>, stage: &dyn Fn(KernelSuStage)) -> Result<Vec<u8>> {
-    stage(KernelSuStage::Preparing);
-    let mut response = agent
-        .get(url)
-        .header("Accept", "application/octet-stream")
-        .header("User-Agent", format!("Skyward/{}", skyward_info::VERSION))
-        .call()
-        .with_context(|| format!("download {name}"))?;
-    let status = response.status();
-    ensure!(status.is_success(), "downloading {name} answered {status}");
-    let mut bytes = Vec::new();
-    response.body_mut().with_config().limit(u64::MAX).reader().read_to_end(&mut bytes).with_context(|| format!("read {name}"))?;
-    if let Some(want) = want_sha {
-        let got = hex::encode(Sha256::digest(&bytes));
-        ensure!(got == want, "{name} does not match its SHA-256");
-    }
-    Ok(bytes)
 }
 
 fn fetch(agent: &ureq::Agent, asset: &Value, stage: &dyn Fn(KernelSuStage)) -> Result<Vec<u8>> {

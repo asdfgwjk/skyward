@@ -1036,7 +1036,7 @@ impl App {
                 return Vec::new();
             }
             Action::PickRootProvider(at) => {
-                if at < 4 {
+                if matches!(at, 1 | 2) {
                     self.state.root_provider = at;
                     self.state.root_patch_armed = false;
                     self.refresh();
@@ -2498,7 +2498,7 @@ impl App {
 
     /// Leave the credential page after setting or removing the credential,
     /// back to the page it was opened from.
-    fn finish_lock_ask(&mut self) {
+    pub(super) fn finish_lock_ask(&mut self) {
         self.state.lock_ask = None;
         self.state.typing = false;
         if self.screen() == Screen::LockCredential {

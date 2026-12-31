@@ -124,6 +124,12 @@ impl App {
     /// it held, and the page stops where it is.
     pub(super) fn sleep(&mut self, now: u64) {
         let ambient = self.state.lock_skin.aod;
+        // AOD is the clock alone.  A credential page left open would keep its
+        // keyboard under the always-on frame (and on the panel's last frame);
+        // put the question away first, as AERA's ambient lock scene does.
+        if ambient && self.screen() == Screen::LockCredential {
+            self.finish_lock_ask();
+        }
         self.ambient = ambient;
         self.darkening = if ambient { None } else { self.panel(now) };
         self.curtain.set(false, now);

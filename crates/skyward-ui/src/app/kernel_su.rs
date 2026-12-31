@@ -110,10 +110,9 @@ impl App {
             }
             if let Some(provider) = s.provider.as_deref() {
                 self.state.root_provider = match provider {
-                    "FinaSU" => 1,
                     "SukiSU Ultra" => 2,
-                    "BakaSU" => 3,
-                    _ => 0,
+                    "FinaSU" => 1,
+                    _ => 1,
                 };
             }
         }
@@ -257,8 +256,8 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Root, W, H, PPD);
         let mut st = status();
-        st.manager = Some("/sdcard/Download/Skyward/KernelSU.apk".into());
-        st.provider = Some("KernelSU".into());
+        st.manager = Some("/sdcard/Download/Skyward/FinaSU.apk".into());
+        st.provider = Some("FinaSU".into());
         app.set_kernel_su(Ok(st));
         app.state.data = Data::Open;
         let frame = app.frame(&f, &i);
@@ -266,7 +265,7 @@ mod tests {
         assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerInstall), "an installed manager is not offered for install again");
 
         let mut st = status();
-        st.manager = Some("/sdcard/Download/Skyward/KernelSU.apk".into());
+        st.manager = Some("/sdcard/Download/Skyward/FinaSU.apk".into());
         app.set_kernel_su(Ok(st));
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerInstall), "a saved APK is offered while no manager is installed");
@@ -274,10 +273,32 @@ mod tests {
     }
 
     #[test]
+    fn the_root_page_offers_only_fina_su_and_suki_su_ultra() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        app.set_kernel_su(Ok(status()));
+        app.state.data = Data::Open;
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(1)), "FinaSU is offered");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(2)), "SukiSU Ultra is offered");
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(0)), "KernelSU is no longer offered");
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(3)), "BakaSU is no longer offered");
+
+        let mut st = status();
+        st.provider = Some("BakaSU".into());
+        st.manager = Some("/sdcard/Download/Skyward/BakaSU.apk".into());
+        app.set_kernel_su(Ok(st));
+        assert_eq!(app.state.root_provider, 1, "an unsupported installed manager falls back to FinaSU");
+        let frame = app.frame(&f, &i);
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove), "BakaSU's manager card is gone");
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerInstall), "no install action for an unsupported manager");
+    }
+
+    #[test]
     fn the_root_manager_patches_the_provider_and_slot_chosen_after_a_second_tap() {
         let mut app = App::new(Screen::Root, W, H, PPD);
         let mut st = status();
-        st.provider = Some("BakaSU".into());
+        st.provider = Some("FinaSU".into());
         st.unlocked = true;
         st.slots = vec![
             SlotRow { slot: "A".into(), target: "init_boot".into(), boot: Some(BootKind::Stock) },
@@ -285,7 +306,7 @@ mod tests {
         ];
         app.set_kernel_su(Ok(st));
         app.state.data = Data::Open;
-        assert_eq!(app.state.root_provider, 3, "the installed manager chooses its provider");
+        assert_eq!(app.state.root_provider, 1, "the installed manager chooses its provider");
         app.act(Action::PickRootProvider(2), 0);
         app.act(Action::PickRootSlot(1), 0);
         assert_eq!((app.state.root_provider, app.state.root_slot), (2, Some(skyward_vab::Slot::B)));
@@ -424,8 +445,8 @@ mod tests {
         st.built_in = true;
         st.has_backup = true;
         st.boot = Some(BootKind::KernelSu);
-        st.provider = Some("KernelSU".into());
-        st.manager = Some("/sdcard/Download/Skyward/KernelSU.apk".into());
+        st.provider = Some("FinaSU".into());
+        st.manager = Some("/sdcard/Download/Skyward/FinaSU.apk".into());
         st.version = Some("2.2.2 (uapi: 7) (32772)".into());
         let mut slot = status();
         slot.slots = vec![
@@ -450,7 +471,7 @@ mod tests {
         st.built_in = true;
         st.has_backup = true;
         st.boot = Some(BootKind::KernelSu);
-        st.provider = Some("KernelSU".into());
+        st.provider = Some("FinaSU".into());
         st.manager = Some("/sdcard/x.apk".into());
         st.version = Some("2.2.2".into());
         st.slots = vec![

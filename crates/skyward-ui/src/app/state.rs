@@ -336,8 +336,8 @@ pub struct State {
     /// Which upstream KernelSU channel the online fetch takes its release
     /// from: 0 KernelSU, 1 FinaSU.
     pub kernel_su_channel: usize,
-    /// Which provider the Root manager patches with: 0 KernelSU, 1 FinaSU,
-    /// 2 SukiSU Ultra, 3 BakaSU.
+    /// Which provider the Root manager patches with: 1 FinaSU, 2 SukiSU
+    /// Ultra.  The installed manager chooses one of them when it is known.
     pub root_provider: usize,
     /// The slot the Root manager patches; none means the active one.
     pub root_slot: Option<skyward_vab::Slot>,
@@ -730,7 +730,7 @@ impl Default for State {
             kernel_su_ko: None,
             kernel_su_online: false,
             kernel_su_channel: 0,
-            root_provider: 0,
+            root_provider: 1,
             root_slot: None,
             root_patch_armed: false,
             kernel_su_job: None,

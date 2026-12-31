@@ -3624,12 +3624,12 @@ pub fn root(cx: &Ctx) -> Frame {
     }
     let status = s.kernel_su.as_ref().and_then(|r| r.as_ref().ok());
     let picked = status.and_then(|st| st.kmis.get(s.kernel_su_kmi.or(st.default).unwrap_or(0)));
-    let provider_channels = [3usize, 1, 2, 0];
-    let provider_names = ["BakaSU", "FinaSU", "SukiSU Ultra", "KernelSU"];
+    let provider_channels = [1usize, 2];
+    let provider_names = ["FinaSU", "SukiSU Ultra"];
     let selected_provider = provider_channels
         .iter()
         .position(|channel| *channel == s.root_provider)
-        .unwrap_or(3);
+        .unwrap_or(0);
     if let Some(st) = status {
         let kernel = i.kernel.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
         let target_kmi = picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
@@ -3675,7 +3675,13 @@ pub fn root(cx: &Ctx) -> Frame {
             None => l.pick(texts::common::UNREADABLE).to_string(),
         };
         let provider = provider_names[selected_provider];
-        let version = st.version.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
+        let supported_installed = st.provider.as_deref().is_some_and(|provider| matches!(provider, "FinaSU" | "SukiSU Ultra"));
+        let version = if supported_installed || st.built_in {
+            st.version.clone()
+        } else {
+            None
+        }
+        .unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
         y = root_patch_card(
             &mut c,
             t,
@@ -3729,7 +3735,7 @@ pub fn root(cx: &Ctx) -> Frame {
             }
         }
 
-        if let Some(provider) = st.provider.as_ref() {
+        if let Some(provider) = st.provider.as_deref().filter(|provider| matches!(*provider, "FinaSU" | "SukiSU Ultra")) {
             let subtitle = format!(
                 "{provider} {}",
                 l.among("已安装在 Android 中。", "已安裝在 Android 中。", "is installed in Android.")
@@ -3753,7 +3759,7 @@ pub fn root(cx: &Ctx) -> Frame {
                 y,
                 l.among("卸载会在下一次启动 Android 后完成。", "解除安裝會在下一次啟動 Android 後完成。", "Removal happens when Android next boots."),
             );
-        } else if st.manager.is_some() {
+        } else if st.provider.is_none() && st.manager.is_some() {
             let subtitle = st.manager.as_deref().unwrap_or_default();
             y = root_manager_card(
                 &mut c,
@@ -3774,7 +3780,7 @@ pub fn root(cx: &Ctx) -> Frame {
                 y,
                 l.among("安装会在下一次启动 Android 后完成。", "安裝會在下一次啟動 Android 後完成。", "Installation happens when Android next boots."),
             );
-        } else {
+        } else if st.provider.is_none() {
             y = widgets::footnote(
                 &mut c,
                 t,
@@ -4870,6 +4876,83 @@ pub fn control(cx: &Ctx) -> Frame {
     Frame { back: false, header: false, sheet, notice_rect, ..Frame::new(t, c.crop_height(end), out, l.pick(texts::page::CONTROL_CENTER), top) }
 }
 
+/// "Screen lock" as AERA draws it: a card with its title and status, two
+/// side-by-side action buttons, and a full-width remove button once enabled.
+fn lock_screen_lock_card(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    l: Lang,
+    top: f32,
+    s: &State,
+    out: &mut Vec<Hit>,
+) -> f32 {
+    let m = &t.m;
+    let configured = s.lock_credential.is_some();
+    let card_x = m.margin;
+    let card_w = m.w as f32 - m.margin * 2.0;
+    let pad = m.dp(10.0);
+    let status_px = m.dp(11.5);
+    let gap = m.dp(6.0);
+    let btn_h = m.dp(36.0);
+    let title_h = m.label_px;
+    let status_h = status_px * 1.25;
+    let card_h = pad * 2.0 + title_h + m.dp(6.0) + status_h + m.dp(8.0) + btn_h + if configured { gap + btn_h } else { 0.0 };
+    let card = Rect::new(card_x, top, card_w, card_h);
+    c.fill_round_rect(card.x, card.y, card.w, card.h, m.card_radius, t.pal.card);
+    let title = l.among("屏幕锁", "螢幕鎖", "Screen lock");
+    c.text_top(&f.label, title, card_x + pad, top + pad, m.label_px, t.pal.accent, Some(card_w - pad * 2.0));
+    let status = match &s.lock_credential {
+        Some(credential) => match credential.kind {
+            crate::lock::LockKind::Pin => l.among("已启用 AERA PIN", "已啟用 AERA PIN", "AERA PIN enabled").to_string(),
+            crate::lock::LockKind::Password => l.among("已启用 AERA 密码", "已啟用 AERA 密碼", "AERA password enabled").to_string(),
+        },
+        None => l.among("未设置 AERA PIN 或密码", "未設定 AERA PIN 或密碼", "No AERA PIN or password set").to_string(),
+    };
+    c.text_top(
+        &f.body,
+        &status,
+        card_x + pad,
+        top + pad + title_h + m.dp(6.0),
+        status_px,
+        t.pal.subtitle,
+        Some(card_w - pad * 2.0),
+    );
+    let btn_y = top + pad + title_h + m.dp(6.0) + status_h + m.dp(8.0);
+    let inner_w = card_w - pad * 2.0;
+    let half = (inner_w - gap) / 2.0;
+    let (pin_label, pin_action) = if configured {
+        (l.among("改用 PIN 码", "改用 PIN 碼", "Change to PIN"), Action::LockAsk(crate::lock::LockAskKind::SetPin))
+    } else {
+        (l.among("设置 PIN", "設定 PIN", "Set PIN"), Action::LockAsk(crate::lock::LockAskKind::SetPin))
+    };
+    let (password_label, password_action) = if configured {
+        (l.among("改用密码", "改用密碼", "Change to password"), Action::LockAsk(crate::lock::LockAskKind::SetPassword))
+    } else {
+        (l.among("设置密码", "設定密碼", "Set password"), Action::LockAsk(crate::lock::LockAskKind::SetPassword))
+    };
+    let button = |c: &mut Canvas, x: f32, y: f32, w: f32, label: &str, ink: Rgba, action: Action, out: &mut Vec<Hit>| {
+        c.fill_round_rect(x, y, w, btn_h, m.dp(12.0), mix(t.pal.card, t.pal.text, 0.06));
+        c.text_vc(&f.value, label, x + m.dp(12.0), y + btn_h / 2.0, m.dp(12.5), ink, Some(w - m.dp(20.0)));
+        out.push(Hit { rect: Rect::new(x, y, w, btn_h), action });
+    };
+    button(c, card_x + pad, btn_y, half, pin_label, t.pal.text, pin_action, out);
+    button(c, card_x + pad + half + gap, btn_y, half, password_label, t.pal.text, password_action, out);
+    if configured {
+        button(
+            c,
+            card_x + pad,
+            btn_y + btn_h + gap,
+            inner_w,
+            l.among("移除屏幕锁", "移除螢幕鎖", "Remove screen lock"),
+            t.pal.danger,
+            Action::LockAsk(crate::lock::LockAskKind::Remove),
+            out,
+        );
+    }
+    card.y + card.h
+}
+
 /// The AERA-style lock screen editor: a preview, four tabs, and the
 /// settings the tab in hand shows.
 pub fn lock_settings(cx: &Ctx) -> Frame {
@@ -5029,44 +5112,7 @@ pub fn lock_settings(cx: &Ctx) -> Frame {
                 out.push(Hit { rect: card.track, action: Action::Slider(Slider::LockAodBrightness) });
                 y = card.bottom + m.card_gap;
             }
-            y = widgets::section(&mut c, t, f, y, l.among("屏幕锁", "螢幕鎖", "Screen lock"));
-            let status = match &s.lock_credential {
-                Some(credential) => match credential.kind {
-                    crate::lock::LockKind::Pin => l.among("已启用 AERA PIN", "已啟用 AERA PIN", "AERA PIN enabled").to_string(),
-                    crate::lock::LockKind::Password => l.among("已启用 AERA 密码", "已啟用 AERA 密碼", "AERA password enabled").to_string(),
-                },
-                None => l.among("未设置 AERA PIN 或密码", "未設定 AERA PIN 或密碼", "No AERA PIN or password set").to_string(),
-            };
-            y = widgets::footnote(&mut c, t, f, y, &status);
-            let mut rows: Vec<Row> = Vec::new();
-            let mut acts: Vec<Action> = Vec::new();
-            if s.lock_credential.is_some() {
-                rows.push(Row::new(l.among("改为 PIN", "改為 PIN", "Change to PIN")));
-                acts.push(Action::LockAsk(crate::lock::LockAskKind::SetPin));
-                rows.push(Row::new(l.among("改为密码", "改為密碼", "Change to password")));
-                acts.push(Action::LockAsk(crate::lock::LockAskKind::SetPassword));
-                rows.push(Row::new(l.among("移除屏幕锁", "移除螢幕鎖", "Remove screen lock")).tint(t.pal.danger));
-                acts.push(Action::LockAsk(crate::lock::LockAskKind::Remove));
-            } else {
-                rows.push(Row::new(l.among("设置 PIN", "設定 PIN", "Set PIN")));
-                acts.push(Action::LockAsk(crate::lock::LockAskKind::SetPin));
-                rows.push(Row::new(l.among("设置密码", "設定密碼", "Set password")));
-                acts.push(Action::LockAsk(crate::lock::LockAskKind::SetPassword));
-            }
-            let security = widgets::list(&mut c, t, f, y, &rows);
-            out.extend(hits(&security.rows, &acts));
-            y = security.bottom;
-            y = widgets::footnote(
-                &mut c,
-                t,
-                f,
-                y,
-                l.among(
-                    "AERA 屏幕锁独立于 Android 锁屏；每次唤醒锁屏都需要它。忘记后需要清除 /metadata 中的 Skyward 设置。",
-                    "AERA 螢幕鎖獨立於 Android 鎖屏；每次喚醒鎖屏都需要它。忘記後需要清除 /metadata 中的 Skyward 設定。",
-                    "The AERA screen lock is separate from Android's and is asked for every time the lock wakes. Forgetting it needs the Skyward settings in /metadata cleared.",
-                ),
-            );
+            y = lock_screen_lock_card(&mut c, t, f, l, y, s, &mut out);
             y += m.card_gap;
             y = widgets::section(&mut c, t, f, y, l.among("解锁手势", "解鎖手勢", "Unlock gesture"));
             let labels: Vec<String> = [l.among("滑块", "滑塊", "Slider"), l.among("上滑", "上滑", "Swipe up"), l.among("长按", "長按", "Hold")]

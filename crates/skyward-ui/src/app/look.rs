@@ -995,6 +995,19 @@ mod tests {
 
 
     #[test]
+    fn the_screen_lock_card_uses_the_aera_actions() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::LockSettings));
+        tap(&mut app, &f, &i, Action::LockTab(3));
+        app.state.lock_credential = Some(crate::lock::LockCredential::new(crate::lock::LockKind::Pin, "1234").expect("a test PIN"));
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::LockAsk(crate::lock::LockAskKind::SetPin)), "change to PIN is offered");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::LockAsk(crate::lock::LockAskKind::SetPassword)), "change to password is offered");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::LockAsk(crate::lock::LockAskKind::Remove)), "removing the screen lock is offered");
+    }
+
+    #[test]
     fn the_aera_screen_lock_wizard_sets_changes_and_removes_its_credential() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Settings, W, H, PPD);
@@ -1103,6 +1116,30 @@ mod tests {
         app.act(Action::Back, 1000);
         assert_eq!(app.screen(), Screen::Lock, "the lock is still there after leaving the prompt");
         assert!(app.state.lock_ask.is_none());
+    }
+
+    #[test]
+    fn entering_aod_puts_the_password_keyboard_away() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Decrypt, W, H, PPD);
+        app.state.lock_credential = Some(crate::lock::LockCredential::new(crate::lock::LockKind::Pin, "1234").expect("a test PIN"));
+        app.show_lock();
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::Back), "the credential fallback is on the lock");
+        tap_at(&mut app, &f, &i, Action::Back, 1000);
+        assert_eq!(app.screen(), Screen::LockCredential, "the password form is open");
+        assert!(app.state.typing);
+        app.state.lock_skin.aod = true;
+        press(&mut app, Key::Power, 2000);
+        assert!(app.ambient(), "the panel is the always-on clock");
+        assert_eq!(app.screen(), Screen::Lock, "the credential form is put away for the clock");
+        assert!(app.state.lock_ask.is_none(), "the question does not outlive the form");
+        app.compose(&mut Canvas::new(W, H), &f, &i, "12:00", 2000);
+        app.key(Key::Power, 3000);
+        assert!(app.display_on());
+        assert_eq!(app.screen(), Screen::Lock, "waking from AOD comes back to the lock, not a keyboard");
+        let frame = app.frame(&f, &i);
+        assert!(!frame.hits.iter().any(|hit| matches!(hit.action, Action::Type(_))), "no password keys remain in the AOD/wake frame");
     }
 
     #[test]
