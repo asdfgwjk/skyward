@@ -10,14 +10,17 @@ service skyward-fingerprint-prepare /system/bin/sh /system/bin/skyward-fingerpri
     seclabel u:r:recovery:s0
     stdio_to_kmsg
 
-service skyward-fingerprint-hal /odm/bin/hw/vendor.oplus.hardware.biometrics.fingerprint@2.1-service_uff
+service skyward-fingerprint-hal /system/bin/hw/vendor.oplus.hardware.biometrics.fingerprint@2.1-service_uff
     class hal
     disabled
     user system
     group system input uhid
     seclabel u:r:recovery:s0
     stdio_to_kmsg
-    setenv LD_LIBRARY_PATH /odm/lib64:/vendor/lib64:/system/lib64:/vendor/odm/lib64
+    # Keep the system's libbinder/libbinder_ndk together; the installed
+    # SDK 35 vendor libbinder lacks the passthrough helper our libbinder_ndk
+    # calls.  The AERA HAL is the build that already runs inside a recovery.
+    setenv LD_LIBRARY_PATH /system/lib64:/odm/lib64:/vendor/lib64:/vendor/odm/lib64
 
 # The stock recovery init starts hwservicemanager and vndservicemanager
 # before /vendor is mounted, so neither can load.  Start them again once the
