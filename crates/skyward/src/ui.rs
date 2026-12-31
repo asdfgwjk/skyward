@@ -2522,9 +2522,11 @@ impl<'a> Pages<'a> {
         if matches!(self.app.state.data, Data::Open) {
             if !self.post_decrypt_marked {
                 let _ = skyward_sys::set_prop("post.decrypt.modules", "true");
-                // Start the stock recovery's HBP touch stack once data is
-                // open, so the fingerprint HAL finds IOplusTouch ready.
-                let _ = skyward_sys::set_prop("vendor.firmware.tp.copy", "1");
+                // The ODM's own IOplusTouch service is already running; the
+                // stock recovery's touch property would start a second,
+                // socket-less copy.  Read the manager versions now, off the
+                // Root page's open path.
+                root::prime_manager_versions();
                 self.post_decrypt_marked = true;
             }
         } else if self.post_decrypt_marked {

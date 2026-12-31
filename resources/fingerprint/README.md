@@ -34,11 +34,12 @@ preloads it only into the fingerprint helper.  Binder transactions are not
 changed.
 
 The ultrasonic fingerprint HAL routes touches through the installed ODM's
-`IOplusTouch` AIDL service.  The stock recovery's `init.rc` already defines
-`touchDaemon`, `vendor.touch-aidl-1` and `vendor.touch-aidl-2`, and starts
-them when `vendor.firmware.tp.copy=1`.  Skyward sets that property when owner
-data opens and carries the installed ODM's
-`vendor-oplus-hardware-touch-V2-hbp5-service` at the path those rules use,
-`/system/bin/hw/`.  `skyward-fingerprint.rc` no longer starts its own touch
-services.  The prepare script still creates the `/data/vendor/touch*` folders
-and fixes the touch device nodes the ODM's `on boot` rules normally handle.
+`IOplusTouch` AIDL service.  The ODM init already starts its own
+`/odm/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service`, which registers
+`IOplusTouch/default`.  r313 and r314 also set `vendor.firmware.tp.copy=1`
+and carried a second HBP5 under `/system/bin/hw`; the logs showed the stock
+recovery's action then starting a second, socket-less HBP5 and another
+touchDaemon.  Skyward no longer sets that property or carries the duplicate;
+one ODM touch service remains.  The prepare script still creates the
+`/data/vendor/touch*` folders and fixes the touch device nodes the ODM's
+`on boot` rules normally handle.

@@ -216,7 +216,6 @@ set -- recovery \
     --also resources/fingerprint/system/lib64/aera-logd/libbase.so:system/lib64/aera-logd/libbase.so:0644 \
     --also target/aarch64-linux-android/release/libskyward-binder-compat.so:system/lib64/libskyward-binder-compat.so:0644 \
     --also resources/fingerprint/system/bin/hwservicemanager:system/bin/hwservicemanager:0755 \
-    --also resources/fingerprint/system/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service:system/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service:0755 \
     --also resources/fingerprint/system/lib64/libapexsupport.so:system/lib64/libapexsupport.so:0644 \
     --also resources/fingerprint/system/bin/aera-fingerprint:system/bin/aera-fingerprint:0755 \
     --also resources/fingerprint/system/bin/skyward-fingerprint-prepare:system/bin/skyward-fingerprint-prepare:0755 \

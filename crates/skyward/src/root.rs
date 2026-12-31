@@ -8,11 +8,13 @@ use serde_json::Value;
 use skyward_ui::app::{BootKind, KernelSuEnd, KernelSuStage, KernelSuStatus, KmiRow, ManagerRow, SlotRow};
 use skyward_net::http::{self, Servers};
 use skyward_vab::Slot;
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Cursor, Read, Seek, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const ROOT_DIR: &str = "/data/media/0/Skyward/root";
@@ -264,6 +266,35 @@ fn boot_kind(target: &str, suffix: &str) -> Option<BootKind> {
     })
 }
 
+/// The installed manager APK's `versionName`, kept for this recovery run.
+/// Reading the manifest from a large APK costs enough to be noticed when the
+/// Root page opens; the manager cannot change before the next Android boot.
+fn manager_version_name(package: &str) -> Option<String> {
+    static CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(cache) = cache.lock() {
+        if let Some(version) = cache.get(package) {
+            return Some(version.clone());
+        }
+    }
+    let apk = crate::apps::apk_for_package(package)?;
+    let version = skyward_ui::appicon::apk_version_name(&apk)?;
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(package.to_string(), version.clone());
+    }
+    Some(version)
+}
+
+/// Read the root-manager versions before the Root page can be opened, so
+/// their APK manifests are not parsed on the page's own thread.
+pub fn prime_manager_versions() {
+    for provider in [Provider::FinaSu, Provider::SukiSu] {
+        for package in provider.manager_packages() {
+            let _ = manager_version_name(package);
+        }
+    }
+}
+
 fn read_version(provider: Option<&str>) -> Option<String> {
     let direct = fs::read_to_string("/data/adb/ksu/version").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let current = provider.and_then(|name| match name {
@@ -275,12 +306,7 @@ fn read_version(provider: Option<&str>) -> Option<String> {
     // left behind by an older userspace: the installed FinaSU manager may be
     // v2.2.3 while that file still says 2.2.2.  Prefer the APK, keeping the
     // kernel uapi marker from the file.
-    let manager = current.and_then(|provider| {
-        provider.manager_packages().iter().find_map(|package| {
-            let apk = crate::apps::apk_for_package(package)?;
-            skyward_ui::appicon::apk_version_name(&apk)
-        })
-    });
+    let manager = current.and_then(|provider| provider.manager_packages().iter().find_map(|package| manager_version_name(package)));
     let root = direct
         .or_else(|| program_version("/data/adb/ksud", "ksud "))
         .or_else(|| program_version("/data/adb/ksu/bin/ksud", "ksud "))

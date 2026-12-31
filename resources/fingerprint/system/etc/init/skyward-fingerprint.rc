@@ -38,12 +38,10 @@ on property:vendor.skyward.fingerprint.start=1
 on property:vendor.skyward.fingerprint.start=1 && property:post.decrypt.modules=true
     start skyward-fingerprint-prepare
 
-# The installed ODM's HBP touch stack is started by the stock recovery's
-# vendor.firmware.tp.copy action; its service definitions and touchDaemon
-# already exist in system/etc/init/hw/init.rc.  Skyward sets that property
-# when owner data opens, and the installed HBP5 AIDL service binary is
-# carried at the path those rules start, so the fingerprint HAL finds
-# IOplusTouch/default ready.
+# The installed ODM's own /odm/bin/hw HBP5 service is already started by
+# its ODM init and registers IOplusTouch/default.  Do not set
+# vendor.firmware.tp.copy: the stock recovery's action would start a
+# second, socket-less HBP5 service and another touchDaemon beside it.
 
 on property:vendor.skyward.fingerprint.ready=1 && property:vendor.skyward.fingerprint.start=1
     start skyward-fingerprint-hal
