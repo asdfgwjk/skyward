@@ -3393,6 +3393,9 @@ fn root_patch_card(
     provider: &str,
     kmi: &str,
     version: &str,
+    selected: &str,
+    selected_installed: bool,
+    selected_version: Option<&str>,
     built_in: bool,
     patched: bool,
     can_restore: bool,
@@ -3431,7 +3434,31 @@ fn root_patch_card(
             format!("No patch detected · KMI {kmi}"),
         )
     };
-    let detail2 = if built_in {
+    let detail2 = if provider != selected {
+        // The line follows the provider picker: the manager the next patch
+        // would use.  Its installed version is the manager's own, not the
+        // userspace version of the root that is on the phone now.
+        if selected_installed {
+            match selected_version {
+                Some(v) => l.among(
+                    format!("{selected} {v} · 已安装"),
+                    format!("{selected} {v} · 已安裝"),
+                    format!("{selected} {v} · Installed"),
+                ),
+                None => l.among(
+                    format!("{selected} · 已安装"),
+                    format!("{selected} · 已安裝"),
+                    format!("{selected} · Installed"),
+                ),
+            }
+        } else {
+            l.among(
+                format!("{selected} · 未安装"),
+                format!("{selected} · 未安裝"),
+                format!("{selected} · Not installed"),
+            )
+        }
+    } else if built_in {
         l.among(
             format!("{provider} {version} · 已内置"),
             format!("{provider} {version} · 已內建"),
@@ -3567,12 +3594,13 @@ pub fn root(cx: &Ctx) -> Frame {
             None => l.pick(texts::common::UNREADABLE).to_string(),
         };
         let provider = provider_names[selected_provider];
-        // The card describes the root that is on the phone; the provider
-        // picker is for the next patch and the manager card follows that
-        // picker.  A different installed provider must not be relabelled as
-        // the one selected for a future write.
+        // The first line describes the root that is on the phone.  The
+        // version line and the manager card follow the provider picker,
+        // which is the next patch's provider; a different provider must not
+        // inherit the current root's userspace version.
         let current_provider = st.current_provider(provider);
         let version = st.version.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
+        let selected_manager = st.managers.iter().find(|manager| manager.provider == provider);
         y = root_patch_card(
             &mut c,
             t,
@@ -3584,6 +3612,9 @@ pub fn root(cx: &Ctx) -> Frame {
             current_provider,
             &target_kmi,
             &version,
+            provider,
+            selected_manager.is_some_and(|manager| manager.installed),
+            selected_manager.and_then(|manager| manager.version.as_deref()),
             st.built_in,
             patched,
             st.has_backup || patched,
@@ -4383,7 +4414,9 @@ fn lock_gesture(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang,
 
 fn lock_preview(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang, top: f32) -> f32 {
     let m = &t.m;
-    let (pw, ph) = (m.dp(152.0), m.dp(300.0));
+    // Fill the page's content width, keeping the phone's own aspect ratio.
+    let pw = m.w as f32 - m.margin * 2.0;
+    let ph = pw * m.h as f32 / m.w as f32;
     let (px_w, px_h) = (pw.round() as u32, ph.round() as u32);
     let scale = px_w as f32 / m.w as f32;
     let mut pv = Canvas::new(px_w, px_h);
@@ -4829,9 +4862,10 @@ pub fn lock_settings(cx: &Ctx) -> Frame {
     // The way back to the theme engine, as the phone's own lock editor has.
     let engine = l.among("主题引擎", "主題引擎", "Theme engine");
     let engine_px = m.sub_px * 1.05;
-    let engine_w = c.text_width(&f.heading, engine, engine_px) + m.dp(46.0);
+    // A full row of its own, matching the content width below.
+    let engine_w = m.w as f32 - m.margin * 2.0;
     let engine_h = m.dp(40.0);
-    let engine_x = m.w as f32 - m.margin - engine_w;
+    let engine_x = m.margin;
     c.shadow_round_rect(engine_x, y + m.dp(3.0), engine_w, engine_h, engine_h / 2.0, m.dp(6.0), Rgba::rgb(0, 0, 0).with_alpha(22));
     c.fill_round_rect(engine_x, y, engine_w, engine_h, engine_h / 2.0, t.pal.card);
     let (cx0, cy0) = (engine_x + m.dp(19.0), y + engine_h / 2.0);

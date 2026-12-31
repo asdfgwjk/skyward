@@ -254,11 +254,20 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
                     Path::new(path).file_name().and_then(|name| name.to_str()).is_some_and(|name| provider.manager_asset(name))
                 })
                 .map(ToOwned::to_owned);
+            let installed = provider.manager_packages().iter().any(|package| package_listed(package));
+            let version = installed.then(|| {
+                provider.manager_packages().iter().find_map(|package| {
+                    let semver = manager_version_name(package);
+                    let code = package_version_code(package);
+                    detailed(semver, code)
+                })
+            }).flatten();
             ManagerRow {
                 provider: provider.name().to_string(),
                 package: provider.manager_packages()[0].to_string(),
-                installed: provider.manager_packages().iter().any(|package| package_listed(package)),
+                installed,
                 saved: saved.or(record_saved),
+                version,
             }
         })
         .collect();

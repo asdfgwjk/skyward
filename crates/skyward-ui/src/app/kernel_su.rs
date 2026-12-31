@@ -46,6 +46,8 @@ pub struct ManagerRow {
     /// The manager APK the recovery saved for this provider, to install on
     /// the next Android boot.
     pub saved: Option<String>,
+    /// The installed manager's own version, with its package version code.
+    pub version: Option<String>,
 }
 
 /// What the phone and KernelSU's payloads say before anything is written.
@@ -328,8 +330,8 @@ mod tests {
             provider: None,
             manager: None,
             managers: vec![
-                ManagerRow { provider: "FinaSU".into(), package: "me.yuki.fina".into(), installed: false, saved: None },
-                ManagerRow { provider: "SukiSU Ultra".into(), package: "com.sukisu.ultra".into(), installed: false, saved: None },
+                ManagerRow { provider: "FinaSU".into(), package: "me.yuki.fina".into(), installed: false, saved: None, version: None },
+                ManagerRow { provider: "SukiSU Ultra".into(), package: "com.sukisu.ultra".into(), installed: false, saved: None, version: None },
             ],
             slots: Vec::new(),
         }
