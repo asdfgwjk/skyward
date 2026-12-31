@@ -245,6 +245,10 @@ impl Panel {
                     }
                 }
                 _ if self.dropped => {}
+                // The panel's own double-tap gesture, when the touch
+                // controller reports it on the same input device as the
+                // touches.  A separate gpio/button device is read below.
+                EventSummary::Key(_, code, value) if code == KeyCode::KEY_WAKEUP && value == 1 => out.push(Event::Wake),
                 EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_MT_SLOT, v) => self.slots.select(v as usize),
                 EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_MT_TRACKING_ID, v) => self.slots.contact(v),
                 EventSummary::AbsoluteAxis(_, AbsoluteAxisCode::ABS_MT_POSITION_X, v) => self.slots.x(v),

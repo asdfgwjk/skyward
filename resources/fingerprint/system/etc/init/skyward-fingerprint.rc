@@ -1,6 +1,8 @@
 # AERA's fingerprint helper is started only while the lock screen or its
-# always-on clock is showing. The installed ODM carries the HAL, firmware and
-# touch stack; Skyward mounts it at /odm before the pages start.
+# always-on clock is showing.  The HAL itself is prepared as soon as the
+# owner's data opens and stays up, so waking to the lock screen does not
+# wait for its first initialisation.  The installed ODM carries the HAL,
+# firmware and touch stack; Skyward mounts it at /odm before the pages start.
 service skyward-fingerprint-prepare /system/bin/sh /system/bin/skyward-fingerprint-prepare
     class hal
     disabled
@@ -32,12 +34,16 @@ on property:vendor.skyward.partitions.mounted=1
     restart hwservicemanager
     restart vndservicemanager
 
-on property:vendor.skyward.fingerprint.start=1
-    setprop vendor.skyward.fingerprint.ready 0
-
 # The ODM fingerprint HAL creates files under /data/vendor and reads
-# /data/vendor_de/0.  Start its prepare only after Skyward has opened the
-# owner's data (the same point AERA waits for with post.decrypt.modules).
+# /data/vendor_de/0.  Prepare it as soon as Skyward has opened the owner's
+# data (the same point AERA waits for with post.decrypt.modules), and keep
+# it prepared while the phone stays in recovery.
+on property:post.decrypt.modules=true
+    start skyward-fingerprint-prepare
+
+# If preparation failed while data was opening, a later lock screen tries
+# it again.  A successful preparation leaves a marker and this is then a
+# quick no-op.
 on property:vendor.skyward.fingerprint.start=1 && property:post.decrypt.modules=true
     start skyward-fingerprint-prepare
 
@@ -46,10 +52,12 @@ on property:vendor.skyward.fingerprint.start=1 && property:post.decrypt.modules=
 # vendor.firmware.tp.copy: the stock recovery's action would start a
 # second, socket-less HBP5 service and another touchDaemon beside it.
 
-on property:vendor.skyward.fingerprint.ready=1 && property:vendor.skyward.fingerprint.start=1
+on property:vendor.skyward.fingerprint.ready=1
     start skyward-fingerprint-hal
 
-on property:vendor.skyward.fingerprint.start=0
+# If the owner's data closes again, let the sensor go with it; the next
+# preparation has to prepare it anew.
+on property:post.decrypt.modules=false
     setprop vendor.skyward.fingerprint.ready 0
-    stop skyward-fingerprint-prepare
+    setprop vendor.skyward.fingerprint.prepared 0
     stop skyward-fingerprint-hal

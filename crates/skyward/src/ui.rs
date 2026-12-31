@@ -1680,6 +1680,8 @@ struct Pages<'a> {
     skyward_updater: Option<updates::Worker>,
     /// Writing KernelSU into the current slot.
     root_worker: Option<root::Worker>,
+    /// Reading what the phone and the root providers say, off the page loop.
+    root_status_reader: Option<root::StatusReader>,
     /// Asking the chosen root provider's release page for its newest tag.
     root_checker: Option<root::Checker>,
     /// Installing a module's zip through the phone's root manager.
@@ -2076,6 +2078,7 @@ impl<'a> Pages<'a> {
             skyward_checker: None,
             skyward_updater: None,
             root_worker: None,
+            root_status_reader: None,
             root_checker: None,
             modules_worker: None,
             module_checker: None,
@@ -2524,9 +2527,7 @@ impl<'a> Pages<'a> {
                 let _ = skyward_sys::set_prop("post.decrypt.modules", "true");
                 // The ODM's own IOplusTouch service is already running; the
                 // stock recovery's touch property would start a second,
-                // socket-less copy.  Read the manager versions now in the
-                // background, off the Root page's open path.
-                std::thread::spawn(root::prime_manager_versions);
+                // socket-less copy.
                 self.post_decrypt_marked = true;
             }
         } else if self.post_decrypt_marked {
@@ -2593,6 +2594,7 @@ impl<'a> Pages<'a> {
         self.updates_told(now)?;
         self.skyward_told(now)?;
         self.root_told(now)?;
+        self.root_status_told();
         self.root_checked(now);
         self.modules_told(now);
         self.modules_checked(now);
@@ -2970,6 +2972,9 @@ impl<'a> Pages<'a> {
         if let Some(w) = &self.root_worker {
             fds.push(w.fd());
         }
+        if let Some(r) = &self.root_status_reader {
+            fds.push(r.fd());
+        }
         if let Some(w) = &self.root_checker {
             fds.push(w.fd());
         }
@@ -3022,6 +3027,7 @@ impl<'a> Pages<'a> {
             || self.skyward_checker.is_some()
             || self.skyward_updater.is_some()
             || self.root_worker.is_some()
+            || self.root_status_reader.is_some()
             || self.root_checker.is_some()
             || self.modules_worker.is_some()
             || self.module_checker.is_some()
@@ -3081,6 +3087,7 @@ impl Pages<'_> {
             || self.merger.is_some()
             || self.skyward_updater.is_some()
             || self.root_worker.is_some()
+            || self.root_status_reader.is_some()
             || self.root_checker.is_some()
             || self.modules_worker.is_some()
             || self.module_checker.is_some()
@@ -3243,6 +3250,21 @@ impl Pages<'_> {
             }
         }
         Ok(())
+    }
+
+    /// What reading the Root state said.  The page opens at once and fills
+    /// in when the boot images and manager list have been read.
+    fn root_status_told(&mut self) {
+        let told = self.root_status_reader.as_ref().map(root::StatusReader::events).unwrap_or_default();
+        let mut ended = false;
+        for event in told {
+            let root::StatusEvent::Read(result) = event;
+            self.app.set_kernel_su_opening(result);
+            ended = true;
+        }
+        if ended {
+            self.root_status_reader = None;
+        }
     }
 
     /// What the provider's release page said about its newest tag.
@@ -4841,7 +4863,14 @@ impl Pages<'_> {
             Effect::ReadDir(folder) => list(&mut self.app, folder)?,
             Effect::ReadPlace(place, folder) => list_place(&mut self.app, place, folder)?,
             Effect::ReadKoPlace(place, folder) => list_ko_place(&mut self.app, place, folder)?,
-            Effect::ReadKernelSu => self.app.set_kernel_su_opening(root::status(&self.info)),
+            Effect::ReadKernelSu => match self.app.state.kernel_su.clone() {
+                Some(Ok(status)) => self.app.set_kernel_su_opening(Ok(status)),
+                _ => {
+                    if self.root_status_reader.is_none() {
+                        self.root_status_reader = Some(root::StatusReader::start(self.info.clone())?);
+                    }
+                }
+            },
             Effect::InstallKernelSu { kmi, module, slot } => {
                 ensure!(self.root_worker.is_none(), "KernelSU is being written already");
                 ensure!(self.installer.is_none(), "an installer is running already");

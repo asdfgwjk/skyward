@@ -151,6 +151,34 @@ impl Checker {
     }
 }
 
+/// What reading the Root state for the page said.
+pub enum StatusEvent {
+    Read(Result<KernelSuStatus, String>),
+}
+
+/// Reading the Root state, off the drawing thread: the boot images it
+/// inspects are large, and opening the page must not wait for them.
+pub struct StatusReader {
+    worker: skyward_sys::worker::Worker<StatusEvent>,
+}
+
+impl StatusReader {
+    pub fn start(info: skyward_info::DeviceInfo) -> Result<StatusReader> {
+        let worker = skyward_sys::worker::Worker::start("root-status", move |tell| {
+            tell.tell(StatusEvent::Read(status(&info)));
+        })?;
+        Ok(StatusReader { worker })
+    }
+
+    pub fn fd(&self) -> std::os::fd::RawFd {
+        self.worker.fd()
+    }
+
+    pub fn events(&self) -> Vec<StatusEvent> {
+        self.worker.events()
+    }
+}
+
 /// The newest tag a provider publishes, read from its GitHub release.
 fn check_latest(servers: Servers, channel: usize) -> Result<String> {
     let provider = Provider::for_channel(channel);
@@ -285,15 +313,6 @@ fn manager_version_name(package: &str) -> Option<String> {
     Some(version)
 }
 
-/// Read the root-manager versions before the Root page can be opened, so
-/// their APK manifests are not parsed on the page's own thread.
-pub fn prime_manager_versions() {
-    for provider in [Provider::FinaSu, Provider::SukiSu] {
-        for package in provider.manager_packages() {
-            let _ = manager_version_name(package);
-        }
-    }
-}
 
 fn read_version(provider: Option<&str>) -> Option<String> {
     let direct = fs::read_to_string("/data/adb/ksu/version").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());

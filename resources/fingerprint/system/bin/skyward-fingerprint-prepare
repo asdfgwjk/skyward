@@ -1,13 +1,16 @@
 #!/system/bin/sh
-# Bring up the installed ODM's ultrasonic fingerprint HAL only while the
-# AERA lock screen wants it. The ODM partition is mounted by Skyward at
-# /odm, so its firmware is already in place; this only hands the device
-# node to the HAL's account and records that preparation finished.
+# Prepare the installed ODM's ultrasonic fingerprint HAL as soon as owner
+# data is open, so its first initialisation does not run on the lock-screen
+# wake path.  The ODM partition is mounted by Skyward at /odm, so its
+# firmware is already in place; this hands the device node to the HAL's
+# account and records that preparation finished.
 PATH=/system/bin:/sbin
 export PATH
-requested() { [ "$(getprop vendor.skyward.fingerprint.start)" = 1 ]; }
 fail() { echo "Skyward fingerprint: $*" >&2; exit 1; }
-requested || exit 0
+if [ "$(getprop vendor.skyward.fingerprint.prepared)" = 1 ] && [ "$(getprop post.decrypt.modules)" = true ]; then
+    setprop vendor.skyward.fingerprint.ready 1
+    exit 0
+fi
 [ "$(getprop post.decrypt.modules)" = true ] || fail "post-decryption setup is not ready"
 [ -f /odm/firmware/uff_spi.mdt ] || fail "installed fingerprint firmware is missing at /odm/firmware/uff_spi.mdt"
 i=0
@@ -56,4 +59,5 @@ done
 touch /data/vendor/touch/frameLog.log /data/vendor/touch/touchHealthInfo.log 2>/dev/null
 chmod 0777 /data/vendor/touch/frameLog.log /data/vendor/touch/touchHealthInfo.log 2>/dev/null
 setprop vendor.oplus.biometrics.fingerprint.boot_completed 1
-requested && setprop vendor.skyward.fingerprint.ready 1
+setprop vendor.skyward.fingerprint.prepared 1
+setprop vendor.skyward.fingerprint.ready 1

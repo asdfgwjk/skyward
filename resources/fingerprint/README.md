@@ -40,6 +40,19 @@ carries `/system/etc/vintf/manifest/manifest_oplus_fingerprint_aidl_v3.xml`
 (AIDL v3, matching AERA's `aera.fingerprint.xml`).  This lets the installed
 HAL register its own `IFingerprint/default` service.
 
+The fingerprint HAL is prepared as soon as owner data opens and stays up,
+as AERA's helper does on a lock screen but without running on the wake path.
+That removes the HAL's first initialisation from double-tap wake and
+fingerprint illumination.  The helper itself still runs only on the lock
+screen or AOD.  `skyward-fingerprint.rc` no longer stops the HAL when the
+helper stops; it stops it if owner data closes again.  A successful
+preparation leaves `vendor.skyward.fingerprint.prepared=1`, so a later lock
+screen retry is a quick no-op.
+
+The touch panel's own `KEY_WAKEUP` event is also read from the touch device
+itself (not only from separate button devices), so the controller's double
+tap can wake the panel without waiting for two reported touch coordinates.
+
 The ultrasonic fingerprint HAL routes touches through the installed ODM's
 `IOplusTouch` AIDL service.  The ODM init already starts its own
 `/odm/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service`, which registers
