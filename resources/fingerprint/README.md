@@ -33,6 +33,13 @@ versioned no-op shim, `/system/lib64/libskyward-binder-compat.so`, and
 preloads it only into the fingerprint helper.  Binder transactions are not
 changed.
 
+The recovery's system VINTF manifest declared `IOplusTouch/default` but not
+`IFingerprint/default`; the installed ODM's own fragment under `/odm` was not
+what the recovery service manager used.  `skyward-fingerprint` therefore
+carries `/system/etc/vintf/manifest/manifest_oplus_fingerprint_aidl_v3.xml`
+(AIDL v3, matching AERA's `aera.fingerprint.xml`).  This lets the installed
+HAL register its own `IFingerprint/default` service.
+
 The ultrasonic fingerprint HAL routes touches through the installed ODM's
 `IOplusTouch` AIDL service.  The ODM init already starts its own
 `/odm/bin/hw/vendor-oplus-hardware-touch-V2-hbp5-service`, which registers

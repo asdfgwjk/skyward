@@ -220,6 +220,7 @@ set -- recovery \
     --also resources/fingerprint/system/bin/aera-fingerprint:system/bin/aera-fingerprint:0755 \
     --also resources/fingerprint/system/bin/skyward-fingerprint-prepare:system/bin/skyward-fingerprint-prepare:0755 \
     --also resources/fingerprint/system/etc/init/skyward-fingerprint.rc:system/etc/init/skyward-fingerprint.rc:0644 \
+    --also resources/fingerprint/system/etc/vintf/manifest/manifest_oplus_fingerprint_aidl_v3.xml:system/etc/vintf/manifest/manifest_oplus_fingerprint_aidl_v3.xml:0644 \
     --also resources/fingerprint/README.md:skyward/licenses/fingerprint/README.md:0644 \
     --also resources/aera-audio/README.md:skyward/licenses/aera-audio/README.md:0644 \
     --also resources/aera-media/README.md:skyward/licenses/aera-media/README.md:0644 \

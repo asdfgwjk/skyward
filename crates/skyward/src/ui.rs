@@ -2524,9 +2524,9 @@ impl<'a> Pages<'a> {
                 let _ = skyward_sys::set_prop("post.decrypt.modules", "true");
                 // The ODM's own IOplusTouch service is already running; the
                 // stock recovery's touch property would start a second,
-                // socket-less copy.  Read the manager versions now, off the
-                // Root page's open path.
-                root::prime_manager_versions();
+                // socket-less copy.  Read the manager versions now in the
+                // background, off the Root page's open path.
+                std::thread::spawn(root::prime_manager_versions);
                 self.post_decrypt_marked = true;
             }
         } else if self.post_decrypt_marked {
