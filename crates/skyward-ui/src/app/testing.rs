@@ -200,9 +200,13 @@ pub(super) fn ed(app: &App) -> &Editor {
 pub(super) fn tap_back(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
     app.frame(f, i);
     let (x, y) = if app.sheet_card().is_some() {
+        let close = match app.screen() {
+            Screen::Files | Screen::FilesOtg | Screen::Choose(_) => Action::ExitPage,
+            _ => Action::Back,
+        };
         app.card_header_hits()
             .into_iter()
-            .find(|(_, action)| *action == Action::Back)
+            .find(|(_, action)| *action == close)
             .expect("a card has its close button")
             .0
             .centre()

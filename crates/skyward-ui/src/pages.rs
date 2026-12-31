@@ -313,9 +313,6 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::BluetoothRename => bluetooth_rename(cx),
         Screen::BluetoothPrompt => bluetooth_prompt(cx),
         Screen::BluetoothPromptInput => bluetooth_prompt_input(cx),
-        Screen::BluetoothFiles => bluetooth_files(cx),
-        Screen::BluetoothContacts => bluetooth_contacts(cx),
-        Screen::BluetoothMessages => bluetooth_messages(cx),
         Screen::WlanPassword => wlan_password(cx),
         Screen::WlanNetwork => wlan_network(cx),
         Screen::WlanAdd => wlan_add(cx),
@@ -3254,6 +3251,21 @@ fn systems_value(cx: &Ctx) -> Option<String> {
 /// page, the chosen one outlined in the accent. Returns where the next
 /// section starts and the touch targets.
 fn choice_chips(c: &mut Canvas, t: &Theme, f: &Fonts, y: f32, labels: &[String], selected: Option<usize>, actions: &[Action]) -> (f32, Vec<Hit>) {
+    choice_chips_enabled(c, t, f, y, labels, selected, actions, None)
+}
+
+/// Like [`choice_chips`], with some choices disabled: they are still drawn,
+/// but take no touch.  A choice not named in `enabled` is enabled.
+fn choice_chips_enabled(
+    c: &mut Canvas,
+    t: &Theme,
+    f: &Fonts,
+    y: f32,
+    labels: &[String],
+    selected: Option<usize>,
+    actions: &[Action],
+    enabled: Option<&[bool]>,
+) -> (f32, Vec<Hit>) {
     let m = &t.m;
     if labels.is_empty() {
         return (y, Vec::new());
@@ -3266,13 +3278,14 @@ fn choice_chips(c: &mut Canvas, t: &Theme, f: &Fonts, y: f32, labels: &[String],
     let mut out = Vec::new();
     for (i, label) in labels.iter().enumerate() {
         let on = selected == Some(i);
+        let off = enabled.is_some_and(|on| !on.get(i).copied().unwrap_or(true));
         c.fill_round_rect(x, y, w, h, h / 2.0, t.pal.card);
-        if on {
+        if on && !off {
             c.stroke_round_rect(x, y, w, h, h / 2.0, m.dp(1.8), t.pal.accent);
         }
-        let ink = if on { t.pal.accent } else { t.pal.text };
+        let ink = if off { t.pal.value } else if on { t.pal.accent } else { t.pal.text };
         c.text_center_in(&f.heading, label, x + w / 2.0, y + h / 2.0, m.dp(14.0), ink, w - m.dp(12.0));
-        if let Some(action) = actions.get(i) {
+        if !off && let Some(action) = actions.get(i) {
             out.push(Hit { rect: Rect::new(x, y, w, h), action: *action });
         }
         x += w + gap;
@@ -3617,10 +3630,15 @@ pub fn root(cx: &Ctx) -> Frame {
     let picked = status.and_then(|st| st.kmis.get(st.default.unwrap_or(0)));
     let provider_channels = [1usize, 2];
     let provider_names = ["FinaSU", "SukiSU Ultra"];
-    let selected_provider = provider_channels
-        .iter()
-        .position(|channel| *channel == s.root_provider)
-        .unwrap_or(0);
+    let finasu_present = status.is_some_and(|st| st.provider.as_deref() == Some("FinaSU"));
+    let selected_provider = if finasu_present {
+        0
+    } else {
+        provider_channels
+            .iter()
+            .position(|channel| *channel == s.root_provider)
+            .unwrap_or(0)
+    };
     if let Some(st) = status {
         let kernel = i.kernel.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
         let target_kmi = picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
@@ -3629,7 +3647,8 @@ pub fn root(cx: &Ctx) -> Frame {
         y = widgets::section(&mut c, t, f, y, l.among("根提供者", "根提供者", "Root provider"));
         let labels: Vec<String> = provider_names.iter().map(|name| (*name).to_string()).collect();
         let actions: Vec<Action> = provider_channels.iter().map(|channel| Action::PickRootProvider(*channel)).collect();
-        let (next, chip_hits) = choice_chips(&mut c, t, f, y, &labels, Some(selected_provider), &actions);
+        let enabled = [true, !finasu_present];
+        let (next, chip_hits) = choice_chips_enabled(&mut c, t, f, y, &labels, Some(selected_provider), &actions, Some(&enabled));
         out.extend(chip_hits);
         y = next;
 
@@ -3722,7 +3741,11 @@ pub fn root(cx: &Ctx) -> Frame {
             }
         }
 
-        if let Some(provider) = st.provider.as_deref().filter(|provider| matches!(*provider, "FinaSU" | "SukiSU Ultra")) {
+        if let Some(provider) = st
+            .provider
+            .as_deref()
+            .filter(|provider| matches!(*provider, "FinaSU" | "SukiSU Ultra") && *provider == provider_names[selected_provider])
+        {
             let subtitle = format!(
                 "{provider} {}",
                 l.among("已安装在 Android 中。", "已安裝在 Android 中。", "is installed in Android.")
@@ -7766,14 +7789,6 @@ pub fn bluetooth(cx: &Ctx) -> Frame {
         y = list.bottom + t.m.card_gap;
     }
 
-    let received = widgets::list(&mut c, t, f, y, &[
-        Row::new(l.among("接收的文件", "接收的檔案", "Received files"))
-            .icon(BLUE, Icon::Folder)
-            .subtitle(l.among("OBEX Object Push", "OBEX Object Push", "OBEX Object Push")),
-    ]);
-    out.extend(hits(&received.rows, &[Action::BluetoothOpenFiles]));
-    y = received.bottom + t.m.card_gap;
-
     let scan = if s.bluetooth_scanning {
         l.among("扫描中", "掃描中", "Scanning")
     } else {
@@ -7857,26 +7872,14 @@ pub fn bluetooth_device(cx: &Ctx) -> Frame {
     } else {
         Row::new(l.among("连接", "連線", "Connect")).icon(BLUE, Icon::Bluetooth)
     };
-    let mut actions = vec![
+    let actions = vec![
         connect,
         Row::new(l.among("重命名", "重新命名", "Rename")).icon(BLUE, Icon::Bluetooth),
-        Row::new(l.among("发送文件", "傳送檔案", "Send file")).icon(BLUE, Icon::Folder),
     ];
-    let mut actions_hits = vec![
+    let actions_hits = vec![
         if device.connected { Action::BluetoothDisconnect } else { Action::BluetoothConnect },
         Action::BluetoothRename,
-        Action::BluetoothSendFile,
     ];
-    // PBAP and MAP are phone services; a headset has neither. Only offer
-    // the entries when the device actually advertises them.
-    if device.contacts {
-        actions.push(Row::new(l.among("联系人（PBAP）", "聯絡人（PBAP）", "Contacts (PBAP)")).icon(BLUE, Icon::Phone));
-        actions_hits.push(Action::BluetoothReadContacts);
-    }
-    if device.messages {
-        actions.push(Row::new(l.among("短信（MAP）", "簡訊（MAP）", "Messages (MAP)")).icon(BLUE, Icon::Log));
-        actions_hits.push(Action::BluetoothReadMessages);
-    }
     let list = widgets::list(&mut c, t, f, y, &actions);
     out.extend(hits(&list.rows, &actions_hits));
     y = list.bottom;
@@ -7906,119 +7909,6 @@ pub fn bluetooth_rename(cx: &Ctx) -> Frame {
         caret: Some(caret),
         ..Frame::new(t, c, out, l.among("重命名蓝牙设备", "重新命名藍牙裝置", "Rename Bluetooth device"), top)
     }
-}
-
-/// The files OBEX Object Push received into `/sdcard/Bluetooth`.
-pub fn bluetooth_files(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = long_page(cx);
-    let top = t.m.content_top;
-    let title = l.among("接收的文件", "接收的檔案", "Received files");
-    let mut out = Vec::new();
-    let refresh = widgets::list(&mut c, t, f, top, &[
-        Row::new(l.among("刷新", "重新整理", "Refresh")).icon(BLUE, Icon::Restore),
-    ]);
-    out.extend(hits(&refresh.rows, &[Action::BluetoothRefreshFiles]));
-    let mut y = refresh.bottom + t.m.card_gap;
-    y = match &s.bluetooth_files {
-        None => widgets::footnote(&mut c, t, f, y, l.among("正在读取…", "正在讀取…", "Reading…")),
-        Some(Err(why)) => widgets::footnote(&mut c, t, f, y, why),
-        Some(Ok(files)) if files.is_empty() => {
-            widgets::footnote(&mut c, t, f, y, l.among("还没有通过蓝牙接收到文件。", "還沒有透過藍牙接收到檔案。", "No files have arrived over Bluetooth yet."))
-        }
-        Some(Ok(files)) => {
-            let sizes: Vec<String> = files.iter().map(|file| fmt::bytes(file.size)).collect();
-            let rows: Vec<Row> = files
-                .iter()
-                .zip(&sizes)
-                .map(|(file, size)| Row::new(&file.name).icon(BLUE, Icon::Folder).subtitle(size).trail(Trail::None))
-                .collect();
-            widgets::list(&mut c, t, f, y, &rows).bottom
-        }
-    };
-    y = widgets::footnote(&mut c, t, f, y, l.among("文件保存在 /sdcard/Bluetooth。", "檔案儲存在 /sdcard/Bluetooth。", "Files are kept in /sdcard/Bluetooth."));
-    Frame::new(t, fit(c, t, y), out, title, top)
-}
-
-/// The phone's contacts, as the PBAP helper printed them.
-pub fn bluetooth_contacts(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = long_page(cx);
-    let top = t.m.content_top;
-    let title = l.among("联系人", "聯絡人", "Contacts");
-    let mut out = Vec::new();
-    let refresh = widgets::list(&mut c, t, f, top, &[
-        Row::new(l.among("重新读取", "重新讀取", "Read again")).icon(BLUE, Icon::Restore),
-    ]);
-    out.extend(hits(&refresh.rows, &[Action::BluetoothReadContacts]));
-    let mut y = refresh.bottom + t.m.card_gap;
-    y = match &s.bluetooth_contacts {
-        None => widgets::footnote(&mut c, t, f, y, l.among("正在读取手机联系人…", "正在讀取手機聯絡人…", "Reading phone contacts…")),
-        Some(Err(why)) => widgets::footnote(&mut c, t, f, y, why),
-        Some(Ok(lines)) if lines.is_empty() => widgets::footnote(&mut c, t, f, y, l.among("手机没有返回联系人。", "手機沒有傳回聯絡人。", "The phone returned no contacts.")),
-        Some(Ok(lines)) => {
-            let parsed: Vec<(&str, &str)> = lines.iter().map(|line| line.split_once('\t').unwrap_or((line.as_str(), ""))).collect();
-            let rows: Vec<Row> = parsed
-                .iter()
-                .map(|(name, handle)| Row::new(*name).icon(BLUE, Icon::Phone).subtitle(handle).trail(Trail::None))
-                .collect();
-            let list = widgets::list(&mut c, t, f, y, &rows);
-            y = list.bottom;
-            widgets::footnote(&mut c, t, f, y, l.among("从手机电话簿读取。", "從手機電話簿讀取。", "Read from the phone's phonebook."))
-        }
-    };
-    Frame::new(t, fit(c, t, y), out, title.to_string(), top)
-}
-
-/// The phone's messages, as the MAP helper printed them.
-pub fn bluetooth_messages(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = long_page(cx);
-    let top = t.m.content_top;
-    let title = l.among("短信", "簡訊", "Messages");
-    let mut out = Vec::new();
-    let refresh = widgets::list(&mut c, t, f, top, &[
-        Row::new(l.among("重新读取", "重新讀取", "Read again")).icon(BLUE, Icon::Restore),
-    ]);
-    out.extend(hits(&refresh.rows, &[Action::BluetoothReadMessages]));
-    let mut y = refresh.bottom + t.m.card_gap;
-    y = match &s.bluetooth_messages {
-        None => widgets::footnote(&mut c, t, f, y, l.among("正在读取手机短信…", "正在讀取手機簡訊…", "Reading phone messages…")),
-        Some(Err(why)) => widgets::footnote(&mut c, t, f, y, why),
-        Some(Ok(lines)) if lines.is_empty() => widgets::footnote(&mut c, t, f, y, l.among("手机没有返回短信。", "手機沒有傳回簡訊。", "The phone returned no messages.")),
-        Some(Ok(lines)) => {
-            let mut titles: Vec<String> = Vec::new();
-            let mut subtitles: Vec<String> = Vec::new();
-            for line in lines {
-                let fields: Vec<&str> = line.splitn(5, '\t').collect();
-                let folder_path = fields.first().copied().unwrap_or("");
-                let folder = folder_path.rsplit('/').next().unwrap_or(folder_path);
-                let subject = fields.get(2).copied().unwrap_or("");
-                let sender = fields.get(3).copied().unwrap_or("");
-                let stamp = fields.get(4).copied().unwrap_or("");
-                let title = if subject.is_empty() { sender.to_string() } else { subject.to_string() };
-                titles.push(title);
-                let mut subtitle = folder.to_string();
-                if !sender.is_empty() {
-                    subtitle.push_str(" · ");
-                    subtitle.push_str(sender);
-                }
-                if !stamp.is_empty() {
-                    subtitle.push_str(" · ");
-                    subtitle.push_str(stamp);
-                }
-                subtitles.push(subtitle);
-            }
-            let rows: Vec<Row> = titles
-                .iter()
-                .zip(&subtitles)
-                .map(|(title, subtitle)| Row::new(title).icon(BLUE, Icon::Log).subtitle(subtitle).trail(Trail::None))
-                .collect();
-            let list = widgets::list(&mut c, t, f, y, &rows);
-            widgets::footnote(&mut c, t, f, list.bottom, l.among("显示短信主题、发件人和时间。", "顯示簡訊主旨、寄件人和時間。", "Shows message subject, sender and time."))
-        }
-    };
-    Frame::new(t, fit(c, t, y), out, title.to_string(), top)
 }
 
 /// A yes/no question from the BlueZ pairing agent, with the passkey the
@@ -9943,11 +9833,7 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
         _ => None,
     };
     let empty = l.pick(texts::choose::NONE);
-    let title = if s.bluetooth_send_to.is_some() {
-        l.among("选择要发送的文件", "選擇要傳送的檔案", "Choose a file to send")
-    } else {
-        l.pick(texts::choose::TITLE)
-    };
+    let title = l.pick(texts::choose::TITLE);
     let mut frame = listing(cx, s.folder(Screen::Choose(place)), place_name(l, place), place_root(place), absent, empty, Action::ChooseEntry, title, false, true);
     frame.menu = s.file_menu.filter(|kind| matches!(kind, FileMenu::Sort)).map(|kind| file_menu(cx.t, cx.f, s, kind, false));
     frame

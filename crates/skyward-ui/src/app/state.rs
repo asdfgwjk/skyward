@@ -58,15 +58,6 @@ pub struct BluetoothDevice {
     pub paired: bool,
     pub trusted: bool,
     pub connected: bool,
-    pub contacts: bool,
-    pub messages: bool,
-}
-
-/// A file received by OBEX Object Push.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BluetoothFile {
-    pub name: String,
-    pub size: u64,
 }
 
 /// Choices the pages show and the user changes, and where installing
@@ -283,11 +274,6 @@ pub struct State {
     /// The prompt the BlueZ pairing agent raised, and the device being paired.
     pub bluetooth_prompt: Option<BluetoothPrompt>,
     pub bluetooth_prompt_name: String,
-    /// The files OBEX Object Push received, and the device a file chosen in
-    /// the file manager is to be sent to.
-    pub bluetooth_files: Option<Result<Vec<BluetoothFile>, String>>,
-    pub bluetooth_send_to: Option<String>,
-    pub bluetooth_sending: bool,
     /// Whether a connected Bluetooth device offers audio, its current
     /// volume (0..1) when BlueALSA reports one, and whether it is muted.
     pub bluetooth_audio: bool,
@@ -297,9 +283,6 @@ pub struct State {
     pub bluetooth_media: Option<String>,
     /// The audio device connected last, to reconnect after a start.
     pub bluetooth_last: Option<String>,
-    /// The phone's contacts and messages, read through PBAP and MAP.
-    pub bluetooth_contacts: Option<Result<Vec<String>, String>>,
-    pub bluetooth_messages: Option<Result<Vec<String>, String>>,
     /// Whether the WLAN joins the saved networks it finds in reach.
     pub wlan_auto: bool,
     /// Whether the passwords typed for networks are kept.
@@ -681,16 +664,11 @@ impl Default for State {
             bluetooth_acting: false,
             bluetooth_prompt: None,
             bluetooth_prompt_name: String::new(),
-            bluetooth_files: None,
-            bluetooth_send_to: None,
-            bluetooth_sending: false,
             bluetooth_audio: false,
             bluetooth_volume: None,
             bluetooth_muted: false,
             bluetooth_media: None,
             bluetooth_last: None,
-            bluetooth_contacts: None,
-            bluetooth_messages: None,
             wlan_auto: true,
             wlan_remember: true,
             static_on: false,

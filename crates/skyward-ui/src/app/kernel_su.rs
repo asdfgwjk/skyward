@@ -105,7 +105,9 @@ impl App {
     /// What the phone and KernelSU's payloads say, read as the page opens.
     pub fn set_kernel_su(&mut self, status: Result<KernelSuStatus, String>) {
         if let Ok(s) = &status {
-            if let Some(provider) = s.provider.as_deref() {
+            if s.provider.as_deref() == Some("FinaSU") {
+                self.state.root_provider = 1;
+            } else if let Some(provider) = s.provider.as_deref() {
                 self.state.root_provider = match provider {
                     "SukiSU Ultra" => 2,
                     "FinaSU" => 1,
@@ -271,10 +273,44 @@ mod tests {
     }
 
     #[test]
-    fn the_root_manager_patches_the_provider_and_slot_chosen_after_a_second_tap() {
+    fn finasu_locks_the_provider_choice() {
+        let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Root, W, H, PPD);
         let mut st = status();
         st.provider = Some("FinaSU".into());
+        st.manager = Some("/sdcard/Download/Skyward/FinaSU.apk".into());
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        app.state.root_provider = 2;
+        let frame = app.frame(&f, &i);
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(2)), "SukiSU is locked while FinaSU is installed");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(1)), "FinaSU remains selectable");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove), "the management card names the installed FinaSU");
+        app.act(Action::PickRootProvider(2), 0);
+        assert_eq!(app.state.root_provider, 1, "a locked provider cannot be selected");
+    }
+
+    #[test]
+    fn the_manager_card_follows_the_selected_provider() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.provider = Some("SukiSU Ultra".into());
+        st.manager = Some("/sdcard/Download/Skyward/SukiSU.apk".into());
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        assert!(app.frame(&f, &i).hits.iter().any(|hit| hit.action == Action::RootManagerRemove), "the SukiSU card is shown");
+        app.act(Action::PickRootProvider(1), 0);
+        assert_eq!(app.state.root_provider, 1);
+        let frame = app.frame(&f, &i);
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove), "the installed SukiSU manager is not shown under FinaSU");
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerInstall), "nor is it offered for install under FinaSU");
+    }
+
+    #[test]
+    fn the_root_manager_patches_the_provider_and_slot_chosen_after_a_second_tap() {
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
         st.unlocked = true;
         st.slots = vec![
             SlotRow { slot: "A".into(), target: "init_boot".into(), boot: Some(BootKind::Stock) },
@@ -282,7 +318,7 @@ mod tests {
         ];
         app.set_kernel_su(Ok(st));
         app.state.data = Data::Open;
-        assert_eq!(app.state.root_provider, 1, "the installed manager chooses its provider");
+        assert_eq!(app.state.root_provider, 1, "no installed manager leaves FinaSU chosen");
         app.act(Action::PickRootProvider(2), 0);
         app.act(Action::PickRootSlot(1), 0);
         assert_eq!((app.state.root_provider, app.state.root_slot), (2, Some(skyward_vab::Slot::B)));

@@ -255,6 +255,15 @@ impl App {
                 return self.bluetooth_prompt_cancel(now);
             }
             Action::Back | Action::CloseSearch => return self.back(now),
+            Action::ExitPage => {
+                self.state.file_menu = None;
+                if self.screen() == Screen::Files {
+                    self.state.file_multi = false;
+                    self.state.file_selected.clear();
+                    self.state.file_delete_armed = false;
+                }
+                return self.exit_page(now);
+            }
             Action::Theme { dark } => {
                 let kind = if dark {
                     crate::theme::ThemeKind::Obsidian
@@ -995,7 +1004,17 @@ impl App {
                 return Vec::new();
             }
             Action::PickRootProvider(at) => {
-                if matches!(at, 1 | 2) {
+                let finasu_present = self
+                    .state
+                    .kernel_su
+                    .as_ref()
+                    .and_then(|status| status.as_ref().ok())
+                    .is_some_and(|status| status.provider.as_deref() == Some("FinaSU"));
+                if finasu_present {
+                    self.state.root_provider = 1;
+                    self.state.root_patch_armed = false;
+                    self.refresh();
+                } else if matches!(at, 1 | 2) {
                     self.state.root_provider = at;
                     self.state.root_patch_armed = false;
                     self.refresh();
@@ -1531,15 +1550,6 @@ impl App {
                         return vec![Effect::ReadPlace(place, path)];
                     }
                     FileKind::File | FileKind::Link { folder: false, .. } => {
-                        if let Some(address) = self.state.bluetooth_send_to.clone() {
-                            if self.state.bluetooth_sending {
-                                return Vec::new();
-                            }
-                            self.state.bluetooth_sending = true;
-                            self.state.bluetooth_error = None;
-                            self.refresh();
-                            return vec![Effect::BluetoothSend { address, path }];
-                        }
                         return self.install_file(place, path, entry.size, now);
                     }
                     FileKind::Special => unreachable!("a place lists no special files"),
@@ -1623,11 +1633,6 @@ impl App {
             Action::BluetoothRename => return self.bluetooth_rename_start(),
             Action::BluetoothPromptConfirm(yes) => return self.bluetooth_prompt_confirm(yes, now),
             Action::BluetoothPromptCancel => return self.bluetooth_prompt_cancel(now),
-            Action::BluetoothOpenFiles => return self.bluetooth_open_files(now),
-            Action::BluetoothRefreshFiles => return self.bluetooth_refresh_files(),
-            Action::BluetoothSendFile => return self.bluetooth_send_start(now),
-            Action::BluetoothReadContacts => return self.bluetooth_read_contacts(now),
-            Action::BluetoothReadMessages => return self.bluetooth_read_messages(now),
             Action::AddNetwork => {
                 self.state.adding = Some(Adding { name: String::new(), security: Security::Open, field: Field::Name, choosing: false });
                 self.state.password.clear();

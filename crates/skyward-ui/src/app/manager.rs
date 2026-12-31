@@ -736,18 +736,16 @@ mod tests {
     }
 
     #[test]
-    fn the_close_button_leaves_multi_select_before_the_page() {
+    fn the_close_button_exits_and_leaves_multi_select() {
         let (f, i) = (fonts(), info());
         let mut app = in_sdcard(&f, &i);
         tap(&mut app, &f, &i, Action::FileMulti);
         tap(&mut app, &f, &i, Action::FileSelect(0));
         assert!(app.state.file_multi && !app.state.file_selected.is_empty());
         tap_back(&mut app, &f, &i, 0);
-        assert_eq!(app.screen(), Screen::Files, "the page stays open");
-        assert!(!app.state.file_multi, "the picking ends first");
+        assert_ne!(app.screen(), Screen::Files, "the X leaves the page at once");
+        assert!(!app.state.file_multi, "the picking ends with it");
         assert!(app.state.file_selected.is_empty(), "and nothing stays picked");
-        tap_back(&mut app, &f, &i, 1000);
-        assert_ne!(app.screen(), Screen::Files, "the next close leaves the page");
     }
 
     #[test]

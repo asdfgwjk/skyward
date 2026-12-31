@@ -559,8 +559,6 @@ mod tests {
             paired: true,
             trusted: true,
             connected: true,
-            contacts: false,
-            messages: false,
         };
         app.set_bluetooth_status(vec![headset], Some(72), true, Some(50), false, None);
         app.frame(&f, &i);

@@ -363,12 +363,6 @@ pub enum Screen {
     BluetoothPrompt,
     /// The PIN or passkey the Bluetooth pairing agent asked for.
     BluetoothPromptInput,
-    /// The files OBEX Object Push received.
-    BluetoothFiles,
-    /// The phone's contacts, read through PBAP.
-    BluetoothContacts,
-    /// The phone's messages, read through MAP.
-    BluetoothMessages,
 }
 
 /// How the file manager orders its list.
@@ -521,6 +515,8 @@ pub enum Action {
     /// Try opening the data partition again, after it did not open.
     OpenData,
     Back,
+    /// Close the page in front without climbing inside a file list.
+    ExitPage,
     /// Open the AERA Media item at this place in the library.
     MediaOpen(usize),
     /// Play or pause the AERA Media item whose viewer is open.
@@ -876,16 +872,6 @@ pub enum Action {
     BluetoothPromptCancel,
     /// Ask the remote AVRCP media player to play, pause, or skip.
     BluetoothMedia(BluetoothMediaAction),
-    /// Open the files OBEX Object Push has received.
-    BluetoothOpenFiles,
-    /// Read the received files again.
-    BluetoothRefreshFiles,
-    /// Choose a local file to send to the Bluetooth device whose page is open.
-    BluetoothSendFile,
-    /// Read the phone's contacts over PBAP.
-    BluetoothReadContacts,
-    /// Read the phone's messages over MAP.
-    BluetoothReadMessages,
     /// Open the page that adds a network by hand.
     AddNetwork,
     /// Open the page that sets the address by hand.
@@ -1100,16 +1086,8 @@ pub enum Effect {
     BluetoothRename { address: String, name: String, alias: String },
     /// Answer the pairing agent with a PIN, passkey, or yes/no.
     BluetoothPairAnswer { answer: String },
-    /// Read the OBEX Object Push received files.
-    ReadBluetoothFiles,
     /// Control the remote AVRCP media player.
     BluetoothMedia { action: BluetoothMediaAction },
-    /// Send a file by OBEX Object Push to a device.
-    BluetoothSend { address: String, path: String },
-    /// Read a phone's contacts over PBAP.
-    ReadBluetoothContacts { address: String },
-    /// Read a phone's messages over MAP.
-    ReadBluetoothMessages { address: String },
     /// Apply a SIM data switch after the app changed it.
     CellularData,
     /// Power one SIM card slot on or off while the baseband runs.
@@ -1945,6 +1923,10 @@ impl App {
         let t = self.theme();
         let bt = card_button_theme(&t, &card);
         let close_left = card.w as f32 - card.pad - card.close;
+        let close_action = match self.screen() {
+            Screen::Files | Screen::FilesOtg | Screen::Choose(_) => Action::ExitPage,
+            _ => Action::Back,
+        };
         let mut hits = vec![(
             crate::geom::Rect::new(
                 card.x as f32 + close_left,
@@ -1952,7 +1934,7 @@ impl App {
                 card.close,
                 card.close,
             ),
-            Action::Back,
+            close_action,
         )];
         if let Some(frame) = self.frame.as_ref() {
             for (place, _, action) in frame.buttons() {

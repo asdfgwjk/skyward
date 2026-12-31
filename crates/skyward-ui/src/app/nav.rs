@@ -138,6 +138,16 @@ impl App {
     }
 
     pub(super) fn back(&mut self, now: u64) -> Vec<Effect> {
+        self.back_with(now, true)
+    }
+
+    /// Close the page in front without climbing inside a file list: the
+    /// card's X uses this for the file manager and a chooser.
+    pub(super) fn exit_page(&mut self, now: u64) -> Vec<Effect> {
+        self.back_with(now, false)
+    }
+
+    fn back_with(&mut self, now: u64, climb: bool) -> Vec<Effect> {
         let mut fx = Vec::new();
         let lifted = 0.0;
         if self.screen() == Screen::Home && self.state.home_group.take().is_some() {
@@ -187,7 +197,7 @@ impl App {
             self.start_morph(false, now);
         }
         let left = self.screen();
-        if !self.try_leave(left, true, now, &mut fx) {
+        if !self.try_leave(left, climb, now, &mut fx) {
             return fx;
         }
         let next = if self.stack.len() >= 2 { Some(self.stack[self.stack.len() - 2].0) } else { None };
@@ -309,7 +319,6 @@ impl App {
                     fx.push(Effect::ReadPlace(place, up));
                     return false;
                 }
-                self.state.bluetooth_send_to = None;
             }
             Screen::FileInfo => {
                 self.state.file = None;
@@ -629,6 +638,25 @@ mod tests {
         app.set_place(Place::Storage, "/SD卡".into(), Ok(Vec::new()), LISTED);
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Home, "back at the card's root leaves the chooser, not into internal storage");
+    }
+
+    #[test]
+    fn the_card_close_leaves_a_file_page_without_climbing() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::Files));
+        app.set_files("/sdcard/Download".into(), Ok(Vec::new()), LISTED);
+        assert!(app.card_header_hits().iter().any(|(_, action)| *action == Action::ExitPage), "the file card's X exits");
+        assert!(app.act(Action::ExitPage, 0).is_empty());
+        assert_eq!(app.screen(), Screen::Home, "X leaves the file manager instead of climbing to /sdcard");
+
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.act(Action::Open(Screen::Choose(Place::Storage)), 0);
+        app.set_place(Place::Storage, "/sdcard/Download".into(), Ok(Vec::new()), LISTED);
+        assert!(app.card_header_hits().iter().any(|(_, action)| *action == Action::ExitPage), "the chooser's X exits");
+        assert!(app.act(Action::ExitPage, 0).is_empty());
+        assert_eq!(app.screen(), Screen::Home, "X cancels the chooser instead of climbing a folder");
     }
 
     #[test]

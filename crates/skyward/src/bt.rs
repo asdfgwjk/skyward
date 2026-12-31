@@ -1,7 +1,7 @@
 //! The experimental Bluetooth controller, through the vendor Bluetooth HAL.
-//! It brings up hci0, starts BlueZ and its D-Bus, and runs the audio and OBEX
-//! daemons. Pairing, the device page, audio, OBEX, PBAP/MAP and AVRCP are
-//! driven from the UI and the workers beside it.
+//! It brings up hci0, starts BlueZ and its D-Bus, and runs the audio daemons.
+//! Pairing, the device page, audio and AVRCP are driven from the UI and the
+//! workers beside it.
 
 use anyhow::{Context, Result, bail};
 use skyward_binder::driver::Binder;
@@ -45,9 +45,6 @@ const BLUEZ_PROGRAM: &str = "/usr/libexec/bluetooth/bluetoothd";
 const DBUS_CONFIG: &str = "/skyward/bluez/dbus.conf";
 const DBUS_SOCKET: &str = "/run/dbus/system_bus_socket";
 const DBUS_SEND: &str = "/usr/bin/dbus-send";
-const OBEXD_PROGRAM: &str = "/usr/lib/bluetooth/obexd";
-const OBEXD_LIBRARIES: &str = "/skyward/bluez/musl/lib";
-const OBEXD_ROOT: &str = "/sdcard/Bluetooth";
 const BLUEALSA_PROGRAM: &str = "/usr/bin/bluealsa";
 const BLUEALSA_APLAY_PROGRAM: &str = "/usr/bin/bluealsa-aplay";
 const AVRCP_PLAYER_PROGRAM: &str = "/usr/bin/skyward-avrcp-player";
@@ -243,9 +240,6 @@ impl Controller {
         }
         if let Err(e) = start_avrcp_player() {
             note(&format!("the AVRCP media player did not start: {e:#}"));
-        }
-        if let Err(e) = start_obexd() {
-            note(&format!("the OBEX file transfer daemon did not start: {e:#}"));
         }
         if let Err(e) = start_bluealsa() {
             note(&format!("the BlueALSA audio daemon did not start: {e:#}"));
@@ -555,56 +549,6 @@ fn start_avrcp_player() -> Result<()> {
         "AVRCP media player",
         vec!["/usr/lib/aarch64-linux-gnu".to_string()],
     )
-}
-
-/// Start the OBEX Object Push server for receiving files. It uses the
-/// Alpine musl build, with its own loader and libraries, because that build
-/// has no phonebook backend; the stub libicalvcal is enough for OPP. The
-/// service itself is kept by the supervisor and survives Bluetooth toggles.
-fn start_obexd() -> Result<()> {
-    fs::create_dir_all(OBEXD_ROOT).with_context(|| format!("make {OBEXD_ROOT}"))?;
-    let root = format!("--root={OBEXD_ROOT}");
-    start_program(
-        OBEXD_PROGRAM,
-        &[
-            "--system-bus",
-            "--auto-accept",
-            "--nodetach",
-            &root,
-            "--plugin=opp,bluetooth,filesystem",
-        ],
-        "OBEX daemon",
-        vec![OBEXD_LIBRARIES.to_string()],
-    )?;
-    let until = Instant::now() + Duration::from_secs(5);
-    let mut last = String::new();
-    loop {
-        let answer = ProcessCommand::new(DBUS_SEND)
-            .args([
-                "--system",
-                "--print-reply",
-                "--dest=org.freedesktop.DBus",
-                "/",
-                "org.freedesktop.DBus.NameHasOwner",
-                "string:org.bluez.obex",
-            ])
-            .env("LD_LIBRARY_PATH", "/usr/lib/aarch64-linux-gnu")
-            .output();
-        match answer {
-            Ok(out) if out.status.success() => {
-                if String::from_utf8_lossy(&out.stdout).contains("boolean true") {
-                    note("the OBEX daemon owns org.bluez.obex");
-                    return Ok(());
-                }
-            }
-            Ok(out) => last = String::from_utf8_lossy(&out.stderr).trim().to_string(),
-            Err(e) => last = e.to_string(),
-        }
-        if Instant::now() >= until {
-            bail!("the OBEX daemon did not take org.bluez.obex on the system bus: {last}");
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
 }
 
 /// Point BlueZ's storage at the persist partition when it is there, so a

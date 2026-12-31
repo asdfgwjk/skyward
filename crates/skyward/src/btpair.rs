@@ -13,8 +13,6 @@ use std::time::{Duration, Instant};
 
 const BLUETOOTHCTL: &str = "/usr/bin/bluetoothctl";
 const DBUS_SEND: &str = "/usr/bin/dbus-send";
-const OBEXCTL: &str = "/system/bin/obexctl";
-const OBEX_READER: &str = "/usr/bin/skyward-obex";
 const GLIBC: &str = "/usr/lib/aarch64-linux-gnu";
 
 #[derive(Clone, Debug)]
@@ -24,9 +22,6 @@ pub struct Device {
     pub paired: bool,
     pub trusted: bool,
     pub connected: bool,
-    /// The remote advertises the PBAP phonebook server and/or MAP message server.
-    pub contacts: bool,
-    pub messages: bool,
 }
 
 /// What the device page asks of one device.
@@ -55,12 +50,6 @@ pub enum Command {
     Volume { percent: u8 },
     /// Mute or unmute the connected A2DP source.
     Mute { muted: bool },
-    /// Send one file over OBEX Object Push.
-    SendFile { address: String, path: String },
-    /// Read the phone's contact list over PBAP.
-    Contacts { address: String },
-    /// Read the phone's messages over MAP.
-    Messages { address: String },
     /// Control the remote AVRCP media player.
     Media { action: MediaAction },
     /// Connect the audio device that was connected last, after the
@@ -101,12 +90,6 @@ pub enum Outcome {
     MediaDone { result: Result<(), String>, media: Option<String> },
     /// A volume or mute command finished.
     AudioDone { result: Result<(), String> },
-    /// An OBEX file transfer finished.
-    SendDone { result: Result<(), String> },
-    /// A PBAP contact listing finished.
-    ContactsDone { result: Result<Vec<String>, String> },
-    /// A MAP message listing finished.
-    MessagesDone { result: Result<Vec<String>, String> },
     /// One device action finished; the devices are refreshed for the list.
     DeviceDone { address: String, name: String, action: DeviceAction, result: Result<(), String>, devices: Vec<Device> },
     /// The remembered audio device was asked to connect again.
@@ -199,15 +182,6 @@ impl Worker {
                         },
                         Command::Mute { muted } => Outcome::AudioDone {
                             result: crate::audio_bridge::set_mute(muted).map_err(|e| format!("{e:#}")),
-                        },
-                        Command::SendFile { address, path } => Outcome::SendDone {
-                            result: send_file(&address, &path).map_err(|e| format!("{e:#}")),
-                        },
-                        Command::Contacts { address } => Outcome::ContactsDone {
-                            result: read_phone(&address, "contacts").map_err(|e| format!("{e:#}")),
-                        },
-                        Command::Messages { address } => Outcome::MessagesDone {
-                            result: read_phone(&address, "messages").map_err(|e| format!("{e:#}")),
                         },
                         Command::Media { action } => {
                             let result = media_control(action).map_err(|e| format!("{e:#}"));
@@ -345,8 +319,6 @@ fn devices() -> Result<Vec<Device>> {
             paired: paired.contains(&address),
             trusted: trusted.contains(&address),
             connected: connected.contains(&address),
-            contacts: false,
-            messages: false,
             address,
             name,
         })
@@ -404,7 +376,7 @@ fn status() -> StatusReport {
     let mut battery = None;
     for (address, name) in lines {
         let Ok(info) = run(&["info", &address]) else {
-            connected.push(Device { address, name, paired: false, trusted: false, connected: true, contacts: false, messages: false });
+            connected.push(Device { address, name, paired: false, trusted: false, connected: true });
             continue;
         };
         let info = text(&info);
@@ -415,16 +387,12 @@ fn status() -> StatusReport {
             audio.push(address.clone());
         }
         let field = |key: &str| info.lines().any(|line| line.trim() == format!("{key}: yes"));
-        let contacts = has_contacts(&info);
-        let messages = has_messages(&info);
         connected.push(Device {
             address,
             name,
             paired: field("Paired"),
             trusted: field("Trusted"),
             connected: true,
-            contacts,
-            messages,
         });
     }
     let (volume, muted) = if audio.is_empty() {
@@ -502,20 +470,6 @@ fn media_control(action: MediaAction) -> Result<()> {
 fn is_audio(info: &str) -> bool {
     let info = info.to_ascii_lowercase();
     info.contains("audio sink") || info.contains("audio source") || info.contains("0000110b") || info.contains("0000110a")
-}
-
-/// The remote offers the PBAP phonebook server (PSE) that the contacts page
-/// reads. A plain headset does not.
-fn has_contacts(info: &str) -> bool {
-    let info = info.to_ascii_lowercase();
-    info.contains("phonebook access") || info.contains("0000112f")
-}
-
-/// The remote offers the MAP message server (MSE) that the messages page
-/// reads. A plain headset does not.
-fn has_messages(info: &str) -> bool {
-    let info = info.to_ascii_lowercase();
-    info.contains("message access") || info.contains("00001132")
 }
 
 #[derive(Clone, Copy)]
@@ -755,194 +709,6 @@ fn pump(data: &Receiver<Vec<u8>>, buffer: &mut String) -> bool {
     }
 }
 
-
-fn obex_shell_quote(path: &str) -> String {
-    format!("'{}'", path.replace('\'', "'\\''"))
-}
-
-fn obex_transfer_status(path: &str) -> Result<String> {
-    let out = ProcessCommand::new(DBUS_SEND)
-        .args([
-            "--system",
-            "--print-reply",
-            "--dest=org.bluez.obex",
-            path,
-            "org.freedesktop.DBus.Properties.Get",
-            "string:org.bluez.obex.Transfer1",
-            "string:Status",
-        ])
-        .env("LD_LIBRARY_PATH", GLIBC)
-        .stdin(Stdio::null())
-        .output()
-        .context("ask OBEX about the transfer")?;
-    if !out.status.success() {
-        bail!("{}", useful_line(&text(&out)).unwrap_or_else(|| "OBEX refused the status query".into()));
-    }
-    let answer = text(&out);
-    for state in ["complete", "error", "queued", "active", "suspended"] {
-        if answer.contains(&format!("\"{state}\"")) {
-            return Ok(state.to_string());
-        }
-    }
-    bail!("unknown OBEX transfer status: {}", answer.trim());
-}
-
-fn remove_obex_session(transfer: &str) {
-    let Some((session, _)) = transfer.rsplit_once("/transfer") else { return };
-    let _ = ProcessCommand::new(DBUS_SEND)
-        .args([
-            "--system",
-            "--print-reply",
-            "--dest=org.bluez.obex",
-            "/org/bluez/obex",
-            "org.bluez.obex.Client1.RemoveSession",
-            &format!("objpath:{session}"),
-        ])
-        .env("LD_LIBRARY_PATH", GLIBC)
-        .stdin(Stdio::null())
-        .output();
-}
-
-/// Ask the glibc OBEX helper for contacts or messages. The helper exits
-/// before the worker goes on; a failed session or a phone that was not
-/// reachable is reported through the OBEX error text.
-fn read_phone(address: &str, mode: &str) -> Result<Vec<String>> {
-    let output = ProcessCommand::new(OBEX_READER)
-        .arg(mode)
-        .arg(address)
-        .env("LD_LIBRARY_PATH", GLIBC)
-        .stdin(Stdio::null())
-        .output()
-        .with_context(|| format!("start the OBEX {mode} reader"))?;
-    if !output.status.success() {
-        let why = text(&output);
-        let why = why.trim();
-        bail!("{}", if why.is_empty() { format!("the OBEX {mode} reader failed") } else { why.to_string() });
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    Ok(text.lines().filter(|line| !line.trim().is_empty()).map(str::to_string).collect())
-}
-
-fn send_file(address: &str, path: &str) -> Result<()> {
-    let mut child = ProcessCommand::new(OBEXCTL)
-        .env("LD_LIBRARY_PATH", GLIBC)
-        .env("TERM", "xterm-256color")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("start obexctl to send {path}"))?;
-    let mut stdin = child.stdin.take().context("obexctl has no input")?;
-    let stdout = child.stdout.take().context("obexctl has no output")?;
-    let (line_tx, line_rx) = mpsc::channel::<String>();
-    thread::Builder::new()
-        .name("bluetooth-obex-out".into())
-        .spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines() {
-                match line {
-                    Ok(line) => {
-                        if line_tx.send(line).is_err() {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        })
-        .context("start the obexctl reader")?;
-
-    let result = send_file_session(&mut stdin, &line_rx, address, path);
-    let _ = child.kill();
-    let _ = child.wait();
-    result
-}
-
-fn send_file_session(
-    stdin: &mut ChildStdin,
-    lines: &Receiver<String>,
-    address: &str,
-    path: &str,
-) -> Result<()> {
-    write!(stdin, "connect {address}\n").context("ask OBEX to connect")?;
-    let _ = stdin.flush();
-    let until = Instant::now() + Duration::from_secs(35);
-    let mut failure = None;
-    let mut connected = false;
-    while Instant::now() < until {
-        match lines.recv_timeout(Duration::from_millis(200)) {
-            Ok(line) => {
-                if line.contains("Connection successful") {
-                    connected = true;
-                    break;
-                }
-                if line.contains("Failed to connect") || line.contains("Client proxy not available") {
-                    failure = Some(line.trim().to_string());
-                    break;
-                }
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                failure = Some("obexctl ended before the session opened".into());
-                break;
-            }
-        }
-    }
-    if !connected {
-        bail!("{}", failure.unwrap_or_else(|| "the OBEX session did not open".into()));
-    }
-
-    write!(stdin, "send {}\n", obex_shell_quote(path)).context("ask OBEX to send the file")?;
-    let _ = stdin.flush();
-    let until = Instant::now() + Duration::from_secs(35);
-    let mut transfer = None;
-    failure = None;
-    while Instant::now() < until {
-        match lines.recv_timeout(Duration::from_millis(200)) {
-            Ok(line) => {
-                let line = line.trim();
-                if let Some(path) = line.strip_prefix("Transfer ") {
-                    transfer = Some(path.to_string());
-                    break;
-                }
-                if line.contains("Failed to send")
-                    || line.contains("Command not supported")
-                    || line.contains("Session not available")
-                {
-                    failure = Some(line.to_string());
-                    break;
-                }
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                failure = Some("obexctl ended before the transfer started".into());
-                break;
-            }
-        }
-    }
-    let Some(transfer) = transfer else {
-        bail!("{}", failure.unwrap_or_else(|| "OBEX did not start the transfer".into()));
-    };
-
-    let until = Instant::now() + Duration::from_secs(180);
-    loop {
-        match obex_transfer_status(&transfer)? {
-            state if state == "complete" => break,
-            state if state == "error" => {
-                remove_obex_session(&transfer);
-                bail!("the OBEX transfer ended in error");
-            }
-            _ => {}
-        }
-        if Instant::now() >= until {
-            remove_obex_session(&transfer);
-            bail!("the OBEX transfer timed out");
-        }
-        thread::sleep(Duration::from_millis(250));
-    }
-    remove_obex_session(&transfer);
-    Ok(())
-}
 
 fn connect_only(address: &str) -> Result<bool> {
     let out = run_with_timeout(&["connect", address], Duration::from_secs(20))?;

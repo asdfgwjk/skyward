@@ -62,7 +62,8 @@ BASELINE=${BASELINE:-}
 CONFIG=${CONFIG:-$REPO/devices/PLQ110.toml}
 KEEP=${KEEP:-}
 # Components a build stopped carrying: files the base image may still hold.
-WITHOUT=${WITHOUT:-skyward/libskyward_wpe_download.so,skyward/libskyward_wpe_hook.so}
+WITHOUT=${WITHOUT:-skyward/libskyward_wpe_download.so,skyward/libskyward_wpe_hook.so,usr/lib/bluetooth/obexd,usr/bin/obexctl,system/bin/obexctl,usr/bin/skyward-obex,lib/ld-musl-aarch64.so.1,lib/libc.musl-aarch64.so.1}
+WITHOUT_TREE=${WITHOUT_TREE:-skyward/bluez/musl}
 BINARY=${BINARY:-}
 SYSTEM_INIT=${SYSTEM_INIT:-}
 OUT=${OUT:-$REPO/skyward-plq110-0.6.2-ossi.img}
@@ -218,9 +219,6 @@ set -- recovery \
 if [ -d resources/bluez/root ]; then
     set -- "$@" --also-tree "resources/bluez/root:"
 fi
-if [ -d resources/bluez-obexd/root ]; then
-    set -- "$@" --also-tree "resources/bluez-obexd/root:"
-fi
 if [ -d resources/bluez-alsa/root ]; then
     set -- "$@" --also-tree "resources/bluez-alsa/root:"
 fi
@@ -243,6 +241,11 @@ fi
 if [ -n "$WITHOUT" ]; then
     for path in $(printf '%s' "$WITHOUT" | tr ',' ' '); do
         set -- "$@" --without "$path"
+    done
+fi
+if [ -n "$WITHOUT_TREE" ]; then
+    for path in $(printf '%s' "$WITHOUT_TREE" | tr ',' ' '); do
+        set -- "$@" --without-tree "$path"
     done
 fi
 if [ -n "$KEEP" ]; then

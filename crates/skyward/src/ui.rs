@@ -49,7 +49,7 @@ use skyward_sys::sleep::{Sleeper, Slept};
 use skyward_sys::uevent;
 use skyward_systems::Who;
 use skyward_ui::app::{
-    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, BluetoothDevice, BluetoothFile, BluetoothJob, BluetoothMediaAction, BluetoothPrompt, BrowserCmd, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp, MediaCmd,
+    App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, BluetoothDevice, BluetoothJob, BluetoothMediaAction, BluetoothPrompt, BrowserCmd, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp, MediaCmd,
     FileRow, FileTask, FolderRefused, FsAction, FsRow, HapticScene, Have,
     Held, Keep, LeftOut, LeftOutWhy, LogSources,
     ItemEnd, ItemState, JobEnd, Keys,
@@ -74,28 +74,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The pairing page's devices, as the pages hold them.
-/// The files OBEX Object Push put into `/sdcard/Bluetooth`.
-fn received_bluetooth_files() -> Result<Vec<BluetoothFile>> {
-    let folder = "/sdcard/Bluetooth";
-    let mut files = Vec::new();
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(files),
-        Err(e) => return Err(e).with_context(|| format!("read {folder}")),
-    };
-    for entry in entries {
-        let entry = entry.with_context(|| format!("read {folder}"))?;
-        let file_type = entry.file_type().with_context(|| format!("look at {}", entry.path().display()))?;
-        if !file_type.is_file() {
-            continue;
-        }
-        let size = entry.metadata().with_context(|| format!("stat {}", entry.path().display()))?.len();
-        files.push(BluetoothFile { name: entry.file_name().to_string_lossy().into_owned(), size });
-    }
-    files.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
-    Ok(files)
-}
-
 fn ui_devices(devices: Vec<btpair::Device>) -> Vec<BluetoothDevice> {
     devices
         .into_iter()
@@ -105,8 +83,6 @@ fn ui_devices(devices: Vec<btpair::Device>) -> Vec<BluetoothDevice> {
             paired: d.paired,
             trusted: d.trusted,
             connected: d.connected,
-            contacts: d.contacts,
-            messages: d.messages,
         })
         .collect()
 }
@@ -2493,24 +2469,6 @@ impl<'a> Pages<'a> {
                             skyward_sys::kmsg(&format!("Bluetooth media control failed: {why}")).ok();
                         }
                         self.app.bluetooth_media_done(result, media, now);
-                    }
-                    btpair::Outcome::SendDone { result } => {
-                        if let Err(why) = &result {
-                            skyward_sys::kmsg(&format!("Bluetooth OBEX send failed: {why}")).ok();
-                        }
-                        self.app.bluetooth_send_done(result, now);
-                    }
-                    btpair::Outcome::ContactsDone { result } => {
-                        if let Err(why) = &result {
-                            skyward_sys::kmsg(&format!("Bluetooth PBAP read failed: {why}")).ok();
-                        }
-                        self.app.set_bluetooth_contacts(result);
-                    }
-                    btpair::Outcome::MessagesDone { result } => {
-                        if let Err(why) = &result {
-                            skyward_sys::kmsg(&format!("Bluetooth MAP read failed: {why}")).ok();
-                        }
-                        self.app.set_bluetooth_messages(result);
                     }
                     btpair::Outcome::AudioDone { result } => {
                         if let Err(why) = &result {
@@ -5216,22 +5174,6 @@ impl Pages<'_> {
             Effect::BluetoothPairAnswer { answer } => {
                 let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
                 worker.send(btpair::Command::PairAnswer { answer })?;
-            }
-            Effect::ReadBluetoothFiles => {
-                let files = received_bluetooth_files().map_err(|e| format!("{e:#}"));
-                self.app.set_bluetooth_files(files);
-            }
-            Effect::BluetoothSend { address, path } => {
-                let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
-                worker.send(btpair::Command::SendFile { address, path })?;
-            }
-            Effect::ReadBluetoothContacts { address } => {
-                let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
-                worker.send(btpair::Command::Contacts { address })?;
-            }
-            Effect::ReadBluetoothMessages { address } => {
-                let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
-                worker.send(btpair::Command::Messages { address })?;
             }
             Effect::BluetoothConnect { address, name } => {
                 let worker = self.btpair.as_ref().context("the Bluetooth pairing worker is not running")?;
