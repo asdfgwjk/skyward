@@ -360,7 +360,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
         Confirm::InstallSystem => (confirm::INSTALL, false),
-        Confirm::KernelSu => (texts::kernel_su::INSTALL, false),
+        Confirm::KernelSu => (texts::kernel_su::INSTALL, true),
         Confirm::AppRemove => unreachable!("the uninstall slide is labelled above"),
         Confirm::BluetoothForget => unreachable!("the Bluetooth forget slide is labelled above"),
     };
@@ -3434,7 +3434,7 @@ fn root_patch_card(
             format!("No patch detected · KMI {kmi}"),
         )
     };
-    let detail2 = if provider != selected {
+    let detail2 = if provider != selected || !selected_installed {
         // The line follows the provider picker: the manager the next patch
         // would use.  Its installed version is the manager's own, not the
         // userspace version of the root that is on the phone now.
@@ -3485,7 +3485,8 @@ fn root_patch_card(
     let first = Rect::new(card.x + m.dp(16.0), btn_y, first_w, btn_h);
     let check = Rect::new(first.x + first.w + gap, btn_y, check_w, btn_h);
     let restore = Rect::new(check.x + check.w + gap, btn_y, restore_w, btn_h);
-    let first_label = if built_in || patched {
+    let selected_patched = provider == selected && selected_installed && (built_in || patched);
+    let first_label = if selected_patched {
         l.among("已修补", "已修補", "Patched")
     } else {
         l.among("未修补", "未修補", "Unpatched")
@@ -3624,14 +3625,19 @@ pub fn root(cx: &Ctx) -> Frame {
         y += m.card_gap;
 
         if let Some(job) = &s.kernel_su_job {
+            let working = l.among(
+                format!("正在写入{provider}…"),
+                format!("正在寫入{provider}…"),
+                format!("Writing {provider}…"),
+            );
             let (title, detail, done) = match &job.outcome {
-                None => (l.pick(texts::kernel_su::WORKING), provider.to_string(), None),
-                Some(KernelSuEnd::Failed(_)) => (l.pick(texts::kernel_su::FAILED), String::new(), Some(0.0)),
+                None => (working, provider.to_string(), None),
+                Some(KernelSuEnd::Failed(_)) => (l.pick(texts::kernel_su::FAILED).to_string(), String::new(), Some(0.0)),
                 Some(KernelSuEnd::Installed { target, .. } | KernelSuEnd::Restored { target }) => {
-                    (l.pick(texts::common::DONE), target.clone(), Some(1.0))
+                    (l.pick(texts::common::DONE).to_string(), target.clone(), Some(1.0))
                 }
             };
-            y = widgets::progress_card(&mut c, t, f, y, title, &detail, done);
+            y = widgets::progress_card(&mut c, t, f, y, &title, &detail, done);
             if let Some(outcome) = &job.outcome {
                 let said = match outcome {
                     KernelSuEnd::Installed { target, backup, manager } => {
@@ -3647,7 +3653,11 @@ pub fn root(cx: &Ctx) -> Frame {
                 y = widgets::footnote(&mut c, t, f, y, &said);
             }
             if let Some(version) = &job.fetched {
-                let said = format!("{} {version}", l.pick(texts::kernel_su::DOWNLOADED));
+                let said = format!("{} {version}", l.among(
+                    format!("已下载最新{provider}"),
+                    format!("已下載最新{provider}"),
+                    format!("Downloaded the latest {provider}"),
+                ));
                 y = widgets::footnote(&mut c, t, f, y, &said);
             }
         }
@@ -3753,6 +3763,21 @@ pub fn root(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, y), out, l.pick(texts::page::ROOT_MANAGER), top)
 }
 
+/// The Root provider the picker has chosen for the next patch.
+fn selected_root_provider(s: &State) -> &'static str {
+    if s.root_provider == 2 { "SukiSU Ultra" } else { "FinaSU" }
+}
+
+/// The note under the KMI rows and the patch popup, without the old
+/// instruction to copy a provider's APK by hand.
+fn kernel_su_note(l: Lang) -> &'static str {
+    l.among(
+        "默认按内核版本选择 KMI；如果本机需要别的 KMI，可以手动选择。只写入当前槽。",
+        "預設依核心版本選擇 KMI；如果本機需要別的 KMI，可以手動選擇。只寫入目前槽位。",
+        "The default KMI follows the kernel version; choose another if this phone needs it. Only the current slot is written.",
+    )
+}
+
 pub fn kernel_su_kmi(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
@@ -3779,8 +3804,21 @@ pub fn kernel_su_kmi(cx: &Ctx) -> Frame {
         .map(|(at, (label, kmi))| Row::new(label).icon(BLUE, Icon::Layers).subtitle(&kmi.target).trail(Trail::Check(at == chosen)))
         .collect();
     let list = widgets::list(&mut c, t, f, top, &rows);
-    let out = hits(&list.rows, &(0..status.kmis.len()).map(Action::KernelSuKmi).collect::<Vec<_>>());
-    let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::kernel_su::NOTE));
+    let mut out = hits(&list.rows, &(0..status.kmis.len()).map(Action::KernelSuKmi).collect::<Vec<_>>());
+    let module_value = s
+        .kernel_su_ko
+        .as_deref()
+        .and_then(|path| Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| l.pick(texts::kernel_su::BUILT_IN).to_string());
+    let module = widgets::list(
+        &mut c,
+        t,
+        f,
+        list.bottom + t.m.card_gap,
+        &[Row::new(l.pick(texts::kernel_su::LOCAL_MODULE)).icon(BLUE, Icon::Layers).trail(Trail::Value(&module_value))],
+    );
+    out.extend(hits(&module.rows, &[Action::Open(Screen::KernelSuModule)]));
+    let y = widgets::footnote(&mut c, t, f, module.bottom, kernel_su_note(l));
     Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::KMI), top)
 }
 
@@ -3829,44 +3867,36 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
     let mut c = long_page(cx);
     let top = t.m.content_top;
     let mut out = Vec::new();
+    let name = selected_root_provider(s);
     let status = match &s.kernel_su {
         None => {
             let y = widgets::footnote(&mut c, t, f, top, l.pick(texts::kernel_su::READING));
-            return Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::TITLE), top);
+            return Frame::new(t, fit(c, t, y), out, name, top);
         }
         Some(Err(why)) => {
             let mut row = Row::new(l.pick(texts::kernel_su::NOT_READ));
             row.sub = Some(why.as_str());
             let list = widgets::list(&mut c, t, f, top, &[row]);
-            return Frame::new(t, fit(c, t, list.bottom), out, l.pick(texts::kernel_su::TITLE), top);
+            return Frame::new(t, fit(c, t, list.bottom), out, name, top);
         }
         Some(Ok(status)) => status,
     };
     let chosen = s.kernel_su_kmi.or(status.default).unwrap_or(0);
     let picked = status.kmis.get(chosen);
-    // What runs now: the kernel's KMI, the partition the chosen module goes
-    // into, and the state of the boot image the phone starts from.
-    let magisk_on = status.magisk_installed;
-    let patched = match status.boot {
-        Some(BootKind::KernelSu) => true,
-        Some(BootKind::Magisk) => false,
-        Some(BootKind::Stock) => false,
-        None => status.installed,
-    };
-    let boot = if patched {
-        match status.has_backup {
-            true => l.among("已修补 KernelSU · 已保存原厂备份", "已修補 KernelSU · 已儲存原廠備份", "KernelSU patched · stock backup kept").to_string(),
-            false => l.among("已修补 KernelSU", "已修補 KernelSU", "KernelSU patched").to_string(),
-        }
-    } else if matches!(status.boot, Some(BootKind::Magisk)) || magisk_on {
-        l.among("已检测到 Magisk", "已偵測到 Magisk", "Magisk detected").to_string()
-    } else {
-        l.among("原厂未修补", "原廠未修補", "Stock, unpatched").to_string()
-    };
+    // The popup is for the provider chosen for the next patch: its manager
+    // and its version, not the root that is on the phone now.  The target
+    // slot and KMI still come from the phone.
+    let manager = status.managers.iter().find(|manager| manager.provider == name);
+    let installed = manager.is_some_and(|manager| manager.installed);
+    let manager_version = manager
+        .and_then(|manager| manager.version.clone())
+        .unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
+    let status_text = if installed { l.pick(texts::kernel_su::INSTALLED) } else { l.pick(texts::kernel_su::NOT_INSTALLED) };
+    let target = picked.map(|k| k.target.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
     let facts = [
-        (l.among("内核 KMI", "核心 KMI", "Kernel KMI"), picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string())),
-        (l.pick(texts::kernel_su::TARGET), picked.map(|k| k.target.clone()).unwrap_or_default()),
-        (l.among("启动镜像状态", "啟動映像狀態", "Boot image state"), boot),
+        (l.among("状态", "狀態", "Status"), status_text.to_string()),
+        (l.among("版本", "版本", "Version"), manager_version),
+        (l.pick(texts::kernel_su::TARGET), target),
     ];
     let mut y = widgets::info_card(&mut c, t, f, top, &facts);
     y += t.m.dp(10.0);
@@ -3880,30 +3910,26 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
     );
     out.extend(hits(&kmi.rows, &[Action::Open(Screen::KernelSuKmi)]));
     y = kmi.bottom + t.m.card_gap;
-    let module_value = s
-        .kernel_su_ko
-        .as_deref()
-        .and_then(|path| Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| l.pick(texts::kernel_su::BUILT_IN).to_string());
-    let module = widgets::list(
-        &mut c,
-        t,
-        f,
-        y,
-        &[Row::new(l.pick(texts::kernel_su::LOCAL_MODULE)).icon(BLUE, Icon::Layers).trail(Trail::Value(&module_value))],
-    );
-    out.extend(hits(&module.rows, &[Action::Open(Screen::KernelSuModule)]));
-    y = module.bottom + t.m.card_gap;
 
+    let working = l.among(
+        format!("正在写入{name}…"),
+        format!("正在寫入{name}…"),
+        format!("Writing {name}…"),
+    );
+    let downloaded = l.among(
+        format!("已下载最新{name}"),
+        format!("已下載最新{name}"),
+        format!("Downloaded the latest {name}"),
+    );
     if let Some(job) = &s.kernel_su_job {
         let (title, detail, done) = match &job.outcome {
-            None => (l.pick(texts::kernel_su::WORKING), picked.map(|k| format!("{} · {}", k.id, k.target)).unwrap_or_default(), None),
-            Some(KernelSuEnd::Failed(_)) => (l.pick(texts::kernel_su::FAILED), String::new(), Some(0.0)),
+            None => (working, picked.map(|k| format!("{} · {}", k.id, k.target)).unwrap_or_default(), None),
+            Some(KernelSuEnd::Failed(_)) => (l.pick(texts::kernel_su::FAILED).to_string(), String::new(), Some(0.0)),
             Some(KernelSuEnd::Installed { target, .. } | KernelSuEnd::Restored { target }) => {
-                (l.pick(texts::common::DONE), target.clone(), Some(1.0))
+                (l.pick(texts::common::DONE).to_string(), target.clone(), Some(1.0))
             }
         };
-        y = widgets::progress_card(&mut c, t, f, y, title, &detail, done);
+        y = widgets::progress_card(&mut c, t, f, y, &title, &detail, done);
         if let Some(outcome) = &job.outcome {
             let said = match outcome {
                 KernelSuEnd::Installed { target, backup, manager } => {
@@ -3919,45 +3945,52 @@ pub fn kernel_su(cx: &Ctx) -> Frame {
             y = widgets::footnote(&mut c, t, f, y, &said);
         }
         if let Some(version) = &job.fetched {
-            let said = format!("{} {version}", l.pick(texts::kernel_su::DOWNLOADED));
+            let said = format!("{} {version}", downloaded);
             y = widgets::footnote(&mut c, t, f, y, &said);
         }
-        let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::NOTE));
-        return Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::TITLE), top);
+        let y = widgets::footnote(&mut c, t, f, y, kernel_su_note(l));
+        return Frame::new(t, fit(c, t, y), out, name, top);
     }
 
+    let online_label = l.among(
+        format!("在线获取最新{name}"),
+        format!("線上取得最新{name}"),
+        format!("Get the latest {name} online"),
+    );
     let online = widgets::list(
         &mut c,
         t,
         f,
         y,
-        &[Row::new(l.pick(texts::kernel_su::ONLINE)).icon(BLUE, Icon::Globe).trail(Trail::Switch(s.kernel_su_online))],
+        &[Row::new(&online_label).icon(BLUE, Icon::Globe).trail(Trail::Switch(s.kernel_su_online))],
     );
     out.extend(hits(&online.rows, &[Action::Toggle(Switch::KernelSuOnline)]));
     y = online.bottom + t.m.card_gap;
     y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::ONLINE_NOTE));
 
-    if status.has_backup || patched {
-        let restore_target = status.backup_target.as_deref().or_else(|| picked.map(|k| k.target.as_str())).unwrap_or("boot");
-        let restore_label = texts::kernel_su::restore_target(l, restore_target);
-        let restore = widgets::list(&mut c, t, f, y, &[Row::new(&restore_label).icon(BLUE, Icon::Restore)]);
-        out.extend(hits(&restore.rows, &[Action::RestoreKernelSu]));
-        y = restore.bottom + t.m.card_gap;
+    // A kernel that carries the chosen provider itself needs no boot image
+    // written.  A different provider still needs its own patch.
+    let selected_current = status.current_provider(name) == name;
+    if selected_current && status.built_in {
+        let built_in_note = l.among(
+            format!("此内核已内置{name}，只需安装管理器 APK。"),
+            format!("此核心已內建{name}，只需安裝管理員 APK。"),
+            format!("This kernel already has {name} built in; only its manager app is needed."),
+        );
+        let y = widgets::footnote(&mut c, t, f, y, &built_in_note);
+        return Frame::new(t, fit(c, t, y), out, name, top);
     }
 
-    // A kernel that carries KernelSU itself needs no boot image written,
-    // and a second one would be one too many.
-    if status.built_in {
-        let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::IN_KERNEL));
-        return Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::TITLE), top);
-    }
-
-    let (label, danger) = confirm_label(Confirm::KernelSu, s);
-    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(18.0), label, danger, s.confirm);
+    let label = l.among(
+        format!("写入{name}"),
+        format!("寫入{name}"),
+        format!("Write {name}"),
+    );
+    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(18.0), &label, true, s.confirm);
     out.push(Hit { rect: track, action: Action::Confirm(Confirm::KernelSu) });
     y = track.y + track.h;
-    y = widgets::footnote(&mut c, t, f, y + t.m.dp(8.0), l.pick(texts::kernel_su::NOTE));
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::TITLE), top)
+    y = widgets::footnote(&mut c, t, f, y + t.m.dp(8.0), kernel_su_note(l));
+    Frame::new(t, fit(c, t, y), out, name, top)
 }
 
 /// What the device page says beside its root entry once it has been read.
@@ -4414,19 +4447,21 @@ fn lock_gesture(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang,
 
 fn lock_preview(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang, top: f32) -> f32 {
     let m = &t.m;
-    // Fill the page's content width, keeping the phone's own aspect ratio.
-    let pw = m.w as f32 - m.margin * 2.0;
-    let ph = pw * m.h as f32 / m.w as f32;
+    let (pw, ph) = (m.dp(152.0), m.dp(300.0));
     let (px_w, px_h) = (pw.round() as u32, ph.round() as u32);
     let scale = px_w as f32 / m.w as f32;
     let mut pv = Canvas::new(px_w, px_h);
     lock_backdrop(&mut pv, t, s, px_w, px_h, scale);
     lock_face(&mut pv, t, f, s, l, px_w, px_h, scale, false);
     let _ = lock_gesture(&mut pv, t, f, s, l, px_w, px_h, scale, true);
+    let pad = m.dp(12.0);
+    let row = Rect::new(m.margin, top, m.w as f32 - m.margin * 2.0, ph + pad * 2.0);
+    c.fill_round_rect(row.x, row.y, row.w, row.h, m.dp(22.0), t.pal.track);
     let x = (m.w as f32 - pw) / 2.0;
-    c.shadow_round_rect(x, top + m.dp(6.0), pw, ph, m.dp(22.0), m.dp(8.0), Rgba::rgb(0, 0, 0).with_alpha(38));
-    c.paint_picture_round_in(&pv, x, top, pw, ph, m.dp(22.0));
-    top + ph + m.card_gap
+    let y = top + pad;
+    c.shadow_round_rect(x, y + m.dp(6.0), pw, ph, m.dp(22.0), m.dp(8.0), Rgba::rgb(0, 0, 0).with_alpha(38));
+    c.paint_picture_round_in(&pv, x, y, pw, ph, m.dp(22.0));
+    row.y + row.h + m.card_gap
 }
 
 /// The lock screen: the time and the date, what the battery is doing, and a
@@ -4862,18 +4897,21 @@ pub fn lock_settings(cx: &Ctx) -> Frame {
     // The way back to the theme engine, as the phone's own lock editor has.
     let engine = l.among("主题引擎", "主題引擎", "Theme engine");
     let engine_px = m.sub_px * 1.05;
-    // A full row of its own, matching the content width below.
-    let engine_w = m.w as f32 - m.margin * 2.0;
+    let engine_w = c.text_width(&f.heading, engine, engine_px) + m.dp(46.0);
     let engine_h = m.dp(40.0);
-    let engine_x = m.margin;
-    c.shadow_round_rect(engine_x, y + m.dp(3.0), engine_w, engine_h, engine_h / 2.0, m.dp(6.0), Rgba::rgb(0, 0, 0).with_alpha(22));
-    c.fill_round_rect(engine_x, y, engine_w, engine_h, engine_h / 2.0, t.pal.card);
-    let (cx0, cy0) = (engine_x + m.dp(19.0), y + engine_h / 2.0);
+    let pad = m.dp(8.0);
+    let row = Rect::new(m.margin, y, m.w as f32 - m.margin * 2.0, engine_h + pad * 2.0);
+    c.fill_round_rect(row.x, row.y, row.w, row.h, m.card_radius, t.pal.track);
+    let engine_x = m.w as f32 - m.margin - engine_w;
+    let engine_y = y + pad;
+    c.shadow_round_rect(engine_x, engine_y + m.dp(3.0), engine_w, engine_h, engine_h / 2.0, m.dp(6.0), Rgba::rgb(0, 0, 0).with_alpha(22));
+    c.fill_round_rect(engine_x, engine_y, engine_w, engine_h, engine_h / 2.0, t.pal.card);
+    let (cx0, cy0) = (engine_x + m.dp(19.0), engine_y + engine_h / 2.0);
     c.line(cx0 + m.dp(3.0), cy0 - m.dp(6.0), cx0, cy0, m.dp(2.0), t.pal.accent);
     c.line(cx0, cy0, cx0 + m.dp(3.0), cy0 + m.dp(6.0), m.dp(2.0), t.pal.accent);
     c.text_vc(&f.heading, engine, engine_x + m.dp(29.0), cy0, engine_px, t.pal.accent, None);
-    out.push(Hit { rect: Rect::new(engine_x, y, engine_w, engine_h), action: Action::Open(Screen::Theme) });
-    y += engine_h + m.card_gap;
+    out.push(Hit { rect: row, action: Action::Open(Screen::Theme) });
+    y = row.y + row.h + m.card_gap;
 
     y = lock_preview(&mut c, t, f, s, l, y);
 

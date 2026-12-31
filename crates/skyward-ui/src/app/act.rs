@@ -933,7 +933,13 @@ impl App {
                 if self.state.data != Data::Open {
                     self.say(l.pick(texts::kernel_su::NO_DATA), now);
                 } else if self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
-                    self.say(l.pick(texts::kernel_su::BUSY), now);
+                    let name = self.root_provider_name();
+                    let said = l.among(
+                        format!("正在写入{name}，请等待完成。"),
+                        format!("正在寫入{name}，請等待完成。"),
+                        format!("{name} is being written; wait for it to finish."),
+                    );
+                    self.say(&said, now);
                 } else {
                     self.kernel_su_started();
                     return vec![Effect::RestoreKernelSu];
@@ -2404,7 +2410,13 @@ impl App {
         };
         let (built_in, other_root, unlocked) = (status.built_in, status.magisk_installed, status.unlocked);
         if built_in {
-            self.say(l.pick(texts::kernel_su::IN_KERNEL), now);
+            let name = status.current_provider(self.root_provider_name()).to_string();
+            let said = l.among(
+                format!("此内核已内置{name}，只需安装管理器 APK。"),
+                format!("此核心已內建{name}，只需安裝管理員 APK。"),
+                format!("This kernel already has {name} built in; only its manager app is needed."),
+            );
+            self.say(&said, now);
             return Vec::new();
         }
         if other_root {
@@ -2420,7 +2432,13 @@ impl App {
             return Vec::new();
         }
         if self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
-            self.say(l.pick(texts::kernel_su::BUSY), now);
+            let name = self.root_provider_name();
+            let said = l.among(
+                format!("正在写入{name}，请等待完成。"),
+                format!("正在寫入{name}，請等待完成。"),
+                format!("{name} is being written; wait for it to finish."),
+            );
+            self.say(&said, now);
             return Vec::new();
         }
         if self.state.root_manager_fetching {

@@ -189,7 +189,15 @@ impl App {
         if let Some(job) = &mut self.state.kernel_su_job {
             job.fetched = Some(version.clone());
         }
-        let said = format!("{} {version}", self.state.lang.pick(texts::kernel_su::DOWNLOADED));
+        let name = self.root_provider_name();
+        let said = format!(
+            "{} {version}",
+            self.state.lang.among(
+                format!("已下载最新{name}"),
+                format!("已下載最新{name}"),
+                format!("Downloaded the latest {name}"),
+            )
+        );
         self.report(&said, now);
         self.refresh();
     }
@@ -204,8 +212,13 @@ impl App {
 
     /// The phone cannot leave while KernelSU is being written.
     pub fn report_kernel_su_busy(&mut self, now: u64) {
-        let said = self.state.lang.pick(texts::kernel_su::BUSY);
-        self.report(said, now);
+        let name = self.root_provider_name();
+        let said = self.state.lang.among(
+            format!("正在写入{name}，请等待完成。"),
+            format!("正在寫入{name}，請等待完成。"),
+            format!("{name} is being written; wait for it to finish."),
+        );
+        self.report(&said, now);
     }
 
     /// The phone cannot leave while an update's snapshots are merging.
@@ -588,7 +601,7 @@ mod tests {
     }
 
     #[test]
-    fn the_root_status_opens_the_kernelsu_popup_with_kmi_module_online_and_restore() {
+    fn the_root_status_opens_the_kernelsu_popup_with_kmi_online_and_confirm() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Root, W, H, PPD);
         let mut st = status();
@@ -598,22 +611,42 @@ mod tests {
         app.state.data = Data::Open;
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::KernelSu)), "the patch status opens the details popup");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::RestoreKernelSu), "the stock backup is restored from the patch card");
         tap(&mut app, &f, &i, Action::Open(Screen::KernelSu));
         assert_eq!(app.screen(), Screen::KernelSu);
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::KernelSuKmi)), "KMI is shown");
-        assert!(frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::KernelSuModule)), "the kernel module is shown");
         assert!(frame.hits.iter().any(|hit| hit.action == Action::Toggle(Switch::KernelSuOnline)), "the online fetch is shown");
-        assert!(frame.hits.iter().any(|hit| hit.action == Action::RestoreKernelSu), "the stock backup can be restored");
         assert!(frame.hits.iter().any(|hit| hit.action == Action::Confirm(Confirm::KernelSu)), "the patch slide is shown");
         tap(&mut app, &f, &i, Action::Open(Screen::KernelSuKmi));
         assert_eq!(app.screen(), Screen::KernelSuKmi);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::KernelSuModule)), "the kernel module is shown under KMI");
         tap(&mut app, &f, &i, Action::KernelSuKmi(1));
         assert_eq!((app.screen(), app.state.kernel_su_kmi), (Screen::KernelSu, Some(1)));
+        tap(&mut app, &f, &i, Action::Open(Screen::KernelSuKmi));
         tap(&mut app, &f, &i, Action::Open(Screen::KernelSuModule));
         assert_eq!(app.screen(), Screen::KernelSuModule);
         tap(&mut app, &f, &i, Action::KernelSuModuleBuiltIn);
         assert_eq!((app.screen(), app.state.kernel_su_ko.as_deref()), (Screen::KernelSuModule, None));
+    }
+
+    #[test]
+    fn the_patch_popup_is_named_for_the_selected_provider() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.provider = Some("FinaSU".into());
+        st.built_in = true;
+        st.installed = true;
+        st.managers[0].installed = true;
+        st.managers[0].version = Some("v2.2.3 (33475)".into());
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        app.act(Action::PickRootProvider(2), 0);
+        tap(&mut app, &f, &i, Action::Open(Screen::KernelSu));
+        assert_eq!(app.screen(), Screen::KernelSu);
+        assert_eq!(app.frame(&f, &i).title.as_ref(), "SukiSU Ultra", "the patch popup names the provider it will patch");
     }
 
     #[test]
