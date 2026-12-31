@@ -4378,7 +4378,10 @@ fn lock_fingerprint_icon(c: &mut Canvas, t: &Theme, s: &State, w: u32, h: u32, s
     }
     let m = &t.m;
     let radius = s.fingerprint.radius;
-    let diameter = if radius > 0 { radius as f32 * 2.0 * scale } else { m.dp(56.0) * scale };
+    // The HAL reports the sensor area; the lock-screen hint is drawn a
+    // little larger than that so it stays readable on both the lock page
+    // and the always-on clock.
+    let diameter = if radius > 0 { radius as f32 * 2.0 * 1.35 * scale } else { m.dp(64.0) * scale };
     let (fallback_x, fallback_y) = (w as f32 / 2.0, h as f32 * 0.82);
     let cx = if s.fingerprint.x > 0 { s.fingerprint.x as f32 * scale } else { fallback_x };
     let cy = if s.fingerprint.y > 0 { s.fingerprint.y as f32 * scale } else { fallback_y };
