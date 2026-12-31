@@ -319,23 +319,9 @@ pub struct State {
     /// Whether the keyboard writes Chinese: the pinyin typed is offered as
     /// words, and the one chosen is written.
     pub chinese: bool,
-    /// Which root patches a new slot's boot after a system update: 0 none,
-    /// 1 KernelSU, 2 Magisk.
-    pub auto_root: usize,
     /// What the phone runs and KernelSU's payloads offer, as its page last
     /// read them, or why they could not be read.
     pub kernel_su: Option<Result<KernelSuStatus, String>>,
-    /// The KMI chosen to write, by its place in the list; the kernel's own
-    /// default until another is chosen.
-    pub kernel_su_kmi: Option<usize>,
-    /// The kernel module chosen instead of the built-in one, by its path.
-    pub kernel_su_ko: Option<String>,
-    /// Whether the latest KernelSU release is fetched for the next write
-    /// instead of the built-in payloads.
-    pub kernel_su_online: bool,
-    /// Which upstream KernelSU channel the online fetch takes its release
-    /// from: 0 KernelSU, 1 FinaSU.
-    pub kernel_su_channel: usize,
     /// Which provider the Root manager patches with: 1 FinaSU, 2 SukiSU
     /// Ultra.  The installed manager chooses one of them when it is known.
     pub root_provider: usize,
@@ -376,11 +362,6 @@ pub struct State {
     pub lsp: Vec<LspModule>,
     /// Why they could not be read, or why the last one turned over was not.
     pub lsp_note: Option<String>,
-    /// The folder of internal storage a kernel module to write is chosen
-    /// in, its path from the top of the storage.
-    pub ko_storage: Folder,
-    /// The folder of the USB drive a kernel module to write is chosen in.
-    pub ko_drive: Folder,
     /// How strongly the motor taps, from 0 at the slider's left end to 1
     /// at its right.
     pub vibration: f32,
@@ -724,12 +705,7 @@ impl Default for State {
             composing: String::new(),
             chinese: false,
             card_opacity: 1.0,
-            auto_root: 0,
             kernel_su: None,
-            kernel_su_kmi: None,
-            kernel_su_ko: None,
-            kernel_su_online: false,
-            kernel_su_channel: 0,
             root_provider: 1,
             root_slot: None,
             root_patch_armed: false,
@@ -747,8 +723,6 @@ impl Default for State {
             module_at: None,
             lsp: Vec::new(),
             lsp_note: None,
-            ko_storage: Folder::new(""),
-            ko_drive: Folder::new(""),
             vibration: SLIDER_START,
             file_transfer: true,
             fast_charge: true,
@@ -939,8 +913,6 @@ impl State {
             Screen::Files => &self.files,
             Screen::Choose(Place::Storage) => &self.storage,
             Screen::Choose(Place::UsbDrive) => &self.drive,
-            Screen::ChooseKo(Place::Storage) => &self.ko_storage,
-            Screen::ChooseKo(Place::UsbDrive) => &self.ko_drive,
             other => unreachable!("{other:?} lists no folder"),
         }
     }
@@ -950,8 +922,6 @@ impl State {
             Screen::Files => &mut self.files,
             Screen::Choose(Place::Storage) => &mut self.storage,
             Screen::Choose(Place::UsbDrive) => &mut self.drive,
-            Screen::ChooseKo(Place::Storage) => &mut self.ko_storage,
-            Screen::ChooseKo(Place::UsbDrive) => &mut self.ko_drive,
             other => unreachable!("{other:?} lists no folder"),
         }
     }

@@ -154,10 +154,6 @@ impl App {
                     self.state.browser.menu = false;
                 }
                 match s {
-                    Screen::KernelSu => {
-                        self.state.kernel_su = None;
-                        self.state.kernel_su_job = None;
-                    }
                     Screen::Magisk => {
                         self.state.magisk = None;
                         self.state.magisk_job = None;
@@ -331,7 +327,6 @@ impl App {
                     Switch::RememberPassword => &mut self.state.remember_password,
                     Switch::WlanAuto => &mut self.state.wlan_auto,
                     Switch::WlanRemember => &mut self.state.wlan_remember,
-                    Switch::KernelSuOnline => &mut self.state.kernel_su_online,
                     Switch::KeepBackups => &mut self.state.keep_backups,
                     Switch::FollowSystemTheme => &mut self.state.follow_system_theme,
                     Switch::NightTheme => &mut self.state.night_theme,
@@ -603,10 +598,6 @@ impl App {
                         self.state.folder_mut(screen).reset(root);
                         return vec![Effect::ReadPlace(place, root.into())];
                     }
-                    Screen::ChooseKo(place) => {
-                        self.state.folder_mut(screen).reset(root);
-                        return vec![Effect::ReadKoPlace(place, root.into())];
-                    }
                     other => unreachable!("{other:?} lists no storage"),
                 }
             }
@@ -829,18 +820,6 @@ impl App {
                 self.remember_home_return(entry);
                 return self.act(entry.action(), now);
             }
-            Action::AutoRoot(which) => {
-                self.state.auto_root = if self.state.auto_root == which { 0 } else { which };
-                self.refresh();
-            }
-            Action::KernelSuKmi(at) => {
-                self.set_kernel_su_kmi(at);
-                return self.back(now);
-            }
-            Action::KernelSuModuleBuiltIn => {
-                self.state.kernel_su_ko = None;
-                self.refresh();
-            }
             Action::RootManagerInstall | Action::RootManagerRemove => {
                 let remove = action == Action::RootManagerRemove;
                 if self.state.data != Data::Open {
@@ -935,12 +914,6 @@ impl App {
                         .filter(|module| module.editable && module.enabled)
                         .map(|module| Effect::ModuleSwitch { id: module.id.clone(), on: false })
                         .collect();
-                }
-            }
-            Action::PickKernelSuChannel(at) => {
-                if at < 2 {
-                    self.state.kernel_su_channel = at;
-                    self.refresh();
                 }
             }
             Action::LockAsk(kind) => {
@@ -1113,30 +1086,6 @@ impl App {
                     return vec![Effect::CheckModuleUpdates];
                 }
             }
-            Action::ChooseKoEntry(i) => {
-                let screen = self.screen();
-                let Screen::ChooseKo(place) = screen else { unreachable!("only a place's folder is chosen into a module") };
-                let folder = self.state.folder(screen);
-                let order = folder.entries.as_ref().map(|entries| crate::files::order(&self.state, entries)).unwrap_or_default();
-                let at = order.get(i).copied().unwrap_or(i);
-                let entry = folder.entry(at).clone();
-                let path = folder.inside(&entry.name);
-                match entry.kind {
-                    FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {
-                        let scroll = self.top().1;
-                        self.state.folder_mut(screen).leave(scroll);
-                        return vec![Effect::ReadKoPlace(place, path)];
-                    }
-                    FileKind::File | FileKind::Link { folder: false, .. } => {
-                        if std::path::Path::new(&entry.name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ko")) {
-                            self.state.kernel_su_ko = Some(path);
-                            return self.back(now);
-                        }
-                        self.say(l.pick(texts::kernel_su::NOT_KO), now);
-                    }
-                    FileKind::Special => unreachable!("a place lists no special files"),
-                }
-            }
             Action::InstallAsModule => return vec![Effect::ModuleInstall { path: self.entry_path() }],
             Action::PowerChoose(row) => return self.power_choose(row),
             Action::PowerAnswer(row) => return self.power_answer(row),
@@ -1278,7 +1227,6 @@ impl App {
                 let folder = self.state.folder(screen).path.clone();
                 return vec![match screen {
                     Screen::Choose(place) => Effect::ReadPlace(place, folder),
-                    Screen::ChooseKo(place) => Effect::ReadKoPlace(place, folder),
                     _ => Effect::ReadDir(folder),
                 }];
             }
@@ -1307,7 +1255,7 @@ impl App {
                 let screen = self.screen();
                 let (folder, pick) = match screen {
                     Screen::Files => (Some(self.state.files.clone()), None),
-                    Screen::Choose(_) | Screen::ChooseKo(_) => {
+                    Screen::Choose(_) => {
                         (Some(self.state.folder(screen).clone()), Some(screen))
                     }
                     _ => (None, None),
@@ -1329,7 +1277,6 @@ impl App {
                 let mut out = fx;
                 let action = match (pick, self.screen()) {
                     (Some(screen), now) if screen == now && matches!(screen, Screen::Choose(_)) => Action::ChooseEntry(i),
-                    (Some(screen), now) if screen == now && matches!(screen, Screen::ChooseKo(_)) => Action::ChooseKoEntry(i),
                     _ => Action::OpenEntry(i),
                 };
                 out.extend(self.act(action, now));
@@ -1622,7 +1569,6 @@ impl App {
                 if let Some(path) = self.state.folder(screen).ancestor(depth) {
                     return vec![match screen {
                         Screen::Choose(place) => Effect::ReadPlace(place, path),
-                        Screen::ChooseKo(place) => Effect::ReadKoPlace(place, path),
                         _ => Effect::ReadDir(path),
                     }];
                 }
@@ -2876,34 +2822,6 @@ impl App {
                     fx.push(Effect::InstallSystem { size: choice.sizes[choice.size] });
                     self.state.install = Install::Systeming { name: choice.name.clone(), stage: None };
                     self.refresh();
-                }
-            }
-            Confirm::KernelSu => {
-                let built_in = self.state.kernel_su.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.built_in));
-                let unlocked = self.state.kernel_su.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.unlocked));
-                let other = self.state.magisk.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.installed));
-                let other_busy = self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none());
-                if built_in {
-                    self.say(l.pick(texts::kernel_su::IN_KERNEL), now);
-                } else if other {
-                    self.say(l.pick(texts::root::OTHER_ROOT), now);
-                } else if other_busy {
-                    self.say(l.pick(texts::magisk::BUSY), now);
-                } else if !unlocked {
-                    self.say(l.pick(texts::kernel_su::LOCKED), now);
-                } else if self.state.data != Data::Open {
-                    self.say(l.pick(texts::kernel_su::NO_DATA), now);
-                } else if self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
-                    self.say(l.pick(texts::kernel_su::BUSY), now);
-                } else if let Some(kmi) = self.kernel_su_kmi().map(|k| k.id.clone()) {
-                    self.kernel_su_started();
-                    let module = self.state.kernel_su_ko.clone();
-                    let effect = if self.state.kernel_su_online {
-                        Effect::InstallKernelSuLatest { kmi, module, channel: self.state.kernel_su_channel }
-                    } else {
-                        Effect::InstallKernelSu { kmi, module }
-                    };
-                    fx.push(effect);
                 }
             }
             Confirm::Magisk => {

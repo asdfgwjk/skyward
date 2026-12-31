@@ -206,16 +206,8 @@ pub enum Screen {
     LockOwner,
     /// The AERA screen lock's question: unlock, set, change or remove.
     LockCredential,
-    /// The root the phone runs, and which one patches a new slot's boot.
+    /// The root the phone runs, and the provider that can patch its boot.
     Root,
-    /// KernelSU's page: what the phone runs, the KMI to write, and the
-    /// swipe that writes it.
-    KernelSu,
-    /// The KMI KernelSU's module can be written for.
-    KernelSuKmi,
-    /// The kernel module KernelSU writes: the built-in one, or a `.ko`
-    /// chosen from a place.
-    KernelSuModule,
     /// Magisk's page: what the phone runs, and the swipe that writes it.
     Magisk,
     /// The modules the phone's root manager keeps in its data partition.
@@ -224,9 +216,6 @@ pub enum Screen {
     ModuleInfo,
     /// The modules LSPosed loads, as its own configuration names them.
     Lsp,
-    /// A place's folders and the files in them that can be a kernel
-    /// module, to choose one.
-    ChooseKo(Place),
     Reboot,
     Wipe,
     /// A factory reset: what it leaves of internal storage, what it erases
@@ -451,8 +440,6 @@ pub enum Confirm {
     RemoveSystem,
     /// Install the system the installer holds with the room chosen.
     InstallSystem,
-    /// Write the KMI the KernelSU page chose into the current slot.
-    KernelSu,
     /// Write Magisk into the current slot.
     Magisk,
     /// Take the application the app page shows away.
@@ -683,8 +670,6 @@ pub enum Action {
     RecordStopTake,
     /// Step one of the recording's settings.
     RecordSetting(RecordSetting),
-    /// Choose which root patches a new slot's boot: 0 none, 1 KernelSU, 2 Magisk.
-    AutoRoot(usize),
     /// Light the torch LED or put it out.
     Torch,
     /// Take the screen as it is into the gallery's screenshots.
@@ -944,10 +929,6 @@ pub enum Action {
     UpdateSkyward,
     /// Stop downloading the build.
     StopSkywardUpdate,
-    /// Choose the KMI at this place in the list KernelSU offers.
-    KernelSuKmi(usize),
-    /// Write the kernel module KernelSU ships, rather than one chosen.
-    KernelSuModuleBuiltIn,
     /// Write the stock boot image back where KernelSU's record says it
     /// came from.
     RestoreKernelSu,
@@ -966,8 +947,6 @@ pub enum Action {
     ModuleDisableAll,
     /// Turn the LSPosed module at this place in the list on or off.
     LspToggle(usize),
-    /// Take the online KernelSU release from this channel.
-    PickKernelSuChannel(usize),
     /// Mark the module at this place to be removed at the next start, or
     /// keep it.
     ModuleRemove(usize),
@@ -977,7 +956,6 @@ pub enum Action {
     CheckRootUpdates,
     /// Choose the file at this place in a place's folder as the kernel
     /// module to write.
-    ChooseKoEntry(usize),
     /// Install the file the file page shows as a root module.
     InstallAsModule,
     /// Take the power menu's row at this place.
@@ -1181,14 +1159,9 @@ pub enum Effect {
     /// Write the image the installer holds to `partition`, which lies in
     /// `place`, in the slots `pick` means there.
     Flash { partition: String, place: FlashPlace, pick: Pick },
-    /// Read what the phone runs and KernelSU's payloads offer, as its page
-    /// opens, telling it with [`App::set_kernel_su`].
+    /// Read what the phone runs and the root providers' payloads offer, as
+    /// the Root manager opens, telling it with [`App::set_kernel_su`].
     ReadKernelSu,
-    /// Write the KernelSU module of this KMI into the current slot.
-    InstallKernelSu { kmi: String, module: Option<String> },
-    /// Fetch KernelSU's latest release and write its module of this KMI
-    /// into the current slot.
-    InstallKernelSuLatest { kmi: String, module: Option<String>, channel: usize },
     /// Write the stock boot image KernelSU replaced back.
     RestoreKernelSu,
     /// Read what the phone runs and Magisk's payloads say, as its page
@@ -1218,9 +1191,6 @@ pub enum Effect {
     /// Install the module zip at this path through the phone's root
     /// manager.
     ModuleInstall { path: String },
-    /// List the folder at this path from the top of a place, to choose a
-    /// kernel module in, telling what it holds with [`App::set_ko_place`].
-    ReadKoPlace(Place, String),
     /// Stop waiting for the computer, for where an image goes, or for an
     /// update to be agreed to.
     Cancel,

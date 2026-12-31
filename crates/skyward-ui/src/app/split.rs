@@ -63,9 +63,6 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::PartWork
         | Screen::Logs
         | Screen::Root
-        | Screen::KernelSu
-        | Screen::KernelSuKmi
-        | Screen::KernelSuModule
         | Screen::Magisk
         | Screen::Modules
         | Screen::ModuleInfo
@@ -78,8 +75,7 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::BluetoothPromptInput
         | Screen::BluetoothFiles
         | Screen::BluetoothContacts
-        | Screen::BluetoothMessages
-        | Screen::ChooseKo(_) => Some(Screen::Advanced),
+        | Screen::BluetoothMessages => Some(Screen::Advanced),
         Screen::Control | Screen::Tiles => Some(Screen::Control),
         Screen::Settings
         | Screen::ScreenOff

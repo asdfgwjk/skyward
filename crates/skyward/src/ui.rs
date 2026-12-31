@@ -52,7 +52,7 @@ use skyward_ui::app::{
     App, Asked, BackupAt, BackupEnd, BackupEntry, BackupRefusal, BluetoothDevice, BluetoothFile, BluetoothJob, BluetoothMediaAction, BluetoothPrompt, BrowserCmd, ClashChoice, Cellular, CellularLink, Data, DownloadEnd, Effect, EraseStop, FileKind, FileOp, MediaCmd,
     FileRow, FileTask, FolderRefused, FsAction, FsRow, HapticScene, Have,
     Held, Keep, LeftOut, LeftOutWhy, LogSources,
-    ItemEnd, ItemState, JobEnd, KernelSuEnd, Keys,
+    ItemEnd, ItemState, JobEnd, Keys,
     Missing, MountFailure, Part, PartKind, PartStop,
     Place, Key, RenameRefused, Screen, Shot,
     SkywardEnd, SkywardStage, Target, Touch, UsbDrive,
@@ -414,15 +414,6 @@ fn list_place(app: &mut App, place: Place, folder: String) -> Result<()> {
     // storage outside the place it started in, and every step under it
     // stays on the same storage.
     app.set_place(place, at.to_string_lossy().into_owned(), files, unix_now()?);
-    Ok(())
-}
-
-/// List a folder of `place` for choosing a kernel module, as [`list_place`]
-/// lists one for choosing a package.
-fn list_ko_place(app: &mut App, place: Place, folder: String) -> Result<()> {
-    let at = in_place(place, &folder);
-    let files = read_folder(&at).map_err(|e| format!("{e:#}"));
-    app.set_ko_place(place, at.to_string_lossy().into_owned(), files, unix_now()?);
     Ok(())
 }
 
@@ -1773,15 +1764,12 @@ struct Pages<'a> {
     media: Option<media::Worker>,
     /// Where the second finger of a browser pinch last was, in page coordinates.
     browser_finger1: Option<(i32, i32)>,
-    /// The install that asked for the new slot to be patched would have
-    /// left once it finished; it waits for the patch.
-    auto_root_leaves: bool,
-    /// Slots after the first that the same install wrote and the patch is
-    /// still to write root into.
-    auto_root_slots: Vec<skyward_vab::Slot>,
     /// The root patches and erasures of an install are done, but a merge it
     /// asked for is still writing: the phone leaves once that is done.
     merge_leaves: bool,
+    /// A merge or erase asked the phone to leave while a root image was
+    /// still being written; it waits for that write to end.
+    write_leaves: bool,
     /// The terminal page's shell, from when the page first asks for one.
     shell: Option<pty::Shell>,
     /// The USB drive plugged in, looked for each second.
@@ -2154,9 +2142,8 @@ impl<'a> Pages<'a> {
             browser: None,
             media: None,
             browser_finger1: None,
-            auto_root_leaves: false,
-            auto_root_slots: Vec::new(),
             merge_leaves: false,
+            write_leaves: false,
             shell: None,
             plugged: None,
             seen: None,
@@ -3176,13 +3163,6 @@ impl Pages<'_> {
                 Told::Finished(Outcome::Installed { slot, .. }) => Some(*slot),
                 _ => None,
             };
-            let auto_slots = match &ev {
-                Told::Finished(Outcome::Installed { slot, wipe: false, .. }) => vec![*slot],
-                Told::Finished(Outcome::Flashed { partition, slots }) if matches!(partition.as_str(), "boot" | "init_boot") => {
-                    if slots.is_empty() { skyward_vab::current_slot()?.into_iter().collect() } else { slots.clone() }
-                }
-                _ => Vec::new(),
-            };
             // A second system installed is read for the pages to show.
             if matches!(ev, Told::Done(Outcome::SystemInstalled { .. }) | Told::Finished(Outcome::SystemInstalled { .. })) {
                 self.systems_worker.as_mut().context("a second system went in on a phone that cannot hold one")?.send(systems::Task::Read);
@@ -3223,26 +3203,6 @@ impl Pages<'_> {
                     _ => (false, script_cache),
                 };
                 let leave_wanted = leaves;
-                let auto_root = match auto_slots.split_first() {
-                    Some((first, rest)) => {
-                        let started = self.start_auto_root(*first, now)?;
-                        if started {
-                            self.auto_root_slots = rest.to_vec();
-                        }
-                        started
-                    }
-                    None => false,
-                };
-                if auto_root {
-                    // The root write goes on before the phone leaves; the
-                    // patch's end asks to leave again.
-                    self.auto_root_leaves = leaves;
-                    leaves = false;
-                } else if self.root_worker.is_some() || self.magisk_worker.is_some() {
-                    // A boot image is being written: nothing may leave
-                    // until it is whole.
-                    leaves = false;
-                }
                 if cache_after && !self.app.state.cache_partition {
                     skyward_sys::kmsg("the install asked for the cache partition to be erased, and the phone has none")?;
                 }
@@ -3267,7 +3227,6 @@ impl Pages<'_> {
                             // Leaving now would leave the new slot
                             // unmerged, which is a phone that cannot start.
                             self.app.report(&skyward_ui::fmt::merge_failed(self.app.state.lang, &format!("{e:#}")), now);
-                            self.auto_root_leaves = false;
                             self.erase_leaves = false;
                             leaves = false;
                         }
@@ -3297,89 +3256,10 @@ impl Pages<'_> {
         Ok(())
     }
 
-    /// An install finished and the Root setting asks for the new slot to
-    /// be patched: write the root already on the phone into that slot.
-    fn start_auto_root(&mut self, slot: skyward_vab::Slot, now: u64) -> Result<bool> {
-        if self.app.state.data != Data::Open {
-            return self.auto_root_skipped("the data partition is not open", now);
-        }
-        if self.installer.is_some() {
-            return self.auto_root_skipped("an installer is still running", now);
-        }
-        if self.root_worker.is_some() || self.magisk_worker.is_some() {
-            return self.auto_root_skipped("a root image is being written already", now);
-        }
-        match self.app.state.auto_root {
-            0 => Ok(false),
-            1 => {
-                if root::installed_root() != Some(root::InstalledRoot::KernelSu) {
-                    return self.auto_root_skipped("KernelSU is not the installed root", now);
-                }
-                let Some(kmi) = root::auto_kmi(&self.info) else {
-                    return self.auto_root_skipped("no KernelSU KMI is known", now);
-                };
-                let module = match root::auto_module() {
-                    Ok(module) => module,
-                    Err(why) => return self.auto_root_skipped(&why, now),
-                };
-                skyward_sys::kmsg(&format!("patching KernelSU {kmi} into slot {} after the install", slot.letter()))?;
-                self.app.kernel_su_started();
-                self.root_worker = Some(root::Worker::start(root::Task::InstallKernelSu { kmi, slot: Some(slot), module })?);
-                Ok(true)
-            }
-            2 => {
-                if root::installed_root() != Some(root::InstalledRoot::Magisk) {
-                    return self.auto_root_skipped("Magisk is not the installed root", now);
-                }
-                skyward_sys::kmsg(&format!("patching Magisk into slot {} after the install", slot.letter()))?;
-                self.app.magisk_started();
-                self.magisk_worker = Some(root::Worker::start(root::Task::InstallMagisk { slot: Some(slot) })?);
-                Ok(true)
-            }
-            _ => Ok(false),
-        }
-    }
-
-    /// The install asked for the new slot to be patched, but this phone
-    /// cannot: say why, where the user is looking.
-    fn auto_root_skipped(&mut self, why: &str, now: u64) -> Result<bool> {
-        skyward_sys::kmsg(&format!("the new slot was not patched: {why}"))?;
-        self.app.root_failed(why, now);
-        Ok(false)
-    }
-
-    /// A slot's root image was written; patch the next slot the same
-    /// install wrote, or let the phone leave once neither is left.
-    fn auto_root_ended(&mut self, succeeded: bool, failure: Option<String>, now: u64) -> Result<()> {
-        if !std::mem::take(&mut self.auto_root_leaves) {
-            return Ok(());
-        }
-        if !succeeded {
-            self.auto_root_slots.clear();
-            self.merge_leaves = false;
-            if let Some(why) = failure {
-                self.app.root_failed(&why, now);
-            }
-            return Ok(());
-        }
-        if let Some(next) = self.auto_root_slots.first().copied() {
-            self.auto_root_slots.remove(0);
-            if self.start_auto_root(next, now)? {
-                self.auto_root_leaves = true;
-            } else {
-                self.auto_root_slots.clear();
-                self.leave_when_ready(now);
-            }
-        } else {
-            self.leave_when_ready(now);
-        }
-        Ok(())
-    }
-
     /// The phone may leave once nothing else is writing.
     fn leave_when_ready(&mut self, now: u64) {
         if self.root_worker.is_some() || self.magisk_worker.is_some() {
-            self.auto_root_leaves = true;
+            self.write_leaves = true;
         } else if self.merger.is_some() {
             self.merge_leaves = true;
         } else if self.eraser.is_some() {
@@ -3394,18 +3274,11 @@ impl Pages<'_> {
     fn root_told(&mut self, now: u64) -> Result<()> {
         let told = self.root_worker.as_ref().map(root::Worker::events).unwrap_or_default();
         let mut ended = false;
-        let mut succeeded = false;
-        let mut failure = None;
         for ev in told {
             match ev {
                 root::Event::Stage(stage) => self.app.kernel_su_progress(stage),
                 root::Event::Fetched(version) => self.app.kernel_su_fetched(version, now),
-                root::Event::Fallback(why) => self.app.kernel_su_fallback(why, now),
                 root::Event::Ended(end) => {
-                    succeeded = !matches!(end, KernelSuEnd::Failed(_));
-                    if let KernelSuEnd::Failed(why) = &end {
-                        failure = Some(why.clone());
-                    }
                     skyward_sys::kmsg(&format!("writing KernelSU ended: {end:?}"))?;
                     self.app.kernel_su_ended(end, now);
                     ended = true;
@@ -3415,7 +3288,9 @@ impl Pages<'_> {
         if ended {
             self.root_worker = None;
             self.app.set_kernel_su(root::status(&self.info));
-            self.auto_root_ended(succeeded, failure, now)?;
+            if std::mem::take(&mut self.write_leaves) {
+                self.leave_when_ready(now);
+            }
         }
         Ok(())
     }
@@ -3442,17 +3317,11 @@ impl Pages<'_> {
     fn magisk_told(&mut self, now: u64) -> Result<()> {
         let told = self.magisk_worker.as_ref().map(root::Worker::events).unwrap_or_default();
         let mut ended = false;
-        let mut succeeded = false;
-        let mut failure = None;
         for ev in told {
             match ev {
                 root::Event::Stage(stage) => self.app.magisk_progress(stage),
-                root::Event::Fetched(_) | root::Event::Fallback(_) => {}
+                root::Event::Fetched(_) => {}
                 root::Event::Ended(end) => {
-                    succeeded = !matches!(end, KernelSuEnd::Failed(_));
-                    if let KernelSuEnd::Failed(why) = &end {
-                        failure = Some(why.clone());
-                    }
                     skyward_sys::kmsg(&format!("writing Magisk ended: {end:?}"))?;
                     self.app.magisk_ended(end, now);
                     ended = true;
@@ -3462,7 +3331,9 @@ impl Pages<'_> {
         if ended {
             self.magisk_worker = None;
             self.app.set_magisk(root::magisk_status(&self.info));
-            self.auto_root_ended(succeeded, failure, now)?;
+            if std::mem::take(&mut self.write_leaves) {
+                self.leave_when_ready(now);
+            }
         }
         Ok(())
     }
@@ -4311,7 +4182,6 @@ fn write_lsp(package: &str, enabled: bool) -> Result<()> {
                 if merged {
                     self.leave_when_ready(now);
                 } else {
-                    self.auto_root_leaves = false;
                     self.erase_leaves = false;
                     skyward_sys::kmsg("the update is not merged, so the phone stays in the recovery")?;
                 }
@@ -5076,25 +4946,7 @@ impl Pages<'_> {
             }
             Effect::ReadDir(folder) => list(&mut self.app, folder)?,
             Effect::ReadPlace(place, folder) => list_place(&mut self.app, place, folder)?,
-            Effect::ReadKoPlace(place, folder) => list_ko_place(&mut self.app, place, folder)?,
             Effect::ReadKernelSu => self.app.set_kernel_su(root::status(&self.info)),
-            Effect::InstallKernelSu { kmi, module } => {
-                ensure!(self.root_worker.is_none(), "KernelSU is being written already");
-                ensure!(self.magisk_worker.is_none(), "Magisk is being written already");
-                ensure!(self.installer.is_none(), "an installer is running already");
-                ensure!(self.systems_worker.as_ref().is_none_or(|w| !systems::Worker::busy(w)), "the second system is being written");
-                skyward_sys::kmsg(&format!("writing KernelSU {kmi} into the current slot"))?;
-                self.root_worker = Some(root::Worker::start(root::Task::InstallKernelSu { kmi, slot: None, module })?);
-            }
-            Effect::InstallKernelSuLatest { kmi, module, channel } => {
-                ensure!(self.root_worker.is_none(), "KernelSU is being written already");
-                ensure!(self.magisk_worker.is_none(), "Magisk is being written already");
-                ensure!(self.installer.is_none(), "an installer is running already");
-                ensure!(self.systems_worker.as_ref().is_none_or(|w| !systems::Worker::busy(w)), "the second system is being written");
-                skyward_sys::kmsg(&format!("fetching and writing the latest KernelSU {kmi} into the current slot"))?;
-                let servers = self.servers.clone();
-                self.root_worker = Some(root::Worker::start(root::Task::InstallKernelSuLatest { kmi, slot: None, servers, module, channel })?);
-            }
             Effect::InstallKernelSuLatestOn { kmi, module, channel, slot } => {
                 ensure!(self.root_worker.is_none(), "KernelSU is being written already");
                 ensure!(self.magisk_worker.is_none(), "Magisk is being written already");

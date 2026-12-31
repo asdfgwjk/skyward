@@ -97,9 +97,6 @@ pub struct Settings {
     /// How opaque the cards are, from 0 to 1.
     #[serde(default = "one")]
     pub card_opacity: f32,
-    /// Which root patches a new slot's boot after an update: none, KernelSU
-    /// or Magisk.
-    pub auto_root: String,
     /// The vibration slider's place, from 0 at its left end to 1.
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
@@ -329,7 +326,6 @@ impl Settings {
             lock_credential: state.lock_credential.clone().filter(crate::lock::LockCredential::valid),
             lock_blur: state.lock_blur,
             card_opacity: state.card_opacity,
-            auto_root: ["off", "kernelsu", "magisk"].get(state.auto_root).copied().unwrap_or("off").to_string(),
             vibration: state.vibration,
             file_transfer: state.file_transfer,
             fast_charge: state.fast_charge,
@@ -476,11 +472,6 @@ impl Settings {
         if (0.2..=1.0).contains(&self.card_opacity) {
             state.card_opacity = self.card_opacity;
         }
-        state.auto_root = match self.auto_root.as_str() {
-            "kernelsu" => 1,
-            "magisk" => 2,
-            _ => 0,
-        };
         if (0.0..=1.0).contains(&self.vibration) {
             state.vibration = self.vibration;
         }
@@ -818,6 +809,16 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn an_old_auto_patch_choice_is_ignored() {
+        let kept = Settings::read(r#"{ "auto_root": "kernelsu" }"#).unwrap();
+        let mut state = State::default();
+        kept.apply(&mut state);
+        let json: serde_json::Value = serde_json::from_str(&kept.text()).unwrap();
+        assert!(json.get("auto_root").is_none(), "the removed auto-patch setting is not written again");
+        assert_eq!(Settings::read(&kept.text()).unwrap(), kept, "an old file with it still reads");
+    }
 
     #[test]
     fn adb_is_on_until_its_switch_is_turned_off_and_kept_so() {

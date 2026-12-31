@@ -72,8 +72,6 @@ pub enum Switch {
     NightTheme,
     /// Keep a dim clock on black while the screen is off.
     LockAod,
-    /// Fetch the latest KernelSU release for the next install.
-    KernelSuOnline,
     /// Leave the backups in internal storage when it is wiped.
     KeepBackups,
     /// Leave the second system when a factory reset keeps files.

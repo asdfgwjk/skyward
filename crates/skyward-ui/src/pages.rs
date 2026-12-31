@@ -251,14 +251,10 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::LockOwner => lock_owner(cx),
         Screen::LockCredential => lock_credential(cx),
         Screen::Root => root(cx),
-        Screen::KernelSu => kernel_su(cx),
-        Screen::KernelSuKmi => kernel_su_kmi(cx),
-        Screen::KernelSuModule => kernel_su_module(cx),
         Screen::Magisk => magisk(cx),
         Screen::Modules => modules(cx),
         Screen::ModuleInfo => module_info(cx),
         Screen::Lsp => lsp(cx),
-        Screen::ChooseKo(place) => choose_ko(cx, place),
         Screen::Reboot => reboot(cx),
         Screen::Wipe => wipe(cx),
         Screen::FactoryReset => reset(cx),
@@ -379,7 +375,6 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
         Confirm::InstallSystem => (confirm::INSTALL, false),
-        Confirm::KernelSu => (texts::kernel_su::INSTALL, true),
         Confirm::Magisk => (texts::magisk::INSTALL, true),
         Confirm::Record => unreachable!("the recording slide is labelled above"),
         Confirm::AppRemove => unreachable!("the uninstall slide is labelled above"),
@@ -3623,7 +3618,7 @@ pub fn root(cx: &Ctx) -> Frame {
         y = widgets::footnote(&mut c, t, f, y, why);
     }
     let status = s.kernel_su.as_ref().and_then(|r| r.as_ref().ok());
-    let picked = status.and_then(|st| st.kmis.get(s.kernel_su_kmi.or(st.default).unwrap_or(0)));
+    let picked = status.and_then(|st| st.kmis.get(st.default.unwrap_or(0)));
     let provider_channels = [1usize, 2];
     let provider_names = ["FinaSU", "SukiSU Ultra"];
     let selected_provider = provider_channels
@@ -3729,10 +3724,6 @@ pub fn root(cx: &Ctx) -> Frame {
                 let said = format!("{} {version}", l.pick(texts::kernel_su::DOWNLOADED));
                 y = widgets::footnote(&mut c, t, f, y, &said);
             }
-            if let Some(why) = &job.fallback {
-                let said = format!("{} {why}", l.pick(texts::kernel_su::FALLBACK));
-                y = widgets::footnote(&mut c, t, f, y, &said);
-            }
         }
 
         if let Some(provider) = st.provider.as_deref().filter(|provider| matches!(*provider, "FinaSU" | "SukiSU Ultra")) {
@@ -3812,7 +3803,7 @@ pub fn root(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, y), out, l.pick(texts::page::ROOT_MANAGER), top)
 }
 
-/// What the page says beside its KernelSU entry once it has been read.
+/// What the device page says beside its root entry once it has been read.
 fn kernel_su_value(cx: &Ctx) -> Option<String> {
     let l = cx.state.lang;
     match &cx.state.kernel_su {
@@ -3834,237 +3825,6 @@ fn magisk_value(cx: &Ctx) -> Option<String> {
     }
 }
 
-/// The KMI KernelSU writes: one row each, the kernel's own picked first.
-pub fn kernel_su_kmi(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = long_page(cx);
-    let top = t.m.content_top;
-    let status = match &s.kernel_su {
-        Some(Ok(status)) => status,
-        Some(Err(why)) => {
-            let mut row = Row::new(l.pick(texts::kernel_su::NOT_READ));
-            row.sub = Some(why.as_str());
-            let list = widgets::list(&mut c, t, f, top, &[row]);
-            return Frame::new(t, fit(c, t, list.bottom), Vec::new(), l.pick(texts::kernel_su::KMI), top);
-        }
-        None => {
-            let y = widgets::footnote(&mut c, t, f, top, l.pick(texts::kernel_su::READING));
-            return Frame::new(t, fit(c, t, y), Vec::new(), l.pick(texts::kernel_su::KMI), top);
-        }
-    };
-    let chosen = s.kernel_su_kmi.or(status.default).unwrap_or(0);
-    let labels: Vec<String> = status.kmis.iter().map(|k| format!("Android {} · {}", k.android, k.kernel)).collect();
-    let rows: Vec<Row> = labels
-        .iter()
-        .zip(&status.kmis)
-        .enumerate()
-        .map(|(at, (label, kmi))| Row::new(label).icon(BLUE, Icon::Layers).subtitle(&kmi.target).trail(Trail::Check(at == chosen)))
-        .collect();
-    let list = widgets::list(&mut c, t, f, top, &rows);
-    let out = hits(&list.rows, &(0..status.kmis.len()).map(Action::KernelSuKmi).collect::<Vec<_>>());
-    let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::kernel_su::NOTE));
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::KMI), top)
-}
-
-/// KernelSU's kernel module: the one its KMI carries, or a `kernelsu.ko`
-/// chosen from internal storage or a USB drive.
-pub fn kernel_su_module(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = long_page(cx);
-    let top = t.m.content_top;
-    let mut out = Vec::new();
-    let current = s.kernel_su_ko.as_deref().unwrap_or_else(|| l.pick(texts::kernel_su::BUILT_IN));
-    let facts = [(l.pick(texts::kernel_su::LOCAL_MODULE), current.to_string())];
-    let mut y = widgets::info_card(&mut c, t, f, top, &facts);
-    y += t.m.dp(10.0);
-    let usb = match &s.usb_drive {
-        Some(UsbDrive::Shown) => texts::install::CHOOSE_ON_USB_DRIVE,
-        Some(UsbDrive::Unreadable(_)) => texts::usb_drive::UNREADABLE,
-        None => texts::usb_drive::WANTED,
-    };
-    // Internal storage opens with the data partition, which the decrypt
-    // page opens or tells why it does not.
-    let (storage, storage_action) = if s.data.storage_open() {
-        (texts::kernel_su::CHOOSE_KO, Action::Open(Screen::ChooseKo(Place::Storage)))
-    } else if s.data == Data::Erased {
-        (texts::data::ERASED, Action::Open(Screen::Decrypt))
-    } else {
-        (texts::decrypt::NEEDED, Action::Open(Screen::Decrypt))
-    };
-    let rows = [
-        Row::new(place_name(l, Place::Storage)).icon(BLUE, Icon::Phone).subtitle(l.pick(storage)),
-        Row::new(place_name(l, Place::UsbDrive)).icon(PURPLE, Icon::UsbDrive).subtitle(l.pick(usb)),
-        Row::new(l.pick(texts::kernel_su::BUILT_IN)).icon(BLUE, Icon::Layers).trail(Trail::Check(s.kernel_su_ko.is_none())),
-    ];
-    let list = widgets::list(&mut c, t, f, y, &rows);
-    out.extend(hits(&list.rows, &[
-        storage_action,
-        Action::Open(Screen::ChooseKo(Place::UsbDrive)),
-        Action::KernelSuModuleBuiltIn,
-    ]));
-    let y = widgets::footnote(&mut c, t, f, list.bottom, l.pick(texts::kernel_su::KO_NOTE));
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::LOCAL_MODULE), top)
-}
-
-/// KernelSU's payloads: the KMI the kernel picks first, any other the user
-/// chooses, and the swipe that writes the chosen one into the current slot.
-pub fn kernel_su(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = long_page(cx);
-    let top = t.m.content_top;
-    let mut out = Vec::new();
-    let status = match &s.kernel_su {
-        None => {
-            let y = widgets::footnote(&mut c, t, f, top, l.pick(texts::kernel_su::READING));
-            return Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::TITLE), top);
-        }
-        Some(Err(why)) => {
-            let mut row = Row::new(l.pick(texts::kernel_su::NOT_READ));
-            row.sub = Some(why.as_str());
-            let list = widgets::list(&mut c, t, f, top, &[row]);
-            return Frame::new(t, fit(c, t, list.bottom), out, l.pick(texts::kernel_su::TITLE), top);
-        }
-        Some(Ok(status)) => status,
-    };
-    let chosen = s.kernel_su_kmi.or(status.default).unwrap_or(0);
-    let picked = status.kmis.get(chosen);
-    // What runs now: the kernel's KMI, the partition the chosen module goes
-    // into, and the state of the boot image the phone starts from.
-    let magisk_on = s.magisk.as_ref().is_some_and(|m| m.as_ref().is_ok_and(|m| m.installed));
-    let patched = match status.boot {
-        Some(BootKind::KernelSu) => true,
-        Some(BootKind::Magisk) => false,
-        Some(BootKind::Stock) => false,
-        None => status.installed,
-    };
-    let boot = if patched {
-        match status.has_backup {
-            true => l.among("已修补 KernelSU · 已保存原厂备份", "已修補 KernelSU · 已儲存原廠備份", "KernelSU patched · stock backup kept").to_string(),
-            false => l.among("已修补 KernelSU", "已修補 KernelSU", "KernelSU patched").to_string(),
-        }
-    } else if matches!(status.boot, Some(BootKind::Magisk)) || magisk_on {
-        l.among("已检测到 Magisk", "已偵測到 Magisk", "Magisk detected").to_string()
-    } else {
-        l.among("原厂未修补", "原廠未修補", "Stock, unpatched").to_string()
-    };
-    let facts = [
-        (l.among("内核 KMI", "核心 KMI", "Kernel KMI"), picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string())),
-        (l.pick(texts::kernel_su::TARGET), picked.map(|k| k.target.clone()).unwrap_or_default()),
-        (l.among("启动镜像状态", "啟動映像狀態", "Boot image state"), boot),
-    ];
-    let mut y = widgets::info_card(&mut c, t, f, top, &facts);
-    y += t.m.dp(10.0);
-    // The channel the online fetch takes its release from.
-    let channel_names = ["KernelSU", "FinaSU"];
-    let channel_repos = ["tiann/KernelSU", "LyraVoid/FinaSU"];
-    let channel_rows: Vec<Row> = channel_names
-        .iter()
-        .zip(channel_repos)
-        .enumerate()
-        .map(|(at, (name, repo))| Row::new(name).subtitle(repo).trail(Trail::Check(s.kernel_su_channel == at)))
-        .collect();
-    let channel_list = widgets::list(&mut c, t, f, y, &channel_rows);
-    out.extend(hits(&channel_list.rows, &[
-        Action::PickKernelSuChannel(0),
-        Action::PickKernelSuChannel(1),
-    ]));
-    y = channel_list.bottom + t.m.card_gap;
-    let kmi_value = picked.map(|k| k.id.clone()).unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string());
-    let kmi = widgets::list(
-        &mut c,
-        t,
-        f,
-        y,
-        &[Row::new(l.pick(texts::kernel_su::KMI)).icon(BLUE, Icon::Layers).trail(Trail::Value(&kmi_value))],
-    );
-    out.extend(hits(&kmi.rows, &[Action::Open(Screen::KernelSuKmi)]));
-    y = kmi.bottom + t.m.card_gap;
-    let module_value = s
-        .kernel_su_ko
-        .as_deref()
-        .and_then(|path| Path::new(path).file_name().map(|name| name.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| l.pick(texts::kernel_su::BUILT_IN).to_string());
-    let module = widgets::list(
-        &mut c,
-        t,
-        f,
-        y,
-        &[Row::new(l.pick(texts::kernel_su::LOCAL_MODULE)).icon(BLUE, Icon::Layers).trail(Trail::Value(&module_value))],
-    );
-    out.extend(hits(&module.rows, &[Action::Open(Screen::KernelSuModule)]));
-    y = module.bottom + t.m.card_gap;
-
-    if let Some(job) = &s.kernel_su_job {
-        let (title, detail, done) = match &job.outcome {
-            None => (l.pick(texts::kernel_su::WORKING), picked.map(|k| format!("{} · {}", k.id, k.target)).unwrap_or_default(), None),
-            Some(KernelSuEnd::Failed(_)) => (l.pick(texts::kernel_su::FAILED), String::new(), Some(0.0)),
-            Some(KernelSuEnd::Installed { target, .. } | KernelSuEnd::Restored { target }) => {
-                (l.pick(texts::common::DONE), target.clone(), Some(1.0))
-            }
-        };
-        y = widgets::progress_card(&mut c, t, f, y, title, &detail, done);
-        if let Some(outcome) = &job.outcome {
-            let said = match outcome {
-                KernelSuEnd::Installed { target, backup, manager } => {
-                    let mut said = format!("{} {target} · {backup}", l.pick(texts::kernel_su::INSTALLED_TO));
-                    if !manager.is_empty() {
-                        said.push_str(&format!(" · {manager}"));
-                    }
-                    said
-                }
-                KernelSuEnd::Restored { target } => format!("{} {target}", l.pick(texts::kernel_su::RESTORED)),
-                KernelSuEnd::Failed(why) => format!("{} {why}", l.pick(texts::kernel_su::FAILED)),
-            };
-            y = widgets::footnote(&mut c, t, f, y, &said);
-        }
-        if let Some(version) = &job.fetched {
-            let said = format!("{} {version}", l.pick(texts::kernel_su::DOWNLOADED));
-            y = widgets::footnote(&mut c, t, f, y, &said);
-        }
-        if let Some(why) = &job.fallback {
-            let said = format!("{} {why}", l.pick(texts::kernel_su::FALLBACK));
-            y = widgets::footnote(&mut c, t, f, y, &said);
-        }
-        let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::NOTE));
-        return Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::TITLE), top);
-    }
-
-    let online = widgets::list(
-        &mut c,
-        t,
-        f,
-        y,
-        &[Row::new(l.pick(texts::kernel_su::ONLINE)).icon(BLUE, Icon::Globe).trail(Trail::Switch(s.kernel_su_online))],
-    );
-    out.extend(hits(&online.rows, &[Action::Toggle(Switch::KernelSuOnline)]));
-    y = online.bottom + t.m.card_gap;
-    y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::ONLINE_NOTE));
-
-    if status.has_backup || patched {
-        let restore_target = status.backup_target.as_deref().or_else(|| picked.map(|k| k.target.as_str())).unwrap_or("boot");
-        let restore_label = texts::kernel_su::restore_target(l, restore_target);
-        let restore = widgets::list(&mut c, t, f, y, &[Row::new(&restore_label).icon(BLUE, Icon::Restore)]);
-        out.extend(hits(&restore.rows, &[Action::RestoreKernelSu]));
-        y = restore.bottom + t.m.card_gap;
-    }
-
-    // A kernel that carries KernelSU itself needs no boot image written,
-    // and a second one would be one too many.
-    if status.built_in {
-        let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::kernel_su::IN_KERNEL));
-        return Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::TITLE), top);
-    }
-
-    let (label, danger) = confirm_label(Confirm::KernelSu, s);
-    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(18.0), label, danger, s.confirm);
-    out.push(Hit { rect: track, action: Action::Confirm(Confirm::KernelSu) });
-    y = track.y + track.h;
-    y = widgets::footnote(&mut c, t, f, y + t.m.dp(8.0), l.pick(texts::kernel_su::NOTE));
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::kernel_su::TITLE), top)
-}
-
-/// Magisk's boot patcher: the current slot, the target Magisk picks, and the
-/// swipe that writes it.
 pub fn magisk(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = long_page(cx);
@@ -10268,36 +10028,6 @@ pub fn choose(cx: &Ctx, place: Place) -> Frame {
     frame
 }
 
-/// A place's folders and the `.ko` modules in them, to choose one as
-/// KernelSU's kernel module.
-pub fn choose_ko(cx: &Ctx, place: Place) -> Frame {
-    let (s, l) = (cx.state, cx.state.lang);
-    let unreadable;
-    let absent = match (place, &s.usb_drive) {
-        (Place::UsbDrive, None) => Some((l.pick(texts::choose::NO_USB_DRIVE), l.pick(texts::choose::CONNECT_USB_DRIVE))),
-        (Place::UsbDrive, Some(UsbDrive::Unreadable(why))) => {
-            unreadable = texts::choose::usb_drive_format(l, why);
-            Some((l.pick(texts::usb_drive::UNREADABLE), unreadable.as_str()))
-        }
-        _ => None,
-    };
-    let empty = l.pick(texts::choose::NONE);
-    let mut frame = listing(
-        cx,
-        s.folder(Screen::ChooseKo(place)),
-        place_name(l, place),
-        place_root(place),
-        absent,
-        empty,
-        Action::ChooseKoEntry,
-        l.pick(texts::kernel_su::LOCAL_MODULE),
-        false,
-        true,
-    );
-    frame.menu = s.file_menu.filter(|kind| matches!(kind, FileMenu::Sort)).map(|kind| file_menu(cx.t, cx.f, s, kind, false));
-    frame
-}
-
 /// A folder laid out as the stock file manager lays one out: the path as
 /// capsules from `top`, held under the bar once scrolled there, then the
 /// entries in one list on the plain page, each row drawn as it scrolls into
@@ -10392,7 +10122,7 @@ fn listing(
 /// drawn as the row comes into view.
 pub fn row(screen: Screen, cx: &Ctx, i: usize, c: &mut Canvas) {
     match screen {
-        Screen::Files | Screen::Choose(_) | Screen::ChooseKo(_) => {
+        Screen::Files | Screen::Choose(_) => {
             let folder = cx.state.folder(screen);
             let entries = folder.entries.as_ref().expect("a folder listed draws its rows");
             let order = files::order(cx.state, entries);

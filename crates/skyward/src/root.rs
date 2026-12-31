@@ -1,5 +1,5 @@
-//! Writing KernelSU into the current slot: the KMI the page picked, the
-//! phone's own `ksud`, and the boot image it came with.
+//! Writing a root provider into the current slot: the KMI the Root manager
+//! chose, the provider's bootstrapper, and the boot image it came with.
 
 use anyhow::{bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
@@ -60,7 +60,6 @@ fn recorded_or_in_data(manifest: &str, folder: &str) -> bool {
 }
 
 pub enum Task {
-    InstallKernelSu { kmi: String, slot: Option<Slot>, module: Option<String> },
     InstallKernelSuLatest { kmi: String, slot: Option<Slot>, servers: Servers, module: Option<String>, channel: usize },
     RestoreKernelSu,
     InstallMagisk { slot: Option<Slot> },
@@ -70,7 +69,6 @@ pub enum Task {
 pub enum Event {
     Stage(KernelSuStage),
     Fetched(String),
-    Fallback(String),
     Ended(KernelSuEnd),
 }
 
@@ -85,7 +83,6 @@ impl Worker {
                 tell.tell(Event::Stage(stage));
             };
             let end = match task {
-                Task::InstallKernelSu { kmi, slot, module } => install(&kmi, slot, module.as_deref(), &stage),
                 Task::InstallKernelSuLatest { kmi, slot, servers, module, channel } => {
                     install_latest(
                         &kmi,
@@ -96,9 +93,6 @@ impl Worker {
                         &stage,
                         &|version| {
                             tell.tell(Event::Fetched(version));
-                        },
-                        &|why| {
-                            tell.tell(Event::Fallback(why));
                         },
                     )
                 }
@@ -378,28 +372,6 @@ fn read_magisk_version() -> Option<String> {
     detailed(semver, package_version_code("com.topjohnwu.magisk"))
 }
 
-/// The KernelSU KMI to patch with when the page has not chosen one: the
-/// last one written, or the kernel's own default.
-pub fn auto_kmi(info: &skyward_info::DeviceInfo) -> Option<String> {
-    fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST))
-        .ok()
-        .and_then(|text| field(&text, "kmi"))
-        .filter(|id| skyward_root::find(id).is_some())
-        .or_else(|| skyward_root::default(info.android.as_deref(), info.kernel.as_deref().unwrap_or_default()).map(|k| k.id.to_string()))
-}
-
-/// The module the last install wrote, when it was one the user chose:
-/// auto-patching the same kernel needs the same module, and one that has
-/// gone missing is a reason not to patch, not to fall back to another.
-pub fn auto_module() -> Result<Option<String>, String> {
-    let Ok(text) = fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)) else { return Ok(None) };
-    match field(&text, "module").as_deref() {
-        None | Some("builtin") => Ok(None),
-        Some(path) if Path::new(path).is_file() => Ok(Some(path.to_string())),
-        Some(path) => Err(format!("the KernelSU module {path} is gone")),
-    }
-}
-
 fn field(text: &str, name: &str) -> Option<String> {
     let key = format!("{name}=");
     text.lines().find_map(|line| line.trim().strip_prefix(&key).map(|v| v.trim().to_string()))
@@ -456,8 +428,7 @@ struct Payload {
     ksud: Vec<u8>,
     /// Whether the bytes in `ksud` are `ksuinit` rather than `ksud`.
     ksuinit: bool,
-    /// The manager's APK, where one was fetched; the built-in payloads do
-    /// not carry it, so it is taken from storage instead.
+    /// The manager's APK the provider's release carried.
     manager: Option<Vec<u8>>,
     /// The APK's own name, as the release wrote it: FinaSU's manager is
     /// `FinaSU_..._release.apk`, not KernelSU's.
@@ -465,23 +436,9 @@ struct Payload {
     version: String,
 }
 
-impl Payload {
-    fn embedded_for(kmi: &skyward_root::Kmi) -> Payload {
-        Payload {
-            module: kmi.module.to_vec(),
-            ksud: skyward_root::ksud().to_vec(),
-            ksuinit: false,
-            manager: None,
-            manager_name: None,
-            version: skyward_root::VERSION.to_string(),
-        }
-    }
-}
-
 /// What a root provider is, as the channel its KMI is taken from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Provider {
-    KernelSu,
     FinaSu,
     SukiSu,
 }
@@ -490,14 +447,12 @@ impl Provider {
     fn for_channel(channel: usize) -> Provider {
         match channel {
             1 => Provider::FinaSu,
-            2 => Provider::SukiSu,
-            _ => Provider::KernelSu,
+            _ => Provider::SukiSu,
         }
     }
 
     fn api(self) -> &'static str {
         match self {
-            Provider::KernelSu => "https://api.github.com/repos/tiann/KernelSU/releases/latest",
             Provider::FinaSu => "https://api.github.com/repos/LyraVoid/FinaSU/releases/latest",
             Provider::SukiSu => "https://api.github.com/repos/SukiSU-Ultra/SukiSU-Ultra/releases/latest",
         }
@@ -505,7 +460,6 @@ impl Provider {
 
     fn name(self) -> &'static str {
         match self {
-            Provider::KernelSu => "KernelSU",
             Provider::FinaSu => "FinaSU",
             Provider::SukiSu => "SukiSU Ultra",
         }
@@ -513,7 +467,6 @@ impl Provider {
 
     fn manager_packages(self) -> &'static [&'static str] {
         match self {
-            Provider::KernelSu => &["me.weishu.kernelsu"],
             Provider::FinaSu => &["me.yuki.fina"],
             Provider::SukiSu => &["com.sukisu.ultra"],
         }
@@ -524,7 +477,6 @@ impl Provider {
         n.ends_with(".apk")
             && !n.contains("spoof")
             && match self {
-                Provider::KernelSu => n.contains("kernelsu") && n.ends_with("-release.apk"),
                 Provider::FinaSu => n.contains("finasu") && n.ends_with("-release.apk") && !n.contains("bundle"),
                 Provider::SukiSu => n.contains("sukisu") && n.contains("arm64-v8a") && n.ends_with("-release.apk"),
             }
@@ -536,7 +488,7 @@ impl Provider {
             return false;
         }
         match self {
-            Provider::KernelSu | Provider::SukiSu => n == format!("lkm-aarch64-{kmi_id}_kernelsu.ko"),
+            Provider::SukiSu => n == format!("lkm-aarch64-{kmi_id}_kernelsu.ko"),
             Provider::FinaSu => n == format!("aarch64_{kmi_id}_kernelsu.ko") || n == format!("finasu-aarch64_{kmi_id}_kernelsu.ko"),
         }
     }
@@ -574,7 +526,7 @@ fn download_latest(kmi_id: &str, servers: Servers, channel: usize, stage: &dyn F
                 .context("the FinaSU release names no aarch64 ksuinit")?,
             true,
         ),
-        Provider::KernelSu | Provider::SukiSu => match named("ksud-aarch64-linux-android")
+        Provider::SukiSu => match named("ksud-aarch64-linux-android")
             .or_else(|| named("ksud-aarch64-unknown-linux-musl"))
         {
             Some(asset) => (asset, false),
@@ -632,20 +584,6 @@ fn manager_apk(name: &str) -> Option<Vec<u8>> {
     None
 }
 
-fn install(kmi_id: &str, slot: Option<Slot>, module: Option<&str>, stage: &dyn Fn(KernelSuStage)) -> KernelSuEnd {
-    install_inner(kmi_id, slot, module, stage).unwrap_or_else(|e| KernelSuEnd::Failed(format!("{e:#}")))
-}
-
-fn install_inner(kmi_id: &str, slot: Option<Slot>, module: Option<&str>, stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
-    ensure!(
-        !(writes_current_slot(slot)? && kernel_kernelsu()),
-        "this kernel already carries KernelSU built in; writing another into its boot image would put two of them on it. Only the manager APK is needed."
-    );
-    let kmi = skyward_root::find(kmi_id).with_context(|| format!("KernelSU has no KMI {kmi_id}"))?;
-    let payload = Payload::embedded_for(kmi);
-    install_with_payload(kmi, payload, slot, module, stage)
-}
-
 /// Whether the kernel running the recovery carries KernelSU itself, as a
 /// phone whose kernel was built with it does. Patching a boot image beside
 /// one would leave two KernelSUs to patch the same calls at the next start.
@@ -674,25 +612,11 @@ fn install_latest(
     module: Option<&str>,
     stage: &dyn Fn(KernelSuStage),
     fetched: &dyn Fn(String),
-    fallback: &dyn Fn(String),
 ) -> KernelSuEnd {
     let run = || -> Result<KernelSuEnd> {
-        let kmi = skyward_root::find(kmi_id).with_context(|| format!("KernelSU has no KMI {kmi_id}"))?;
-        let payload = match download_latest(kmi_id, servers, channel, stage) {
-            Ok(payload) => {
-                fetched(payload.version.clone());
-                payload
-            }
-            Err(e) => {
-                let why = format!("{e:#}");
-                if channel != 0 {
-                    return Err(e.context(format!("fetch the {} release", Provider::for_channel(channel).name())));
-                }
-                let _ = skyward_sys::kmsg(&format!("the latest KernelSU was not fetched, using the built-in one: {why}"));
-                fallback(why);
-                Payload { version: skyward_root::VERSION.to_string(), ..Payload::embedded_for(kmi) }
-            }
-        };
+        let kmi = skyward_root::find(kmi_id).with_context(|| format!("the root provider has no KMI {kmi_id}"))?;
+        let payload = download_latest(kmi_id, servers, channel, stage)?;
+        fetched(payload.version.clone());
         install_with_payload(kmi, payload, slot, module, stage)
     };
     run().unwrap_or_else(|e| KernelSuEnd::Failed(format!("{e:#}")))
@@ -707,11 +631,11 @@ fn install_with_payload(
 ) -> Result<KernelSuEnd> {
     ensure!(
         !matches!(installed_root(), Some(InstalledRoot::Magisk | InstalledRoot::APatch)),
-        "Magisk or APatch is installed; restore its boot image before installing KernelSU"
+        "Magisk or APatch is installed; restore its boot image before installing a root provider"
     );
     ensure!(Path::new(skyward_crypto::data::SDCARD).is_dir(), "internal storage is not open");
     if let Some(path) = module {
-        let bytes = fs::read(path).with_context(|| format!("read the KernelSU module {path}"))?;
+        let bytes = fs::read(path).with_context(|| format!("read the root module {path}"))?;
         ensure!(
             bytes.len() > 20
                 && bytes.starts_with(b"\x7fELF")
@@ -726,9 +650,9 @@ fn install_with_payload(
     let suffix = suffix_of(slot)?;
     let (target, partition) = target_partition(kmi, suffix)?;
     let partition_size = skyward_block::size_bytes(&partition)?;
-    fs::create_dir_all(ROOT_DIR).context("make the KernelSU backup folder")?;
+    fs::create_dir_all(ROOT_DIR).context("make the root backup folder")?;
     fs::remove_dir_all(KERNELSU_WORK).ok();
-    fs::create_dir_all(KERNELSU_WORK).context("make the temporary KernelSU folder")?;
+    fs::create_dir_all(KERNELSU_WORK).context("make the temporary root folder")?;
     stage(KernelSuStage::BackingUp);
     let (backup, sum, stock) = stock_backup(&Path::new(ROOT_DIR).join(KERNELSU_MANIFEST), &partition, target, suffix, "stock", kernelsu_patched)?;
     let patched = Path::new(KERNELSU_WORK).join("patched.img");
@@ -740,7 +664,7 @@ fn install_with_payload(
         let stock = fs::read(&backup).with_context(|| format!("read {}", backup.display()))?;
         let sha1 = skyward_ksu::sha1_hex(&stock);
         let image = skyward_ksu::patch_lkm(&stock, &payload.ksud, &payload.module, Some(&sha1))
-            .context("patch the boot image with KernelSU's LKM")?;
+            .context("patch the boot image with the root LKM")?;
         // The LKM travels inside the boot image: say so, as FinaSU's own
         // boot image patcher does.
         let image = with_ksu_config(&image, b"bundled=1")?;
@@ -763,7 +687,7 @@ fn install_with_payload(
             .arg("--kmi")
             .arg(kmi.id)
             .output()
-            .context("run KernelSU's ksud")?;
+            .context("run the root bootstrapper")?;
         ensure!(
             out.status.success(),
             "ksud failed: {}{}",
@@ -782,7 +706,7 @@ fn install_with_payload(
     let manager = match manager_bytes {
         Some(bytes) => {
             let manager_dir = Path::new(skyward_crypto::data::SDCARD).join("Download/Skyward");
-            fs::create_dir_all(&manager_dir).context("make the folder for the KernelSU manager")?;
+            fs::create_dir_all(&manager_dir).context("make the folder for the root manager")?;
             let path = manager_dir.join(&manager_name);
             write_file(&path, &bytes, 0o644)?;
             path.display().to_string()
@@ -812,7 +736,7 @@ fn install_with_payload(
         u8::from(stock),
         start.elapsed().as_secs()
     );
-    fs::write(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST), manifest).context("write the KernelSU record")?;
+    fs::write(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST), manifest).context("write the root record")?;
     fs::remove_dir_all(KERNELSU_WORK).ok();
     Ok(KernelSuEnd::Installed { target: format!("{target}{suffix}"), backup: backup.display().to_string(), manager })
 }
@@ -852,7 +776,7 @@ fn unpatch_image(stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
         let unpatch = skyward_ksu::unpatch_lkm(&raw)?;
         stage(KernelSuStage::Writing);
         let tmp = Path::new(MAGISK_WORK).join("unpatched.img");
-        fs::create_dir_all(MAGISK_WORK).context("make the temporary KernelSU folder")?;
+        fs::create_dir_all(MAGISK_WORK).context("make the temporary root folder")?;
         fs::write(&tmp, &unpatch).context("write the unpatched boot image")?;
         let len = unpatch.len() as u64;
         let mut file = File::open(&tmp)?;
@@ -861,7 +785,7 @@ fn unpatch_image(stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
         stage(KernelSuStage::Checking);
         return Ok(KernelSuEnd::Restored { target: format!("{name}{suffix}") });
     }
-    bail!("no boot image with KernelSU's LKM was found to unpatch")
+    bail!("no boot image with a root LKM was found to unpatch")
 }
 
 fn restore(stage: &dyn Fn(KernelSuStage)) -> KernelSuEnd {
@@ -876,15 +800,15 @@ fn restore_inner(stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
     if kept.is_none() {
         return unpatch_image(stage);
     }
-    let text = record.context("no KernelSU backup record")?;
-    ensure!(field(&text, "stock").as_deref() != Some("0"), "the KernelSU record's backup is not a stock image");
-    let target = field(&text, "target").context("the KernelSU record names no target")?;
+    let text = record.context("no root backup record")?;
+    ensure!(field(&text, "stock").as_deref() != Some("0"), "the root record's backup is not a stock image");
+    let target = field(&text, "target").context("the root record names no target")?;
     let slot = field(&text, "slot").unwrap_or_default();
-    let backup = PathBuf::from(field(&text, "backup").context("the KernelSU record names no backup")?);
-    ensure!(backup.is_file(), "the KernelSU backup {} is gone", backup.display());
+    let backup = PathBuf::from(field(&text, "backup").context("the root record names no backup")?);
+    ensure!(backup.is_file(), "the root backup {} is gone", backup.display());
     if let Some(want) = field(&text, "sha256") {
         let got = sha256(&backup)?;
-        ensure!(got == want, "the KernelSU backup does not read back as it was written");
+        ensure!(got == want, "the root backup does not read back as it was written");
     }
     stage(KernelSuStage::Writing);
     let partition = Path::new(skyward_block::BY_NAME).join(format!("{target}{slot}"));
@@ -907,11 +831,11 @@ fn install_magisk(slot: Option<Slot>, stage: &dyn Fn(KernelSuStage)) -> KernelSu
 fn install_magisk_inner(slot: Option<Slot>, stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
     ensure!(
         !(writes_current_slot(slot)? && kernel_kernelsu()),
-        "this kernel already carries KernelSU built in; Magisk beside it would put two roots on the same calls."
+        "this kernel already carries a built-in root; Magisk beside it would put two roots on the same calls."
     );
     ensure!(
         !matches!(installed_root(), Some(InstalledRoot::KernelSu | InstalledRoot::APatch)),
-        "KernelSU or APatch is installed; restore its boot image before installing Magisk"
+        "A root is installed; restore its boot image before installing Magisk"
     );
     ensure!(Path::new(skyward_crypto::data::SDCARD).is_dir(), "internal storage is not open");
     stage(KernelSuStage::Preparing);
