@@ -601,6 +601,32 @@ mod tests {
     }
 
     #[test]
+    fn a_built_in_provider_does_not_block_a_different_chosen_provider() {
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.built_in = true;
+        st.installed = true;
+        st.provider = Some("FinaSU".into());
+        st.unlocked = true;
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        assert!(app.confirmed(Confirm::KernelSu, 0).is_empty(), "the built-in FinaSU still blocks patching FinaSU over itself");
+        app.act(Action::PickRootProvider(2), 0);
+        let fx = app.confirmed(Confirm::KernelSu, 0);
+        assert_eq!(
+            fx,
+            vec![Effect::InstallKernelSuLatestOn {
+                kmi: "android17-6.18".into(),
+                module: None,
+                channel: 2,
+                slot: None,
+            }],
+            "a different selected provider may be written over the built-in one"
+        );
+        assert!(app.state.kernel_su_job.is_some());
+    }
+
+    #[test]
     fn the_root_status_opens_the_kernelsu_popup_with_kmi_online_and_confirm() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Root, W, H, PPD);

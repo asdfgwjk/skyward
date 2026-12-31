@@ -2408,9 +2408,11 @@ impl App {
             self.say(l.pick(texts::kernel_su::NOT_READ), now);
             return Vec::new();
         };
-        let (built_in, other_root, unlocked) = (status.built_in, status.magisk_installed, status.unlocked);
+        let selected = self.root_provider_name();
+        let built_in = status.built_in && status.current_provider(selected) == selected;
+        let (other_root, unlocked) = (status.magisk_installed, status.unlocked);
         if built_in {
-            let name = status.current_provider(self.root_provider_name()).to_string();
+            let name = status.current_provider(selected).to_string();
             let said = l.among(
                 format!("此内核已内置{name}，只需安装管理器 APK。"),
                 format!("此核心已內建{name}，只需安裝管理員 APK。"),
