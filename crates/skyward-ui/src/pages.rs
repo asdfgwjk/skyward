@@ -251,7 +251,6 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::LockOwner => lock_owner(cx),
         Screen::LockCredential => lock_credential(cx),
         Screen::Root => root(cx),
-        Screen::Magisk => magisk(cx),
         Screen::Modules => modules(cx),
         Screen::ModuleInfo => module_info(cx),
         Screen::Lsp => lsp(cx),
@@ -375,7 +374,6 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
         Confirm::InstallSystem => (confirm::INSTALL, false),
-        Confirm::Magisk => (texts::magisk::INSTALL, true),
         Confirm::Record => unreachable!("the recording slide is labelled above"),
         Confirm::AppRemove => unreachable!("the uninstall slide is labelled above"),
         Confirm::BluetoothForget => unreachable!("the Bluetooth forget slide is labelled above"),
@@ -1416,9 +1414,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     let mut pill_x = lx;
     let slot_text = i.slot.map(|slot| crate::texts::slot::named(l, slot.letter()));
     let data_text = fmt::data(l, &cx.state.data).to_string();
-    let root_text = kernel_su_value(cx)
-        .or_else(|| magisk_value(cx))
-        .unwrap_or_else(|| l.pick(crate::texts::kernel_su::NOT_INSTALLED).to_string());
+    let root_text = kernel_su_value(cx).unwrap_or_else(|| l.pick(crate::texts::kernel_su::NOT_INSTALLED).to_string());
     for (text, dot) in [
         (slot_text, accent),
         (Some(data_text), t.pal.text),
@@ -3812,77 +3808,6 @@ fn kernel_su_value(cx: &Ctx) -> Option<String> {
         Some(Ok(status)) if status.installed => Some(status.version.clone().unwrap_or_else(|| l.pick(texts::kernel_su::INSTALLED).to_string())),
         Some(Ok(_)) => Some(l.pick(texts::kernel_su::NOT_INSTALLED).to_string()),
     }
-}
-
-/// What the page says beside its Magisk entry once it has been read.
-fn magisk_value(cx: &Ctx) -> Option<String> {
-    let l = cx.state.lang;
-    match &cx.state.magisk {
-        None => None,
-        Some(Err(_)) => Some(l.pick(texts::kernel_su::NOT_READ).to_string()),
-        Some(Ok(status)) if status.installed => Some(status.version.clone().unwrap_or_else(|| l.pick(texts::kernel_su::INSTALLED).to_string())),
-        Some(Ok(_)) => Some(l.pick(texts::kernel_su::NOT_INSTALLED).to_string()),
-    }
-}
-
-pub fn magisk(cx: &Ctx) -> Frame {
-    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
-    let mut c = long_page(cx);
-    let top = t.m.content_top;
-    let mut out = Vec::new();
-    let status = match &s.magisk {
-        None => {
-            let y = widgets::footnote(&mut c, t, f, top, l.pick(texts::kernel_su::READING));
-            return Frame::new(t, fit(c, t, y), out, l.pick(texts::magisk::TITLE), top);
-        }
-        Some(Err(why)) => {
-            let mut row = Row::new(l.pick(texts::kernel_su::NOT_READ));
-            row.sub = Some(why.as_str());
-            let list = widgets::list(&mut c, t, f, top, &[row]);
-            return Frame::new(t, fit(c, t, list.bottom), out, l.pick(texts::magisk::TITLE), top);
-        }
-        Some(Ok(status)) => status,
-    };
-    let state = l.pick(if status.installed { texts::kernel_su::INSTALLED } else { texts::kernel_su::NOT_INSTALLED }).to_string();
-    let facts = [
-        (l.pick(texts::kernel_su::STATUS), state),
-        (l.pick(texts::fonts::VERSION), status.version.clone().unwrap_or_else(|| l.pick(texts::kernel_su::NONE).to_string())),
-        (l.pick(texts::kernel_su::TARGET), status.target.clone()),
-    ];
-    let mut y = widgets::info_card(&mut c, t, f, top, &facts);
-    y += t.m.dp(10.0);
-
-    if let Some(job) = &s.magisk_job {
-        let title = l.pick(texts::magisk::WORKING);
-        y = widgets::progress_card(&mut c, t, f, y, title, &status.target, None);
-        if let Some(outcome) = &job.outcome {
-            let said = match outcome {
-                KernelSuEnd::Installed { target, backup, manager } => {
-                    format!("{} {target} · {backup} · {manager}", l.pick(texts::kernel_su::INSTALLED_TO))
-                }
-                KernelSuEnd::Restored { target } => format!("{} {target}", l.pick(texts::kernel_su::RESTORED)),
-                KernelSuEnd::Failed(why) => format!("{} {why}", l.pick(texts::kernel_su::FAILED)),
-            };
-            y = widgets::footnote(&mut c, t, f, y, &said);
-        }
-        let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::magisk::NOTE));
-        return Frame::new(t, fit(c, t, y), out, l.pick(texts::magisk::TITLE), top);
-    }
-
-    if status.has_backup {
-        let restore_target = status.backup_target.as_deref().unwrap_or(&status.target);
-        let restore_label = texts::kernel_su::restore_target(l, restore_target);
-        let restore = widgets::list(&mut c, t, f, y, &[Row::new(&restore_label).icon(BLUE, Icon::Restore)]);
-        out.extend(hits(&restore.rows, &[Action::RestoreMagisk]));
-        y = restore.bottom + t.m.card_gap;
-    }
-
-    let (label, danger) = confirm_label(Confirm::Magisk, s);
-    let track = widgets::confirm(&mut c, t, f, y + t.m.dp(18.0), label, danger, s.confirm);
-    out.push(Hit { rect: track, action: Action::Confirm(Confirm::Magisk) });
-    y = track.y + track.h;
-    y = widgets::footnote(&mut c, t, f, y + t.m.dp(8.0), l.pick(texts::magisk::NOTE));
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::magisk::TITLE), top)
 }
 
 /// The name LSPosed and its modules go under, which is the same in every

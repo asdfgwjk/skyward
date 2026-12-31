@@ -5,7 +5,7 @@ use anyhow::{bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use skyward_install::{ImageKind, Ramdisk};
 use serde_json::Value;
-use skyward_ui::app::{BootKind, KernelSuEnd, KernelSuStage, KernelSuStatus, KmiRow, MagiskStatus, SlotRow};
+use skyward_ui::app::{BootKind, KernelSuEnd, KernelSuStage, KernelSuStatus, KmiRow, SlotRow};
 use skyward_net::http::{self, Servers};
 use skyward_vab::Slot;
 use std::fs::{self, File};
@@ -62,8 +62,6 @@ fn recorded_or_in_data(manifest: &str, folder: &str) -> bool {
 pub enum Task {
     InstallKernelSuLatest { kmi: String, slot: Option<Slot>, servers: Servers, module: Option<String>, channel: usize },
     RestoreKernelSu,
-    InstallMagisk { slot: Option<Slot> },
-    RestoreMagisk,
 }
 
 pub enum Event {
@@ -97,8 +95,6 @@ impl Worker {
                     )
                 }
                 Task::RestoreKernelSu => restore(&stage),
-                Task::InstallMagisk { slot } => install_magisk(slot, &stage),
-                Task::RestoreMagisk => restore_magisk(&stage),
             };
             tell.tell(Event::Ended(end));
         })?;
@@ -188,6 +184,8 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
     let has_backup = record.as_deref().is_some_and(backup_present);
     let backup_target = record.as_deref().and_then(recorded_target);
     let version = installed.then(read_version).flatten();
+    let magisk_installed = root_in_image(&MAGISK_ENTRIES, info.slot)
+        .unwrap_or_else(|| recorded_or_in_data(MAGISK_MANIFEST, "/data/adb/magisk"));
     let target = kmis.get(default.unwrap_or(0)).map(|k| k.target.as_str()).unwrap_or("boot").to_string();
     let boot = boot_kind(&target, suffix);
     let slots = if info.slot.is_some() {
@@ -209,6 +207,7 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
         built_in,
         has_backup,
         boot,
+        magisk_installed,
         backup_target,
         version,
         unlocked: info.boot.unlocked.unwrap_or(false),
@@ -306,31 +305,6 @@ fn program_version(path: &str, prefix: &str) -> Option<String> {
     Some(line.strip_prefix(prefix).unwrap_or(line).to_string())
 }
 
-/// What the phone and Magisk's APK say, read as the page opens.
-pub fn magisk_status(info: &skyward_info::DeviceInfo) -> Result<MagiskStatus, String> {
-    let suffix = info.slot.map(Slot::suffix).unwrap_or("");
-    let target = magisk_target_name(suffix).to_string();
-    let record = fs::read_to_string(Path::new(ROOT_DIR).join(MAGISK_MANIFEST)).ok();
-    let installed = root_in_image(&MAGISK_ENTRIES, info.slot)
-        .unwrap_or_else(|| recorded_or_in_data(MAGISK_MANIFEST, "/data/adb/magisk"));
-    let has_backup = record.as_deref().is_some_and(backup_present);
-    let backup_target = record.as_deref().and_then(recorded_target);
-    let version = if installed {
-        read_magisk_version().or_else(|| record.as_ref().and_then(|text| field(text, "version")))
-    } else {
-        None
-    };
-    Ok(MagiskStatus {
-        installed,
-        has_backup,
-        backup_target,
-        version,
-        unlocked: info.boot.unlocked.unwrap_or(false),
-        slot: info.slot.map(|s| s.letter().to_string()),
-        target: target.to_string(),
-    })
-}
-
 /// Which root manager is on the phone, as an install that writes boot has
 /// to know it before patching the new slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,16 +334,6 @@ pub fn installed_root() -> Option<InstalledRoot> {
         (false, false, true) => Some(InstalledRoot::APatch),
         (false, false, false) => None,
     }
-}
-
-fn read_magisk_version() -> Option<String> {
-    let semver = fs::read_to_string("/data/adb/magisk/util_functions.sh")
-        .ok()
-        .and_then(|text| field(&text, "MAGISK_VER"))
-        .map(|version| version.trim_matches(|c| c == '\'' || c == '"').to_string())
-        .or_else(|| program_version("/data/adb/magisk/magisk", ""))
-        .or_else(|| program_version("/data/adb/magisk/magisk64", ""));
-    detailed(semver, package_version_code("com.topjohnwu.magisk"))
 }
 
 fn field(text: &str, name: &str) -> Option<String> {
@@ -824,161 +788,6 @@ fn restore_inner(stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
     Ok(KernelSuEnd::Restored { target: format!("{target}{slot}") })
 }
 
-fn install_magisk(slot: Option<Slot>, stage: &dyn Fn(KernelSuStage)) -> KernelSuEnd {
-    install_magisk_inner(slot, stage).unwrap_or_else(|e| KernelSuEnd::Failed(format!("{e:#}")))
-}
-
-fn install_magisk_inner(slot: Option<Slot>, stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
-    ensure!(
-        !(writes_current_slot(slot)? && kernel_kernelsu()),
-        "this kernel already carries a built-in root; Magisk beside it would put two roots on the same calls."
-    );
-    ensure!(
-        !matches!(installed_root(), Some(InstalledRoot::KernelSu | InstalledRoot::APatch)),
-        "A root is installed; restore its boot image before installing Magisk"
-    );
-    ensure!(Path::new(skyward_crypto::data::SDCARD).is_dir(), "internal storage is not open");
-    stage(KernelSuStage::Preparing);
-    let suffix = suffix_of(slot)?;
-    let (target, partition) = magisk_target(suffix)?;
-    let partition_size = skyward_block::size_bytes(&partition)?;
-    fs::create_dir_all(ROOT_DIR).context("make the Magisk backup folder")?;
-    fs::remove_dir_all(MAGISK_WORK).ok();
-    fs::create_dir_all(MAGISK_WORK).context("make the temporary Magisk folder")?;
-    stage(KernelSuStage::BackingUp);
-    let (backup, sum, stock) = stock_backup(&Path::new(ROOT_DIR).join(MAGISK_MANIFEST), &partition, target, suffix, "magisk-stock", magisk_patched)?;
-    let apk_bytes = manager_apk(skyward_root::MAGISK_MANAGER_NAME)
-        .context("Magisk's APK is not in storage; put it at /sdcard/Skyward/Magisk.apk")?;
-    let mut zip = zip::ZipArchive::new(Cursor::new(&apk_bytes)).context("read Magisk's APK")?;
-    for (entry, name, mode) in [
-        ("lib/arm64-v8a/libmagiskboot.so", "magiskboot", 0o755),
-        ("lib/arm64-v8a/libmagisk.so", "magisk", 0o755),
-        ("lib/arm64-v8a/libmagiskinit.so", "magiskinit", 0o755),
-        ("lib/arm64-v8a/libinit-ld.so", "init-ld", 0o755),
-        ("assets/boot_patch.sh", "boot_patch.sh", 0o755),
-        ("assets/util_functions.sh", "util_functions.sh", 0o755),
-    ] {
-        extract(&mut zip, entry, &Path::new(MAGISK_WORK).join(name), mode)
-            .with_context(|| format!("take {entry} out of Magisk's APK"))?;
-    }
-    let magisk = Path::new(MAGISK_WORK).join("magisk");
-    let preinit = Command::new(&magisk)
-        .arg("--preinit-device")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    let patched = Path::new(MAGISK_WORK).join("new-boot.img");
-    stage(KernelSuStage::Patching);
-    let out = Command::new("/system/bin/sh")
-        .arg("boot_patch.sh")
-        .arg(&partition)
-        .current_dir(MAGISK_WORK)
-        .env("BOOTMODE", "true")
-        .env("OUTFD", "1")
-        .env("PATH", format!("{}:/system/bin:/system/xbin", MAGISK_WORK))
-        .env("PREINITDEVICE", &preinit)
-        .output()
-        .context("run Magisk's boot_patch.sh")?;
-    ensure!(
-        out.status.success(),
-        "Magisk's boot patch failed: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    stage(KernelSuStage::Checking);
-    let len = fs::metadata(&patched).with_context(|| format!("read {}", patched.display()))?.len();
-    ensure!(len <= partition_size, "the patched image is {len} bytes; {partition:?} holds {partition_size}");
-    let mut file = File::open(&patched).with_context(|| format!("open {}", patched.display()))?;
-    let image = skyward_install::image::open(&mut file, len).context("read the patched boot image")?;
-    ensure!(matches!(image.kind, ImageKind::Boot { .. }), "the patch did not make a boot image");
-    let manager_dir = Path::new(skyward_crypto::data::SDCARD).join("Download/Skyward");
-    fs::create_dir_all(&manager_dir).context("make the folder for the Magisk manager")?;
-    let manager = manager_dir.join(skyward_root::MAGISK_MANAGER_NAME);
-    write_file(&manager, &apk_bytes, 0o644)?;
-    stage(KernelSuStage::Writing);
-    let start = Instant::now();
-    let mut last = Instant::now();
-    skyward_install::image::flash(&mut file, len, std::slice::from_ref(&partition), &mut |_, _| {
-        if last.elapsed() >= Duration::from_millis(200) {
-            last = Instant::now();
-            stage(KernelSuStage::Writing);
-        }
-    })
-    .with_context(|| format!("write {}", partition.display()))?;
-    let manifest = format!(
-        "version={}\ntarget={}\nslot={}\nbackup={}\nmanager={}\nsha256={}\nstock={}\nwritten={}\n",
-        skyward_root::MAGISK_VERSION,
-        target,
-        suffix,
-        backup.display(),
-        manager.display(),
-        sum,
-        u8::from(stock),
-        start.elapsed().as_secs()
-    );
-    fs::write(Path::new(ROOT_DIR).join(MAGISK_MANIFEST), manifest).context("write the Magisk record")?;
-    fs::remove_dir_all(MAGISK_WORK).ok();
-    Ok(KernelSuEnd::Installed {
-        target: format!("{target}{suffix}"),
-        backup: backup.display().to_string(),
-        manager: manager.display().to_string(),
-    })
-}
-
-fn restore_magisk(stage: &dyn Fn(KernelSuStage)) -> KernelSuEnd {
-    restore_magisk_inner(stage).unwrap_or_else(|e| KernelSuEnd::Failed(format!("{e:#}")))
-}
-
-fn restore_magisk_inner(stage: &dyn Fn(KernelSuStage)) -> Result<KernelSuEnd> {
-    let text = fs::read_to_string(Path::new(ROOT_DIR).join(MAGISK_MANIFEST)).context("no Magisk backup record")?;
-    ensure!(field(&text, "stock").as_deref() != Some("0"), "the Magisk record's backup is not a stock image");
-    let target = field(&text, "target").context("the Magisk record names no target")?;
-    let slot = field(&text, "slot").unwrap_or_default();
-    let backup = PathBuf::from(field(&text, "backup").context("the Magisk record names no backup")?);
-    ensure!(backup.is_file(), "the Magisk backup {} is gone", backup.display());
-    if let Some(want) = field(&text, "sha256") {
-        let got = sha256(&backup)?;
-        ensure!(got == want, "the Magisk backup does not read back as it was written");
-    }
-    stage(KernelSuStage::Writing);
-    let partition = Path::new(skyward_block::BY_NAME).join(format!("{target}{slot}"));
-    let len = fs::metadata(&backup)?.len();
-    let mut file = File::open(&backup)?;
-    skyward_install::image::flash(&mut file, len, std::slice::from_ref(&partition), &mut |_, _| {})
-        .with_context(|| format!("write {}", partition.display()))?;
-    let mut text = text;
-    if field(&text, "restored").is_none() {
-        text.push_str("restored=1\n");
-    }
-    fs::write(Path::new(ROOT_DIR).join(MAGISK_MANIFEST), text).context("record the restored boot image")?;
-    Ok(KernelSuEnd::Restored { target: format!("{target}{slot}") })
-}
-
-fn magisk_target(suffix: &str) -> Result<(&'static str, PathBuf)> {
-    magisk_partition(suffix).with_context(|| format!("neither init_boot nor boot is here for slot {suffix:?}"))
-}
-
-fn magisk_target_name(suffix: &str) -> &'static str {
-    magisk_partition(suffix).map_or("boot", |(name, _)| name)
-}
-
-/// Magisk patches the ramdisk, so it goes where this build put one:
-/// init_boot on the phones that moved it there, boot on the ones that did
-/// not.
-fn magisk_partition(suffix: &str) -> Option<(&'static str, PathBuf)> {
-    let init_boot = Path::new(skyward_block::BY_NAME).join(format!("init_boot{suffix}"));
-    let boot = Path::new(skyward_block::BY_NAME).join(format!("boot{suffix}"));
-    if init_boot.exists() && (has_ramdisk(&init_boot).unwrap_or(false) || !boot.exists()) {
-        return Some(("init_boot", init_boot));
-    }
-    if boot.exists() {
-        return Some(("boot", boot));
-    }
-    init_boot.exists().then_some(("init_boot", init_boot))
-}
-
 fn suffix_of(slot: Option<Slot>) -> Result<&'static str> {
     match slot {
         Some(slot) => Ok(slot.suffix()),
@@ -1098,12 +907,6 @@ fn stock_backup(
 fn kernelsu_patched(partition: &Path) -> Result<bool> {
     let mut file = File::open(partition).with_context(|| format!("open {}", partition.display()))?;
     skyward_install::image::ramdisk_holds(&mut file, |name| name == "kernelsu.ko")
-}
-
-/// Whether the partition already carries Magisk's patched ramdisk.
-fn magisk_patched(partition: &Path) -> Result<bool> {
-    let mut file = File::open(partition).with_context(|| format!("open {}", partition.display()))?;
-    skyward_install::image::ramdisk_holds(&mut file, |name| name == ".backup/.magisk" || name == "overlay.d/sbin/magisk.xz")
 }
 
 fn copy_partition(partition: &Path, backup: &Path) -> Result<String> {    let size = skyward_block::size_bytes(partition)?;

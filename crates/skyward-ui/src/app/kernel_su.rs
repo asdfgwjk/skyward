@@ -46,6 +46,9 @@ pub struct KernelSuStatus {
     pub has_backup: bool,
     /// What the boot image the phone starts from holds now.
     pub boot: Option<BootKind>,
+    /// Magisk is installed beside the root providers; writing a root
+    /// provider would put two roots on the same boot.
+    pub magisk_installed: bool,
     /// The partition the record's backup came from.
     pub backup_target: Option<String>,
     pub version: Option<String>,
@@ -154,12 +157,6 @@ impl App {
         self.report(said, now);
     }
 
-    /// The phone cannot leave while Magisk is being written.
-    pub fn report_magisk_busy(&mut self, now: u64) {
-        let said = self.state.lang.pick(texts::magisk::BUSY);
-        self.report(said, now);
-    }
-
     /// The phone cannot leave while an update's snapshots are merging.
     pub fn report_merging(&mut self, now: u64) {
         let said = self.state.lang.pick(texts::update::MERGING);
@@ -205,6 +202,7 @@ mod tests {
             built_in: false,
             has_backup: false,
             boot: Some(BootKind::Stock),
+            magisk_installed: false,
             backup_target: None,
             version: None,
             unlocked: true,
@@ -365,6 +363,18 @@ mod tests {
     }
 
     #[test]
+    fn a_magisk_root_blocks_the_provider_patch() {
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.magisk_installed = true;
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        assert!(app.act(Action::RootPatch, 0).is_empty(), "a Magisk root is not patched over");
+        assert!(!app.state.root_patch_armed, "the refusal comes before arming");
+        assert!(app.state.kernel_su_job.is_none(), "no root write starts");
+    }
+
+    #[test]
     fn the_root_sheet_has_room_for_all_its_modules_and_footer() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, 1272, 2800, 3.0);
@@ -404,7 +414,6 @@ mod tests {
             .fold(0.0, f32::max);
         assert!(footer > 0.0, "the LSPosed row moved into the root manager");
         assert!(footer <= frame.canvas.h as f32, "the LSPosed row is inside the page and can be scrolled to");
-        assert!(!frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::Magisk)), "the more-root-settings section is gone");
     }
 
 }

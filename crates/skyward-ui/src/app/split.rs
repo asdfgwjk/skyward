@@ -63,7 +63,6 @@ pub(super) fn sidebar_section(screen: Screen, restore_job: bool) -> Option<Scree
         | Screen::PartWork
         | Screen::Logs
         | Screen::Root
-        | Screen::Magisk
         | Screen::Modules
         | Screen::ModuleInfo
         | Screen::Lsp

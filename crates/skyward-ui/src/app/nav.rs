@@ -294,12 +294,6 @@ impl App {
                 self.state.system_pick = None;
                 self.state.asking_delete = false;
             }
-            Screen::Magisk => {
-                if self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
-                    self.say(l.pick(texts::magisk::BUSY), now);
-                    return false;
-                }
-            }
             Screen::ModuleInfo => self.state.module_at = None,
             Screen::Files => {
                 let folder = &self.state.files;
@@ -486,8 +480,7 @@ impl App {
                     Vec::new()
                 }
             }
-            Screen::Root | Screen::Advanced => vec![Effect::ReadKernelSu, Effect::ReadMagisk, Effect::ReadModules],
-            Screen::Magisk => vec![Effect::ReadMagisk],
+            Screen::Root | Screen::Advanced => vec![Effect::ReadKernelSu, Effect::ReadModules],
             Screen::Modules => {
                 self.state.typing = false;
                 vec![Effect::ReadModules]

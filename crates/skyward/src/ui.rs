@@ -1728,8 +1728,6 @@ struct Pages<'a> {
     root_worker: Option<root::Worker>,
     /// Asking the chosen root provider's release page for its newest tag.
     root_checker: Option<root::Checker>,
-    /// Writing Magisk into the current slot.
-    magisk_worker: Option<root::Worker>,
     /// Installing a module's zip through the phone's root manager.
     modules_worker: Option<modules::Worker>,
     /// Asking the modules' update feeds whether newer versions exist.
@@ -2123,7 +2121,6 @@ impl<'a> Pages<'a> {
             skyward_updater: None,
             root_worker: None,
             root_checker: None,
-            magisk_worker: None,
             modules_worker: None,
             module_checker: None,
             app_reader: None,
@@ -2639,7 +2636,6 @@ impl<'a> Pages<'a> {
         self.skyward_told(now)?;
         self.root_told(now)?;
         self.root_checked(now);
-        self.magisk_told(now)?;
         self.modules_told(now);
         self.modules_checked(now);
         self.app_told()?;
@@ -3029,9 +3025,6 @@ impl<'a> Pages<'a> {
         if let Some(w) = &self.root_checker {
             fds.push(w.fd());
         }
-        if let Some(w) = &self.magisk_worker {
-            fds.push(w.fd());
-        }
         if let Some(w) = &self.modules_worker {
             fds.push(w.fd());
         }
@@ -3079,7 +3072,6 @@ impl<'a> Pages<'a> {
             || self.skyward_updater.is_some()
             || self.root_worker.is_some()
             || self.root_checker.is_some()
-            || self.magisk_worker.is_some()
             || self.modules_worker.is_some()
             || self.module_checker.is_some()
             || self.app_reader.is_some()
@@ -3139,7 +3131,6 @@ impl Pages<'_> {
             || self.skyward_updater.is_some()
             || self.root_worker.is_some()
             || self.root_checker.is_some()
-            || self.magisk_worker.is_some()
             || self.modules_worker.is_some()
             || self.module_checker.is_some()
             || self.systems_worker.as_ref().is_some_and(systems::Worker::busy)
@@ -3258,7 +3249,7 @@ impl Pages<'_> {
 
     /// The phone may leave once nothing else is writing.
     fn leave_when_ready(&mut self, now: u64) {
-        if self.root_worker.is_some() || self.magisk_worker.is_some() {
+        if self.root_worker.is_some() {
             self.write_leaves = true;
         } else if self.merger.is_some() {
             self.merge_leaves = true;
@@ -3310,32 +3301,6 @@ impl Pages<'_> {
         if ended {
             self.root_checker = None;
         }
-    }
-
-    /// What writing Magisk told: its page follows the stages, and its end is
-    /// read again so the page shows what is now on the phone.
-    fn magisk_told(&mut self, now: u64) -> Result<()> {
-        let told = self.magisk_worker.as_ref().map(root::Worker::events).unwrap_or_default();
-        let mut ended = false;
-        for ev in told {
-            match ev {
-                root::Event::Stage(stage) => self.app.magisk_progress(stage),
-                root::Event::Fetched(_) => {}
-                root::Event::Ended(end) => {
-                    skyward_sys::kmsg(&format!("writing Magisk ended: {end:?}"))?;
-                    self.app.magisk_ended(end, now);
-                    ended = true;
-                }
-            }
-        }
-        if ended {
-            self.magisk_worker = None;
-            self.app.set_magisk(root::magisk_status(&self.info));
-            if std::mem::take(&mut self.write_leaves) {
-                self.leave_when_ready(now);
-            }
-        }
-        Ok(())
     }
 
 /// The modules LSPosed loads, as its own configuration names them.
@@ -4949,7 +4914,6 @@ impl Pages<'_> {
             Effect::ReadKernelSu => self.app.set_kernel_su(root::status(&self.info)),
             Effect::InstallKernelSuLatestOn { kmi, module, channel, slot } => {
                 ensure!(self.root_worker.is_none(), "KernelSU is being written already");
-                ensure!(self.magisk_worker.is_none(), "Magisk is being written already");
                 ensure!(self.installer.is_none(), "an installer is running already");
                 ensure!(self.systems_worker.as_ref().is_none_or(|w| !systems::Worker::busy(w)), "the second system is being written");
                 skyward_sys::kmsg(&format!("fetching and writing the latest root provider {kmi} into slot {:?}", slot))?;
@@ -4961,28 +4925,10 @@ impl Pages<'_> {
             }
             Effect::RestoreKernelSu => {
                 ensure!(self.root_worker.is_none(), "KernelSU is being written already");
-                ensure!(self.magisk_worker.is_none(), "Magisk is being written already");
                 ensure!(self.installer.is_none(), "an installer is running already");
                 ensure!(self.systems_worker.as_ref().is_none_or(|w| !systems::Worker::busy(w)), "the second system is being written");
                 skyward_sys::kmsg("restoring the stock boot image KernelSU replaced")?;
                 self.root_worker = Some(root::Worker::start(root::Task::RestoreKernelSu)?);
-            }
-            Effect::ReadMagisk => self.app.set_magisk(root::magisk_status(&self.info)),
-            Effect::InstallMagisk => {
-                ensure!(self.magisk_worker.is_none(), "Magisk is being written already");
-                ensure!(self.root_worker.is_none(), "KernelSU is being written already");
-                ensure!(self.installer.is_none(), "an installer is running already");
-                ensure!(self.systems_worker.as_ref().is_none_or(|w| !systems::Worker::busy(w)), "the second system is being written");
-                skyward_sys::kmsg("writing Magisk into the current slot")?;
-                self.magisk_worker = Some(root::Worker::start(root::Task::InstallMagisk { slot: None })?);
-            }
-            Effect::RestoreMagisk => {
-                ensure!(self.magisk_worker.is_none(), "Magisk is being written already");
-                ensure!(self.root_worker.is_none(), "KernelSU is being written already");
-                ensure!(self.installer.is_none(), "an installer is running already");
-                ensure!(self.systems_worker.as_ref().is_none_or(|w| !systems::Worker::busy(w)), "the second system is being written");
-                skyward_sys::kmsg("restoring the stock boot image Magisk replaced")?;
-                self.magisk_worker = Some(root::Worker::start(root::Task::RestoreMagisk)?);
             }
             Effect::ReadLsp => match Self::read_lsp() {
                 Ok(modules) => self.app.lsp_read(modules),

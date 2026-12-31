@@ -154,10 +154,6 @@ impl App {
                     self.state.browser.menu = false;
                 }
                 match s {
-                    Screen::Magisk => {
-                        self.state.magisk = None;
-                        self.state.magisk_job = None;
-                    }
                     Screen::Modules => {
                         self.state.modules = None;
                         self.state.module_at = None;
@@ -882,16 +878,6 @@ impl App {
                     return vec![Effect::RestoreKernelSu];
                 }
             }
-            Action::RestoreMagisk => {
-                if self.state.data != Data::Open {
-                    self.say(l.pick(texts::kernel_su::NO_DATA), now);
-                } else if self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
-                    self.say(l.pick(texts::kernel_su::BUSY), now);
-                } else {
-                    self.magisk_started();
-                    return vec![Effect::RestoreMagisk];
-                }
-            }
             Action::ModuleOpen(at) => {
                 if self.state.modules.as_ref().is_some_and(|r| r.as_ref().is_ok_and(|list| at < list.len())) {
                     self.open_module(at);
@@ -1031,18 +1017,13 @@ impl App {
                     self.say(l.pick(texts::kernel_su::NOT_READ), now);
                     return Vec::new();
                 };
-                let other_root = self.state.magisk.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.installed));
-                let other_busy = self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none());
+                let other_root = status.magisk_installed;
                 if status.built_in {
                     self.say(l.pick(texts::kernel_su::IN_KERNEL), now);
                     return Vec::new();
                 }
                 if other_root {
                     self.say(l.pick(texts::root::OTHER_ROOT), now);
-                    return Vec::new();
-                }
-                if other_busy {
-                    self.say(l.pick(texts::magisk::BUSY), now);
                     return Vec::new();
                 }
                 if !status.unlocked {
@@ -2602,10 +2583,6 @@ impl App {
             self.report_kernel_su_busy(now);
             return true;
         }
-        if self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
-            self.report_magisk_busy(now);
-            return true;
-        }
         false
     }
 
@@ -2822,25 +2799,6 @@ impl App {
                     fx.push(Effect::InstallSystem { size: choice.sizes[choice.size] });
                     self.state.install = Install::Systeming { name: choice.name.clone(), stage: None };
                     self.refresh();
-                }
-            }
-            Confirm::Magisk => {
-                let unlocked = self.state.magisk.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.unlocked));
-                let other = self.state.kernel_su.as_ref().is_some_and(|s| s.as_ref().is_ok_and(|s| s.installed));
-                let other_busy = self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none());
-                if other {
-                    self.say(l.pick(texts::root::OTHER_ROOT), now);
-                } else if other_busy {
-                    self.say(l.pick(texts::kernel_su::BUSY), now);
-                } else if !unlocked {
-                    self.say(l.pick(texts::kernel_su::LOCKED), now);
-                } else if self.state.data != Data::Open {
-                    self.say(l.pick(texts::kernel_su::NO_DATA), now);
-                } else if self.state.magisk_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
-                    self.say(l.pick(texts::magisk::BUSY), now);
-                } else {
-                    self.magisk_started();
-                    fx.push(Effect::InstallMagisk);
                 }
             }
         }

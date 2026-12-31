@@ -319,8 +319,8 @@ pub struct State {
     /// Whether the keyboard writes Chinese: the pinyin typed is offered as
     /// words, and the one chosen is written.
     pub chinese: bool,
-    /// What the phone runs and KernelSU's payloads offer, as its page last
-    /// read them, or why they could not be read.
+    /// What the phone runs and the root providers' payloads offer, as the
+    /// Root manager last read them, or why they could not be read.
     pub kernel_su: Option<Result<KernelSuStatus, String>>,
     /// Which provider the Root manager patches with: 1 FinaSU, 2 SukiSU
     /// Ultra.  The installed manager chooses one of them when it is known.
@@ -331,11 +331,6 @@ pub struct State {
     pub root_patch_armed: bool,
     /// Writing KernelSU, or how it last ended.
     pub kernel_su_job: Option<KernelSuJob>,
-    /// What the phone runs and Magisk's payloads say, as its page last read
-    /// them, or why they could not be read.
-    pub magisk: Option<Result<MagiskStatus, String>>,
-    /// Writing Magisk, or how it last ended.
-    pub magisk_job: Option<KernelSuJob>,
     /// The browser's saved addresses, newest first.
     pub browser_bookmarks: Vec<String>,
     /// The browser's visited addresses, newest first.
@@ -710,8 +705,6 @@ impl Default for State {
             root_slot: None,
             root_patch_armed: false,
             kernel_su_job: None,
-            magisk: None,
-            magisk_job: None,
             browser_bookmarks: Vec::new(),
             browser_history: Vec::new(),
             browser_zoom_percent: 100,

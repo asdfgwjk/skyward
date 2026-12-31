@@ -1353,7 +1353,6 @@ mod tests {
             Screen::Tiles,
             Screen::Lock,
             Screen::Root,
-            Screen::Magisk,
             Screen::Modules,
             Screen::ModuleInfo,
             Screen::Reboot,

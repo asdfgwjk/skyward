@@ -62,7 +62,6 @@ mod keys;
 mod lock_slide;
 mod manager_install;
 mod lsp;
-mod magisk;
 mod manager;
 mod modules;
 mod mount;
@@ -107,7 +106,6 @@ pub use filesystem::*;
 pub use frame::*;
 pub use install::*;
 pub use kernel_su::*;
-pub use magisk::*;
 pub use manager::*;
 pub use modules::*;
 pub use mount::*;
@@ -208,8 +206,6 @@ pub enum Screen {
     LockCredential,
     /// The root the phone runs, and the provider that can patch its boot.
     Root,
-    /// Magisk's page: what the phone runs, and the swipe that writes it.
-    Magisk,
     /// The modules the phone's root manager keeps in its data partition.
     Modules,
     /// One module, and what to do with it.
@@ -440,8 +436,6 @@ pub enum Confirm {
     RemoveSystem,
     /// Install the system the installer holds with the room chosen.
     InstallSystem,
-    /// Write Magisk into the current slot.
-    Magisk,
     /// Take the application the app page shows away.
     AppRemove,
     /// Forget the Bluetooth device whose page is open.
@@ -936,9 +930,6 @@ pub enum Action {
     RootManagerInstall,
     /// Remove the installed root manager app on the next Android boot.
     RootManagerRemove,
-    /// Write the stock boot image back where Magisk's record says it came
-    /// from.
-    RestoreMagisk,
     /// Open the module at this place in the list.
     ModuleOpen(usize),
     /// Turn the module at this place on or off.
@@ -1164,13 +1155,6 @@ pub enum Effect {
     ReadKernelSu,
     /// Write the stock boot image KernelSU replaced back.
     RestoreKernelSu,
-    /// Read what the phone runs and Magisk's payloads say, as its page
-    /// opens, telling it with [`App::set_magisk`].
-    ReadMagisk,
-    /// Write Magisk into the current slot.
-    InstallMagisk,
-    /// Write the stock boot image Magisk replaced back.
-    RestoreMagisk,
     /// Read the modules the phone's root manager keeps, telling them with
     /// [`App::set_modules`].
     ReadModules,
