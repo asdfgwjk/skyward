@@ -138,7 +138,7 @@ impl Ramdisk {
         match fmt {
             Compression::Lz4Legacy => Ok(lz4_legacy(&cpio)),
             Compression::Gzip => {
-                let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+                let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
                 encoder.write_all(&cpio).context("gzip encode")?;
                 encoder.finish().context("gzip finish")
             }
@@ -444,6 +444,16 @@ mod tests {
         assert_eq!((bin.mode, bin.data.as_slice()), (S_IFREG | 0o750, b"binary".as_slice()));
         assert_eq!(back.find("dev/console").unwrap().rdev, (5, 1));
         assert!(rd.add("system/bin/recovery", 0o644, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn gzip_ramdisk_round_trips() {
+        let mut rd = Ramdisk { entries: Vec::new() };
+        rd.add("system/bin/recovery", 0o750, b"binary".repeat(1000)).unwrap();
+        let packed = rd.encode_in_process(Compression::Gzip).unwrap();
+        assert_eq!(&packed[..2], [0x1f, 0x8b], "the gzip framing");
+        let back = Ramdisk::decode(&packed).unwrap();
+        assert_eq!(back.find("system/bin/recovery").unwrap().data, b"binary".repeat(1000));
     }
 
     /// What the reference `lz4` tool unpacks `packed` to.

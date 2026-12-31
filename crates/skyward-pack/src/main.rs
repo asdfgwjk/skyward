@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 mod avb;
 mod described;
 
-use skyward_bootimg::{BootImage, Ramdisk};
+use skyward_bootimg::{BootImage, Compression, Ramdisk};
 
 /// Builds Skyward recovery images from a device's own stock images.
 #[derive(Parser)]
@@ -286,7 +286,10 @@ fn main() -> Result<()> {
                 props.extend_from_slice(b"\nro.secure=0\nro.adb.secure=0\nro.debuggable=1\nro.ota.allow_downgrade=true\n");
                 rd.replace(paths::PROP_DEFAULT, props)?;
             }
-            img.ramdisk = rd.encode()?;
+            // Gzip compresses this ramdisk much better than LZ4.  GKI
+            // kernels decompress gzip ramdisks (gzip is the kernel's
+            // baseline format; LZ4 is layered on beside it).
+            img.ramdisk = rd.encode_in_process(Compression::Gzip)?;
             let bytes = img.to_bytes()?;
             // The bootloader holds the rollback index of each partition
             // against the one stored on the phone: the stock recovery set
