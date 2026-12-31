@@ -46,6 +46,18 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Whether this message is the page's input method taking or losing
+    /// focus.  The show message carries the input purpose in its value,
+    /// which is zero for a free-form field, so it must not be read as a
+    /// boolean.
+    pub fn keyboard_visible(self) -> Option<bool> {
+        match self {
+            Self::KeyboardShow => Some(true),
+            Self::KeyboardHide => Some(false),
+            _ => None,
+        }
+    }
+
     pub fn from_u32(v: u32) -> Option<Self> {
         Some(match v {
             1 => Self::Open,
@@ -200,6 +212,13 @@ mod tests {
         assert_eq!(normalize_address("javascript:alert(1)"), None);
         assert_eq!(normalize_address("file:///etc/passwd"), None);
         assert_eq!(normalize_address("https://user@example.com"), None);
+    }
+
+    #[test]
+    fn a_free_form_keyboard_focus_still_shows_the_keyboard() {
+        assert_eq!(Kind::KeyboardShow.keyboard_visible(), Some(true));
+        assert_eq!(Kind::KeyboardHide.keyboard_visible(), Some(false));
+        assert_eq!(Kind::Status.keyboard_visible(), None);
     }
 
     #[test]

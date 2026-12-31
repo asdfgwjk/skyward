@@ -4450,19 +4450,20 @@ fn lock_gesture(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang,
 
 fn lock_preview(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang, top: f32) -> f32 {
     let m = &t.m;
-    // Let the preview itself extend through the gap below it, so the
-    // arrowed white row is filled without adding a background card.
-    let (pw, ph) = (m.dp(152.0), m.dp(300.0) + m.card_gap);
+    let (pw, ph) = (m.dp(152.0), m.dp(300.0));
     let (px_w, px_h) = (pw.round() as u32, ph.round() as u32);
     let scale = px_w as f32 / m.w as f32;
     let mut pv = Canvas::new(px_w, px_h);
     lock_backdrop(&mut pv, t, s, px_w, px_h, scale);
     lock_face(&mut pv, t, f, s, l, px_w, px_h, scale, false);
     let _ = lock_gesture(&mut pv, t, f, s, l, px_w, px_h, scale, true);
+    // Fill only the gap below the preview, not the row around it: the
+    // controls keep the sizes and positions they had in the reference.
+    c.fill_rect(m.margin, top + ph, m.w as f32 - m.margin * 2.0, m.card_gap, t.pal.track);
     let x = (m.w as f32 - pw) / 2.0;
     c.shadow_round_rect(x, top + m.dp(6.0), pw, ph, m.dp(22.0), m.dp(8.0), Rgba::rgb(0, 0, 0).with_alpha(38));
     c.paint_picture_round_in(&pv, x, top, pw, ph, m.dp(22.0));
-    top + ph
+    top + ph + m.card_gap
 }
 
 /// The lock screen: the time and the date, what the battery is doing, and a
@@ -4899,9 +4900,9 @@ pub fn lock_settings(cx: &Ctx) -> Frame {
     let engine = l.among("主题引擎", "主題引擎", "Theme engine");
     let engine_px = m.sub_px * 1.05;
     let engine_w = c.text_width(&f.heading, engine, engine_px) + m.dp(46.0);
-    // Make the small pill itself extend through the gap below it, so the
-    // arrowed white row is filled without adding a background card.
-    let engine_h = m.dp(40.0) + m.card_gap;
+    let engine_h = m.dp(40.0);
+    // Fill only the gap below the pill, not the row around it.
+    c.fill_rect(m.margin, y + engine_h, m.w as f32 - m.margin * 2.0, m.card_gap, t.pal.track);
     let engine_x = m.w as f32 - m.margin - engine_w;
     c.shadow_round_rect(engine_x, y + m.dp(3.0), engine_w, engine_h, engine_h / 2.0, m.dp(6.0), Rgba::rgb(0, 0, 0).with_alpha(22));
     c.fill_round_rect(engine_x, y, engine_w, engine_h, engine_h / 2.0, t.pal.card);
@@ -4910,7 +4911,7 @@ pub fn lock_settings(cx: &Ctx) -> Frame {
     c.line(cx0, cy0, cx0 + m.dp(3.0), cy0 + m.dp(6.0), m.dp(2.0), t.pal.accent);
     c.text_vc(&f.heading, engine, engine_x + m.dp(29.0), cy0, engine_px, t.pal.accent, None);
     out.push(Hit { rect: Rect::new(engine_x, y, engine_w, engine_h), action: Action::Open(Screen::Theme) });
-    y += engine_h;
+    y += engine_h + m.card_gap;
 
     y = lock_preview(&mut c, t, f, s, l, y);
 

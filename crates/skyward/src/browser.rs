@@ -62,7 +62,7 @@ button{{flex:none;font-size:4.2vw;padding:3.5vw 6vw;border:0;border-radius:999px
 p{{color:#888;font-size:3.4vw;margin-top:6vw;line-height:1.6}}\
 </style></head><body><h1>Skyward 浏览器</h1>\
 <form action=\"{search_action}\" method=get>\
-<input name=wd type=search placeholder=\"搜索或输入网址\" autocomplete=off>\
+<input name=wd type=search inputmode=search placeholder=\"搜索或输入网址\" autocomplete=off>\
 <button type=submit>搜索</button></form>\
 <div class=grid>{tiles}</div>\
 <p>点上方地址栏可输入任意网址；底部边缘上滑退出浏览器。</p>\
@@ -453,11 +453,8 @@ fn handle_worker_msg(msg: &Message, tell: &worker::Teller<Event>) -> Result<()> 
                 });
             }
         }
-        Some(Kind::KeyboardShow) => {
-            tell.tell(Event::Keyboard(msg.value > 0));
-        }
-        Some(Kind::KeyboardHide) => {
-            tell.tell(Event::Keyboard(false));
+        Some(kind) if let Some(show) = kind.keyboard_visible() => {
+            tell.tell(Event::Keyboard(show));
         }
         Some(Kind::DownloadStarted) => {
             tell.tell(Event::DownloadStarted {
