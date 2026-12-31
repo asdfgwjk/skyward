@@ -43,6 +43,15 @@ pub struct ApkMeta {
     pub icon: Option<AppIcon>,
 }
 
+/// The literal `versionName` the APK's manifest declares.
+pub fn apk_version_name(apk: &Path) -> Option<String> {
+    let file = File::open(apk).ok()?;
+    let mut zip = ZipArchive::new(file).ok()?;
+    let manifest = zip_bytes(&mut zip, "AndroidManifest.xml")?;
+    let root = parse_axml(&manifest)?;
+    root.string("versionName").map(str::to_string)
+}
+
 /// Read the name and icon the APK at `apk` declares, opening and parsing it
 /// once for both.
 pub fn read_apk(apk: &Path) -> ApkMeta {

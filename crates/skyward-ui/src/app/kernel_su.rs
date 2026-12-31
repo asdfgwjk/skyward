@@ -128,14 +128,22 @@ impl KernelSuStage {
 }
 
 impl App {
-    /// What the phone and KernelSU's payloads say, read as the page opens.
+    /// What the phone and KernelSU's payloads say, when a job updates it.
     pub fn set_kernel_su(&mut self, status: Result<KernelSuStatus, String>) {
+        self.apply_kernel_su(status, false);
+    }
+
+    /// What the phone says when the Root page opens.  The picker returns to
+    /// the installed manager, so the next patch method starts in step with
+    /// the Root that is actually on the phone.
+    pub fn set_kernel_su_opening(&mut self, status: Result<KernelSuStatus, String>) {
+        self.apply_kernel_su(status, true);
+    }
+
+    fn apply_kernel_su(&mut self, status: Result<KernelSuStatus, String>, opening: bool) {
         let first_read = !matches!(self.state.kernel_su, Some(Ok(_)));
         if let Ok(s) = &status {
-            if first_read {
-                // The picker starts at the manager that is actually installed,
-                // so the status card and the patch choice agree.  A choice
-                // made afterwards is kept when the status is read again.
+            if opening || first_read {
                 match s.provider.as_deref() {
                     Some("FinaSU") => self.state.root_provider = 1,
                     Some("SukiSU Ultra") => self.state.root_provider = 2,
@@ -461,6 +469,26 @@ mod tests {
         assert_eq!(app.state.root_provider, 1, "a later status read does not take the user's choice away");
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(2)), "the other provider remains selectable");
+    }
+
+    #[test]
+    fn opening_the_root_page_returns_the_picker_to_the_installed_manager() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.managers[0].installed = true;
+        st.provider = Some("FinaSU".into());
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        app.act(Action::PickRootProvider(2), 0);
+        assert_eq!(app.state.root_provider, 2, "a choice is free");
+        let mut st = status();
+        st.managers[0].installed = true;
+        st.provider = Some("FinaSU".into());
+        app.set_kernel_su_opening(Ok(st));
+        assert_eq!(app.state.root_provider, 1, "opening the page returns to the installed FinaSU");
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(2)), "SukiSU Ultra is still offered");
     }
 
     #[test]

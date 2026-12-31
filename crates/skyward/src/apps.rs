@@ -46,6 +46,52 @@ fn apk_file(dir: &Path) -> Option<PathBuf> {
     best.map(|(_, path)| path)
 }
 
+/// The package folders the phone's own applications live in, below
+/// `/data/app`.  A `~~` folder holds the package folders that are current.
+fn data_app_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/data/app") {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            // A folder beginning `~~` holds the package folders the
+            // phone runs, rather than being one app itself.
+            if name.starts_with("~~") {
+                let Ok(inner) = std::fs::read_dir(&path) else { continue };
+                for child in inner.flatten() {
+                    let child_path = child.path();
+                    let child_name = child.file_name().to_string_lossy().to_string();
+                    if child_path.is_dir() && !child_name.starts_with('.') {
+                        dirs.push(child_path);
+                    }
+                }
+            } else {
+                dirs.push(path);
+            }
+        }
+    }
+    dirs
+}
+
+/// The APK of an application in the data partition, by its package name.
+pub fn apk_for_package(package: &str) -> Option<PathBuf> {
+    for path in data_app_dirs() {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if name.split('-').next() == Some(package) {
+            if let Some(apk) = apk_file(&path) {
+                return Some(apk);
+            }
+        }
+    }
+    None
+}
+
 /// The `package` of the APK's `AndroidManifest.xml`, read from the binary
 /// XML the build left in it.
 fn manifest_package(apk: &Path) -> Option<String> {
@@ -209,34 +255,7 @@ pub fn read(system: bool) -> Result<Vec<AppEntry>> {
             }
         }
     } else {
-        let mut dirs = Vec::new();
-        if let Ok(entries) = std::fs::read_dir("/data/app") {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !path.is_dir() {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with('.') {
-                    continue;
-                }
-                // A folder beginning `~~` holds the package folders the
-                // phone runs, rather than being one app itself.
-                if name.starts_with("~~") {
-                    let Ok(inner) = std::fs::read_dir(&path) else { continue };
-                    for child in inner.flatten() {
-                        let child_path = child.path();
-                        let child_name = child.file_name().to_string_lossy().to_string();
-                        if child_path.is_dir() && !child_name.starts_with('.') {
-                            dirs.push(child_path);
-                        }
-                    }
-                } else {
-                    dirs.push(path);
-                }
-            }
-        }
-        for path in dirs {
+        for path in data_app_dirs() {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let Some(apk) = apk_file(&path) else { continue };
             let fallback = name.split('-').next().unwrap_or(&name).to_string();

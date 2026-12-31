@@ -194,7 +194,8 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
             .unwrap_or_else(|| recorded_or_in_data(KERNELSU_MANIFEST, "/data/adb/ksu"));
     let has_backup = record.as_deref().is_some_and(backup_present);
     let backup_target = record.as_deref().and_then(recorded_target);
-    let version = installed.then(read_version).flatten();
+    let provider = installed_provider();
+    let version = installed.then(|| read_version(provider.as_deref())).flatten();
     let magisk_installed = root_in_image(&MAGISK_ENTRIES, info.slot)
         .unwrap_or_else(|| recorded_or_in_data(MAGISK_MANIFEST, "/data/adb/magisk"));
     let target = kmis.get(default.unwrap_or(0)).map(|k| k.target.as_str()).unwrap_or("boot").to_string();
@@ -211,7 +212,6 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
     } else {
         Vec::new()
     };
-    let provider = installed_provider();
     let manager = record.as_ref().and_then(|text| field(text, "manager")).filter(|path| !path.is_empty());
     let managers = [Provider::FinaSu, Provider::SukiSu]
         .into_iter()
@@ -264,19 +264,51 @@ fn boot_kind(target: &str, suffix: &str) -> Option<BootKind> {
     })
 }
 
-fn read_version() -> Option<String> {
+fn read_version(provider: Option<&str>) -> Option<String> {
     let direct = fs::read_to_string("/data/adb/ksu/version").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    let semver = direct
+    let current = provider.and_then(|name| match name {
+        "FinaSU" => Some(Provider::FinaSu),
+        "SukiSU Ultra" => Some(Provider::SukiSu),
+        _ => None,
+    });
+    // The manager's own APK names its version.  /data/adb/ksu/version can be
+    // left behind by an older userspace: the installed FinaSU manager may be
+    // v2.2.3 while that file still says 2.2.2.  Prefer the APK, keeping the
+    // kernel uapi marker from the file.
+    let manager = current.and_then(|provider| {
+        provider.manager_packages().iter().find_map(|package| {
+            let apk = crate::apps::apk_for_package(package)?;
+            skyward_ui::appicon::apk_version_name(&apk)
+        })
+    });
+    let root = direct
         .or_else(|| program_version("/data/adb/ksud", "ksud "))
         .or_else(|| program_version("/data/adb/ksu/bin/ksud", "ksud "))
         .or_else(|| fs::read_to_string(Path::new(ROOT_DIR).join(KERNELSU_MANIFEST)).ok().and_then(|text| field(&text, "version")));
-    let code = [
-        "me.yuki.fina",
-        "com.sukisu.ultra",
-    ]
-    .iter()
-    .find_map(|package| package_version_code(package));
+    let semver = installed_version(manager.as_deref(), root.as_deref());
+    let code = current
+        .and_then(|provider| provider.manager_packages().iter().find_map(|package| package_version_code(package)))
+        .or_else(|| ["me.yuki.fina", "com.sukisu.ultra"].iter().find_map(|package| package_version_code(package)));
     detailed(semver, code)
+}
+
+/// The manager's version, with the kernel uapi marker the userspace file
+/// still carries.  When no manager APK names a version, keep the old string.
+fn installed_version(manager: Option<&str>, root: Option<&str>) -> Option<String> {
+    let Some(manager) = manager.map(str::trim).filter(|version| !version.is_empty()) else {
+        return root.map(str::to_string);
+    };
+    Some(match root.and_then(uapi_suffix) {
+        Some(uapi) => format!("{manager} {uapi}"),
+        None => manager.to_string(),
+    })
+}
+
+fn uapi_suffix(text: &str) -> Option<String> {
+    let start = text.find("(uapi:")?;
+    let rest = &text[start..];
+    let end = rest.find(')')?;
+    Some(rest[..=end].to_string())
 }
 
 /// The known root manager installed in Android, by the package its manager
@@ -1068,4 +1100,17 @@ fn write_file(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     file.sync_all()?;
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).with_context(|| format!("set the permissions of {}", path.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_manager_apk_version_wins_over_a_stale_userspace_file() {
+        assert_eq!(installed_version(Some("v2.2.3"), Some("2.2.2 (uapi: 7)")).as_deref(), Some("v2.2.3 (uapi: 7)"), "the installed manager is v2.2.3");
+        assert_eq!(installed_version(Some("v2.2.3"), None).as_deref(), Some("v2.2.3"), "without a userspace marker the manager version stands alone");
+        assert_eq!(installed_version(None, Some("2.2.2 (uapi: 7)")).as_deref(), Some("2.2.2 (uapi: 7)"), "no manager APK keeps what the root reports");
+        assert_eq!(uapi_suffix("2.2.2 (uapi: 7)").as_deref(), Some("(uapi: 7)"));
+    }
 }

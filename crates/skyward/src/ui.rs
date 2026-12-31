@@ -4839,7 +4839,7 @@ impl Pages<'_> {
             Effect::ReadDir(folder) => list(&mut self.app, folder)?,
             Effect::ReadPlace(place, folder) => list_place(&mut self.app, place, folder)?,
             Effect::ReadKoPlace(place, folder) => list_ko_place(&mut self.app, place, folder)?,
-            Effect::ReadKernelSu => self.app.set_kernel_su(root::status(&self.info)),
+            Effect::ReadKernelSu => self.app.set_kernel_su_opening(root::status(&self.info)),
             Effect::InstallKernelSu { kmi, module, slot } => {
                 ensure!(self.root_worker.is_none(), "KernelSU is being written already");
                 ensure!(self.installer.is_none(), "an installer is running already");
