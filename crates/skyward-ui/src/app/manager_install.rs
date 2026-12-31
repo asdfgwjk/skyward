@@ -122,6 +122,13 @@ fn stage_at(adb_root: &Path, apk: &Path, package: &str, size: u64, remove: bool)
     Ok(())
 }
 
+/// Remove the manager app with this package when Android next boots.  No
+/// saved APK is needed: the package the selected provider's manager row
+/// names is enough.
+pub(super) fn stage_remove(package: &str) -> Result<(), String> {
+    stage_at(Path::new("/data/adb"), Path::new("/data/media/0/manager-remove.apk"), package, 0, true)
+}
+
 /// Install or remove the manager app represented by the saved APK when
 /// Android next boots.  The APK's own manifest names its package.
 pub(super) fn stage(apk: &str, remove: bool) -> Result<(), String> {

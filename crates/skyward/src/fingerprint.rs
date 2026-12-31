@@ -196,10 +196,22 @@ impl Watcher {
                     self.fail(app, FingerprintError::Stopped);
                 }
             }
-            "no_enrollment" => self.fail(app, FingerprintError::NoEnrollment),
-            "lockout" => self.fail(app, FingerprintError::Lockout),
-            "unsupported" => self.fail(app, FingerprintError::Unsupported),
-            "error" => self.fail(app, FingerprintError::Stopped),
+            "no_enrollment" => {
+                let _ = skyward_sys::kmsg("fingerprint: no Android fingerprint is enrolled");
+                self.fail(app, FingerprintError::NoEnrollment);
+            }
+            "lockout" => {
+                let _ = skyward_sys::kmsg("fingerprint: sensor is locked out");
+                self.fail(app, FingerprintError::Lockout);
+            }
+            "unsupported" => {
+                let _ = skyward_sys::kmsg("fingerprint: sensor is unsupported");
+                self.fail(app, FingerprintError::Unsupported);
+            }
+            "error" => {
+                let _ = skyward_sys::kmsg(&format!("fingerprint: {}", value.get("message").and_then(Value::as_str).unwrap_or("authentication error")));
+                self.fail(app, FingerprintError::Stopped);
+            }
             _ => {}
         }
     }
@@ -241,6 +253,11 @@ impl Watcher {
     }
 
     fn close(&mut self) {
+        // Dropping the child handle without clearing it made every later
+        // wake see the same exit status again: the helper was never
+        // retried, and the kernel log filled with that one exit.  Take the
+        // exited child out here so the next sync can start another.
+        self.child = None;
         self.stdin = None;
         self.stdout = None;
         self.pending.clear();

@@ -185,6 +185,10 @@ pub struct State {
     /// The folder the file manager was in before the OTG page borrowed it,
     /// to go back to.
     pub files_before_usb: Option<String>,
+    /// The folder of internal storage a kernel module to write is chosen in.
+    pub ko_storage: Folder,
+    /// The folder of the USB drive a kernel module to write is chosen in.
+    pub ko_drive: Folder,
     /// The images kept of the partitions, the one chosen, and the one being
     /// written back.
     pub image_copies: Option<Result<Vec<ImageCopy>, String>>,
@@ -306,6 +310,14 @@ pub struct State {
     /// What the phone runs and the root providers' payloads offer, as the
     /// Root manager last read them, or why they could not be read.
     pub kernel_su: Option<Result<KernelSuStatus, String>>,
+    /// The KMI chosen to write, by its place in the list.
+    pub kernel_su_kmi: Option<usize>,
+    /// A local `.ko` chosen instead of the built-in module, by its path.
+    pub kernel_su_ko: Option<String>,
+    /// Whether the online latest release is fetched for the next write.
+    pub kernel_su_online: bool,
+    /// A manager APK is being downloaded for the next Android boot.
+    pub root_manager_fetching: bool,
     /// Which provider the Root manager patches with: 1 FinaSU, 2 SukiSU
     /// Ultra.  The installed manager chooses one of them when it is known.
     pub root_provider: usize,
@@ -625,6 +637,8 @@ impl Default for State {
             search_pick: None,
             modules_search: String::new(),
             files_before_usb: None,
+            ko_storage: Folder::new(""),
+            ko_drive: Folder::new(""),
             image_copies: None,
             image_pick: None,
             image_restore: None,
@@ -680,6 +694,10 @@ impl Default for State {
             chinese: false,
             card_opacity: 1.0,
             kernel_su: None,
+            kernel_su_kmi: None,
+            kernel_su_ko: None,
+            kernel_su_online: true,
+            root_manager_fetching: false,
             root_provider: 1,
             root_slot: None,
             root_patch_armed: false,
@@ -885,6 +903,8 @@ impl State {
             Screen::Files => &self.files,
             Screen::Choose(Place::Storage) => &self.storage,
             Screen::Choose(Place::UsbDrive) => &self.drive,
+            Screen::ChooseKo(Place::Storage) => &self.ko_storage,
+            Screen::ChooseKo(Place::UsbDrive) => &self.ko_drive,
             other => unreachable!("{other:?} lists no folder"),
         }
     }
@@ -894,6 +914,8 @@ impl State {
             Screen::Files => &mut self.files,
             Screen::Choose(Place::Storage) => &mut self.storage,
             Screen::Choose(Place::UsbDrive) => &mut self.drive,
+            Screen::ChooseKo(Place::Storage) => &mut self.ko_storage,
+            Screen::ChooseKo(Place::UsbDrive) => &mut self.ko_drive,
             other => unreachable!("{other:?} lists no folder"),
         }
     }

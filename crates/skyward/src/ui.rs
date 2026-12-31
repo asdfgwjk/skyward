@@ -394,6 +394,15 @@ fn list_place(app: &mut App, place: Place, folder: String) -> Result<()> {
     Ok(())
 }
 
+/// List a folder of `place` for choosing a kernel module.
+fn list_ko_place(app: &mut App, place: Place, folder: String) -> Result<()> {
+    let at = in_place(place, &folder);
+    let files = read_folder(&at).map_err(|e| format!("{e:#}"));
+    app.set_ko_place(place, at.to_string_lossy().into_owned(), files, unix_now()?);
+    Ok(())
+}
+
+/// Where `path`, from the top of `place`, is: internal storage is the
 /// Where `path`, from the top of `place`, is: internal storage is the
 /// owner's shared storage, where the data partition shows it.
 fn in_place(place: Place, path: &str) -> PathBuf {
@@ -3186,10 +3195,15 @@ impl Pages<'_> {
     fn root_told(&mut self, now: u64) -> Result<()> {
         let told = self.root_worker.as_ref().map(root::Worker::events).unwrap_or_default();
         let mut ended = false;
+        let mut manager = None;
         for ev in told {
             match ev {
                 root::Event::Stage(stage) => self.app.kernel_su_progress(stage),
                 root::Event::Fetched(version) => self.app.kernel_su_fetched(version, now),
+                root::Event::Manager(result) => {
+                    ended = true;
+                    manager = Some(result);
+                }
                 root::Event::Ended(end) => {
                     skyward_sys::kmsg(&format!("writing KernelSU ended: {end:?}"))?;
                     self.app.kernel_su_ended(end, now);
@@ -3200,6 +3214,9 @@ impl Pages<'_> {
         if ended {
             self.root_worker = None;
             self.app.set_kernel_su(root::status(&self.info));
+            if let Some(result) = manager {
+                self.app.root_manager_fetched(result, now);
+            }
             if std::mem::take(&mut self.write_leaves) {
                 self.leave_when_ready(now);
             }
@@ -4802,7 +4819,22 @@ impl Pages<'_> {
             }
             Effect::ReadDir(folder) => list(&mut self.app, folder)?,
             Effect::ReadPlace(place, folder) => list_place(&mut self.app, place, folder)?,
+            Effect::ReadKoPlace(place, folder) => list_ko_place(&mut self.app, place, folder)?,
             Effect::ReadKernelSu => self.app.set_kernel_su(root::status(&self.info)),
+            Effect::InstallKernelSu { kmi, module, slot } => {
+                ensure!(self.root_worker.is_none(), "KernelSU is being written already");
+                ensure!(self.installer.is_none(), "an installer is running already");
+                ensure!(self.systems_worker.as_ref().is_none_or(|w| !systems::Worker::busy(w)), "the second system is being written");
+                skyward_sys::kmsg(&format!("writing the built-in KernelSU payload {kmi} into slot {:?}", slot))?;
+                self.root_worker = Some(root::Worker::start(root::Task::InstallKernelSu { kmi, slot, module })?);
+            }
+            Effect::FetchRootManager { channel } => {
+                ensure!(self.root_worker.is_none(), "a root job is already running");
+                ensure!(self.installer.is_none(), "an installer is running already");
+                skyward_sys::kmsg(&format!("fetching the root manager for channel {channel}"))?;
+                let servers = self.servers.clone();
+                self.root_worker = Some(root::Worker::start(root::Task::FetchManager { servers, channel })?);
+            }
             Effect::InstallKernelSuLatestOn { kmi, module, channel, slot } => {
                 ensure!(self.root_worker.is_none(), "KernelSU is being written already");
                 ensure!(self.installer.is_none(), "an installer is running already");

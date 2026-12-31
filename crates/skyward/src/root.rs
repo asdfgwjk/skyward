@@ -5,7 +5,7 @@ use anyhow::{bail, ensure, Context, Result};
 use sha2::{Digest, Sha256};
 use skyward_install::{ImageKind, Ramdisk};
 use serde_json::Value;
-use skyward_ui::app::{BootKind, KernelSuEnd, KernelSuStage, KernelSuStatus, KmiRow, SlotRow};
+use skyward_ui::app::{BootKind, KernelSuEnd, KernelSuStage, KernelSuStatus, KmiRow, ManagerRow, SlotRow};
 use skyward_net::http::{self, Servers};
 use skyward_vab::Slot;
 use std::fs::{self, File};
@@ -60,13 +60,16 @@ fn recorded_or_in_data(manifest: &str, folder: &str) -> bool {
 }
 
 pub enum Task {
+    InstallKernelSu { kmi: String, slot: Option<Slot>, module: Option<String> },
     InstallKernelSuLatest { kmi: String, slot: Option<Slot>, servers: Servers, module: Option<String>, channel: usize },
+    FetchManager { servers: Servers, channel: usize },
     RestoreKernelSu,
 }
 
 pub enum Event {
     Stage(KernelSuStage),
     Fetched(String),
+    Manager(Result<String, String>),
     Ended(KernelSuEnd),
 }
 
@@ -81,6 +84,9 @@ impl Worker {
                 tell.tell(Event::Stage(stage));
             };
             let end = match task {
+                Task::InstallKernelSu { kmi, slot, module } => {
+                    install_bundled(&kmi, slot, module.as_deref(), &stage)
+                }
                 Task::InstallKernelSuLatest { kmi, slot, servers, module, channel } => {
                     install_latest(
                         &kmi,
@@ -93,6 +99,11 @@ impl Worker {
                             tell.tell(Event::Fetched(version));
                         },
                     )
+                }
+                Task::FetchManager { servers, channel } => {
+                    let result = fetch_manager(servers, channel).map_err(|e| format!("{e:#}"));
+                    tell.tell(Event::Manager(result));
+                    return;
                 }
                 Task::RestoreKernelSu => restore(&stage),
             };
@@ -202,6 +213,25 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
     };
     let provider = installed_provider();
     let manager = record.as_ref().and_then(|text| field(text, "manager")).filter(|path| !path.is_empty());
+    let managers = [Provider::FinaSu, Provider::SukiSu]
+        .into_iter()
+        .map(|provider| {
+            let saved = manager_store_path(provider).is_file().then(|| manager_store_path(provider).display().to_string());
+            let record_saved = manager
+                .as_deref()
+                .filter(|path| Path::new(path).is_file())
+                .filter(|path| {
+                    Path::new(path).file_name().and_then(|name| name.to_str()).is_some_and(|name| provider.manager_asset(name))
+                })
+                .map(ToOwned::to_owned);
+            ManagerRow {
+                provider: provider.name().to_string(),
+                package: provider.manager_packages()[0].to_string(),
+                installed: provider.manager_packages().iter().any(|package| package_listed(package)),
+                saved: saved.or(record_saved),
+            }
+        })
+        .collect();
     Ok(KernelSuStatus {
         installed,
         built_in,
@@ -216,6 +246,7 @@ pub fn status(info: &skyward_info::DeviceInfo) -> Result<KernelSuStatus, String>
         kmis,
         provider,
         manager,
+        managers,
         slots,
     })
 }
@@ -429,6 +460,13 @@ impl Provider {
         }
     }
 
+    fn key(self) -> &'static str {
+        match self {
+            Provider::FinaSu => "finasu",
+            Provider::SukiSu => "sukisu",
+        }
+    }
+
     fn manager_packages(self) -> &'static [&'static str] {
         match self {
             Provider::FinaSu => &["me.yuki.fina"],
@@ -534,6 +572,47 @@ fn fetch(agent: &ureq::Agent, asset: &Value, stage: &dyn Fn(KernelSuStage)) -> R
     Ok(bytes)
 }
 
+/// Where the selected provider's manager APK is kept for the next Android
+/// boot, and for the manager card to offer again.
+fn manager_store_path(provider: Provider) -> PathBuf {
+    Path::new(ROOT_DIR).join(format!("manager-{}.apk", provider.key()))
+}
+
+fn save_manager_store(provider: Provider, bytes: &[u8]) -> Result<PathBuf> {
+    fs::create_dir_all(ROOT_DIR).context("make the root manager folder")?;
+    let path = manager_store_path(provider);
+    write_file(&path, bytes, 0o644)?;
+    Ok(path)
+}
+
+/// Download just the chosen provider's manager APK for installation. The
+/// boot image is not touched; the manager is staged for Android's next boot.
+fn fetch_manager(servers: Servers, channel: usize) -> Result<String> {
+    ensure!(Path::new(skyward_crypto::data::SDCARD).is_dir(), "internal storage is not open");
+    let provider = Provider::for_channel(channel);
+    let latest = provider.api();
+    let agent = http::agent(servers);
+    let mut response = agent
+        .get(latest)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .header("User-Agent", format!("Skyward/{}", skyward_info::VERSION))
+        .call()
+        .with_context(|| format!("ask {latest}"))?;
+    let status = response.status();
+    let body = response.body_mut().read_to_string().with_context(|| format!("read the answer of {latest}"))?;
+    ensure!(status.is_success(), "GitHub answered {status}: {}", clip(&body));
+    let release: Value = serde_json::from_str(&body).context("read the root provider's GitHub release")?;
+    let assets = release.get("assets").and_then(Value::as_array).context("the root provider's release names no assets")?;
+    let manager = assets
+        .iter()
+        .find(|a| a.get("name").and_then(Value::as_str).is_some_and(|name| provider.manager_asset(name)))
+        .with_context(|| format!("the {} release names no manager APK for this phone", provider.name()))?;
+    let bytes = fetch(&agent, manager, &|_| {}).with_context(|| format!("download {}'s manager", provider.name()))?;
+    let path = save_manager_store(provider, &bytes)?;
+    Ok(path.display().to_string())
+}
+
 /// The manager APK the user put in storage, beside the record or in the
 /// downloads folder: the release does not carry it.
 fn manager_apk(name: &str) -> Option<Vec<u8>> {
@@ -567,6 +646,30 @@ fn writes_current_slot(slot: Option<Slot>) -> Result<bool> {
     Ok(slot.is_none_or(|slot| slot == current))
 }
 
+impl Payload {
+    /// The payload baked into the recovery: the KernelSU LKM this device
+    /// boots with and its ksud. It has no manager APK.
+    fn embedded_for(kmi: &skyward_root::Kmi) -> Payload {
+        Payload {
+            module: kmi.module.to_vec(),
+            ksud: skyward_root::ksud().to_vec(),
+            ksuinit: false,
+            manager: None,
+            manager_name: None,
+            version: skyward_root::VERSION.to_string(),
+        }
+    }
+}
+
+fn install_bundled(kmi_id: &str, slot: Option<Slot>, module: Option<&str>, stage: &dyn Fn(KernelSuStage)) -> KernelSuEnd {
+    let run = || -> Result<KernelSuEnd> {
+        let kmi = skyward_root::find(kmi_id).with_context(|| format!("KernelSU has no KMI {kmi_id}"))?;
+        let payload = Payload::embedded_for(kmi);
+        install_with_payload(kmi, payload, slot, module, stage)
+    };
+    run().unwrap_or_else(|e| KernelSuEnd::Failed(format!("{e:#}")))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn install_latest(
     kmi_id: &str,
@@ -581,7 +684,15 @@ fn install_latest(
         let kmi = skyward_root::find(kmi_id).with_context(|| format!("the root provider has no KMI {kmi_id}"))?;
         let payload = download_latest(kmi_id, servers, channel, stage)?;
         fetched(payload.version.clone());
-        install_with_payload(kmi, payload, slot, module, stage)
+        let manager_bytes = payload.manager.clone();
+        let end = install_with_payload(kmi, payload, slot, module, stage)?;
+        // Keeping a copy for the manager card is useful but not part of the
+        // boot write: a full or read-only folder must not turn a successful
+        // patch into a failure.
+        if let Some(bytes) = manager_bytes {
+            let _ = save_manager_store(Provider::for_channel(channel), &bytes);
+        }
+        Ok(end)
     };
     run().unwrap_or_else(|e| KernelSuEnd::Failed(format!("{e:#}")))
 }

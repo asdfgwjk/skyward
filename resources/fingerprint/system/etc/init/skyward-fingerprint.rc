@@ -8,6 +8,7 @@ service skyward-fingerprint-prepare /system/bin/sh /system/bin/skyward-fingerpri
     user root
     group root
     seclabel u:r:recovery:s0
+    stdio_to_kmsg
 
 service skyward-fingerprint-hal /odm/bin/hw/vendor.oplus.hardware.biometrics.fingerprint@2.1-service_uff
     class hal
@@ -15,6 +16,7 @@ service skyward-fingerprint-hal /odm/bin/hw/vendor.oplus.hardware.biometrics.fin
     user system
     group system input uhid
     seclabel u:r:recovery:s0
+    stdio_to_kmsg
     setenv LD_LIBRARY_PATH /odm/lib64:/vendor/lib64:/system/lib64:/vendor/odm/lib64
 
 on property:vendor.skyward.fingerprint.start=1

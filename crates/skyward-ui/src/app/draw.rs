@@ -1286,6 +1286,7 @@ mod tests {
             Screen::Mount,
             Screen::Install,
             Screen::Choose(Place::Storage),
+            Screen::ChooseKo(Place::Storage),
             Screen::Specs,
             Screen::ScreenOff,
             Screen::Search,

@@ -336,6 +336,7 @@ impl App {
                     Switch::FollowSystemTheme => &mut self.state.follow_system_theme,
                     Switch::NightTheme => &mut self.state.night_theme,
                     Switch::LockAod => &mut self.state.lock_skin.aod,
+                    Switch::KernelSuOnline => &mut self.state.kernel_su_online,
                     Switch::KeepSystems => &mut self.state.keep_systems,
                     Switch::Wlan | Switch::Bluetooth | Switch::SystemTimeZone => {
                         unreachable!("the switch is turned above")
@@ -586,6 +587,10 @@ impl App {
                         self.state.folder_mut(screen).reset(root);
                         return vec![Effect::ReadPlace(place, root.into())];
                     }
+                    Screen::ChooseKo(place) => {
+                        self.state.folder_mut(screen).reset(root);
+                        return vec![Effect::ReadKoPlace(place, root.into())];
+                    }
                     other => unreachable!("{other:?} lists no storage"),
                 }
             }
@@ -808,49 +813,113 @@ impl App {
                 self.remember_home_return(entry);
                 return self.act(entry.action(), now);
             }
-            Action::RootManagerInstall | Action::RootManagerRemove => {
-                let remove = action == Action::RootManagerRemove;
+            Action::RootManagerInstall | Action::RootManagerDownload | Action::RootManagerRemove => {
                 if self.state.data != Data::Open {
                     self.say(l.among("请先打开数据分区", "請先開啟資料分割區", "Open the data partition first"), now);
                     return Vec::new();
                 }
-                let manager = self
-                    .state
-                    .kernel_su
-                    .as_ref()
-                    .and_then(|status| status.as_ref().ok())
-                    .and_then(|status| status.manager.clone());
-                let Some(manager) = manager else {
-                    self.say(l.among("还没有保存的管理器 APK", "還沒有儲存的管理器 APK", "No manager APK has been saved"), now);
+                if self.state.root_manager_fetching || self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
+                    self.say(l.among("根部工作还在进行，请稍候", "根部工作還在進行，請稍候", "A root job is still running; wait for it"), now);
+                    return Vec::new();
+                }
+                let Some(manager) = self.root_manager().cloned() else {
+                    self.say(l.among("还没有读到管理器状态", "還沒有讀到管理器狀態", "The manager state has not been read yet"), now);
                     return Vec::new();
                 };
-                match super::manager_install::stage(&manager, remove) {
-                    Ok(()) => {
-                        let said = if remove {
-                            l.among(
-                                "管理器将在下一次启动 Android 后卸载",
-                                "管理器將在下一次啟動 Android 後解除安裝",
-                                "The manager will be removed when Android next boots",
-                            )
-                        } else {
-                            l.among(
-                                "管理器将在下一次启动 Android 后安装",
-                                "管理器將在下一次啟動 Android 後安裝",
-                                "The manager will be installed when Android next boots",
-                            )
+                match action {
+                    Action::RootManagerRemove => {
+                        if !manager.installed {
+                            self.say(l.among("管理器尚未安装", "管理器尚未安裝", "The manager is not installed"), now);
+                            return Vec::new();
+                        }
+                        match super::manager_install::stage_remove(&manager.package) {
+                            Ok(()) => self.say(
+                                l.among(
+                                    "管理器将在下一次启动 Android 后卸载",
+                                    "管理器將在下一次啟動 Android 後解除安裝",
+                                    "The manager will be removed when Android next boots",
+                                ),
+                                now,
+                            ),
+                            Err(why) => self.report(
+                                &l.among(
+                                    format!("无法安排管理器卸载：{why}"),
+                                    format!("無法安排管理器解除安裝：{why}"),
+                                    format!("Could not schedule the manager removal: {why}"),
+                                ),
+                                now,
+                            ),
+                        }
+                    }
+                    Action::RootManagerInstall => {
+                        let Some(saved) = manager.saved.as_deref() else {
+                            // No APK is saved: fetch the provider's own manager
+                            // instead of installing another provider's file.
+                            self.state.root_manager_fetching = true;
+                            self.refresh();
+                            return vec![Effect::FetchRootManager { channel: self.state.root_provider }];
                         };
-                        self.say(said, now);
+                        match super::manager_install::stage(saved, false) {
+                            Ok(()) => self.say(
+                                l.among(
+                                    "管理器将在下一次启动 Android 后安装",
+                                    "管理器將在下一次啟動 Android 後安裝",
+                                    "The manager will be installed when Android next boots",
+                                ),
+                                now,
+                            ),
+                            Err(why) => self.report(
+                                &l.among(
+                                    format!("无法安排管理器安装：{why}"),
+                                    format!("無法安排管理器安裝：{why}"),
+                                    format!("Could not schedule the manager install: {why}"),
+                                ),
+                                now,
+                            ),
+                        }
                     }
-                    Err(why) => {
-                        let said = l.among(
-                            format!("无法安排管理器安装或卸载：{why}"),
-                            format!("無法安排管理器安裝或解除安裝：{why}"),
-                            format!("Could not schedule the manager change: {why}"),
-                        );
-                        self.report(&said, now);
+                    Action::RootManagerDownload => {
+                        self.state.root_manager_fetching = true;
+                        self.refresh();
+                        return vec![Effect::FetchRootManager { channel: self.state.root_provider }];
                     }
+                    _ => unreachable!(),
                 }
                 self.refresh();
+                return Vec::new();
+            }
+            Action::KernelSuKmi(at) => {
+                self.set_kernel_su_kmi(at);
+                return self.back(now);
+            }
+            Action::KernelSuModuleBuiltIn => {
+                self.state.kernel_su_ko = None;
+                self.refresh();
+                return Vec::new();
+            }
+            Action::ChooseKoEntry(i) => {
+                let screen = self.screen();
+                let Screen::ChooseKo(place) = screen else { unreachable!("only a place's folder is chosen into a module") };
+                let folder = self.state.folder(screen);
+                let order = folder.entries.as_ref().map(|entries| crate::files::order(&self.state, entries)).unwrap_or_default();
+                let at = order.get(i).copied().unwrap_or(i);
+                let entry = folder.entry(at).clone();
+                let path = folder.inside(&entry.name);
+                match entry.kind {
+                    FileKind::Folder { .. } | FileKind::Link { folder: true, .. } => {
+                        let scroll = self.top().1;
+                        self.state.folder_mut(screen).leave(scroll);
+                        return vec![Effect::ReadKoPlace(place, path)];
+                    }
+                    FileKind::File | FileKind::Link { folder: false, .. } => {
+                        if std::path::Path::new(&entry.name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ko")) {
+                            self.state.kernel_su_ko = Some(path);
+                            return self.back(now);
+                        }
+                        self.say(l.pick(texts::kernel_su::NOT_KO), now);
+                    }
+                    FileKind::Special => unreachable!("a place lists no special files"),
+                }
                 return Vec::new();
             }
             Action::CheckRootUpdates => {
@@ -1005,17 +1074,7 @@ impl App {
                 return Vec::new();
             }
             Action::PickRootProvider(at) => {
-                let finasu_present = self
-                    .state
-                    .kernel_su
-                    .as_ref()
-                    .and_then(|status| status.as_ref().ok())
-                    .is_some_and(|status| status.provider.as_deref() == Some("FinaSU"));
-                if finasu_present {
-                    self.state.root_provider = 1;
-                    self.state.root_patch_armed = false;
-                    self.refresh();
-                } else if matches!(at, 1 | 2) {
+                if matches!(at, 1 | 2) {
                     self.state.root_provider = at;
                     self.state.root_patch_armed = false;
                     self.refresh();
@@ -1032,48 +1091,12 @@ impl App {
             }
             Action::RootPatch => {
                 let armed = std::mem::take(&mut self.state.root_patch_armed);
-                let status = self.state.kernel_su.as_ref().and_then(|s| s.as_ref().ok());
-                let Some(status) = status else {
-                    self.say(l.pick(texts::kernel_su::NOT_READ), now);
-                    return Vec::new();
-                };
-                let other_root = status.magisk_installed;
-                if status.built_in {
-                    self.say(l.pick(texts::kernel_su::IN_KERNEL), now);
-                    return Vec::new();
-                }
-                if other_root {
-                    self.say(l.pick(texts::root::OTHER_ROOT), now);
-                    return Vec::new();
-                }
-                if !status.unlocked {
-                    self.say(l.pick(texts::kernel_su::LOCKED), now);
-                    return Vec::new();
-                }
-                if self.state.data != Data::Open {
-                    self.say(l.pick(texts::kernel_su::NO_DATA), now);
-                    return Vec::new();
-                }
-                if self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
-                    self.say(l.pick(texts::kernel_su::BUSY), now);
-                    return Vec::new();
-                }
                 if !armed {
                     self.state.root_patch_armed = true;
                     self.refresh();
                     return Vec::new();
                 }
-                if let Some(kmi) = self.kernel_su_kmi().map(|k| k.id.clone()) {
-                    self.kernel_su_started();
-                    self.refresh();
-                    return vec![Effect::InstallKernelSuLatestOn {
-                        kmi,
-                        module: None,
-                        channel: self.state.root_provider,
-                        slot: self.state.root_slot,
-                    }];
-                }
-                self.refresh();
+                return self.root_write(now);
             }
             Action::ModuleRemove(at) => {
                 if let Some(Ok(list)) = &self.state.modules
@@ -1228,6 +1251,7 @@ impl App {
                 let folder = self.state.folder(screen).path.clone();
                 return vec![match screen {
                     Screen::Choose(place) => Effect::ReadPlace(place, folder),
+                    Screen::ChooseKo(place) => Effect::ReadKoPlace(place, folder),
                     _ => Effect::ReadDir(folder),
                 }];
             }
@@ -1256,7 +1280,7 @@ impl App {
                 let screen = self.screen();
                 let (folder, pick) = match screen {
                     Screen::Files => (Some(self.state.files.clone()), None),
-                    Screen::Choose(_) => {
+                    Screen::Choose(_) | Screen::ChooseKo(_) => {
                         (Some(self.state.folder(screen).clone()), Some(screen))
                     }
                     _ => (None, None),
@@ -1278,6 +1302,7 @@ impl App {
                 let mut out = fx;
                 let action = match (pick, self.screen()) {
                     (Some(screen), now) if screen == now && matches!(screen, Screen::Choose(_)) => Action::ChooseEntry(i),
+                    (Some(screen), now) if screen == now && matches!(screen, Screen::ChooseKo(_)) => Action::ChooseKoEntry(i),
                     _ => Action::OpenEntry(i),
                 };
                 out.extend(self.act(action, now));
@@ -1561,6 +1586,7 @@ impl App {
                 if let Some(path) = self.state.folder(screen).ancestor(depth) {
                     return vec![match screen {
                         Screen::Choose(place) => Effect::ReadPlace(place, path),
+                        Screen::ChooseKo(place) => Effect::ReadKoPlace(place, path),
                         _ => Effect::ReadDir(path),
                     }];
                 }
@@ -2368,6 +2394,55 @@ impl App {
         Vec::new()
     }
 
+    /// Write the selected provider into the selected slot, using the KMI,
+    /// module and online choice on the KernelSU popup.
+    pub(super) fn root_write(&mut self, now: u64) -> Vec<Effect> {
+        let l = self.state.lang;
+        let Some(status) = self.state.kernel_su.as_ref().and_then(|r| r.as_ref().ok()) else {
+            self.say(l.pick(texts::kernel_su::NOT_READ), now);
+            return Vec::new();
+        };
+        let (built_in, other_root, unlocked) = (status.built_in, status.magisk_installed, status.unlocked);
+        if built_in {
+            self.say(l.pick(texts::kernel_su::IN_KERNEL), now);
+            return Vec::new();
+        }
+        if other_root {
+            self.say(l.pick(texts::root::OTHER_ROOT), now);
+            return Vec::new();
+        }
+        if !unlocked {
+            self.say(l.pick(texts::kernel_su::LOCKED), now);
+            return Vec::new();
+        }
+        if self.state.data != Data::Open {
+            self.say(l.pick(texts::kernel_su::NO_DATA), now);
+            return Vec::new();
+        }
+        if self.state.kernel_su_job.as_ref().is_some_and(|j| j.outcome.is_none()) {
+            self.say(l.pick(texts::kernel_su::BUSY), now);
+            return Vec::new();
+        }
+        if self.state.root_manager_fetching {
+            self.say(l.among("管理器还在下载，请稍候", "管理器還在下載，請稍候", "The manager is still downloading; wait for it"), now);
+            return Vec::new();
+        }
+        let Some(kmi) = self.kernel_su_kmi().map(|k| k.id.clone()) else {
+            return Vec::new();
+        };
+        let module = self.state.kernel_su_ko.clone();
+        let slot = self.state.root_slot;
+        let channel = self.state.root_provider;
+        let online = self.state.kernel_su_online;
+        self.kernel_su_started();
+        self.refresh();
+        if online {
+            vec![Effect::InstallKernelSuLatestOn { kmi, module, channel, slot }]
+        } else {
+            vec![Effect::InstallKernelSu { kmi, module, slot }]
+        }
+    }
+
     /// Open the AERA screen lock's question page for `kind`.
     fn open_lock_ask(&mut self, kind: crate::lock::LockAskKind) {
         let existing = self.state.lock_credential.is_some();
@@ -2695,6 +2770,7 @@ impl App {
     pub(super) fn confirmed(&mut self, which: Confirm, now: u64) -> Vec<Effect> {
         let (l, mut fx) = (self.state.lang, Vec::new());
         match which {
+            Confirm::KernelSu => fx.extend(self.root_write(now)),
             Confirm::BluetoothForget => fx.extend(self.bluetooth_job(BluetoothJob::Forget)),
             Confirm::AppRemove => match &self.state.app_open {
                 Some(app) if app.system => self.say(l.among("系统应用，不能这样卸载", "系統應用程式，不能這樣卸載", "A system app: not removed here"), now),

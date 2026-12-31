@@ -320,6 +320,13 @@ impl App {
                     return false;
                 }
             }
+            Screen::ChooseKo(place) => {
+                let folder = self.state.folder(Screen::ChooseKo(place));
+                if climb && let Some(up) = folder.up().filter(|up| crate::files::climbs(&folder.path, up)) {
+                    fx.push(Effect::ReadKoPlace(place, up));
+                    return false;
+                }
+            }
             Screen::FileInfo => {
                 self.state.file = None;
                 self.state.asking_delete = false;
@@ -554,6 +561,7 @@ impl App {
             Screen::Files => vec![Effect::ReadDir(self.state.files.path.clone())],
             Screen::FilesOtg => vec![Effect::ReadDir("/mnt/usb".into())],
             Screen::Choose(place) if self.state.place_open(place) => vec![Effect::ReadPlace(place, self.state.folder(s).path.clone())],
+            Screen::ChooseKo(place) if self.state.place_open(place) => vec![Effect::ReadKoPlace(place, self.state.folder(s).path.clone())],
             Screen::Search => {
                 self.state.search.clear();
                 self.state.caret = 0;

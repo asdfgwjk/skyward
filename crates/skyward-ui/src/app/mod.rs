@@ -202,6 +202,13 @@ pub enum Screen {
     LockCredential,
     /// The root the phone runs, and the provider that can patch its boot.
     Root,
+    /// KernelSU's patch details: KMI, local module, online fetch, restore
+    /// and the swipe that writes it.
+    KernelSu,
+    /// The KMI KernelSU's module can be written for.
+    KernelSuKmi,
+    /// The kernel module KernelSU writes: the built-in one, or a `.ko`.
+    KernelSuModule,
     /// The modules the phone's root manager keeps in its data partition.
     Modules,
     /// One module, and what to do with it.
@@ -219,6 +226,8 @@ pub enum Screen {
     /// A place's folders and the files in them that can be installed, to
     /// choose one.
     Choose(Place),
+    /// A place's folders and the files in them that can be a kernel module.
+    ChooseKo(Place),
     /// Installing a package, which the computer sends with `adb sideload`
     /// or which is a file chosen in a place, and how it went.
     Installing,
@@ -424,6 +433,8 @@ pub enum Confirm {
     RemoveSystem,
     /// Install the system the installer holds with the room chosen.
     InstallSystem,
+    /// Write the selected KernelSU module into the selected slot.
+    KernelSu,
     /// Take the application the app page shows away.
     AppRemove,
     /// Forget the Bluetooth device whose page is open.
@@ -905,8 +916,18 @@ pub enum Action {
     RestoreKernelSu,
     /// Install the saved root manager APK on the next Android boot.
     RootManagerInstall,
+    /// Download the selected provider's manager APK and install it on the
+    /// next Android boot.
+    RootManagerDownload,
     /// Remove the installed root manager app on the next Android boot.
     RootManagerRemove,
+    /// Choose the KMI at this place in the list KernelSU offers.
+    KernelSuKmi(usize),
+    /// Write the kernel module KernelSU ships, rather than one chosen.
+    KernelSuModuleBuiltIn,
+    /// Choose the file at this place in a place's folder as the kernel
+    /// module to write.
+    ChooseKoEntry(usize),
     /// Open the module at this place in the list.
     ModuleOpen(usize),
     /// Turn the module at this place on or off.
@@ -1115,8 +1136,13 @@ pub enum Effect {
     /// Read what the phone runs and the root providers' payloads offer, as
     /// the Root manager opens, telling it with [`App::set_kernel_su`].
     ReadKernelSu,
+    /// Write the built-in KernelSU payload into the selected slot.
+    InstallKernelSu { kmi: String, module: Option<String>, slot: Option<skyward_vab::Slot> },
     /// Write the stock boot image KernelSU replaced back.
     RestoreKernelSu,
+    /// Download the selected provider's manager APK for installation on the
+    /// next Android boot.
+    FetchRootManager { channel: usize },
     /// Read the modules the phone's root manager keeps, telling them with
     /// [`App::set_modules`].
     ReadModules,
@@ -1169,6 +1195,8 @@ pub enum Effect {
     /// List the folder at this path from the top of a place, to choose a
     /// file to install in, telling what it holds with [`App::set_place`].
     ReadPlace(Place, String),
+    /// List a folder of a place for choosing a kernel module.
+    ReadKoPlace(Place, String),
     /// Open the data partition as far as it opens with nothing a user
     /// knows, telling what waits with [`App::data_waiting`] or why it did
     /// not open with [`App::data_failed`].
@@ -1905,7 +1933,7 @@ impl App {
         let bt = card_button_theme(&t, &card);
         let close_left = card.w as f32 - card.pad - card.close;
         let close_action = match self.screen() {
-            Screen::Files | Screen::FilesOtg | Screen::Choose(_) => Action::ExitPage,
+            Screen::Files | Screen::FilesOtg | Screen::Choose(_) | Screen::ChooseKo(_) => Action::ExitPage,
             _ => Action::Back,
         };
         let mut hits = vec![(

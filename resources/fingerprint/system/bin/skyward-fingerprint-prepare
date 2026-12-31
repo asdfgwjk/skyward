@@ -17,6 +17,20 @@ done
 [ -e /dev/fingerprint_dev ] || fail "/dev/fingerprint_dev is missing"
 chown system:system /dev/fingerprint_dev || fail "cannot hand /dev/fingerprint_dev to system"
 chmod 0660 /dev/fingerprint_dev || fail "cannot set /dev/fingerprint_dev's mode"
+# The ODM init creates these on Android boot; recovery starts before that
+# init has run.  Create the directories the ODM HAL opens when data is
+# available, and the calibration folder on persist, without failing the
+# whole path when data is still locked.
+for dir in /data/vendor/fingerprint /data/vendor/fingerprint/dump \
+           /data/vendor/fingerprint_ori /data/vendor/fingerprint_ori/dump \
+           /data/vendor/fingerprint_ori/dump/app /data/vendor/fingerprint_ori/dump/factory \
+           /data/vendor/fingerprint_ori/dump/factory/cali_preview; do
+    if mkdir -p "$dir" 2>/dev/null; then
+        chown system:system "$dir" 2>/dev/null
+        chmod 0770 "$dir" 2>/dev/null
+    fi
+done
+mkdir -p /mnt/vendor/persist/fingerprint 2>/dev/null && chown system:system /mnt/vendor/persist/fingerprint 2>/dev/null
 for node in /sys/kernel/oplus_display/hbm /sys/kernel/oplus_display/nit_brightness; do
     [ -e "$node" ] && chown system:system "$node"
 done

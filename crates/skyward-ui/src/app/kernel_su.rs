@@ -34,6 +34,20 @@ pub struct SlotRow {
     pub boot: Option<BootKind>,
 }
 
+/// One root provider's manager APK, as Android and the recovery's saved
+/// files show it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManagerRow {
+    pub provider: String,
+    /// The manager package Android would list.
+    pub package: String,
+    /// The manager app is installed in Android.
+    pub installed: bool,
+    /// The manager APK the recovery saved for this provider, to install on
+    /// the next Android boot.
+    pub saved: Option<String>,
+}
+
 /// What the phone and KernelSU's payloads say before anything is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KernelSuStatus {
@@ -64,6 +78,8 @@ pub struct KernelSuStatus {
     pub provider: Option<String>,
     /// The manager APK the last write kept in internal storage.
     pub manager: Option<String>,
+    /// Each selectable provider's manager app, in provider order.
+    pub managers: Vec<ManagerRow>,
     /// Both slots, with what each boot image holds.
     pub slots: Vec<SlotRow>,
 }
@@ -105,18 +121,20 @@ impl App {
     /// What the phone and KernelSU's payloads say, read as the page opens.
     pub fn set_kernel_su(&mut self, status: Result<KernelSuStatus, String>) {
         if let Ok(s) = &status {
-            if s.provider.as_deref() == Some("FinaSU") {
-                self.state.root_provider = 1;
-            } else if let Some(provider) = s.provider.as_deref() {
-                self.state.root_provider = match provider {
-                    "SukiSU Ultra" => 2,
-                    "FinaSU" => 1,
-                    _ => 1,
-                };
+            if self.state.kernel_su_kmi.is_none() {
+                self.state.kernel_su_kmi = s.default;
             }
         }
         self.state.kernel_su = Some(status);
         self.refresh();
+    }
+
+    /// The KMI the KernelSU popup writes.
+    pub fn set_kernel_su_kmi(&mut self, at: usize) {
+        if self.state.kernel_su.as_ref().is_some_and(|r| r.as_ref().is_ok_and(|s| at < s.kmis.len())) {
+            self.state.kernel_su_kmi = Some(at);
+            self.refresh();
+        }
     }
 
     /// Writing KernelSU has begun.
@@ -165,13 +183,62 @@ impl App {
         self.report(said, now);
     }
 
+    /// The provider the Root page currently uses.
+    pub fn root_provider_name(&self) -> &'static str {
+        if self.state.root_provider == 1 { "FinaSU" } else { "SukiSU Ultra" }
+    }
+
+    /// The selected provider's manager row.
+    pub fn root_manager(&self) -> Option<&ManagerRow> {
+        let status = self.state.kernel_su.as_ref()?.as_ref().ok()?;
+        let name = self.root_provider_name();
+        status.managers.iter().find(|manager| manager.provider == name)
+    }
+
     /// The KMI the page would write.
     pub fn kernel_su_kmi(&self) -> Option<&KmiRow> {
         let status = self.state.kernel_su.as_ref()?.as_ref().ok()?;
-        let at = status.default?;
+        let at = self.state.kernel_su_kmi.or(status.default)?;
         status.kmis.get(at)
     }
 
+    /// The selected provider's manager was downloaded: stage its install for
+    /// the next Android boot, or say how it failed.
+    pub fn root_manager_fetched(&mut self, result: Result<String, String>, now: u64) {
+        let l = self.state.lang;
+        self.state.root_manager_fetching = false;
+        match result {
+            Ok(path) => match super::manager_install::stage(&path, false) {
+                Ok(()) => self.say(
+                    l.among(
+                        "管理器将在下一次启动 Android 后安装",
+                        "管理器將在下一次啟動 Android 後安裝",
+                        "The manager will be installed when Android next boots",
+                    ),
+                    now,
+                ),
+                Err(why) => self.report(
+                    &l.among(
+                        format!("无法安排管理器安装：{why}"),
+                        format!("無法安排管理器安裝：{why}"),
+                        format!("Could not schedule the manager install: {why}"),
+                    ),
+                    now,
+                ),
+            },
+            Err(why) => self.report(
+                &l.among(
+                    format!("下载管理器失败：{why}"),
+                    format!("下載管理器失敗：{why}"),
+                    format!("Could not download the manager: {why}"),
+                ),
+                now,
+            ),
+        }
+        self.refresh();
+    }
+
+    /// The provider's newest online tag was asked for: say it, and whether
     /// The provider's newest online tag was asked for: say it, and whether
     /// the installed provider is already that version.
     pub fn root_checked(&mut self, result: Result<String, String>, now: u64) {
@@ -216,6 +283,10 @@ mod tests {
             ],
             provider: None,
             manager: None,
+            managers: vec![
+                ManagerRow { provider: "FinaSU".into(), package: "me.yuki.fina".into(), installed: false, saved: None },
+                ManagerRow { provider: "SukiSU Ultra".into(), package: "com.sukisu.ultra".into(), installed: false, saved: None },
+            ],
             slots: Vec::new(),
         }
     }
@@ -225,8 +296,8 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Root, W, H, PPD);
         let mut st = status();
-        st.manager = Some("/sdcard/Download/Skyward/FinaSU.apk".into());
-        st.provider = Some("FinaSU".into());
+        st.managers[0].saved = Some("/sdcard/Download/Skyward/FinaSU.apk".into());
+        st.managers[0].installed = true;
         app.set_kernel_su(Ok(st));
         app.state.data = Data::Open;
         let frame = app.frame(&f, &i);
@@ -234,10 +305,16 @@ mod tests {
         assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerInstall), "an installed manager is not offered for install again");
 
         let mut st = status();
-        st.manager = Some("/sdcard/Download/Skyward/FinaSU.apk".into());
+        st.managers[0].saved = Some("/sdcard/Download/Skyward/FinaSU.apk".into());
         app.set_kernel_su(Ok(st));
         let frame = app.frame(&f, &i);
         assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerInstall), "a saved APK is offered while no manager is installed");
+        assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove));
+
+        let st = status();
+        app.set_kernel_su(Ok(st));
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerDownload), "a missing manager is offered for download");
         assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove));
     }
 
@@ -273,21 +350,20 @@ mod tests {
     }
 
     #[test]
-    fn finasu_locks_the_provider_choice() {
+    fn the_provider_choice_stays_free_when_fina_su_is_installed() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Root, W, H, PPD);
         let mut st = status();
-        st.provider = Some("FinaSU".into());
-        st.manager = Some("/sdcard/Download/Skyward/FinaSU.apk".into());
+        st.managers[0].installed = true;
+        st.managers[0].saved = Some("/sdcard/Download/Skyward/FinaSU.apk".into());
         app.set_kernel_su(Ok(st));
         app.state.data = Data::Open;
         app.state.root_provider = 2;
         let frame = app.frame(&f, &i);
-        assert!(!frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(2)), "SukiSU is locked while FinaSU is installed");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(2)), "SukiSU stays selectable while FinaSU is installed");
         assert!(frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(1)), "FinaSU remains selectable");
-        assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove), "the management card names the installed FinaSU");
         app.act(Action::PickRootProvider(2), 0);
-        assert_eq!(app.state.root_provider, 1, "a locked provider cannot be selected");
+        assert_eq!(app.state.root_provider, 2, "the selected provider is kept");
     }
 
     #[test]
@@ -295,20 +371,23 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Root, W, H, PPD);
         let mut st = status();
+        st.managers[1].installed = true;
+        st.managers[1].saved = Some("/sdcard/Download/Skyward/SukiSU.apk".into());
         st.provider = Some("SukiSU Ultra".into());
-        st.manager = Some("/sdcard/Download/Skyward/SukiSU.apk".into());
         app.set_kernel_su(Ok(st));
         app.state.data = Data::Open;
+        app.act(Action::PickRootProvider(2), 0);
         assert!(app.frame(&f, &i).hits.iter().any(|hit| hit.action == Action::RootManagerRemove), "the SukiSU card is shown");
         app.act(Action::PickRootProvider(1), 0);
         assert_eq!(app.state.root_provider, 1);
         let frame = app.frame(&f, &i);
         assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerRemove), "the installed SukiSU manager is not shown under FinaSU");
-        assert!(!frame.hits.iter().any(|hit| hit.action == Action::RootManagerInstall), "nor is it offered for install under FinaSU");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::PickRootProvider(2)), "the other provider remains selectable");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::RootManagerDownload), "FinaSU's missing manager offers download");
     }
 
     #[test]
-    fn the_root_manager_patches_the_provider_and_slot_chosen_after_a_second_tap() {
+    fn the_root_manager_patches_the_provider_and_slot_chosen_on_its_popup() {
         let mut app = App::new(Screen::Root, W, H, PPD);
         let mut st = status();
         st.unlocked = true;
@@ -322,9 +401,7 @@ mod tests {
         app.act(Action::PickRootProvider(2), 0);
         app.act(Action::PickRootSlot(1), 0);
         assert_eq!((app.state.root_provider, app.state.root_slot), (2, Some(skyward_vab::Slot::B)));
-        assert!(app.act(Action::RootPatch, 0).is_empty(), "the first tap only arms the patch");
-        assert!(app.state.root_patch_armed);
-        let fx = app.act(Action::RootPatch, 0);
+        let fx = app.confirmed(Confirm::KernelSu, 0);
         assert_eq!(
             fx,
             vec![Effect::InstallKernelSuLatestOn {
@@ -334,14 +411,8 @@ mod tests {
                 slot: Some(skyward_vab::Slot::B),
             }]
         );
-        assert!(!app.state.root_patch_armed && app.state.kernel_su_job.is_some());
+        assert!(app.state.kernel_su_job.is_some());
     }
-
-
-
-
-
-
 
     #[test]
     fn writing_reports_its_stages_and_end_without_losing_them() {
@@ -405,9 +476,60 @@ mod tests {
         st.magisk_installed = true;
         app.set_kernel_su(Ok(st));
         app.state.data = Data::Open;
-        assert!(app.act(Action::RootPatch, 0).is_empty(), "a Magisk root is not patched over");
-        assert!(!app.state.root_patch_armed, "the refusal comes before arming");
+        assert!(app.confirmed(Confirm::KernelSu, 0).is_empty(), "a Magisk root is not patched over");
         assert!(app.state.kernel_su_job.is_none(), "no root write starts");
+    }
+
+    #[test]
+    fn the_root_status_opens_the_kernelsu_popup_with_kmi_module_online_and_restore() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.has_backup = true;
+        st.backup_target = Some("init_boot".into());
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::KernelSu)), "the patch status opens the details popup");
+        tap(&mut app, &f, &i, Action::Open(Screen::KernelSu));
+        assert_eq!(app.screen(), Screen::KernelSu);
+        let frame = app.frame(&f, &i);
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::KernelSuKmi)), "KMI is shown");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::Open(Screen::KernelSuModule)), "the kernel module is shown");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::Toggle(Switch::KernelSuOnline)), "the online fetch is shown");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::RestoreKernelSu), "the stock backup can be restored");
+        assert!(frame.hits.iter().any(|hit| hit.action == Action::Confirm(Confirm::KernelSu)), "the patch slide is shown");
+        tap(&mut app, &f, &i, Action::Open(Screen::KernelSuKmi));
+        assert_eq!(app.screen(), Screen::KernelSuKmi);
+        tap(&mut app, &f, &i, Action::KernelSuKmi(1));
+        assert_eq!((app.screen(), app.state.kernel_su_kmi), (Screen::KernelSu, Some(1)));
+        tap(&mut app, &f, &i, Action::Open(Screen::KernelSuModule));
+        assert_eq!(app.screen(), Screen::KernelSuModule);
+        tap(&mut app, &f, &i, Action::KernelSuModuleBuiltIn);
+        assert_eq!((app.screen(), app.state.kernel_su_ko.as_deref()), (Screen::KernelSuModule, None));
+    }
+
+    #[test]
+    fn the_online_switch_picks_the_bundled_kernelsu_payload() {
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        let mut st = status();
+        st.unlocked = true;
+        app.set_kernel_su(Ok(st));
+        app.state.data = Data::Open;
+        app.state.root_provider = 2;
+        app.state.kernel_su_online = false;
+        let fx = app.confirmed(Confirm::KernelSu, 0);
+        assert_eq!(fx, vec![Effect::InstallKernelSu { kmi: "android17-6.18".into(), module: None, slot: None }]);
+    }
+
+    #[test]
+    fn a_missing_manager_asks_the_runtime_to_download_the_selected_providers_apk() {
+        let mut app = App::new(Screen::Root, W, H, PPD);
+        app.set_kernel_su(Ok(status()));
+        app.state.data = Data::Open;
+        app.state.root_provider = 2;
+        assert_eq!(app.act(Action::RootManagerDownload, 0), vec![Effect::FetchRootManager { channel: 2 }]);
+        assert!(app.state.root_manager_fetching);
     }
 
     #[test]
@@ -420,7 +542,8 @@ mod tests {
         st.has_backup = true;
         st.boot = Some(BootKind::KernelSu);
         st.provider = Some("FinaSU".into());
-        st.manager = Some("/sdcard/x.apk".into());
+        st.managers[0].installed = true;
+        st.managers[0].saved = Some("/sdcard/x.apk".into());
         st.version = Some("2.2.2".into());
         st.slots = vec![
             SlotRow { slot: "A".into(), target: "init_boot".into(), boot: Some(BootKind::KernelSu) },

@@ -201,7 +201,7 @@ pub(super) fn tap_back(app: &mut App, f: &Fonts, i: &DeviceInfo, now: u64) {
     app.frame(f, i);
     let (x, y) = if app.sheet_card().is_some() {
         let close = match app.screen() {
-            Screen::Files | Screen::FilesOtg | Screen::Choose(_) => Action::ExitPage,
+            Screen::Files | Screen::FilesOtg | Screen::Choose(_) | Screen::ChooseKo(_) => Action::ExitPage,
             _ => Action::Back,
         };
         app.card_header_hits()
