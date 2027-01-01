@@ -659,6 +659,10 @@ mod tests {
         let menu = frame.menu.as_ref().expect("the stack is open");
         assert!(menu.hits.iter().any(|h| h.action == Action::RecentPick(0)));
         assert!(menu.hits.iter().any(|h| h.action == Action::RecentPick(1)), "the next card shows its title edge");
+        let card = menu.hits.iter().find(|h| h.action == Action::RecentPick(0)).expect("the front card");
+        assert!((card.rect.w / W as f32 - 0.65).abs() < 0.01, "the cards have the film's width");
+        assert!((card.rect.x / W as f32 - 0.255).abs() < 0.01, "the front card sits where the film puts it");
+        assert!((card.rect.w / card.rect.h - 600.0 / 1320.0).abs() < 0.005, "the cards keep a phone page's shape");
         let (x, y) = (W as f32 * 0.8, H as f32 / 2.0);
         let dx = app.theme().m.dp(100.0);
         app.touch(Touch::Down(x, y), &f, 7000);
@@ -666,6 +670,12 @@ mod tests {
         app.touch(Touch::Up, &f, 7016);
         assert_eq!(app.state.recents_focus, 1, "a rightward drag brings the older card forward");
         assert!(app.state.recents_open);
+        assert!(app.state.recents_pos > 0.0 && app.state.recents_pos < 1.0, "the stack is still between cards");
+        let before = app.state.recents_pos;
+        app.tick(7016 + 140);
+        assert!(app.state.recents_pos > before && app.state.recents_pos < 1.0, "the slide moves on a tick");
+        app.tick(9000);
+        assert_eq!(app.state.recents_pos, 1.0, "the stack settles on the card the drag chose");
         let frame = app.frame(&f, &i);
         assert!(frame.menu.as_ref().expect("still open").hits.iter().any(|h| h.action == Action::RecentPick(1)));
     }

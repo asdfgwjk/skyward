@@ -583,13 +583,13 @@ fn home_group_menu(t: &Theme, f: &Fonts, l: Lang, heading: &str, entries: &[Entr
 }
 
 /// One recent page drawn as a card at the given size: the whole page fitted
-/// above the title band, the band, and a border inside the card's own canvas.
-fn recent_card(t: &Theme, f: &Fonts, l: Lang, recent: &RecentPage, cw: u32, ch: u32) -> Canvas {
+/// inside, with a border inside the card's own canvas. Its name is drawn
+/// above the fan in [`recents_menu`], not on the card.
+fn recent_card(t: &Theme, recent: &RecentPage, cw: u32, ch: u32) -> Canvas {
     let m = &t.m;
     let mut card = Canvas::new(cw, ch);
     card.fill_rect(0.0, 0.0, cw as f32, ch as f32, t.pal.card);
-    let band = m.dp(34.0).min(ch as f32);
-    let area = (ch as f32 - band).max(1.0);
+    let area = ch as f32;
     if recent.preview_w > 0
         && recent.preview_h > 0
         && recent.preview.len() == (recent.preview_w * recent.preview_h * 4) as usize
@@ -603,13 +603,6 @@ fn recent_card(t: &Theme, f: &Fonts, l: Lang, recent: &RecentPage, cw: u32, ch: 
     } else {
         icons::glyph(&mut card, Icon::Layers, cw as f32 / 2.0, area / 2.0, m.dp(38.0), t.pal.accent);
     }
-    card.fill_rect(0.0, ch as f32 - band, cw as f32, band, Rgba::rgb(0, 0, 0));
-    let name = if recent.title.is_empty() {
-        l.among("页面", "頁面", "Page")
-    } else {
-        recent.title.as_str()
-    };
-    card.text_vc(&f.heading, name, m.dp(10.0), ch as f32 - band / 2.0, m.dp(14.0), Rgba::rgb(255, 255, 255), Some(cw as f32 - m.dp(20.0)));
     card.stroke_round_rect(0.0, 0.0, cw as f32, ch as f32, m.card_radius, m.dp(1.0), mix(t.pal.card, t.pal.text, 0.18));
     card
 }
@@ -646,63 +639,109 @@ fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
     if n == 0 {
         c.text_center(&f.heading, empty, w / 2.0, (cards_top + cards_bottom) / 2.0, m.dp(18.0), t.pal.text);
     } else {
-        // A stack, like the phone's own overview: the card in front sits at
-        // the right, the older ones fan out to the left, smaller and behind
-        // it. All share one shape and vertical centre.
+        // One row of equally sized cards, as the phone's overview lays them
+        // out: the front card is a little right of centre, the older cards
+        // overlap behind it to the left. The front card's right margin and
+        // the size are the phone's proportions; the stack is drawn at its
+        // fractional position so a drag and the slide after it move every
+        // card on the same path.
         let aspect = RECENT_PREVIEW_W as f32 / RECENT_PREVIEW_H as f32;
         let area_h = (cards_bottom - cards_top).max(1.0);
-        let focus_w = ((w - 2.0 * m.margin) * 0.62).min(area_h * aspect);
-        let focus_h = focus_w / aspect;
-        let focus_x = w - m.margin - focus_w;
-        let base_w = focus_w.round().max(1.0) as u32;
-        let base_h = focus_h.round().max(1.0) as u32;
-        let max_depth = (n - 1 - focus).min(2);
-        let mut card_hits: Vec<(usize, Hit)> = Vec::new();
-        for depth in (0..=max_depth).rev() {
-            let k = focus + depth;
-            let scale = 0.84_f32.powi(depth as i32);
-            let sw = (base_w as f32 * scale).round().max(1.0) as u32;
-            let sh = (base_h as f32 * scale).round().max(1.0) as u32;
-            let x = focus_x - depth as f32 * focus_w * 0.34;
-            let y = cards_top + (area_h - sh as f32) / 2.0;
-            if x + sw as f32 <= 0.0 {
+        let card_w = (w * 0.65).min(area_h * aspect);
+        let card_h = card_w / aspect;
+        let cw = card_w.round().max(1.0) as u32;
+        let ch = card_h.round().max(1.0) as u32;
+        let focus_x = w - w * 0.095 - card_w;
+        let card_y = (h * 0.51 - card_h / 2.0).clamp(cards_top, (cards_bottom - card_h).max(cards_top));
+        let focus_gap = card_w * 0.22;
+        let older_gap = card_w * 0.13;
+        let exit_gap = w - focus_x + m.dp(12.0);
+        let pos = s.recents_pos.clamp(0.0, (n - 1) as f32);
+        let resting = (pos - pos.round()).abs() < 0.001;
+        let resting_focus = pos.round() as usize;
+        // The offset of a card `rel` places from the front one, with linear
+        // travel between the whole-number places. Cards newer than the
+        // front one leave to the right; older ones make a small fan on the
+        // left.
+        let offset = |rel: f32| -> f32 {
+            let (lo, hi) = (rel.floor(), rel.ceil());
+            let along = rel - lo;
+            let place = |j: f32| -> f32 {
+                if j < 0.0 {
+                    -j * exit_gap
+                } else if j < 1.0 {
+                    0.0
+                } else if j < 2.0 {
+                    -focus_gap
+                } else {
+                    -focus_gap - (j - 1.0) * older_gap
+                }
+            };
+            place(lo) * (1.0 - along) + place(hi) * along
+        };
+        let first = pos.floor() as i32 - 1;
+        let last = pos.floor() as i32 + 2;
+        for k in (first..=last).rev() {
+            if k < 0 || k >= n as i32 {
                 continue;
             }
-            let base = recent_card(t, f, l, &s.recents[k], base_w, base_h);
-            let card = if depth == 0 {
-                base
+            let x = focus_x + offset(k as f32 - pos);
+            if x >= w || x + card_w <= 0.0 {
+                continue;
+            }
+            let card = recent_card(t, &s.recents[k as usize], cw, ch);
+            c.shadow_round_rect(x, card_y, card_w, card_h, m.card_radius, m.dp(4.0), Rgba::rgb(0, 0, 0).with_alpha(40));
+            c.lay_rounded(&card, x as i32, card_y as i32, m.card_radius);
+        }
+        // Each card's name sits above it, like the phone's own overview.
+        // Names of cards behind the front one stop where the next card's
+        // strip starts, so the labels never run into one another.
+        for k in (first..=last).rev() {
+            if k < 0 || k >= n as i32 {
+                continue;
+            }
+            let rel = k as f32 - pos;
+            let x = focus_x + offset(rel);
+            if x >= w || x + card_w <= 0.0 {
+                continue;
+            }
+            let start = x + m.dp(2.0);
+            let width = if rel > 0.0 {
+                let front_x = focus_x + offset(rel - 1.0);
+                (front_x - start).max(0.0)
             } else {
-                let mut image = Canvas::new(sw, sh);
-                image.data = crate::canvas::scaled(&base.data, base_w, base_h, sw, sh);
-                image
+                (card_w - m.dp(8.0)).max(0.0)
             };
-            c.shadow_round_rect(
-                x,
-                y,
-                sw as f32,
-                sh as f32,
-                m.card_radius * scale,
-                m.dp(4.0) * scale,
-                Rgba::rgb(0, 0, 0).with_alpha(40),
-            );
-            c.lay_rounded(&card, x as i32, y as i32, m.card_radius * scale);
-            let (hit_x, hit_w) = if depth == 0 {
-                (x, sw as f32)
+            if width <= 0.0 {
+                continue;
+            }
+            let recent = &s.recents[k as usize];
+            let name = if recent.title.is_empty() {
+                l.among("页面", "頁面", "Page")
             } else {
-                // Only the strip the cards in front leave showing is this
-                // card's: its hidden middle belongs to the front card.
-                let front_x = focus_x - (depth - 1) as f32 * focus_w * 0.34;
+                recent.title.as_str()
+            };
+            c.text_vc(&f.heading, name, start, card_y - m.dp(23.0), m.dp(13.0), t.pal.text, Some(width));
+        }
+        if resting {
+            let front = resting_focus.min(n - 1);
+            // The front card owns its whole rectangle; each older card owns
+            // only the strip the next card in front leaves showing.
+            hits.push(Hit {
+                rect: Rect::new(focus_x, card_y, card_w, card_h),
+                action: Action::RecentPick(front),
+            });
+            for k in front + 1..n.min(front + 3) {
+                let x = focus_x + offset((k - front) as f32);
+                let front_x = focus_x + offset((k - front - 1) as f32);
                 let x0 = x.max(0.0);
-                let x1 = (x + sw as f32).min(front_x).max(x0);
+                let x1 = (x + card_w).min(front_x).max(x0);
                 if x1 <= x0 {
                     continue;
                 }
-                (x0, x1 - x0)
-            };
-            card_hits.push((depth, Hit { rect: Rect::new(hit_x, y, hit_w, sh as f32), action: Action::RecentPick(k) }));
+                hits.push(Hit { rect: Rect::new(x0, card_y, x1 - x0, card_h), action: Action::RecentPick(k) });
+            }
         }
-        card_hits.sort_by_key(|(depth, _)| *depth);
-        hits.extend(card_hits.into_iter().map(|(_, hit)| hit));
     }
     if n > 0 {
         let clear_w = (w - 2.0 * m.margin).min(m.dp(210.0));

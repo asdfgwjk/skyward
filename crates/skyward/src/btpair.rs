@@ -738,7 +738,6 @@ fn connect_device(address: &str) -> Result<()> {
         }
         if link_state(address).connected {
             let _ = skyward_sys::kmsg(&format!("Bluetooth {address}: the link is up after cycling; a profile was refused"));
-            return Ok(());
         }
     }
     bail!("the headset did not connect")

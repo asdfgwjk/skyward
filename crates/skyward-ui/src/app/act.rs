@@ -818,6 +818,7 @@ impl App {
                 if let Some(recent) = self.state.recents.get(at).cloned() {
                     self.state.recents.remove(at);
                     self.state.recents_open = false;
+                    self.recents_slide = None;
                     return self.act(Action::Open(recent.screen), now);
                 }
             }
@@ -836,6 +837,9 @@ impl App {
                 self.state.recents.clear();
                 self.state.recents_open = false;
                 self.state.recents_focus = 0;
+                self.state.recents_pos = 0.0;
+                self.recents_slide = None;
+                self.recents_swipe = None;
                 let mut fx = Vec::new();
                 if browser {
                     self.state.browser.reset_session();

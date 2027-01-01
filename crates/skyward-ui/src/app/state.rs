@@ -219,6 +219,9 @@ pub struct State {
     pub recents_open: bool,
     /// Which card of the stack is in front; 0 is the newest.
     pub recents_focus: usize,
+    /// Where the stack is between cards while a finger or the slide is
+    /// moving it; equal to `recents_focus` when it is at rest.
+    pub recents_pos: f32,
     /// The language was chosen on the language page, now or at an earlier
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
@@ -671,6 +674,7 @@ impl Default for State {
             recents: Vec::new(),
             recents_open: false,
             recents_focus: 0,
+            recents_pos: 0.0,
             language_chosen: false,
             dark: false,
             brightness: SLIDER_START,

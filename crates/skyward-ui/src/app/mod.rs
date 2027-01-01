@@ -1401,13 +1401,26 @@ struct ImeSwipe {
     moved: bool,
 }
 
-/// A sideways drag on the recent-page stack: where it started and which
-/// card was in front when it began.
+/// How long the stack takes to settle on a card after the finger lifts.
+const RECENTS_SLIDE_MS: u64 = 280;
+
+/// A sideways drag on the recent-page stack: where it started, where the
+/// stack was then, and whether it has gone far enough to be a drag rather
+/// than a tap.
 #[derive(Clone, Copy)]
 struct RecentsSwipe {
     start_x: f32,
     start_y: f32,
-    focus: usize,
+    pos: f32,
+    moved: bool,
+}
+
+/// The stack settling on the card nearest where the finger let it go.
+#[derive(Clone, Copy)]
+struct RecentsSlide {
+    from: f32,
+    to: f32,
+    at: u64,
 }
 
 enum Drag {
@@ -2177,6 +2190,8 @@ pub struct App {
     ime_swipe: Option<ImeSwipe>,
     /// A finger on the recent-page stack, if it may turn a card.
     recents_swipe: Option<RecentsSwipe>,
+    /// The stack sliding on to the card its finger chose.
+    recents_slide: Option<RecentsSlide>,
     /// The field of the editor's bar a finger is on, if it is putting the
     /// caret there.
     field: Option<widgets::TextBox>,
@@ -2366,6 +2381,7 @@ impl App {
             bottom_gesture: None,
             ime_swipe: None,
             recents_swipe: None,
+            recents_slide: None,
             field: None,
             tracker: Tracker::default(),
             fling: None,
@@ -2775,6 +2791,7 @@ impl App {
                 || self.glide.is_some()
                 || self.bounce.is_some()
                 || self.seek.is_some()
+                || self.recents_slide.is_some()
                 || sliding
                 || self.cue.is_some()
                 || self.title.moving(now)
@@ -2881,6 +2898,21 @@ impl App {
     /// deadline goes away.
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
         let mut fx = Vec::new();
+        if let Some(slide) = self.recents_slide {
+            if !self.state.recents_open {
+                self.recents_slide = None;
+            } else {
+                let along = ((now.saturating_sub(slide.at)) as f32 / RECENTS_SLIDE_MS as f32).clamp(0.0, 1.0);
+                let eased = 1.0 - (1.0 - along).powi(3);
+                self.state.recents_pos = slide.from + (slide.to - slide.from) * eased;
+                if along >= 1.0 {
+                    self.state.recents_pos = slide.to;
+                    self.state.recents_focus = slide.to.round().max(0.0) as usize;
+                    self.recents_slide = None;
+                }
+                self.refresh();
+            }
+        }
         if let Some((at, x, y)) = self.tile_hold
             && now >= at + 550
             && self.screen() == Screen::Control

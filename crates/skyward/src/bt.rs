@@ -73,10 +73,17 @@ const ANDROID_BT_CONFIGS: [&str; 4] = [
 ];
 /// The controller address BlueZ uses for its storage directory.
 const HCI0_ADDRESS: &str = "/sys/class/bluetooth/hci0/address";
-/// The phone's Bluetooth address, read from Android's store and kept so it
-/// can be given to the vendor HAL before /data is opened next time.
+/// The phone's Bluetooth address in display order, read from Android's store
+/// and kept so Bluetooth can start before /data is opened next time.
 const BT_CONTROLLER_ADDRESS_FILE: &str = "/mnt/vendor/persist/skyward/bluetooth-address";
-/// Properties the vendor Bluetooth HAL reads for the controller address.
+/// The same address in the byte order the vendor HAL puts into the
+/// controller. The HAL's BD_ADDR path and properties read the fields in
+/// little-endian order, so a display-order address comes out reversed;
+/// Android's B0:F0:79:64:5E:6C was showing up as 6C:5E:64:79:F0:B0.
+const BT_CONTROLLER_VENDOR_ADDRESS_FILE: &str = "/mnt/vendor/persist/skyward/bluetooth-address-vendor";
+/// Properties the vendor Bluetooth HAL reads for the controller address,
+/// in the byte order its address interface expects (see the vendor file
+/// above).
 const BT_CONTROLLER_ADDRESS_PROPERTIES: [&str; 5] = [
     "ro.boot.btmacaddr",
     "persist.vendor.service.bdroid.bdaddr",
@@ -1443,8 +1450,8 @@ fn read_saved_controller_address() -> Option<String> {
     fs::read_to_string(BT_CONTROLLER_ADDRESS_FILE).ok().and_then(|text| normalize_mac(&text))
 }
 
-fn save_controller_address(address: &str) {
-    let path = Path::new(BT_CONTROLLER_ADDRESS_FILE);
+fn write_controller_address(path: &str, address: &str) {
+    let path = Path::new(path);
     if let Some(parent) = path.parent()
         && let Err(e) = fs::create_dir_all(parent)
     {
@@ -1456,6 +1463,17 @@ fn save_controller_address(address: &str) {
         return;
     }
     let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o644));
+}
+
+fn save_controller_address(address: &str) {
+    write_controller_address(BT_CONTROLLER_ADDRESS_FILE, address);
+}
+
+/// The same six bytes in the opposite order, as the vendor HAL's address
+/// interface reads them.
+fn vendor_address(address: &str) -> Option<String> {
+    let normalized = normalize_mac(address)?;
+    Some(normalized.split(':').rev().collect::<Vec<_>>().join(":"))
 }
 
 /// Hold the Bluetooth worker while the data partition is still locked. The
@@ -1478,10 +1496,15 @@ fn wait_for_data_open() {
 /// A generated 22:22 address changes every boot and cannot match any link key.
 fn set_controller_address_properties(address: &str) {
     save_controller_address(address);
-    set_bt_address_property("ro.bt.bdaddr_path", BT_CONTROLLER_ADDRESS_FILE);
+    let Some(vendor) = vendor_address(address) else {
+        return;
+    };
+    write_controller_address(BT_CONTROLLER_VENDOR_ADDRESS_FILE, &vendor);
+    set_bt_address_property("ro.bt.bdaddr_path", BT_CONTROLLER_VENDOR_ADDRESS_FILE);
     for name in BT_CONTROLLER_ADDRESS_PROPERTIES {
-        set_bt_address_property(name, address);
+        set_bt_address_property(name, &vendor);
     }
+    note(&format!("Bluetooth vendor controller address for {address}: {vendor}"));
 }
 
 fn set_bt_address_property(name: &str, value: &str) {

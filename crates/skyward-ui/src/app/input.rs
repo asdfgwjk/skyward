@@ -78,8 +78,11 @@ impl App {
             // next one puts them away again, as the phone's own overview
             // does.
             self.state.recents_open = !self.state.recents_open;
+            self.recents_slide = None;
+            self.recents_swipe = None;
             if self.state.recents_open {
                 self.state.recents_focus = 0;
+                self.state.recents_pos = 0.0;
             }
             self.refresh();
         } else {
@@ -352,44 +355,70 @@ impl App {
                 return Vec::new();
             }
         }
-        // The recent-page stack turns under a sideways drag. A tap still
-        // picks or focuses the card its hit says.
+        // The recent-page stack follows a sideways drag and settles on the
+        // nearest card when it lifts. A tap still picks the card its hit
+        // says.
         match ev {
-            Touch::Up => self.recents_swipe = None,
             Touch::Down(x, y) => {
                 self.recents_swipe = None;
-                if self.screen() == Screen::Home && self.state.recents_open && self.state.recents.len() > 1 {
+                if self.screen() == Screen::Home
+                    && self.state.recents_open
+                    && self.state.recents.len() > 1
+                    && self.recents_slide.is_none()
+                {
                     let on_clear = self
                         .frame
                         .as_ref()
                         .and_then(|fr| fr.menu.as_ref())
                         .is_some_and(|menu| menu.hits.iter().any(|h| matches!(h.action, Action::RecentClear) && h.rect.contains(x, y)));
                     if !on_clear {
-                        self.recents_swipe = Some(RecentsSwipe { start_x: x, start_y: y, focus: self.state.recents_focus });
+                        self.recents_swipe =
+                            Some(RecentsSwipe { start_x: x, start_y: y, pos: self.state.recents_pos, moved: false });
                     }
                 }
             }
             Touch::Move(x, y) => {
-                if let Some(swipe) = self.recents_swipe {
+                if let Some(mut swipe) = self.recents_swipe {
                     let (dx, dy) = (x - swipe.start_x, y - swipe.start_y);
                     let slop = self.theme().m.dp(8.0);
-                    if dx.abs() > slop && dx.abs() > dy.abs() {
-                        let last = self.state.recents.len() - 1;
-                        let focus = if dx > 0.0 { (swipe.focus + 1).min(last) } else { swipe.focus.saturating_sub(1) };
-                        self.recents_swipe = None;
-                        self.drag = Drag::Idle;
-                        if focus != self.state.recents_focus {
-                            self.state.recents_focus = focus;
-                            self.refresh();
+                    if !swipe.moved {
+                        if dx.abs() > slop && dx.abs() > dy.abs() {
+                            swipe.moved = true;
+                        } else if dy.abs() > slop {
+                            self.recents_swipe = None;
+                            self.drag = Drag::Idle;
+                            return Vec::new();
                         }
-                        return Vec::new();
                     }
-                    if dy.abs() > slop {
-                        self.recents_swipe = None;
+                    if swipe.moved {
+                        let last = (self.state.recents.len() - 1) as f32;
+                        let unit = self.theme().m.w as f32 * 0.45;
+                        self.state.recents_pos = (swipe.pos + dx / unit).clamp(0.0, last);
+                        self.recents_swipe = Some(swipe);
+                        self.drag = Drag::Idle;
+                        self.refresh();
+                        return Vec::new();
                     }
                 }
             }
-            _ => {}
+            Touch::Up => {
+                if let Some(swipe) = self.recents_swipe.take()
+                    && swipe.moved
+                {
+                    let last = (self.state.recents.len() - 1) as f32;
+                    let to = self.state.recents_pos.round().clamp(0.0, last);
+                    self.state.recents_focus = to as usize;
+                    self.recents_slide = if (self.state.recents_pos - to).abs() > 0.001 {
+                        Some(RecentsSlide { from: self.state.recents_pos, to, at: now })
+                    } else {
+                        self.state.recents_pos = to;
+                        None
+                    };
+                    self.drag = Drag::Idle;
+                    self.refresh();
+                    return Vec::new();
+                }
+            }
         }
         // A list open over the page answers first: a choice is pressed, and
         // a touch anywhere else puts it away where the menu allows that.
