@@ -148,17 +148,18 @@ impl App {
             return;
         }
         let title = self.frame.as_ref().map(|fr| fr.title.to_string()).unwrap_or_default();
-        let preview = self.recent_preview();
+        let (preview, preview_w, preview_h) = self.recent_preview();
         if let Some(at) = self.state.recents.iter().position(|recent| recent.screen == screen) {
             self.state.recents.remove(at);
         }
-        self.state.recents.insert(0, RecentPage { screen, title, preview });
+        self.state.recents.insert(0, RecentPage { screen, title, preview, preview_w, preview_h });
         self.state.recents.truncate(RECENTS_MAX);
     }
 
-    /// The last picture the page drew, fitted into the size the cards use.
-    fn recent_preview(&self) -> Vec<u8> {
-        let Some(frame) = self.frame.as_ref() else { return Vec::new() };
+    /// The last picture the page drew, at the page's own shape. The cards
+    /// crop it to their shape when they draw it, so it is never stretched.
+    fn recent_preview(&self) -> (Vec<u8>, u32, u32) {
+        let Some(frame) = self.frame.as_ref() else { return (Vec::new(), 0, 0) };
         let screen_h = self.full_theme().m.h;
         let rows = frame.canvas.held();
         let cols = frame.canvas.cols();
@@ -166,16 +167,22 @@ impl App {
         let sw = cols.end.saturating_sub(x0);
         let sh = rows.end.min(screen_h).saturating_sub(y0);
         if sw == 0 || sh == 0 {
-            return Vec::new();
+            return (Vec::new(), 0, 0);
         }
         let shot = frame.canvas.crop(x0, y0, sw, sh);
         let scale = (RECENT_PREVIEW_W as f32 / sw as f32).min(RECENT_PREVIEW_H as f32 / sh as f32);
         let w = ((sw as f32 * scale).round() as u32).clamp(1, RECENT_PREVIEW_W);
         let h = ((sh as f32 * scale).round() as u32).clamp(1, RECENT_PREVIEW_H);
         let pixels = crate::canvas::scaled(&shot.data, sw, sh, w, h);
-        let mut out = crate::canvas::Canvas::new(RECENT_PREVIEW_W, RECENT_PREVIEW_H);
-        out.blit_rgba(((RECENT_PREVIEW_W - w) / 2) as i32, ((RECENT_PREVIEW_H - h) / 2) as i32, w, h, w, h, &pixels);
-        out.data.clone()
+        // A page's canvas can be transparent (the wallpaper behind it). A
+        // preview keeping that transparency would let the page under the
+        // cards show through, so lay it over the card colour and keep it
+        // opaque.
+        let mut out = Canvas::filled(w, h, self.full_theme().pal.card);
+        let mut image = Canvas::new(w, h);
+        image.data = pixels;
+        out.lay(&image, 0, 0, 1.0);
+        (out.data.clone(), w, h)
     }
 
     pub(super) fn back(&mut self, now: u64) -> Vec<Effect> {

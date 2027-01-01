@@ -445,6 +445,32 @@ mod tests {
     }
 
     #[test]
+    fn the_application_page_fills_its_card_with_apps() {
+        let (f, i) = (fonts(), info());
+        let row = |k: usize| AppRow {
+            package: format!("com.example.app{k}"),
+            label: format!("Application {k}"),
+            dir: format!("/data/app/com.example.app{k}-1"),
+            size: 1000,
+            installed: 0,
+            updated: 0,
+            system: false,
+            disabled: false,
+            icon: None,
+        };
+        let mut app = App::new(Screen::Home, 1272, 2800, 3.0);
+        app.act(Action::Open(Screen::DataApps), 0);
+        app.set_apps(false, Ok((0..40).map(row).collect()));
+        let count = app
+            .frame(&f, &i)
+            .hits
+            .iter()
+            .filter(|h| matches!(h.action, Action::OpenDataApp(_)))
+            .count();
+        assert_eq!(count, 8, "the 1272x2800 card holds eight application rows");
+    }
+
+    #[test]
     fn a_link_is_taken_from_the_file_the_computer_put_it_in() {
         let mut app = App::new(Screen::Fetch, W, H, PPD);
         app.fetch_link_from("\n  https://example.com/a.zip \nignored\n", 0);

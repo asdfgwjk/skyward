@@ -67,12 +67,14 @@ pub struct RecentPage {
     pub screen: Screen,
     pub title: String,
     pub preview: Vec<u8>,
+    pub preview_w: u32,
+    pub preview_h: u32,
 }
 
 /// The preview a recent page keeps, in RGBA, and how many pages the task
 /// cards hold.
-pub const RECENT_PREVIEW_W: u32 = 240;
-pub const RECENT_PREVIEW_H: u32 = 528;
+pub const RECENT_PREVIEW_W: u32 = 480;
+pub const RECENT_PREVIEW_H: u32 = 1056;
 pub const RECENTS_MAX: usize = 4;
 
 /// Choices the pages show and the user changes, and where installing

@@ -581,30 +581,27 @@ fn home_group_menu(t: &Theme, f: &Fonts, l: Lang, heading: &str, entries: &[Entr
     Menu { canvas, at: (0, 0), hits, outside_closes: false }
 }
 
-/// The home page's background-task cards: a dimmed home page, the pages
-/// left through the bottom-edge home gesture, and the way to open, close or
-/// clear them.
+/// The home page's background-task cards: an opaque layer over the home
+/// page, the pages left through the bottom-edge home gesture, and the way to
+/// open or clear them. The back gesture puts the manager away.
 fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
     let m = &t.m;
     let (w, h) = (m.w as f32, m.h as f32);
     let mut c = Canvas::new(m.w, m.h);
-    c.fill_rect(0.0, 0.0, w, h, t.pal.bg.with_alpha(235));
+    // Opaque: the page behind the cards must not show through, either in the
+    // gaps between them or through a transparent page preview.
+    let bg = mix(t.pal.bg, t.pal.text, 0.20);
+    c.fill_rect(0.0, 0.0, w, h, bg);
     let title = l.among("后台任务", "後台工作", "Background tasks");
     let clear = l.among("清除", "清除", "Clear");
     let empty = l.among("没有后台页面", "沒有後台頁面", "No background pages");
-    let close = m.dp(36.0);
     let top = m.status_cy + m.dp(24.0);
-    let close_x = w - m.margin - close;
-    let title_cy = top + close / 2.0;
-    c.text_vc(&f.heading, title, m.margin, title_cy, m.dp(22.0), t.pal.text, Some((close_x - m.dp(10.0) - m.margin).max(0.0)));
-    c.fill_round_rect(close_x, top, close, close, close / 2.0, t.pal.card);
-    let (cx, cy, r, sw) = (close_x + close / 2.0, title_cy, m.dp(6.0), m.chevron_stroke);
-    c.line(cx - r, cy - r, cx + r, cy + r, sw, t.pal.text);
-    c.line(cx + r, cy - r, cx - r, cy + r, sw, t.pal.text);
-    let mut hits = vec![Hit { rect: Rect::new(close_x, top, close, close), action: Action::RecentClose }];
+    let title_cy = top + m.dp(18.0);
+    c.text_vc(&f.heading, title, m.margin, title_cy, m.dp(22.0), t.pal.text, Some((w - 2.0 * m.margin).max(0.0)));
+    let mut hits = Vec::new();
     let clear_h = m.dp(44.0);
     let clear_y = h - m.dp(24.0 + 12.0) - clear_h;
-    let cards_top = top + close + m.dp(14.0);
+    let cards_top = top + m.dp(50.0);
     let cards_bottom = clear_y - m.dp(14.0);
     let n = s.recents.len();
     if n == 0 {
@@ -636,8 +633,11 @@ fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
             }
             let mut card = Canvas::new(cw, ch);
             card.fill_rect(0.0, 0.0, cw as f32, ch as f32, t.pal.card);
-            if recent.preview.len() == (RECENT_PREVIEW_W * RECENT_PREVIEW_H * 4) as usize {
-                card.blit_rgba(0, 0, cw, ch, RECENT_PREVIEW_W, RECENT_PREVIEW_H, &recent.preview);
+            if recent.preview_w > 0
+                && recent.preview_h > 0
+                && recent.preview.len() == (recent.preview_w * recent.preview_h * 4) as usize
+            {
+                card.blit_rgba_cover(&recent.preview, recent.preview_w, recent.preview_h, 0, 0, cw as i32, ch as i32);
             } else {
                 icons::glyph(&mut card, Icon::Layers, cw as f32 / 2.0, ch as f32 / 2.0 - m.dp(16.0), m.dp(38.0), t.pal.accent);
             }
@@ -649,7 +649,16 @@ fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
                 recent.title.as_str()
             };
             card.text_vc(&f.heading, name, m.dp(10.0), ch as f32 - band / 2.0, m.dp(14.0), Rgba::rgb(255, 255, 255), Some(cw as f32 - m.dp(20.0)));
+            c.fill_round_rect(
+                x - m.dp(2.0),
+                y + m.dp(3.0),
+                card_w + m.dp(4.0),
+                card_h + m.dp(4.0),
+                m.card_radius + m.dp(2.0),
+                mix(bg, Rgba::rgb(0, 0, 0), 0.10),
+            );
             c.lay_rounded(&card, x as i32, y as i32, m.card_radius);
+            c.stroke_round_rect(x, y, card_w, card_h, m.card_radius, m.dp(1.0), mix(t.pal.card, t.pal.text, 0.18));
             hits.push(Hit { rect: Rect::new(x, y, card_w, card_h), action: Action::RecentPick(k) });
         }
     }
@@ -2775,11 +2784,24 @@ pub fn fetch(cx: &Ctx) -> Frame {
     Frame { caret: s.typing.then_some(caret), text_field: Some(Rect::new(m.margin, field_top, m.w as f32 - m.margin * 2.0, m.dp(56.0))), ..Frame::new(t, c.crop_height(fitted(t, y)), out, l.among("网络下载", "網路下載", "Download"), top) }
 }
 
+/// The application list's rows sit a little tighter than the stock
+/// settings rows: the page is a card, and the owner's applications should
+/// run down to its bottom rather than stop above it.
+fn app_rows_theme(t: &Theme) -> Theme {
+    let mut rt = *t;
+    rt.m.row_pad_v = rt.m.dp(8.0);
+    rt.m.row_h = rt.m.dp(54.0);
+    rt
+}
+
 /// How many rows of `sample` fit on a page whose content starts at `top`.
 fn rows_that_fit(t: &Theme, f: &Fonts, top: f32, sample: &Row) -> usize {
     let probe = Canvas::band(t.m.w, 1, 0..1, 0..t.m.w, t.pal.bg);
     let h = widgets::one_height(&probe, t, f, sample);
-    let room = t.m.h as f32 - top - t.m.margin * 2.0 - h / 2.0;
+    // The list starts at `top`; only the bottom margin is still to come.
+    // Leaving half a row (or the top margin again) made the application
+    // pages stop a row or more above the bottom of their card.
+    let room = t.m.h as f32 - top - t.m.bottom_margin;
     ((room / h).floor() as usize).max(1)
 }
 
@@ -2860,9 +2882,10 @@ pub fn data_apps(cx: &Ctx) -> Frame {
     };
     let mut c = page(cx);
     let mut out = Vec::new();
+    let rt = app_rows_theme(t);
     let mut sample = Row::new("Ag").icon(PURPLE, Icon::Layers);
     sample.sub = Some("com.example.app");
-    let per = rows_that_fit(t, f, top, &sample);
+    let per = rows_that_fit(&rt, f, top, &sample);
     let mut rows: Vec<Row> = Vec::new();
     let mut acts: Vec<Action> = Vec::new();
     let mut pages = 1usize;
@@ -2906,7 +2929,7 @@ pub fn data_apps(cx: &Ctx) -> Frame {
     let wd = widgets::pill(&mut c, t, f, x, py, sys_label, t.pal.search, t.pal.subtitle);
     out.push(pill_hit(t, x, py, wd, ph, Action::Open(Screen::SystemApps)));
     pager(t, f, &mut c, &mut out, l, pager_y, page, pages, Action::AppPage);
-    let listed = widgets::list(&mut c, t, f, top, &rows);
+    let listed = widgets::list(&mut c, &rt, f, top, &rows);
     out.extend(hits(&listed.rows, &acts));
     Frame::new(t, c, out, l.among("应用管理", "應用管理", "Applications"), top)
 }

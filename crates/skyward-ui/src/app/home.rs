@@ -288,7 +288,7 @@ pub fn flattened(sections: &[Section]) -> Vec<Entry> {
 mod tests {
     use super::*;
     use crate::app::testing::*;
-    use crate::app::{Action, App, Cap, Drag, Effect, Field, RECENT_PREVIEW_H, RECENT_PREVIEW_W, Screen, Shrink, Touch};
+    use crate::app::{Action, App, Cap, Drag, Effect, Field, Screen, Shrink, Touch};
     use crate::canvas::Canvas;
 
     fn bottom_swipe(app: &mut App, f: &crate::font::Fonts, now: u64) {
@@ -551,15 +551,18 @@ mod tests {
         assert!(!app.state.recents_open);
         assert_eq!(app.state.recents.len(), 1);
         assert_eq!(app.state.recents[0].screen, Screen::Root);
-        assert_eq!(app.state.recents[0].preview.len(), (RECENT_PREVIEW_W * RECENT_PREVIEW_H * 4) as usize);
+        let recent = &app.state.recents[0];
+        assert!(recent.preview_w > 0 && recent.preview_h > 0);
+        assert_eq!(recent.preview.len(), (recent.preview_w * recent.preview_h * 4) as usize);
+        assert!(recent.preview.chunks_exact(4).all(|pixel| pixel[3] == 255), "a card preview is opaque");
         assert!(!app.state.recents[0].title.is_empty());
         bottom_swipe(&mut app, &f, 1000);
         assert!(app.state.recents_open);
         assert!(app.state.home_group.is_some(), "the popup is still behind the cards");
         let frame = app.frame(&f, &i);
         let menu = frame.menu.as_ref().expect("the background cards cover the home page");
+        assert!(menu.canvas.data.chunks_exact(4).all(|pixel| pixel[3] == 255), "the card layer is opaque");
         assert!(menu.hits.iter().any(|h| h.action == Action::RecentPick(0)));
-        assert!(menu.hits.iter().any(|h| h.action == Action::RecentClose));
         app.act(Action::Back, 2000);
         assert!(!app.state.recents_open);
         assert!(app.state.home_group.is_some(), "back returns from the cards to the home popup");
@@ -608,6 +611,21 @@ mod tests {
         bottom_swipe(&mut app, &f, 0);
         assert_eq!(app.screen(), Screen::Home);
         assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::Search));
+    }
+
+    #[test]
+    fn the_back_gesture_puts_the_background_cards_away() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        bottom_swipe(&mut app, &f, 0);
+        assert!(app.state.recents_open);
+        let y = H as f32 / 2.0;
+        app.touch(Touch::Down(10.0, y), &f, 1000);
+        app.touch(Touch::Move(90.0, y + 5.0), &f, 1000);
+        app.touch(Touch::Move(320.0, y + 10.0), &f, 1000);
+        app.touch(Touch::Up, &f, 1000);
+        assert!(!app.state.recents_open);
+        assert_eq!(app.screen(), Screen::Home);
     }
 
     #[test]

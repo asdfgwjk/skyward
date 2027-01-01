@@ -621,8 +621,6 @@ pub enum Action {
     RecentPick(usize),
     /// Close every background page and put the recent-page cards away.
     RecentClear,
-    /// Put the recent-page cards away.
-    RecentClose,
     /// Take this accent colour, or the theme's own where none is given.
     Accent(Option<(u8, u8, u8)>),
     /// Start or stop offering the transfer folder to the network.
@@ -2460,12 +2458,12 @@ impl App {
         if self.split_active() { 2 } else { 1 }
     }
 
-    /// Whether an edge-swipe back gesture can leave the current page or
-    /// put away the home page's open pop-up.
+    /// Whether an edge-swipe back gesture can leave the current page, put
+    /// away the home page's open pop-up or the background task cards.
     pub(super) fn can_edge_back(&self) -> bool {
         self.stack.len() > self.min_stack()
             || (self.split_active() && self.screen() == Screen::Search)
-            || (self.screen() == Screen::Home && self.state.home_group.is_some())
+            || (self.screen() == Screen::Home && (self.state.home_group.is_some() || self.state.recents_open))
     }
 
     /// Drop width-dependent rendering caches when switching between fullscreen and split view.

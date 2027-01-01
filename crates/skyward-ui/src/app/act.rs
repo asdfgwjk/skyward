@@ -846,10 +846,6 @@ impl App {
                 self.refresh();
                 return fx;
             }
-            Action::RecentClose => {
-                self.state.recents_open = false;
-                self.refresh();
-            }
             Action::RootManagerInstall | Action::RootManagerDownload | Action::RootManagerRemove => {
                 if self.state.data != Data::Open {
                     self.say(l.among("请先打开数据分区", "請先開啟資料分割區", "Open the data partition first"), now);
