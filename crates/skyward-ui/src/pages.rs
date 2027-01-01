@@ -634,15 +634,23 @@ fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
             }
             let mut card = Canvas::new(cw, ch);
             card.fill_rect(0.0, 0.0, cw as f32, ch as f32, t.pal.card);
+            // Fit the whole page above the title band, so the band never
+            // covers the bottom of the preview.
+            let band = m.dp(34.0).min(ch as f32);
+            let area = (ch as f32 - band).max(1.0);
             if recent.preview_w > 0
                 && recent.preview_h > 0
                 && recent.preview.len() == (recent.preview_w * recent.preview_h * 4) as usize
             {
-                card.blit_rgba_cover(&recent.preview, recent.preview_w, recent.preview_h, 0, 0, cw as i32, ch as i32);
+                let scale = (cw as f32 / recent.preview_w as f32).min(area / recent.preview_h as f32);
+                let dw = ((recent.preview_w as f32 * scale).round() as u32).clamp(1, cw);
+                let dh = ((recent.preview_h as f32 * scale).round() as u32).clamp(1, area.round() as u32);
+                let left = (cw - dw) / 2;
+                let top = ((area - dh as f32) / 2.0).round() as i32;
+                card.blit_rgba(left as i32, top, dw, dh, recent.preview_w, recent.preview_h, &recent.preview);
             } else {
-                icons::glyph(&mut card, Icon::Layers, cw as f32 / 2.0, ch as f32 / 2.0 - m.dp(16.0), m.dp(38.0), t.pal.accent);
+                icons::glyph(&mut card, Icon::Layers, cw as f32 / 2.0, area / 2.0, m.dp(38.0), t.pal.accent);
             }
-            let band = m.dp(34.0).min(ch as f32);
             card.fill_rect(0.0, ch as f32 - band, cw as f32, band, Rgba::rgb(0, 0, 0));
             let name = if recent.title.is_empty() {
                 l.among("页面", "頁面", "Page")
@@ -4569,7 +4577,7 @@ fn lock_preview(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang,
     lock_face(&mut pv, t, f, s, l, px_w, px_h, scale, false);
     let _ = lock_gesture(&mut pv, t, f, s, l, px_w, px_h, scale, true);
     let x = (m.w as f32 - pw) / 2.0;
-    c.shadow_round_rect(x, top + m.dp(6.0), pw, ph, m.dp(22.0), m.dp(8.0), Rgba::rgb(0, 0, 0).with_alpha(38));
+    c.shadow_round_rect(x, top, pw, ph, m.dp(22.0), m.dp(8.0), Rgba::rgb(0, 0, 0).with_alpha(38));
     c.paint_picture_round_in(&pv, x, top, pw, ph, m.dp(22.0));
     top + ph + m.card_gap
 }
@@ -5010,7 +5018,7 @@ pub fn lock_settings(cx: &Ctx) -> Frame {
     let engine_w = c.text_width(&f.heading, engine, engine_px) + m.dp(46.0);
     let engine_h = m.dp(40.0);
     let engine_x = m.w as f32 - m.margin - engine_w;
-    c.shadow_round_rect(engine_x, y + m.dp(3.0), engine_w, engine_h, engine_h / 2.0, m.dp(6.0), Rgba::rgb(0, 0, 0).with_alpha(22));
+    c.shadow_round_rect(engine_x, y, engine_w, engine_h, engine_h / 2.0, m.dp(6.0), Rgba::rgb(0, 0, 0).with_alpha(22));
     c.fill_round_rect(engine_x, y, engine_w, engine_h, engine_h / 2.0, t.pal.card);
     let (cx0, cy0) = (engine_x + m.dp(19.0), y + engine_h / 2.0);
     c.line(cx0 + m.dp(3.0), cy0 - m.dp(6.0), cx0, cy0, m.dp(2.0), t.pal.accent);
@@ -8168,6 +8176,16 @@ pub fn advanced(cx: &Ctx) -> Frame {
 /// The Bluetooth pairing page: the controller switch, a scan and the
 /// devices the scan found. Tapping a device pairs it and, where it takes
 /// the connection, connects it.
+/// The Bluetooth worker speaks its failures in English; the page says the
+/// ones the recovery knows in the language the rest of the page uses.
+fn bluetooth_why(l: Lang, why: &str) -> String {
+    match why {
+        "the headset did not connect" => l.among("耳机未连接", "耳機未連線", "The headset did not connect").to_string(),
+        "the headset did not disconnect" => l.among("耳机未断开连接", "耳機未中斷連線", "The headset did not disconnect").to_string(),
+        _ => why.to_string(),
+    }
+}
+
 pub fn bluetooth(cx: &Ctx) -> Frame {
     let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
     let mut c = page(cx);
@@ -8195,7 +8213,7 @@ pub fn bluetooth(cx: &Ctx) -> Frame {
     }
 
     if let Some(why) = &s.bluetooth_error {
-        y = widgets::footnote(&mut c, t, f, y, why);
+        y = widgets::footnote(&mut c, t, f, y, &bluetooth_why(l, why));
     }
     let refresh = widgets::list(&mut c, t, f, y, &[
         Row::new(l.among("刷新设备状态", "重新整理裝置狀態", "Refresh device states"))
@@ -8374,7 +8392,7 @@ pub fn bluetooth_device(cx: &Ctx) -> Frame {
         y = widgets::footnote(&mut c, t, f, y, l.among("正在处理蓝牙设备…", "正在處理藍牙裝置…", "Working on the Bluetooth device…"));
     }
     if let Some(why) = &s.bluetooth_error {
-        y = widgets::footnote(&mut c, t, f, y, why);
+        y = widgets::footnote(&mut c, t, f, y, &bluetooth_why(l, why));
     }
     let (label, danger) = confirm_label(Confirm::BluetoothForget, s);
     let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), label, danger, s.confirm);

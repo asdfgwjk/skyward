@@ -1942,54 +1942,6 @@ impl Canvas {
         }
     }
 
-    /// Draw an opaque RGBA image over `dw` × `dh` at (`x`, `y`) as a card
-    /// fills its picture: crop the longer side, never stretch it. The pixels
-    /// come out opaque so a card over a dark layer cannot let it through.
-    #[allow(clippy::too_many_arguments)]
-    pub fn blit_rgba_cover(&mut self, src: &[u8], w: u32, h: u32, x: i32, y: i32, dw: i32, dh: i32) {
-        if w == 0 || h == 0 || dw <= 0 || dh <= 0 {
-            return;
-        }
-        let stride = w as usize * 4;
-        if src.len() < stride * h as usize {
-            return;
-        }
-        let source_aspect = w as f64 / h as f64;
-        let target_aspect = dw as f64 / dh as f64;
-        let (crop_w, crop_h) = if source_aspect > target_aspect {
-            (h as f64 * target_aspect, h as f64)
-        } else {
-            (w as f64, w as f64 / target_aspect)
-        };
-        let crop_x = (w as f64 - crop_w) / 2.0;
-        let crop_y = (h as f64 - crop_h) / 2.0;
-        let x0 = x.max(self.left as i32);
-        let x1 = (x + dw).min((self.left + self.span) as i32);
-        let y0 = y.max(self.top as i32);
-        let y1 = (y + dh).min(self.bottom as i32);
-        if x0 >= x1 || y0 >= y1 {
-            return;
-        }
-        let columns: Vec<usize> = (x0..x1)
-            .map(|dx| {
-                let sx = (crop_x + ((dx - x) as f64 + 0.5) * crop_w / dw as f64).floor().clamp(0.0, w as f64 - 1.0) as usize;
-                sx * 4
-            })
-            .collect();
-        for dy in y0..y1 {
-            let sy = (crop_y + ((dy - y) as f64 + 0.5) * crop_h / dh as f64).floor().clamp(0.0, h as f64 - 1.0) as usize;
-            let source = &src[sy * stride..sy * stride + stride];
-            let at = self.at(x0, dy);
-            let target = &mut self.data[at..at + (x1 - x0) as usize * 4];
-            for (to, &offset) in target.as_chunks_mut::<4>().0.iter_mut().zip(columns.iter()) {
-                to[0] = source[offset];
-                to[1] = source[offset + 1];
-                to[2] = source[offset + 2];
-                to[3] = 255;
-            }
-        }
-    }
-
     /// Draw a browser's frame with its top-left corner at (`x`, `y`): the
     /// frame is `ARGB8888`, which on a little-endian phone is `B, G, R, A`,
     /// and this canvas is `R, G, B, A`. The frame is opaque, so alpha
