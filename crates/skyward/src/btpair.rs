@@ -272,22 +272,27 @@ fn scan(target: Option<&str>) -> Result<Vec<Device>> {
     // remembered audio device is still missing, ask for a classic inquiry
     // and then an LE-only scan: a classic headset often advertises its LE
     // side under another address, and the auto interleaving can miss the
-    // classic address that its audio link needs.
+    // classic address that its audio link needs. Without a target (after a
+    // forget, for one) all three passes run for the same reason.
     let target = target.map(str::to_ascii_lowercase);
     let mut found = Vec::new();
     for (pass, mode) in ["on", "bredr", "le"].into_iter().enumerate() {
         let _ = run_with_timeout(&["--timeout", "5", "scan", mode], Duration::from_secs(8))?;
         found = devices()?;
-        let hit = target.as_deref().is_none_or(|address| {
+        let hit = target.as_deref().is_some_and(|address| {
             found.iter().any(|device| device.address.eq_ignore_ascii_case(address))
         });
         let _ = skyward_sys::kmsg(&format!(
-            "Bluetooth scan pass {} ({mode}): {} devices; last target {}",
+            "Bluetooth scan pass {} ({mode}): {} devices; target {}",
             pass + 1,
             found.len(),
-            if hit { "found" } else { "missing" }
+            match (target.is_some(), hit) {
+                (false, _) => "not asked",
+                (true, true) => "found",
+                (true, false) => "missing",
+            }
         ));
-        if hit {
+        if hit || pass == 2 {
             return Ok(found);
         }
     }

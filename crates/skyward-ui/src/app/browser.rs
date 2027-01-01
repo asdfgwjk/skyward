@@ -762,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn bottom_edge_swipe_goes_home_without_stopping_the_browser() {
+    fn bottom_edge_swipe_backgrounds_the_browser_without_stopping_it() {
         let (f, i) = (fonts(), info());
         let mut app = ready_browser(&f, &i);
         let x = W as f32 / 2.0;
@@ -772,6 +772,7 @@ mod tests {
         app.touch(Touch::Up, &f, 16);
         assert_eq!(app.screen(), Screen::Home);
         assert_eq!(app.state.browser.phase, BrowserPhase::Ready);
+        assert!(app.state.recents_open, "the swipe brings up the background cards");
         assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::BrowserPage));
         // Opening the browser again resumes the page instead of starting it over.
         assert!(tap(&mut app, &f, &i, Action::Open(Screen::BrowserPage)).is_empty());
@@ -787,9 +788,6 @@ mod tests {
         app.touch(Touch::Down(x, y), &f, 0);
         app.touch(Touch::Move(x, y - app.theme().m.dp(80.0)), &f, 16);
         app.touch(Touch::Up, &f, 16);
-        app.touch(Touch::Down(x, y), &f, 32);
-        app.touch(Touch::Move(x, y - app.theme().m.dp(80.0)), &f, 48);
-        app.touch(Touch::Up, &f, 48);
         assert!(app.state.recents_open);
         let effects = tap(&mut app, &f, &i, Action::RecentClear);
         assert!(effects.contains(&Effect::StopBrowser), "{effects:?}");

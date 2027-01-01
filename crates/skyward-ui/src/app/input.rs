@@ -69,26 +69,22 @@ impl App {
         Some(cue)
     }
 
-    /// A bottom-edge swipe up: the home page and its pop-up open the
-    /// background task cards; every other page goes home with its work
-    /// still running and waits in those cards.
+    /// A bottom-edge swipe up: any page goes into the background and the
+    /// task cards come up at once. On the home page and over the cards, the
+    /// next swipe puts the cards away, as the phone's own overview does.
     fn trigger_bottom_gesture(&mut self, home: bool) {
-        if home {
-            // The first swipe up from the home page opens the cards; the
-            // next one puts them away again, as the phone's own overview
-            // does.
-            self.state.recents_open = !self.state.recents_open;
-            self.recents_slide = None;
-            self.recents_swipe = None;
-            if self.state.recents_open {
-                self.state.recents_focus = 0;
-                self.state.recents_pos = 0.0;
-            }
-            self.refresh();
-        } else {
+        if !home {
             self.remember_recent_page();
             self.background_home();
         }
+        self.state.recents_open = !self.state.recents_open;
+        self.recents_slide = None;
+        self.recents_swipe = None;
+        if self.state.recents_open {
+            self.state.recents_focus = 0;
+            self.state.recents_pos = 0.0;
+        }
+        self.refresh();
     }
 
     pub fn touch(&mut self, mut ev: Touch, f: &Fonts, now: u64) -> Vec<Effect> {
@@ -134,10 +130,10 @@ impl App {
             self.end_turn();
         }
         self.stir(now);
-        // A finger landing in the bottom strip may swipe up: from a page
-        // that returns home with the page in the background, from the home
-        // page or its pop-up it opens the background cards. A tap still
-        // belongs to whatever is there, so only the upward travel takes the
+        // A finger landing in the bottom strip may swipe up: from any page
+        // it backgrounds that page and opens the background cards; from
+        // the home page or the cards it toggles them. A tap still belongs
+        // to whatever is there, so only the upward travel takes the
         // gesture.
         if matches!(ev, Touch::Up) {
             self.bottom_gesture = None;

@@ -538,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn bottom_swipe_backgrounds_a_page_and_home_swipe_shows_its_card() {
+    fn bottom_swipe_backgrounds_a_page_and_shows_its_card() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
@@ -548,7 +548,7 @@ mod tests {
         bottom_swipe(&mut app, &f, 0);
         assert_eq!(app.screen(), Screen::Home);
         assert!(app.state.home_group.is_some(), "the page returns to the popup it came from");
-        assert!(!app.state.recents_open);
+        assert!(app.state.recents_open, "the first swipe from a page opens the cards");
         assert_eq!(app.state.recents.len(), 1);
         assert_eq!(app.state.recents[0].screen, Screen::Root);
         let recent = &app.state.recents[0];
@@ -556,8 +556,6 @@ mod tests {
         assert_eq!(recent.preview.len(), (recent.preview_w * recent.preview_h * 4) as usize);
         assert!(recent.preview.chunks_exact(4).all(|pixel| pixel[3] == 255), "a card preview is opaque");
         assert!(!app.state.recents[0].title.is_empty());
-        bottom_swipe(&mut app, &f, 1000);
-        assert!(app.state.recents_open);
         assert!(app.state.home_group.is_some(), "the popup is still behind the cards");
         let frame = app.frame(&f, &i);
         let menu = frame.menu.as_ref().expect("the background cards cover the home page");
@@ -594,7 +592,7 @@ mod tests {
         tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
         let _ = app.frame(&f, &i);
         bottom_swipe(&mut app, &f, 0);
-        bottom_swipe(&mut app, &f, 1000);
+        assert!(app.state.recents_open);
         assert!(!app.state.recents.is_empty());
         tap(&mut app, &f, &i, Action::RecentClear);
         assert!(app.state.recents.is_empty());
@@ -604,12 +602,13 @@ mod tests {
     }
 
     #[test]
-    fn a_bottom_swipe_from_a_keyboard_page_still_backgrounds_it() {
+    fn a_bottom_swipe_from_a_keyboard_page_opens_the_cards() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Search, W, H, PPD);
         let _ = app.frame(&f, &i);
         bottom_swipe(&mut app, &f, 0);
         assert_eq!(app.screen(), Screen::Home);
+        assert!(app.state.recents_open, "the cards open with the first swipe");
         assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::Search));
     }
 
@@ -652,8 +651,7 @@ mod tests {
             bottom_swipe(&mut app, &f, n as u64 * 1000 + 100);
         }
         assert_eq!(app.state.recents.len(), 5, "five pages stay behind the home page");
-        bottom_swipe(&mut app, &f, 6000);
-        assert!(app.state.recents_open);
+        assert!(app.state.recents_open, "the last swipe left the cards open");
         assert_eq!(app.state.recents_focus, 0, "the newest card is in front");
         let frame = app.frame(&f, &i);
         let menu = frame.menu.as_ref().expect("the stack is open");

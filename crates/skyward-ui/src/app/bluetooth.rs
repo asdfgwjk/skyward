@@ -335,7 +335,8 @@ impl App {
         result: Result<(), String>,
         mut devices: Vec<BluetoothDevice>,
         now: u64,
-    ) {
+    ) -> Vec<Effect> {
+        let mut follow_up = Vec::new();
         self.state.bluetooth_acting = false;
         self.state.bluetooth_devices = devices;
         self.state.bluetooth_error = result.as_ref().err().cloned();
@@ -377,16 +378,22 @@ impl App {
                     self.state.bluetooth_connected.retain(|d| d.address != address);
                     self.state.bluetooth_selected = None;
                     if self.screen() == Screen::BluetoothDevice {
-                        self.back(now);
+                        follow_up.extend(self.back(now));
                     }
                 }
                 BluetoothJob::Rename if self.screen() == Screen::BluetoothRename => {
-                    self.back(now);
+                    follow_up.extend(self.back(now));
                 }
                 _ => {}
             }
         }
+        if result.is_ok() && matches!(job, BluetoothJob::Forget) {
+            // The device is gone from BlueZ now: ask for it by scanning
+            // straight away instead of leaving the page with the stale list.
+            follow_up.extend(self.bluetooth_scan());
+        }
         self.refresh();
+        follow_up
     }
 
     /// Ask for the current device states without starting another scan.
@@ -502,8 +509,32 @@ mod tests {
         assert_eq!(app.state.bluetooth_last.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
         app.set_bluetooth_last(Some("11:22:33:44:55:66".into()));
         assert_eq!(app.state.bluetooth_last.as_deref(), Some("11:22:33:44:55:66"));
-        app.bluetooth_device_done("11:22:33:44:55:66".into(), "Headset".into(), BluetoothJob::Forget, Ok(()), Vec::new(), 0);
+        let effects = app.bluetooth_device_done("11:22:33:44:55:66".into(), "Headset".into(), BluetoothJob::Forget, Ok(()), Vec::new(), 0);
         assert_eq!(app.state.bluetooth_last, None, "a forgotten device is not reconnected");
+        assert_eq!(effects, vec![Effect::BluetoothScan], "forgetting immediately scans for it again");
+        assert!(app.state.bluetooth_scanning);
+    }
+
+    #[test]
+    fn forgetting_from_the_device_page_returns_and_scans() {
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.bluetooth_on = true;
+        app.set_bluetooth_devices(vec![known("Phone", "AA:BB:CC:DD:EE:FF")], 0);
+        app.act(Action::BluetoothTap(0), 0);
+        assert_eq!(app.screen(), Screen::BluetoothDevice);
+        app.set_bluetooth_last(Some("AA:BB:CC:DD:EE:FF".into()));
+        let effects = app.bluetooth_device_done(
+            "AA:BB:CC:DD:EE:FF".into(),
+            "Phone".into(),
+            BluetoothJob::Forget,
+            Ok(()),
+            Vec::new(),
+            1000,
+        );
+        assert_eq!(app.screen(), Screen::Bluetooth);
+        assert_eq!(app.state.bluetooth_selected, None);
+        assert!(app.state.bluetooth_scanning);
+        assert!(effects.iter().any(|effect| matches!(effect, Effect::BluetoothScan)), "the page scans for the forgotten device: {effects:?}");
     }
 
     #[test]
@@ -534,7 +565,7 @@ mod tests {
     fn a_refused_audio_profile_is_explained_in_the_chosen_language() {
         let mut app = App::new(Screen::Bluetooth, W, H, PPD);
         app.state.lang = Lang::Hans;
-        app.bluetooth_device_done(
+        let effects = app.bluetooth_device_done(
             "AA:BB:CC:DD:EE:FF".into(),
             "Headset".into(),
             BluetoothJob::Connect,
@@ -542,6 +573,7 @@ mod tests {
             Vec::new(),
             1000,
         );
+        assert!(effects.is_empty(), "a failed connect does not start a scan");
         let said = &app.toast.as_ref().expect("a message is shown").0;
         assert!(said.contains("拒绝了音频连接"), "the toast is readable: {said}");
     }

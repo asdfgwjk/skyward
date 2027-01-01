@@ -2411,6 +2411,7 @@ impl<'a> Pages<'a> {
         if !self.app.state.bluetooth_on {
             self.bt_status_at = None;
         }
+        let mut follow_up = Vec::new();
         if let Some(worker) = &self.btpair {
             while let Some(outcome) = worker.poll() {
                 match outcome {
@@ -2491,11 +2492,14 @@ impl<'a> Pages<'a> {
                                 Err(e) => skyward_sys::kmsg(&format!("Bluetooth pairings could not be kept: {e:#}")).ok(),
                             };
                         }
-                        self.app.bluetooth_device_done(address, name, job, result, ui_devices(devices), now);
+                        follow_up.extend(self.app.bluetooth_device_done(address, name, job, result, ui_devices(devices), now));
                         self.bt_status_at = None;
                     }
                 }
             }
+        }
+        if !follow_up.is_empty() {
+            self.carry_out(follow_up, now)?;
         }
         if self.app.state.bluetooth_on
             && !self.app.state.bluetooth_busy
