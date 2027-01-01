@@ -302,8 +302,10 @@ pub struct State {
     pub lock_blur: f32,
     /// How opaque the cards are, from 0 to 1.
     pub card_opacity: f32,
-    /// The pinyin typed but not yet taken as a word.
+    /// The pinyin typed but not yet taken as a word, as the field shows it.
     pub composing: String,
+    /// The full pinyin engine: its buffer, candidate list and swipe state.
+    pub pinyin: crate::pinyin::Pinyin,
     /// Whether the keyboard writes Chinese: the pinyin typed is offered as
     /// words, and the one chosen is written.
     pub chinese: bool,
@@ -691,6 +693,7 @@ impl Default for State {
             static_field: Field::Address,
             lock_blur: 0.0,
             composing: String::new(),
+            pinyin: crate::pinyin::Pinyin::default(),
             chinese: false,
             card_opacity: 1.0,
             kernel_su: None,

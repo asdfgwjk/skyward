@@ -7386,24 +7386,25 @@ fn keyboard_hits(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, enter: &str, o
     let chip = rect_centred(bar.x + bar.w - m.dp(30.0), bar.y + bar.h / 2.0, m.dp(50.0), bar.h);
     c.text_center(&f.value, if s.chinese { "中" } else { "EN" }, chip.centre().0, chip.centre().1, m.sub_px, t.pal.text);
     out.push(Hit { rect: chip, action: Action::ImeToggle });
-    // The pinyin itself is shown first: a word the small dictionary does not
-    // know still leaves the letters typed visible.
+    // The pinyin itself is shown first, split into its syllables: letters
+    // that have not made a whole syllable yet still stay visible.
     let mut x = bar.x + m.dp(14.0);
-    if s.chinese && !s.composing.is_empty() {
+    if s.chinese && !s.pinyin.buffer.is_empty() {
+        let shown = s.pinyin.display_buffer();
         let room = (chip.x - m.dp(8.0) - x).max(0.0);
-        let pinyin_w = c.text_width(&f.heading, &s.composing, m.sub_px).min(room);
+        let pinyin_w = c.text_width(&f.heading, &shown, m.sub_px).min(room);
         if pinyin_w > 0.0 {
-            c.text_vc(&f.heading, &s.composing, x, bar.y + bar.h / 2.0, m.sub_px, t.pal.accent, Some(pinyin_w));
+            c.text_vc(&f.heading, &shown, x, bar.y + bar.h / 2.0, m.sub_px, t.pal.accent, Some(pinyin_w));
             x += pinyin_w + m.dp(12.0);
         }
     }
-    if s.chinese && !s.composing.is_empty() {
-        for (k, word) in crate::ime::candidates(&s.composing, 6).iter().enumerate() {
-            let wide = c.text_width(&f.body, word, m.sub_px) + m.dp(22.0);
+    if s.chinese && !s.pinyin.buffer.is_empty() {
+        for (k, word) in s.pinyin.candidate_list().iter().enumerate() {
+            let wide = c.text_width(&f.body, &word.text, m.sub_px) + m.dp(22.0);
             if x + wide > chip.x {
                 break;
             }
-            c.text_center(&f.body, word, x + wide / 2.0, bar.y + bar.h / 2.0, m.sub_px, t.pal.text);
+            c.text_center(&f.body, &word.text, x + wide / 2.0, bar.y + bar.h / 2.0, m.sub_px, t.pal.text);
             out.push(Hit { rect: Rect::new(x, bar.y, wide, bar.h), action: Action::ImePick(k) });
             x += wide + m.dp(6.0);
         }

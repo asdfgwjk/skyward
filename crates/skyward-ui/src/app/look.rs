@@ -191,11 +191,11 @@ mod tests {
         tap(&mut app, &f, &i, Action::TypeInto(Field::WallpaperDir));
         app.act(Action::ImeToggle, 0);
         assert!(app.state.chinese);
-        for ch in ['z', 'h', 'o', 'n', 'g'] {
+        for ch in ['z', 'h', 'o', 'n', 'g', 'w', 'e', 'n'] {
             app.act(Action::Type(Cap::Char(ch)), 0);
         }
-        assert_eq!(app.state.composing, "zhong", "the letters make pinyin in the folder field");
-        app.act(Action::ImePick(1), 0);
+        assert_eq!(app.state.composing, "zhongwen", "the letters make pinyin in the folder field");
+        app.act(Action::ImePick(0), 0);
         assert_eq!(app.state.wallpaper_dir, "中文");
         assert!(app.state.composing.is_empty(), "the pinyin is spent");
         assert!(app.state.typing, "the field is still being typed into");

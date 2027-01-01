@@ -1482,16 +1482,18 @@ impl App {
             }
             Action::ImeToggle => {
                 self.state.chinese = !self.state.chinese;
+                self.state.pinyin.enabled = self.state.chinese;
+                self.state.pinyin.clear();
                 self.state.composing.clear();
                 self.refresh();
                 return Vec::new();
             }
             Action::ImePick(k) => {
                 if (self.screen() == Screen::Search || self.state.typing)
-                    && let Some(word) = crate::ime::candidates(&self.state.composing, 8).get(k).copied()
+                    && let Some(word) = self.state.pinyin.take_candidate_at(k)
                 {
-                    self.insert_typed(word);
-                    self.state.composing.clear();
+                    self.insert_typed(&word);
+                    self.state.composing = self.state.pinyin.buffer.clone();
                     self.edits += 1;
                     self.refresh_above_keyboard();
                 }
@@ -1524,6 +1526,7 @@ impl App {
             }
             Action::ClearSearch => {
                 self.state.search.clear();
+                self.state.pinyin.clear();
                 self.state.composing.clear();
                 self.edits += 1;
                 self.refresh();
@@ -2180,32 +2183,29 @@ impl App {
             self.refresh();
             return Vec::new();
         }
-        // Typing in Chinese: the letters make pinyin, offered as words above
-        // the keyboard, and the one chosen is what the field takes.
+        // Typing in Chinese: the full pinyin engine keeps the letters,
+        // offers its dictionary's candidates above the keyboard, and
+        // commits the chosen one. A key that commits a character while
+        // another one follows (a digit, Shift, a symbols layer) still takes
+        // effect after the insertion.
         if self.state.chinese && (self.screen() == Screen::Search || self.state.typing) {
-            match cap {
-                Cap::Char(ch) if ch.is_ascii_alphabetic() => {
-                    self.state.composing.push(ch.to_ascii_lowercase());
+            let committed = crate::pinyin::pinyin_key(&mut self.state.pinyin, cap.clone(), self.state.layer);
+            self.state.composing = self.state.pinyin.buffer.clone();
+            match committed {
+                crate::pinyin::PinyinKey::Buffered => {
                     self.edits += 1;
                     self.refresh_ime();
                     return Vec::new();
                 }
-                Cap::Backspace if !self.state.composing.is_empty() => {
-                    self.state.composing.pop();
+                crate::pinyin::PinyinKey::Insert(word) => {
+                    self.insert_typed(&word);
                     self.edits += 1;
-                    self.refresh_ime();
-                    return Vec::new();
-                }
-                Cap::Space | Cap::Enter if !self.state.composing.is_empty() => {
-                    if let Some(word) = crate::ime::candidates(&self.state.composing, 1).first().copied() {
-                        self.insert_typed(word);
+                    if matches!(cap, Cap::Space | Cap::Enter) {
+                        self.refresh_above_keyboard();
+                        return Vec::new();
                     }
-                    self.state.composing.clear();
-                    self.edits += 1;
-                    self.refresh_above_keyboard();
-                    return Vec::new();
                 }
-                _ => {}
+                crate::pinyin::PinyinKey::Pass => {}
             }
         }
         let (l, layer) = (self.state.lang, self.state.layer);
@@ -3070,7 +3070,8 @@ mod tests {
         let top = t.m.h as f32 - widgets::keyboard_height(&t);
         let (y, h) = ((top - t.m.dp(52.0)).floor() as u32, t.m.dp(44.0).ceil() as u32);
         let before = app.frame(&f, &i).canvas.crop(0, y, t.m.w, h);
-        tap(&mut app, &f, &i, Action::Type(Cap::Char('z')));
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('n')));
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('i')));
         let after = app.frame(&f, &i).canvas.crop(0, y, t.m.w, h);
         assert_ne!(before.data, after.data, "the typed pinyin and its candidates are drawn");
     }
@@ -3080,13 +3081,42 @@ mod tests {
         let (f, i) = (fonts(), info());
         let mut app = opened(Screen::Search, &f, &i);
         app.act(Action::ImeToggle, 0);
-        tap(&mut app, &f, &i, Action::Type(Cap::Char('z')));
-        assert_eq!(app.state.composing, "z");
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('n')));
+        tap(&mut app, &f, &i, Action::Type(Cap::Char('i')));
+        assert_eq!(app.state.composing, "ni");
         let frame = app.frame(&f, &i);
         assert!(
             frame.hits.iter().any(|h| matches!(h.action, Action::ImePick(_))),
-            "the candidate bar is drawn when the pinyin is typed"
+            "the candidate bar is drawn when a whole syllable is typed"
         );
+    }
+
+    #[test]
+    fn pinyin_space_commits_the_phrase() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Search, &f, &i);
+        app.act(Action::ImeToggle, 0);
+        for ch in ['n', 'i', 'h', 'a', 'o'] {
+            tap(&mut app, &f, &i, Action::Type(Cap::Char(ch)));
+        }
+        assert_eq!(app.state.composing, "nihao");
+        tap(&mut app, &f, &i, Action::Type(Cap::Space));
+        assert_eq!(app.state.search, "你好");
+        assert!(app.state.composing.is_empty());
+    }
+
+    #[test]
+    fn taking_one_candidate_keeps_the_next_syllable() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Search, &f, &i);
+        app.act(Action::ImeToggle, 0);
+        for ch in ['n', 'i', 'h', 'a', 'o'] {
+            tap(&mut app, &f, &i, Action::Type(Cap::Char(ch)));
+        }
+        tap(&mut app, &f, &i, Action::ImePick(1));
+        assert_eq!(app.state.search, "你");
+        assert_eq!(app.state.composing, "hao");
+        assert_eq!(app.state.pinyin.buffer, "hao");
     }
 
     #[test]
