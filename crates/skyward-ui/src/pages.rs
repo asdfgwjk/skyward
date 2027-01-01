@@ -4457,9 +4457,6 @@ fn lock_preview(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, l: crate::Lang,
     lock_backdrop(&mut pv, t, s, px_w, px_h, scale);
     lock_face(&mut pv, t, f, s, l, px_w, px_h, scale, false);
     let _ = lock_gesture(&mut pv, t, f, s, l, px_w, px_h, scale, true);
-    // Fill only the gap below the preview, not the row around it: the
-    // controls keep the sizes and positions they had in the reference.
-    c.fill_rect(m.margin, top + ph, m.w as f32 - m.margin * 2.0, m.card_gap, t.pal.track);
     let x = (m.w as f32 - pw) / 2.0;
     c.shadow_round_rect(x, top + m.dp(6.0), pw, ph, m.dp(22.0), m.dp(8.0), Rgba::rgb(0, 0, 0).with_alpha(38));
     c.paint_picture_round_in(&pv, x, top, pw, ph, m.dp(22.0));
@@ -4901,8 +4898,6 @@ pub fn lock_settings(cx: &Ctx) -> Frame {
     let engine_px = m.sub_px * 1.05;
     let engine_w = c.text_width(&f.heading, engine, engine_px) + m.dp(46.0);
     let engine_h = m.dp(40.0);
-    // Fill only the gap below the pill, not the row around it.
-    c.fill_rect(m.margin, y + engine_h, m.w as f32 - m.margin * 2.0, m.card_gap, t.pal.track);
     let engine_x = m.w as f32 - m.margin - engine_w;
     c.shadow_round_rect(engine_x, y + m.dp(3.0), engine_w, engine_h, engine_h / 2.0, m.dp(6.0), Rgba::rgb(0, 0, 0).with_alpha(22));
     c.fill_round_rect(engine_x, y, engine_w, engine_h, engine_h / 2.0, t.pal.card);
