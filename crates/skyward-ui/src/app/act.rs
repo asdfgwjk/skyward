@@ -150,6 +150,7 @@ impl App {
                 return self.arrive_at(s);
             }
             Action::Open(s) => {
+                let s = if s == Screen::Decrypt && self.state.data == Data::Open { Screen::DecryptStatus } else { s };
                 if self.screen() == Screen::BrowserPage {
                     self.state.browser.menu = false;
                 }
@@ -2164,7 +2165,7 @@ impl App {
     }
 
     /// Redraw just the pinyin bar above the keys.
-    fn refresh_pinyin_bar(&mut self) {
+    pub(super) fn refresh_pinyin_bar(&mut self) {
         let t = self.theme();
         let top = (t.m.h as f32 - widgets::keyboard_height(&t)).floor() as u32;
         let from = top.saturating_sub(t.m.dp(56.0).ceil() as u32);
@@ -3121,6 +3122,55 @@ mod tests {
             frame.hits.iter().any(|h| matches!(h.action, Action::ImePick(_))),
             "the candidate bar is drawn when a whole syllable is typed"
         );
+    }
+
+    #[test]
+    fn the_pinyin_candidates_slide_sideways_without_taking_one() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Search, &f, &i);
+        app.act(Action::ImeToggle, 0);
+        for ch in ['f', 'a', 'n'] {
+            tap(&mut app, &f, &i, Action::Type(Cap::Char(ch)));
+        }
+        let _ = app.frame(&f, &i);
+        let t = app.theme();
+        let layout = crate::pages::pinyin_bar_layout(&t, &f, &app.state);
+        assert!(layout.scroll_max > 0, "fan offers candidates beyond the bar");
+        let _ = app.frame(&f, &i);
+        let (x, y) = (layout.viewport.x + layout.viewport.w / 2.0, layout.viewport.y + layout.viewport.h / 2.0);
+        app.touch(Touch::Down(x, y), &f, 0);
+        app.touch(Touch::Move(x - t.m.dp(120.0), y + 2.0), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        assert!(app.state.pinyin.scroll > 0, "a left swipe brings later candidates in");
+        assert_eq!(app.state.pinyin.buffer, "fan", "swiping the bar does not pick a candidate");
+        assert_eq!(app.state.search, "");
+    }
+
+    #[test]
+    fn the_candidate_bar_slides_inside_a_sheet_too() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Settings, W, H, PPD);
+        tap(&mut app, &f, &i, Action::Open(Screen::LockSettings));
+        tap(&mut app, &f, &i, Action::LockTab(3));
+        tap(&mut app, &f, &i, Action::Open(Screen::LockOwner));
+        tap(&mut app, &f, &i, Action::TypeInto(Field::LockOwner));
+        app.act(Action::ImeToggle, 0);
+        for ch in ['f', 'a', 'n'] {
+            tap(&mut app, &f, &i, Action::Type(Cap::Char(ch)));
+        }
+        let _ = app.frame(&f, &i);
+        let t = app.theme();
+        let layout = crate::pages::pinyin_bar_layout(&t, &f, &app.state);
+        assert!(layout.scroll_max > 0);
+        let card = app.sheet_card().expect("the owner page is a sheet");
+        let (x, y) = (
+            card.x as f32 + layout.viewport.x + layout.viewport.w / 2.0,
+            card.y as f32 + layout.viewport.y + layout.viewport.h / 2.0,
+        );
+        app.touch(Touch::Down(x, y), &f, 0);
+        app.touch(Touch::Move(x - t.m.dp(120.0), y + 2.0), &f, 0);
+        app.touch(Touch::Up, &f, 0);
+        assert!(app.state.pinyin.scroll > 0);
     }
 
     #[test]

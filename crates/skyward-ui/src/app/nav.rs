@@ -6,6 +6,7 @@ use super::*;
 impl App {
     /// Open `screen` over the page shown, sliding in over it.
     pub(super) fn open(&mut self, screen: Screen) {
+        let screen = if screen == Screen::Decrypt && self.state.data == Data::Open { Screen::DecryptStatus } else { screen };
         self.state.recents.retain(|recent| recent.screen != screen);
         self.state.recents_open = false;
         if self.split_active() {

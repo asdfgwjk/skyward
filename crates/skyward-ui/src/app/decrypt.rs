@@ -323,6 +323,27 @@ mod tests {
     }
 
     #[test]
+    fn an_open_partition_shows_its_status_as_a_popup_aligned_inside_the_card() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.data = Data::Open;
+        app.refresh();
+        tap(&mut app, &f, &i, Action::Open(Screen::Decrypt));
+        assert_eq!(app.screen(), Screen::DecryptStatus);
+        assert!(app.is_sheet(), "the status page is a card over the page behind it");
+        let m = app.theme().m;
+        let frame = app.frame(&f, &i);
+        let row = frame
+            .hits
+            .iter()
+            .find(|hit| hit.action == Action::Toggle(Switch::RememberPassword))
+            .expect("the password switch is on the status page");
+        assert_eq!(m.title_x, m.margin, "title and list share the card's margin");
+        assert!((row.rect.centre().0 - m.w as f32 / 2.0).abs() < 0.5, "the switch card is centred under the words");
+        assert!(row.rect.w < m.w as f32 - 2.0 * m.margin, "the switch card follows the words, not the whole card");
+    }
+
+    #[test]
     fn leaving_the_decrypt_page_goes_back_to_where_it_was_opened_from() {
         let (f, i) = (fonts(), info());
         let mut app = opened(Screen::Decrypt, &f, &i);

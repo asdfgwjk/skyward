@@ -619,6 +619,7 @@ mod tests {
         let mut app = App::new(Screen::Home, W, H, PPD);
         bottom_swipe(&mut app, &f, 0);
         assert!(app.state.recents_open);
+        let _ = app.frame(&f, &i);
         let y = H as f32 / 2.0;
         app.touch(Touch::Down(10.0, y), &f, 1000);
         app.touch(Touch::Move(90.0, y + 5.0), &f, 1000);
@@ -626,6 +627,19 @@ mod tests {
         app.touch(Touch::Up, &f, 1000);
         assert!(!app.state.recents_open);
         assert_eq!(app.screen(), Screen::Home);
+    }
+
+    #[test]
+    fn another_up_swipe_puts_the_background_cards_away() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        bottom_swipe(&mut app, &f, 0);
+        assert!(app.state.recents_open);
+        let _ = app.frame(&f, &i);
+        bottom_swipe(&mut app, &f, 1000);
+        assert!(!app.state.recents_open);
+        assert_eq!(app.screen(), Screen::Home);
+        let _ = i;
     }
 
     #[test]

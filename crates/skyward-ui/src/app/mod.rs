@@ -145,6 +145,8 @@ pub(crate) fn sheet_screen(screen: Screen) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Decrypt,
+    /// The page saying the data partition is open, shown as a pop-up.
+    DecryptStatus,
     Home,
     Settings,
     /// The lock screen's wallpaper: a folder of pictures and the one taken.
@@ -1387,6 +1389,18 @@ pub enum Effect {
     Merge,
 }
 
+/// A sideways drag on the pinyin candidate bar: where it started, which
+/// scroll it began from, how far it could go, and whether it has moved far
+/// enough to take over from a candidate tap.
+#[derive(Clone, Copy)]
+struct ImeSwipe {
+    start_x: f32,
+    start_y: f32,
+    scroll: i32,
+    max: i32,
+    moved: bool,
+}
+
 enum Drag {
     Idle,
     /// Finger down and not yet past the touch slop. `edge` is set when the
@@ -2150,6 +2164,8 @@ pub struct App {
     /// the page-to-home one. It goes when the finger lifts or swipes far
     /// enough.
     bottom_gesture: Option<(f32, bool)>,
+    /// A finger on the pinyin candidate bar, if it may scroll it.
+    ime_swipe: Option<ImeSwipe>,
     /// The field of the editor's bar a finger is on, if it is putting the
     /// caret there.
     field: Option<widgets::TextBox>,
@@ -2337,6 +2353,7 @@ impl App {
             pattern_wipe: None,
             drag: Drag::Idle,
             bottom_gesture: None,
+            ime_swipe: None,
             field: None,
             tracker: Tracker::default(),
             fling: None,

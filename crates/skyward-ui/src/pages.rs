@@ -218,6 +218,7 @@ pub struct Band {
 pub fn render(screen: Screen, cx: &Ctx) -> Frame {
     match screen {
         Screen::Decrypt => decrypt(cx),
+        Screen::DecryptStatus => decrypt_status(cx),
         Screen::Home => home(cx),
         Screen::Settings => settings(cx),
         Screen::Control => control(cx),
@@ -649,16 +650,13 @@ fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
                 recent.title.as_str()
             };
             card.text_vc(&f.heading, name, m.dp(10.0), ch as f32 - band / 2.0, m.dp(14.0), Rgba::rgb(255, 255, 255), Some(cw as f32 - m.dp(20.0)));
-            c.fill_round_rect(
-                x - m.dp(2.0),
-                y + m.dp(3.0),
-                card_w + m.dp(4.0),
-                card_h + m.dp(4.0),
-                m.card_radius + m.dp(2.0),
-                mix(bg, Rgba::rgb(0, 0, 0), 0.10),
-            );
+            // The border is part of the card picture, so the card's own
+            // rounded mask clips it exactly like the preview and title band.
+            card.stroke_round_rect(0.0, 0.0, cw as f32, ch as f32, m.card_radius, m.dp(1.0), mix(t.pal.card, t.pal.text, 0.18));
+            // The shadow sits on the card's own rectangle, not offset from
+            // it, so card, border and shadow share one outline.
+            c.shadow_round_rect(x, y, card_w, card_h, m.card_radius, m.dp(4.0), Rgba::rgb(0, 0, 0).with_alpha(40));
             c.lay_rounded(&card, x as i32, y as i32, m.card_radius);
-            c.stroke_round_rect(x, y, card_w, card_h, m.card_radius, m.dp(1.0), mix(t.pal.card, t.pal.text, 0.18));
             hits.push(Hit { rect: Rect::new(x, y, card_w, card_h), action: Action::RecentPick(k) });
         }
     }
@@ -2883,9 +2881,12 @@ pub fn data_apps(cx: &Ctx) -> Frame {
     let mut c = page(cx);
     let mut out = Vec::new();
     let rt = app_rows_theme(t);
+    // The marked list sits a touch lower than the pager above it, using the
+    // slack the taller eight-row page leaves; it still reaches the bottom.
+    let list_top = top + t.m.dp(10.0);
     let mut sample = Row::new("Ag").icon(PURPLE, Icon::Layers);
     sample.sub = Some("com.example.app");
-    let per = rows_that_fit(&rt, f, top, &sample);
+    let per = rows_that_fit(&rt, f, list_top, &sample);
     let mut rows: Vec<Row> = Vec::new();
     let mut acts: Vec<Action> = Vec::new();
     let mut pages = 1usize;
@@ -2929,7 +2930,7 @@ pub fn data_apps(cx: &Ctx) -> Frame {
     let wd = widgets::pill(&mut c, t, f, x, py, sys_label, t.pal.search, t.pal.subtitle);
     out.push(pill_hit(t, x, py, wd, ph, Action::Open(Screen::SystemApps)));
     pager(t, f, &mut c, &mut out, l, pager_y, page, pages, Action::AppPage);
-    let listed = widgets::list(&mut c, &rt, f, top, &rows);
+    let listed = widgets::list(&mut c, &rt, f, list_top, &rows);
     out.extend(hits(&listed.rows, &acts));
     Frame::new(t, c, out, l.among("应用管理", "應用管理", "Applications"), top)
 }
@@ -6122,6 +6123,18 @@ pub fn decrypt(cx: &Ctx) -> Frame {
     }
 }
 
+/// The decrypt page after the partition opened: the same status page, but
+/// opened as a pop-up over the page the user came from. Its switch and title
+/// share the card's margins, so the marked switch lines up with the words
+/// over it.
+pub fn decrypt_status(cx: &Ctx) -> Frame {
+    let (c, l) = (page(cx), cx.state.lang);
+    match &cx.state.data {
+        Data::Open => data_status(cx, c, Icon::Folder, l.pick(texts::decrypt::DECRYPTED), Some(l.pick(texts::decrypt::SEE_FILES)), None),
+        _ => decrypt(cx),
+    }
+}
+
 /// How far apart, in dp, the lines of the Decrypt page's title are where
 /// it takes more than one.
 const TITLE_PITCH: f32 = 32.0;
@@ -6161,11 +6174,25 @@ fn data_status(cx: &Ctx, mut c: Canvas, icon: Icon, title: &str, note: Option<&s
     // the switch stands under what the page says, as it does while the lock
     // is being answered.
     if matches!(cx.state.data, Data::Open | Data::Erased) {
-        let note = if note.is_some() { m.dp(98.0) + more + m.sub_pitch } else { m.dp(64.0) + more };
-        let row = widgets::list(&mut c, t, f, sign_cy + note + m.dp(28.0), &[
-            Row::new(l.pick(texts::page::REMEMBER_PASSWORD)).icon(PURPLE, Icon::Lock).trail(Trail::Switch(cx.state.remember_password)),
-        ]);
-        out.extend(hits(&row.rows, &[Action::Toggle(Switch::RememberPassword)]));
+        // The marked switch card is only as wide as the words over it, not
+        // the whole card: its edges follow the marked text above, with the
+        // same air either side.
+        let title_w = c.text_width(&f.heading, title, m.dp(24.0)).min(room);
+        let note_w = note.map_or(0.0, |text| c.text_width(&f.body, text, m.sub_px));
+        let row_w = (title_w.max(note_w) + m.dp(48.0)).clamp(0.0, (m.w as f32 - 2.0 * m.margin).max(0.0));
+        let note_y = if note.is_some() { m.dp(98.0) + more + m.sub_pitch } else { m.dp(64.0) + more };
+        let switch = Row::new(l.pick(texts::page::REMEMBER_PASSWORD)).icon(PURPLE, Icon::Lock).trail(Trail::Switch(cx.state.remember_password));
+        let mut row_theme = *t;
+        row_theme.m.w = row_w.round() as u32;
+        row_theme.m.margin = 0.0;
+        let probe = Canvas::band(row_theme.m.w, 1, 0..1, 0..row_theme.m.w, row_theme.pal.bg);
+        let row_h = widgets::one_height(&probe, &row_theme, f, &switch);
+        let row_x = (m.w as f32 - row_w) / 2.0;
+        let row_y = sign_cy + note_y + m.dp(28.0);
+        let mut row_canvas = Canvas::new(row_theme.m.w, row_h.ceil() as u32);
+        widgets::list(&mut row_canvas, &row_theme, f, 0.0, &[switch]);
+        c.lay(&row_canvas, row_x.round() as i32, row_y.round() as i32, 1.0);
+        out.push(Hit { rect: Rect::new(row_x, row_y, row_w, row_h), action: Action::Toggle(Switch::RememberPassword) });
     }
     let leave_cy = m.h as f32 - m.dp(64.0);
     let leave = l.pick(if matches!(cx.state.data, Data::Open | Data::Erased) { texts::common::DONE } else { texts::decrypt::NOT_NOW });
@@ -7486,38 +7513,101 @@ pub fn reset(cx: &Ctx) -> Frame {
 
 /// A page laid out above the on-screen keyboard: where the keyboard's top
 /// is, and its keys as touch targets.
+/// Where the pinyin bar above the keyboard sits and what part of it slides:
+/// the bar, the language chip, the candidate viewport and the widths of the
+/// candidates in the strip. The input uses this too, so a sideways swipe on
+/// the bar scrolls exactly what is drawn there.
+pub(crate) struct PinyinBarLayout {
+    pub bar: Rect,
+    pub chip: Rect,
+    pub pinyin_w: f32,
+    pub viewport: Rect,
+    pub widths: Vec<f32>,
+    pub scroll_max: i32,
+}
+
+pub(crate) fn pinyin_bar_layout(t: &Theme, f: &Fonts, s: &State) -> PinyinBarLayout {
+    let m = &t.m;
+    let top = m.h as f32 - widgets::keyboard_height(t);
+    let bar = Rect::new(m.margin, top - m.dp(52.0), m.w as f32 - m.margin * 2.0, m.dp(44.0));
+    let chip = rect_centred(bar.x + bar.w - m.dp(30.0), bar.y + bar.h / 2.0, m.dp(50.0), bar.h);
+    let mut probe = Canvas::band(m.w, 1, 0..1, 0..m.w, t.pal.bg);
+    let mut x = bar.x + m.dp(14.0);
+    let mut pinyin_w = 0.0;
+    if s.chinese && !s.pinyin.buffer.is_empty() {
+        let shown = s.pinyin.display_buffer();
+        let room = (chip.x - m.dp(8.0) - x).max(0.0);
+        let w = probe.text_width(&f.heading, &shown, m.sub_px).min(room);
+        if w > 0.0 {
+            pinyin_w = w;
+            x += w + m.dp(12.0);
+        }
+    }
+    let widths: Vec<f32> = if s.chinese && !s.pinyin.buffer.is_empty() {
+        s.pinyin
+            .candidate_list()
+            .iter()
+            .map(|word| probe.text_width(&f.body, &word.text, m.sub_px) + m.dp(22.0))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let gap = m.dp(6.0);
+    let total = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
+    let viewport = Rect::new(x, bar.y, (chip.x - x).max(0.0), bar.h);
+    let scroll_max = (total - viewport.w).max(0.0).floor() as i32;
+    PinyinBarLayout { bar, chip, pinyin_w, viewport, widths, scroll_max }
+}
+
 fn keyboard_hits(c: &mut Canvas, t: &Theme, f: &Fonts, s: &State, enter: &str, out: &mut Vec<Hit>) -> f32 {
     let top = t.m.h as f32 - widgets::keyboard_height(t);
     // The pinyin typed, offered above the keyboard, with the switch between
     // Chinese and the letters beside it. Every field takes either.
     let m = &t.m;
-    let bar = Rect::new(m.margin, top - m.dp(52.0), m.w as f32 - m.margin * 2.0, m.dp(44.0));
+    let layout = pinyin_bar_layout(t, f, s);
+    let (bar, chip) = (layout.bar, layout.chip);
     c.fill_round_rect(bar.x, bar.y, bar.w, bar.h, bar.h / 2.0, t.pal.card);
-    let chip = rect_centred(bar.x + bar.w - m.dp(30.0), bar.y + bar.h / 2.0, m.dp(50.0), bar.h);
     c.text_center(&f.value, if s.chinese { "中" } else { "EN" }, chip.centre().0, chip.centre().1, m.sub_px, t.pal.text);
     out.push(Hit { rect: chip, action: Action::ImeToggle });
     // The pinyin itself is shown first, split into its syllables: letters
     // that have not made a whole syllable yet still stay visible.
-    let mut x = bar.x + m.dp(14.0);
-    if s.chinese && !s.pinyin.buffer.is_empty() {
-        let shown = s.pinyin.display_buffer();
-        let room = (chip.x - m.dp(8.0) - x).max(0.0);
-        let pinyin_w = c.text_width(&f.heading, &shown, m.sub_px).min(room);
-        if pinyin_w > 0.0 {
-            c.text_vc(&f.heading, &shown, x, bar.y + bar.h / 2.0, m.sub_px, t.pal.accent, Some(pinyin_w));
-            x += pinyin_w + m.dp(12.0);
-        }
+    if s.chinese && !s.pinyin.buffer.is_empty() && layout.pinyin_w > 0.0 {
+        c.text_vc(
+            &f.heading,
+            &s.pinyin.display_buffer(),
+            bar.x + m.dp(14.0),
+            bar.y + bar.h / 2.0,
+            m.sub_px,
+            t.pal.accent,
+            Some(layout.pinyin_w),
+        );
     }
-    if s.chinese && !s.pinyin.buffer.is_empty() {
-        for (k, word) in s.pinyin.candidate_list().iter().enumerate() {
-            let wide = c.text_width(&f.body, &word.text, m.sub_px) + m.dp(22.0);
-            if x + wide > chip.x {
-                break;
+    if !layout.widths.is_empty() && layout.viewport.w >= 1.0 {
+        let candidates = s.pinyin.candidate_list();
+        let vw = layout.viewport.w.round() as u32;
+        let vh = (bar.h.round() as u32).max(1);
+        let mut view = Canvas::new(vw, vh);
+        let scroll = s.pinyin.scroll.clamp(0, layout.scroll_max) as f32;
+        let gap = m.dp(6.0);
+        let mut x = 0.0;
+        for (k, wide) in layout.widths.iter().enumerate() {
+            let left = x - scroll;
+            if left + wide > 0.0 && left < layout.viewport.w {
+                if let Some(word) = candidates.get(k) {
+                    view.text_center(&f.body, &word.text, left + wide / 2.0, bar.h / 2.0, m.sub_px, t.pal.text);
+                }
+                let x0 = left.max(0.0);
+                let x1 = (left + wide).min(layout.viewport.w);
+                if x1 > x0 {
+                    out.push(Hit {
+                        rect: Rect::new(layout.viewport.x + x0, bar.y, x1 - x0, bar.h),
+                        action: Action::ImePick(k),
+                    });
+                }
             }
-            c.text_center(&f.body, &word.text, x + wide / 2.0, bar.y + bar.h / 2.0, m.sub_px, t.pal.text);
-            out.push(Hit { rect: Rect::new(x, bar.y, wide, bar.h), action: Action::ImePick(k) });
-            x += wide + m.dp(6.0);
+            x += wide + gap;
         }
+        c.lay(&view, layout.viewport.x.round() as i32, bar.y.round() as i32, 1.0);
     }
     let keys = widgets::keyboard(c, t, f, s.lang, top, s.layer, s.key_held(), enter);
     out.extend(keys.into_iter().map(|(rect, cap)| Hit { rect, action: Action::Type(cap) }));

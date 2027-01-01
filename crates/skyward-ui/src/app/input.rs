@@ -74,7 +74,10 @@ impl App {
     /// still running and waits in those cards.
     fn trigger_bottom_gesture(&mut self, home: bool) {
         if home {
-            self.state.recents_open = true;
+            // The first swipe up from the home page opens the cards; the
+            // next one puts them away again, as the phone's own overview
+            // does.
+            self.state.recents_open = !self.state.recents_open;
             self.refresh();
         } else {
             self.remember_recent_page();
@@ -281,12 +284,62 @@ impl App {
                 }
             }
         }
+        // The pinyin candidates above the keyboard slide sideways under the
+        // finger; a tap on one still picks it, a drag left brings the later
+        // ones into the bar.
+        match ev {
+            Touch::Up => self.ime_swipe = None,
+            Touch::Down(x, y) => {
+                self.ime_swipe = None;
+                if self.state.chinese
+                    && !self.state.pinyin.buffer.is_empty()
+                    && self
+                        .frame
+                        .as_ref()
+                        .is_some_and(|fr| fr.menu.is_none() && fr.hits.iter().any(|h| h.action == Action::ImeToggle))
+                {
+                    let t = self.theme();
+                    let layout = crate::pages::pinyin_bar_layout(&t, f, &self.state);
+                    if layout.scroll_max > 0 && layout.viewport.contains(x, y) {
+                        let max = layout.scroll_max;
+                        let scroll = self.state.pinyin.scroll.clamp(0, max);
+                        self.ime_swipe = Some(ImeSwipe { start_x: x, start_y: y, scroll, max, moved: false });
+                    }
+                }
+            }
+            Touch::Move(x, y) => {
+                if let Some(swipe) = self.ime_swipe {
+                    let (dx, dy) = (swipe.start_x - x, swipe.start_y - y);
+                    let t = self.theme();
+                    let slop = t.m.dp(8.0);
+                    let mut moved = swipe.moved;
+                    if !moved {
+                        if dx.abs() > slop && dx.abs() > dy.abs() {
+                            moved = true;
+                            self.drag = Drag::Idle;
+                        } else if dy.abs() > slop {
+                            self.ime_swipe = None;
+                        }
+                    }
+                    if moved {
+                        let scroll = (swipe.scroll + dx.round() as i32).clamp(0, swipe.max);
+                        self.ime_swipe = Some(ImeSwipe { moved: true, ..swipe });
+                        if scroll != self.state.pinyin.scroll {
+                            self.state.pinyin.scroll = scroll;
+                            self.refresh_pinyin_bar();
+                        }
+                        return Vec::new();
+                    }
+                }
+            }
+            _ => {}
+        }
         // A swipe in from either edge puts the home page's pop-up away, as
         // the back key does. A plain tap beside it does not.
         if let Touch::Down(x, y) = ev
             && !split
             && self.screen() == Screen::Home
-            && self.state.home_group.is_some()
+            && (self.state.home_group.is_some() || self.state.recents_open)
             && self.can_edge_back()
         {
             let m = self.theme().m;
