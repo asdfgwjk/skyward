@@ -54,11 +54,14 @@ impl App {
                 format!("藍牙已配對：{name}"),
                 format!("Bluetooth paired: {name}"),
             ),
-            Err(why) => l.among(
-                format!("蓝牙配对失败：{why}"),
-                format!("藍牙配對失敗：{why}"),
-                format!("Bluetooth pairing failed: {why}"),
-            ),
+            Err(why) => {
+                let why = crate::pages::bluetooth_why(l, &why);
+                l.among(
+                    format!("蓝牙配对失败：{why}"),
+                    format!("藍牙配對失敗：{why}"),
+                    format!("Bluetooth pairing failed: {why}"),
+                )
+            }
         };
         self.report(&text, now);
         if self.screen() == Screen::Bluetooth {
@@ -345,9 +348,23 @@ impl App {
         }
         let text = match (job, &result) {
             (BluetoothJob::Connect, Ok(())) => l.among(format!("蓝牙已连接：{name}"), format!("藍牙已連線：{name}"), format!("Bluetooth connected: {name}")),
-            (BluetoothJob::Connect, Err(why)) => l.among(format!("蓝牙连接失败：{why}"), format!("藍牙連線失敗：{why}"), format!("Bluetooth connection failed: {why}")),
+            (BluetoothJob::Connect, Err(why)) => {
+                let why = crate::pages::bluetooth_why(l, why);
+                l.among(
+                    format!("蓝牙连接失败：{why}"),
+                    format!("藍牙連線失敗：{why}"),
+                    format!("Bluetooth connection failed: {why}"),
+                )
+            }
             (BluetoothJob::Disconnect, Ok(())) => l.among(format!("蓝牙已断开：{name}"), format!("藍牙已中斷連線：{name}"), format!("Bluetooth disconnected: {name}")),
-            (BluetoothJob::Disconnect, Err(why)) => l.among(format!("蓝牙断开失败：{why}"), format!("藍牙中斷連線失敗：{why}"), format!("Bluetooth disconnect failed: {why}")),
+            (BluetoothJob::Disconnect, Err(why)) => {
+                let why = crate::pages::bluetooth_why(l, why);
+                l.among(
+                    format!("蓝牙断开失败：{why}"),
+                    format!("藍牙中斷連線失敗：{why}"),
+                    format!("Bluetooth disconnect failed: {why}"),
+                )
+            }
             (BluetoothJob::Forget, Ok(())) => l.among(format!("已忘记蓝牙设备：{name}"), format!("已忘記藍牙裝置：{name}"), format!("Bluetooth device forgotten: {name}")),
             (BluetoothJob::Forget, Err(why)) => l.among(format!("忘记蓝牙设备失败：{why}"), format!("忘記藍牙裝置失敗：{why}"), format!("Could not forget the Bluetooth device: {why}")),
             (BluetoothJob::Rename, Ok(())) => l.among(format!("蓝牙设备已重命名：{name}"), format!("藍牙裝置已重新命名：{name}"), format!("Bluetooth device renamed: {name}")),
@@ -511,6 +528,22 @@ mod tests {
         assert_eq!(app.state.bluetooth_selected.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
         assert_eq!(app.act(Action::BluetoothConnect, 2000), vec![Effect::BluetoothConnect { address: "AA:BB:CC:DD:EE:FF".into(), name: "Phone".into() }]);
         assert!(app.state.bluetooth_acting);
+    }
+
+    #[test]
+    fn a_refused_audio_profile_is_explained_in_the_chosen_language() {
+        let mut app = App::new(Screen::Bluetooth, W, H, PPD);
+        app.state.lang = Lang::Hans;
+        app.bluetooth_device_done(
+            "AA:BB:CC:DD:EE:FF".into(),
+            "Headset".into(),
+            BluetoothJob::Connect,
+            Err("the headset refused its audio connection".into()),
+            Vec::new(),
+            1000,
+        );
+        let said = &app.toast.as_ref().expect("a message is shown").0;
+        assert!(said.contains("拒绝了音频连接"), "the toast is readable: {said}");
     }
 
     #[test]

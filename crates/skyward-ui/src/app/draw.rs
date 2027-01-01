@@ -510,13 +510,43 @@ impl App {
             self.compose_card_page(out, f, info, clock, now);
             return;
         }
+        // The recent-page layer is opaque and covers the home page whole.
+        // Once its frame exists there is nothing to draw underneath it;
+        // skipping that page keeps a card drag from recomposing goldens it
+        // would immediately paint over.
+        if self.screen() == Screen::Home
+            && self.state.recents_open
+            && self.frame.as_ref().is_some_and(|fr| fr.menu.is_some())
+        {
+            let t = self.theme();
+            if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
+                if menu.at == (0, 0) && menu.canvas.w == out.w && menu.canvas.h == out.h && out.whole() && menu.canvas.whole() {
+                    out.data.copy_from_slice(&menu.canvas.data);
+                } else {
+                    out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
+                }
+            }
+            let status_t = self.status_theme(&t);
+            widgets::status_bar(out, &status_t, f, &self.bar(clock, info), status_t.pal.status);
+            return;
+        }
         self.compose_detail(out, f, info, now);
         self.update_sheet_under();
         self.draw_sheet(out);
         let t = self.theme();
         self.draw_back_cue(out, &t, now);
         if let Some(menu) = self.frame.as_ref().and_then(|fr| fr.menu.as_ref()) {
-            out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
+            if self.state.recents_open
+                && menu.at == (0, 0)
+                && menu.canvas.w == out.w
+                && menu.canvas.h == out.h
+                && out.whole()
+                && menu.canvas.whole()
+            {
+                out.data.copy_from_slice(&menu.canvas.data);
+            } else {
+                out.lay(&menu.canvas, menu.at.0, menu.at.1, 1.0);
+            }
         }
         // The control center covers the whole panel, its own clock at the
         // top: the status bar goes with the page under it. A page's pop-up

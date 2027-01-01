@@ -2897,6 +2897,16 @@ impl App {
     /// the bar and its title follow the scroll, and a message past its
     /// deadline goes away.
     pub fn tick(&mut self, now: u64) -> Vec<Effect> {
+        self.tick_with_fonts(now, None)
+    }
+
+    /// Like [`App::tick`], with the fonts the overlay needs so a moving
+    /// recent-page stack can redraw itself without leaving the page frame.
+    pub fn tick_with(&mut self, now: u64, f: &Fonts) -> Vec<Effect> {
+        self.tick_with_fonts(now, Some(f))
+    }
+
+    fn tick_with_fonts(&mut self, now: u64, f: Option<&Fonts>) -> Vec<Effect> {
         let mut fx = Vec::new();
         if let Some(slide) = self.recents_slide {
             if !self.state.recents_open {
@@ -2910,7 +2920,11 @@ impl App {
                     self.state.recents_focus = slide.to.round().max(0.0) as usize;
                     self.recents_slide = None;
                 }
-                self.refresh();
+                if let Some(f) = f {
+                    self.refresh_recents_overlay(f);
+                } else {
+                    self.refresh();
+                }
             }
         }
         if let Some((at, x, y)) = self.tile_hold
@@ -3148,8 +3162,23 @@ impl App {
         self.refresh();
     }
 
+    /// The recent-page stack moved under a finger or its slide: redraw only
+    /// the stack over the page frame already drawn. The page underneath and
+    /// its cached previews stay as they were.
+    pub(super) fn refresh_recents_overlay(&mut self, f: &Fonts) {
+        if self.state.recents_open {
+            let t = self.full_theme();
+            let l = self.state.lang;
+            if let Some(frame) = self.frame.as_mut() {
+                frame.menu = Some(crate::pages::recents_menu(&t, f, &self.state, l));
+            }
+        }
+        self.dirty = true;
+    }
+
     /// The page's readings changed (battery, storage): render it again.
     pub fn refresh(&mut self) {
+        self.state.recents_cards.clear();
         self.frame = None;
         self.stale.clear();
         self.spots = None;

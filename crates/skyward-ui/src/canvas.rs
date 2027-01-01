@@ -186,11 +186,14 @@ pub fn scaled(src: &[u8], sw: u32, sh: u32, w: u32, h: u32) -> Vec<u8> {
     if sw == 0 || sh == 0 || w == 0 || h == 0 || src.len() < (sw as usize) * (sh as usize) * 4 {
         return out;
     }
+    let column: Vec<usize> = (0..w as usize)
+        .map(|x| (x as u64 * sw as u64 / w as u64).min(sw as u64 - 1) as usize)
+        .collect();
     for y in 0..h as usize {
         let sy = (y as u64 * sh as u64 / h as u64).min(sh as u64 - 1) as usize;
-        for x in 0..w as usize {
-            let sx = (x as u64 * sw as u64 / w as u64).min(sw as u64 - 1) as usize;
-            let from = (sy * sw as usize + sx) * 4;
+        let row = sy * sw as usize;
+        for (x, &sx) in column.iter().enumerate() {
+            let from = (row + sx) * 4;
             let to = (y * w as usize + x) * 4;
             out[to..to + 4].copy_from_slice(&src[from..from + 4]);
         }
@@ -553,9 +556,13 @@ impl Canvas {
             let dst = &mut self.data[start..start + src.len()];
             if src.as_chunks::<4>().0.iter().fold(255, |all, s| all & s[3]) == 255 {
                 // Where the layer is opaque, each pixel mixes at the same
-                // strength.
-                for (s, d) in src.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<4>().0) {
-                    *d = mix(*d, *s, strength);
+                // strength; at full strength it is a straight copy.
+                if strength >= 256 {
+                    dst.copy_from_slice(src);
+                } else {
+                    for (s, d) in src.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<4>().0) {
+                        *d = mix(*d, *s, strength);
+                    }
                 }
                 continue;
             }
@@ -1930,12 +1937,17 @@ impl Canvas {
             }
             return;
         }
+        // The columns each destination pixel reads stay the same on every row;
+        // working them out here keeps a division out of the inner loop.
+        let column: Vec<usize> = (cols.0..cols.1)
+            .map(|x| (((x - x0) as u64 * u64::from(src_w)) / u64::from(dst_w)) as usize)
+            .collect();
         for y in rows.0..rows.1 {
             let sy = (((y - y0) as u64 * u64::from(src_h)) / u64::from(dst_h)) as usize;
+            let row = sy * src_w as usize;
             let mut to = self.at(cols.0, y);
-            for x in cols.0..cols.1 {
-                let sx = (((x - x0) as u64 * u64::from(src_w)) / u64::from(dst_w)) as usize;
-                let from = (sy * src_w as usize + sx) * 4;
+            for &sx in &column {
+                let from = (row + sx) * 4;
                 self.data[to..to + 4].copy_from_slice(&src[from..from + 4]);
                 to += 4;
             }

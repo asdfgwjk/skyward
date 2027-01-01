@@ -10,7 +10,7 @@ use crate::app::{
     Keys, LOGS, LeftOutWhy, Log, MEDIA_PART,
     MediaPhase, Menu, Pick, Place, Region,
     RECENT_PREVIEW_H, RECENT_PREVIEW_W,
-    RecentPage, Rows, SCREEN_OFF, Screen, Serving, SkywardCheck,
+    RecentPage, RecentsShadow, Rows, SCREEN_OFF, Screen, Serving, SkywardCheck,
     SkywardEnd, SkywardJob, SkywardStage, Slider, Source,
     SearchScope, State, Switch, SystemsWork, TARGETS, TIME_ZONES,
     Target, Task, UTC, UsbDrive, UsbLink,
@@ -587,8 +587,7 @@ fn home_group_menu(t: &Theme, f: &Fonts, l: Lang, heading: &str, entries: &[Entr
 /// above the fan in [`recents_menu`], not on the card.
 fn recent_card(t: &Theme, recent: &RecentPage, cw: u32, ch: u32) -> Canvas {
     let m = &t.m;
-    let mut card = Canvas::new(cw, ch);
-    card.fill_rect(0.0, 0.0, cw as f32, ch as f32, t.pal.card);
+    let mut card = Canvas::filled(cw, ch, t.pal.card);
     let area = ch as f32;
     if recent.preview_w > 0
         && recent.preview_h > 0
@@ -607,17 +606,33 @@ fn recent_card(t: &Theme, recent: &RecentPage, cw: u32, ch: u32) -> Canvas {
     card
 }
 
+impl RecentsShadow {
+    fn for_card(cw: u32, ch: u32, radius: f32, sigma: f32) -> Self {
+        let reach = crate::canvas::SHADOW_REACH * sigma;
+        let pad = reach.ceil() as u32 + 1;
+        let mut tile = Canvas::new(cw + 2 * pad, ch + 2 * pad);
+        tile.shadow_round_rect(pad as f32, pad as f32, cw as f32, ch as f32, radius, sigma, Rgba::rgb(0, 0, 0).with_alpha(40));
+        RecentsShadow {
+            key: (cw, ch, radius.to_bits(), sigma.to_bits()),
+            pad,
+            top: tile.crop(0, 0, tile.w, pad),
+            bottom: tile.crop(0, pad + ch, tile.w, pad),
+            left: tile.crop(0, pad, pad, ch),
+            right: tile.crop(pad + cw, pad, pad, ch),
+        }
+    }
+}
+
 /// The home page's background-task cards: an opaque layer over the home
 /// page, the pages left through the bottom-edge home gesture, and the way to
 /// open or clear them. The back gesture puts the manager away.
-fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
+pub(crate) fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
     let m = &t.m;
     let (w, h) = (m.w as f32, m.h as f32);
-    let mut c = Canvas::new(m.w, m.h);
     // Opaque: the page behind the cards must not show through, either in the
     // gaps between them or through a transparent page preview.
     let bg = mix(t.pal.bg, t.pal.text, 0.20);
-    c.fill_rect(0.0, 0.0, w, h, bg);
+    let mut c = Canvas::filled(m.w, m.h, bg);
     let title = l.among("后台任务", "後台工作", "Background tasks");
     let clear = l.among("清除", "清除", "Clear");
     let empty = l.among("没有后台页面", "沒有後台頁面", "No background pages");
@@ -681,6 +696,15 @@ fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
         };
         let first = pos.floor() as i32 - 1;
         let last = pos.floor() as i32 + 2;
+        let mut shadow = s.recents_cards.shadow();
+        let key = (cw, ch, m.card_radius.to_bits(), m.dp(4.0).to_bits());
+        if shadow.as_ref().is_none_or(|s| s.key != key) {
+            *shadow = Some(RecentsShadow::for_card(cw, ch, m.card_radius, m.dp(4.0)));
+        }
+        let shadow = shadow.as_ref().expect("the card shadow was just made");
+        let mut cards = s.recents_cards.borrow_mut();
+        let (keep_from, keep_to) = (first.max(0) as usize, last.min(n as i32 - 1) as usize);
+        cards.retain(|(k, _)| *k >= keep_from && *k <= keep_to);
         for k in (first..=last).rev() {
             if k < 0 || k >= n as i32 {
                 continue;
@@ -689,10 +713,19 @@ fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
             if x >= w || x + card_w <= 0.0 {
                 continue;
             }
-            let card = recent_card(t, &s.recents[k as usize], cw, ch);
-            c.shadow_round_rect(x, card_y, card_w, card_h, m.card_radius, m.dp(4.0), Rgba::rgb(0, 0, 0).with_alpha(40));
-            c.lay_rounded(&card, x as i32, card_y as i32, m.card_radius);
+            if !cards.iter().any(|(at, _)| *at == k as usize) {
+                cards.push((k as usize, recent_card(t, &s.recents[k as usize], cw, ch)));
+            }
+            let card = &cards.iter().find(|(at, _)| *at == k as usize).expect("the card was just kept or made").1;
+            let (ix, iy) = (x as i32, card_y as i32);
+            let pad = shadow.pad as i32;
+            c.lay(&shadow.top, ix - pad, iy - pad, 1.0);
+            c.lay(&shadow.bottom, ix - pad, iy + ch as i32, 1.0);
+            c.lay(&shadow.left, ix - pad, iy, 1.0);
+            c.lay(&shadow.right, ix + cw as i32, iy, 1.0);
+            c.lay_rounded(card, ix, iy, m.card_radius);
         }
+        drop(cards);
         // Each card's name sits above it, like the phone's own overview.
         // Names of cards behind the front one stop where the next card's
         // strip starts, so the labels never run into one another.
@@ -8253,10 +8286,17 @@ pub fn advanced(cx: &Ctx) -> Frame {
 /// the connection, connects it.
 /// The Bluetooth worker speaks its failures in English; the page says the
 /// ones the recovery knows in the language the rest of the page uses.
-fn bluetooth_why(l: Lang, why: &str) -> String {
+pub(crate) fn bluetooth_why(l: Lang, why: &str) -> String {
     match why {
         "the headset did not connect" => l.among("耳机未连接", "耳機未連線", "The headset did not connect").to_string(),
         "the headset did not disconnect" => l.among("耳机未断开连接", "耳機未中斷連線", "The headset did not disconnect").to_string(),
+        "the headset refused its audio connection" => l
+            .among(
+                "耳机已连上，但拒绝了音频连接；请断开其它设备，或在耳机上重置旧配对后重试",
+                "耳機已連上，但拒絕了音訊連線；請中斷其他裝置，或在耳機上重設舊配對後重試",
+                "The headset is connected but refused its audio profile; disconnect other devices or reset its pairing and try again",
+            )
+            .to_string(),
         _ => why.to_string(),
     }
 }

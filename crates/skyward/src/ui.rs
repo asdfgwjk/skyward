@@ -2760,7 +2760,7 @@ impl<'a> Pages<'a> {
         // Carry every effect out the same way an input does; treating only
         // the motor as possible here used to abort the recovery on such a
         // long press.
-        let effects = self.app.tick(now);
+        let effects = self.app.tick_with(now, &self.fonts);
         self.carry_out(effects, now)?;
         let unix = unix_now()?;
         self.app.set_now(unix);

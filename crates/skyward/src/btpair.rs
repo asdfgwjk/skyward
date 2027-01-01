@@ -173,7 +173,7 @@ impl Worker {
                             connected_before = report.connected.iter().map(|d| d.address.clone()).collect();
                             for address in fresh {
                                 let _ = skyward_sys::kmsg(&format!("Bluetooth auto-connect {address}"));
-                                let _ = connect_only(&address);
+                                let _ = connect_device(&address);
                             }
                             continue;
                         }
@@ -588,8 +588,8 @@ fn pair_interactive(address: &str, name: &str, out: &Sender<Outcome>, answers: &
         return Ok(false);
     }
     let _ = run(&["trust", address]);
-    match connect_only(address) {
-        Ok(connected) => Ok(connected),
+    match connect_device(address) {
+        Ok(()) => Ok(true),
         Err(e) => {
             let _ = skyward_sys::kmsg(&format!("Bluetooth pair {address}: the bond is made but connect failed: {e:#}"));
             Ok(false)
@@ -710,6 +710,10 @@ fn pump(data: &Receiver<Vec<u8>>, buffer: &mut String) -> bool {
 }
 
 
+/// The headset's A2DP Sink service; connecting it from the phone's A2DP
+/// Source side is the audio direction a headset needs.
+const A2DP_SINK_UUID: &str = "0000110b-0000-1000-8000-00805f9b34fb";
+
 fn connect_only(address: &str) -> Result<bool> {
     let out = run_with_timeout(&["connect", address], Duration::from_secs(20))?;
     let answer = text(&out);
@@ -725,22 +729,47 @@ fn connect_device(address: &str) -> Result<()> {
     }
     // The headset can accept the ACL link and refuse its audio profiles.
     // BlueZ then says the connect failed while the page already reports the
-    // device connected. Take that stale link down once and bring it back up;
-    // a fresh page lets the headset accept the profiles again. If it still
-    // comes back as an ACL connection, report it as connected instead of
-    // showing a contradiction.
-    if link_state(address).connected {
+    // device connected. Take that stale link down once, then try the A2DP
+    // profile on its own: some earbuds refuse the combined connect, with
+    // HFP and A2DP started together, but accept the audio service by itself.
+    let mut link_up = link_state(address).connected;
+    if link_up {
         let _ = skyward_sys::kmsg(&format!("Bluetooth {address}: the link is up but its profiles failed; cycling it"));
         let _ = run_with_timeout(&["disconnect", address], Duration::from_secs(10));
         thread::sleep(Duration::from_millis(600));
-        if connect_only(address)? {
-            return Ok(());
-        }
-        if link_state(address).connected {
-            let _ = skyward_sys::kmsg(&format!("Bluetooth {address}: the link is up after cycling; a profile was refused"));
-        }
+    }
+    if connect_profile(address, A2DP_SINK_UUID) {
+        let _ = skyward_sys::kmsg(&format!("Bluetooth {address}: connected the A2DP profile directly"));
+        return Ok(());
+    }
+    let _ = skyward_sys::kmsg(&format!("Bluetooth {address}: the direct A2DP profile connect was refused"));
+    if connect_only(address)? {
+        return Ok(());
+    }
+    link_up |= link_state(address).connected;
+    if link_up {
+        let _ = skyward_sys::kmsg(&format!("Bluetooth {address}: the link is up but the audio profile was refused"));
+        bail!("the headset refused its audio connection")
     }
     bail!("the headset did not connect")
+}
+
+fn connect_profile(address: &str, uuid: &str) -> bool {
+    let path = format!("/org/bluez/hci0/dev_{}", address.replace(':', "_"));
+    ProcessCommand::new(DBUS_SEND)
+        .args([
+            "--system",
+            "--print-reply",
+            "--dest=org.bluez",
+            &path,
+            "org.bluez.Device1.ConnectProfile",
+            &format!("string:{uuid}"),
+        ])
+        .env("LD_LIBRARY_PATH", GLIBC)
+        .stdin(Stdio::null())
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false)
 }
 
 fn disconnect_device(address: &str) -> Result<()> {

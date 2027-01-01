@@ -672,9 +672,9 @@ mod tests {
         assert!(app.state.recents_open);
         assert!(app.state.recents_pos > 0.0 && app.state.recents_pos < 1.0, "the stack is still between cards");
         let before = app.state.recents_pos;
-        app.tick(7016 + 140);
+        app.tick_with(7016 + 140, &f);
         assert!(app.state.recents_pos > before && app.state.recents_pos < 1.0, "the slide moves on a tick");
-        app.tick(9000);
+        app.tick_with(9000, &f);
         assert_eq!(app.state.recents_pos, 1.0, "the stack settles on the card the drag chose");
         let frame = app.frame(&f, &i);
         assert!(frame.menu.as_ref().expect("still open").hits.iter().any(|h| h.action == Action::RecentPick(1)));

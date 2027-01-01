@@ -396,7 +396,7 @@ impl App {
                         self.state.recents_pos = (swipe.pos + dx / unit).clamp(0.0, last);
                         self.recents_swipe = Some(swipe);
                         self.drag = Drag::Idle;
-                        self.refresh();
+                        self.refresh_recents_overlay(f);
                         return Vec::new();
                     }
                 }
@@ -415,7 +415,7 @@ impl App {
                         None
                     };
                     self.drag = Drag::Idle;
-                    self.refresh();
+                    self.refresh_recents_overlay(f);
                     return Vec::new();
                 }
             }

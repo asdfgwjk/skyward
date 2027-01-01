@@ -77,6 +77,62 @@ pub const RECENT_PREVIEW_W: u32 = 600;
 pub const RECENT_PREVIEW_H: u32 = 1320;
 pub const RECENTS_MAX: usize = 16;
 
+/// The recent-page cards drawn by the last frame. A card is expensive to fit
+/// from its preview; while a drag or the slide moves the stack, only the
+/// cards whose places change need to be drawn again, so their completed
+/// images stay here until the page itself has to be drawn again.
+#[derive(Default)]
+pub struct RecentsCards {
+    cards: std::cell::RefCell<Vec<(usize, crate::canvas::Canvas)>>,
+    shadow: std::cell::RefCell<Option<RecentsShadow>>,
+}
+
+/// The card shadow, already shaded, in the four strips around a card of
+/// one size. A Gaussian shadow around a 65% screen card is costly to work
+/// out again for every moving card; the strips are made once and laid over
+/// the background while the stack moves.
+pub struct RecentsShadow {
+    pub(crate) key: (u32, u32, u32, u32),
+    pub(crate) pad: u32,
+    pub(crate) top: crate::canvas::Canvas,
+    pub(crate) bottom: crate::canvas::Canvas,
+    pub(crate) left: crate::canvas::Canvas,
+    pub(crate) right: crate::canvas::Canvas,
+}
+
+impl RecentsCards {
+    pub(crate) fn borrow_mut(&self) -> std::cell::RefMut<'_, Vec<(usize, crate::canvas::Canvas)>> {
+        self.cards.borrow_mut()
+    }
+
+    pub(crate) fn shadow(&self) -> std::cell::RefMut<'_, Option<RecentsShadow>> {
+        self.shadow.borrow_mut()
+    }
+
+    pub(crate) fn clear(&self) {
+        self.cards.borrow_mut().clear();
+        self.shadow.borrow_mut().take();
+    }
+}
+
+impl Clone for RecentsCards {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for RecentsCards {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RecentsCards")
+    }
+}
+
+impl PartialEq for RecentsCards {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 /// Choices the pages show and the user changes, and where installing
 /// stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -222,6 +278,8 @@ pub struct State {
     /// Where the stack is between cards while a finger or the slide is
     /// moving it; equal to `recents_focus` when it is at rest.
     pub recents_pos: f32,
+    /// Fitted card images for the cards the last frame drew.
+    pub(crate) recents_cards: RecentsCards,
     /// The language was chosen on the language page, now or at an earlier
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
@@ -675,6 +733,7 @@ impl Default for State {
             recents_open: false,
             recents_focus: 0,
             recents_pos: 0.0,
+            recents_cards: RecentsCards::default(),
             language_chosen: false,
             dark: false,
             brightness: SLIDER_START,
