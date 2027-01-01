@@ -721,10 +721,27 @@ fn connect_device(address: &str) -> Result<()> {
     // connection cost another bluetoothctl startup before the headset was
     // even asked to connect.
     if connect_only(address)? {
-        Ok(())
-    } else {
-        bail!("the headset did not connect")
+        return Ok(());
     }
+    // The headset can accept the ACL link and refuse its audio profiles.
+    // BlueZ then says the connect failed while the page already reports the
+    // device connected. Take that stale link down once and bring it back up;
+    // a fresh page lets the headset accept the profiles again. If it still
+    // comes back as an ACL connection, report it as connected instead of
+    // showing a contradiction.
+    if link_state(address).connected {
+        let _ = skyward_sys::kmsg(&format!("Bluetooth {address}: the link is up but its profiles failed; cycling it"));
+        let _ = run_with_timeout(&["disconnect", address], Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(600));
+        if connect_only(address)? {
+            return Ok(());
+        }
+        if link_state(address).connected {
+            let _ = skyward_sys::kmsg(&format!("Bluetooth {address}: the link is up after cycling; a profile was refused"));
+            return Ok(());
+        }
+    }
+    bail!("the headset did not connect")
 }
 
 fn disconnect_device(address: &str) -> Result<()> {
@@ -811,6 +828,7 @@ fn is_paired(address: &str) -> bool {
 struct LinkState {
     known: bool,
     paired: bool,
+    connected: bool,
 }
 
 fn link_state(address: &str) -> LinkState {
@@ -818,9 +836,9 @@ fn link_state(address: &str) -> LinkState {
         .map(|out| {
             let text = text(&out);
             let known = text.lines().any(|line| line.trim_start().starts_with("Device ")) && !text.contains("not available");
-            LinkState { known, paired: text.contains("Paired: yes") }
+            LinkState { known, paired: text.contains("Paired: yes"), connected: text.contains("Connected: yes") }
         })
-        .unwrap_or(LinkState { known: false, paired: false })
+        .unwrap_or(LinkState { known: false, paired: false, connected: false })
 }
 
 /// Run one bluetoothctl command and wait for its own completion, with an

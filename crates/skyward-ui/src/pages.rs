@@ -10,7 +10,7 @@ use crate::app::{
     Keys, LOGS, LeftOutWhy, Log, MEDIA_PART,
     MediaPhase, Menu, Pick, Place, Region,
     RECENT_PREVIEW_H, RECENT_PREVIEW_W,
-    Rows, SCREEN_OFF, Screen, Serving, SkywardCheck,
+    RecentPage, Rows, SCREEN_OFF, Screen, Serving, SkywardCheck,
     SkywardEnd, SkywardJob, SkywardStage, Slider, Source,
     SearchScope, State, Switch, SystemsWork, TARGETS, TIME_ZONES,
     Target, Task, UTC, UsbDrive, UsbLink,
@@ -582,6 +582,38 @@ fn home_group_menu(t: &Theme, f: &Fonts, l: Lang, heading: &str, entries: &[Entr
     Menu { canvas, at: (0, 0), hits, outside_closes: false }
 }
 
+/// One recent page drawn as a card at the given size: the whole page fitted
+/// above the title band, the band, and a border inside the card's own canvas.
+fn recent_card(t: &Theme, f: &Fonts, l: Lang, recent: &RecentPage, cw: u32, ch: u32) -> Canvas {
+    let m = &t.m;
+    let mut card = Canvas::new(cw, ch);
+    card.fill_rect(0.0, 0.0, cw as f32, ch as f32, t.pal.card);
+    let band = m.dp(34.0).min(ch as f32);
+    let area = (ch as f32 - band).max(1.0);
+    if recent.preview_w > 0
+        && recent.preview_h > 0
+        && recent.preview.len() == (recent.preview_w * recent.preview_h * 4) as usize
+    {
+        let scale = (cw as f32 / recent.preview_w as f32).min(area / recent.preview_h as f32);
+        let dw = ((recent.preview_w as f32 * scale).round() as u32).clamp(1, cw);
+        let dh = ((recent.preview_h as f32 * scale).round() as u32).clamp(1, area.round() as u32);
+        let left = (cw - dw) / 2;
+        let top = ((area - dh as f32) / 2.0).round() as i32;
+        card.blit_rgba(left as i32, top, dw, dh, recent.preview_w, recent.preview_h, &recent.preview);
+    } else {
+        icons::glyph(&mut card, Icon::Layers, cw as f32 / 2.0, area / 2.0, m.dp(38.0), t.pal.accent);
+    }
+    card.fill_rect(0.0, ch as f32 - band, cw as f32, band, Rgba::rgb(0, 0, 0));
+    let name = if recent.title.is_empty() {
+        l.among("页面", "頁面", "Page")
+    } else {
+        recent.title.as_str()
+    };
+    card.text_vc(&f.heading, name, m.dp(10.0), ch as f32 - band / 2.0, m.dp(14.0), Rgba::rgb(255, 255, 255), Some(cw as f32 - m.dp(20.0)));
+    card.stroke_round_rect(0.0, 0.0, cw as f32, ch as f32, m.card_radius, m.dp(1.0), mix(t.pal.card, t.pal.text, 0.18));
+    card
+}
+
 /// The home page's background-task cards: an opaque layer over the home
 /// page, the pages left through the bottom-edge home gesture, and the way to
 /// open or clear them. The back gesture puts the manager away.
@@ -599,74 +631,78 @@ fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
     let top = m.status_cy + m.dp(24.0);
     let title_cy = top + m.dp(18.0);
     c.text_vc(&f.heading, title, m.margin, title_cy, m.dp(22.0), t.pal.text, Some((w - 2.0 * m.margin).max(0.0)));
+    let n = s.recents.len();
+    let focus = s.recents_focus.min(n.saturating_sub(1));
+    if n > 1 {
+        let count = format!("{}/{}", focus + 1, n);
+        let count_w = c.text_width(&f.body, &count, m.sub_px);
+        c.text_vc(&f.body, &count, w - m.margin - count_w, title_cy, m.sub_px, t.pal.subtitle, None);
+    }
     let mut hits = Vec::new();
     let clear_h = m.dp(44.0);
     let clear_y = h - m.dp(24.0 + 12.0) - clear_h;
     let cards_top = top + m.dp(50.0);
     let cards_bottom = clear_y - m.dp(14.0);
-    let n = s.recents.len();
     if n == 0 {
         c.text_center(&f.heading, empty, w / 2.0, (cards_top + cards_bottom) / 2.0, m.dp(18.0), t.pal.text);
     } else {
-        let gap = m.dp(12.0);
-        let cols = if n == 1 { 1 } else { 2 };
-        let rows = n.div_ceil(cols);
-        let card_w = if n == 1 {
-            (w - 2.0 * m.margin).min(m.dp(260.0))
-        } else {
-            (w - 2.0 * m.margin - gap) / 2.0
-        };
-        let card_h = if rows == 1 {
-            (cards_bottom - cards_top).min(card_w * RECENT_PREVIEW_H as f32 / RECENT_PREVIEW_W as f32)
-        } else {
-            ((cards_bottom - cards_top) - gap) / 2.0
-        };
-        let grid_w = cols as f32 * card_w + (cols as f32 - 1.0) * gap;
-        let grid_h = rows as f32 * card_h + (rows as f32 - 1.0) * gap;
-        let grid_x = (w - grid_w) / 2.0;
-        let grid_y = cards_top + ((cards_bottom - cards_top - grid_h) / 2.0).max(0.0);
-        for (k, recent) in s.recents.iter().enumerate() {
-            let x = grid_x + (k % cols) as f32 * (card_w + gap);
-            let y = grid_y + (k / cols) as f32 * (card_h + gap);
-            let (cw, ch) = (card_w.round() as u32, card_h.round() as u32);
-            if cw == 0 || ch == 0 {
+        // A stack, like the phone's own overview: the card in front sits at
+        // the right, the older ones fan out to the left, smaller and behind
+        // it. All share one shape and vertical centre.
+        let aspect = RECENT_PREVIEW_W as f32 / RECENT_PREVIEW_H as f32;
+        let area_h = (cards_bottom - cards_top).max(1.0);
+        let focus_w = ((w - 2.0 * m.margin) * 0.62).min(area_h * aspect);
+        let focus_h = focus_w / aspect;
+        let focus_x = w - m.margin - focus_w;
+        let base_w = focus_w.round().max(1.0) as u32;
+        let base_h = focus_h.round().max(1.0) as u32;
+        let max_depth = (n - 1 - focus).min(2);
+        let mut card_hits: Vec<(usize, Hit)> = Vec::new();
+        for depth in (0..=max_depth).rev() {
+            let k = focus + depth;
+            let scale = 0.84_f32.powi(depth as i32);
+            let sw = (base_w as f32 * scale).round().max(1.0) as u32;
+            let sh = (base_h as f32 * scale).round().max(1.0) as u32;
+            let x = focus_x - depth as f32 * focus_w * 0.34;
+            let y = cards_top + (area_h - sh as f32) / 2.0;
+            if x + sw as f32 <= 0.0 {
                 continue;
             }
-            let mut card = Canvas::new(cw, ch);
-            card.fill_rect(0.0, 0.0, cw as f32, ch as f32, t.pal.card);
-            // Fit the whole page above the title band, so the band never
-            // covers the bottom of the preview.
-            let band = m.dp(34.0).min(ch as f32);
-            let area = (ch as f32 - band).max(1.0);
-            if recent.preview_w > 0
-                && recent.preview_h > 0
-                && recent.preview.len() == (recent.preview_w * recent.preview_h * 4) as usize
-            {
-                let scale = (cw as f32 / recent.preview_w as f32).min(area / recent.preview_h as f32);
-                let dw = ((recent.preview_w as f32 * scale).round() as u32).clamp(1, cw);
-                let dh = ((recent.preview_h as f32 * scale).round() as u32).clamp(1, area.round() as u32);
-                let left = (cw - dw) / 2;
-                let top = ((area - dh as f32) / 2.0).round() as i32;
-                card.blit_rgba(left as i32, top, dw, dh, recent.preview_w, recent.preview_h, &recent.preview);
+            let base = recent_card(t, f, l, &s.recents[k], base_w, base_h);
+            let card = if depth == 0 {
+                base
             } else {
-                icons::glyph(&mut card, Icon::Layers, cw as f32 / 2.0, area / 2.0, m.dp(38.0), t.pal.accent);
-            }
-            card.fill_rect(0.0, ch as f32 - band, cw as f32, band, Rgba::rgb(0, 0, 0));
-            let name = if recent.title.is_empty() {
-                l.among("页面", "頁面", "Page")
-            } else {
-                recent.title.as_str()
+                let mut image = Canvas::new(sw, sh);
+                image.data = crate::canvas::scaled(&base.data, base_w, base_h, sw, sh);
+                image
             };
-            card.text_vc(&f.heading, name, m.dp(10.0), ch as f32 - band / 2.0, m.dp(14.0), Rgba::rgb(255, 255, 255), Some(cw as f32 - m.dp(20.0)));
-            // The border is part of the card picture, so the card's own
-            // rounded mask clips it exactly like the preview and title band.
-            card.stroke_round_rect(0.0, 0.0, cw as f32, ch as f32, m.card_radius, m.dp(1.0), mix(t.pal.card, t.pal.text, 0.18));
-            // The shadow sits on the card's own rectangle, not offset from
-            // it, so card, border and shadow share one outline.
-            c.shadow_round_rect(x, y, card_w, card_h, m.card_radius, m.dp(4.0), Rgba::rgb(0, 0, 0).with_alpha(40));
-            c.lay_rounded(&card, x as i32, y as i32, m.card_radius);
-            hits.push(Hit { rect: Rect::new(x, y, card_w, card_h), action: Action::RecentPick(k) });
+            c.shadow_round_rect(
+                x,
+                y,
+                sw as f32,
+                sh as f32,
+                m.card_radius * scale,
+                m.dp(4.0) * scale,
+                Rgba::rgb(0, 0, 0).with_alpha(40),
+            );
+            c.lay_rounded(&card, x as i32, y as i32, m.card_radius * scale);
+            let (hit_x, hit_w) = if depth == 0 {
+                (x, sw as f32)
+            } else {
+                // Only the strip the cards in front leave showing is this
+                // card's: its hidden middle belongs to the front card.
+                let front_x = focus_x - (depth - 1) as f32 * focus_w * 0.34;
+                let x0 = x.max(0.0);
+                let x1 = (x + sw as f32).min(front_x).max(x0);
+                if x1 <= x0 {
+                    continue;
+                }
+                (x0, x1 - x0)
+            };
+            card_hits.push((depth, Hit { rect: Rect::new(hit_x, y, hit_w, sh as f32), action: Action::RecentPick(k) }));
         }
+        card_hits.sort_by_key(|(depth, _)| *depth);
+        hits.extend(card_hits.into_iter().map(|(_, hit)| hit));
     }
     if n > 0 {
         let clear_w = (w - 2.0 * m.margin).min(m.dp(210.0));

@@ -835,6 +835,7 @@ impl App {
                 let media = self.state.recents.iter().any(|recent| matches!(recent.screen, Screen::Media | Screen::MediaViewer));
                 self.state.recents.clear();
                 self.state.recents_open = false;
+                self.state.recents_focus = 0;
                 let mut fx = Vec::new();
                 if browser {
                     self.state.browser.reset_session();

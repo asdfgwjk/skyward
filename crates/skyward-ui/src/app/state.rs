@@ -75,7 +75,7 @@ pub struct RecentPage {
 /// cards hold.
 pub const RECENT_PREVIEW_W: u32 = 600;
 pub const RECENT_PREVIEW_H: u32 = 1320;
-pub const RECENTS_MAX: usize = 4;
+pub const RECENTS_MAX: usize = 16;
 
 /// Choices the pages show and the user changes, and where installing
 /// stands.
@@ -217,6 +217,8 @@ pub struct State {
     pub recents: Vec<RecentPage>,
     /// The recent-page cards are open over the home page.
     pub recents_open: bool,
+    /// Which card of the stack is in front; 0 is the newest.
+    pub recents_focus: usize,
     /// The language was chosen on the language page, now or at an earlier
     /// start, where otherwise it is the one the system names.
     pub language_chosen: bool,
@@ -668,6 +670,7 @@ impl Default for State {
             home_group: None,
             recents: Vec::new(),
             recents_open: false,
+            recents_focus: 0,
             language_chosen: false,
             dark: false,
             brightness: SLIDER_START,

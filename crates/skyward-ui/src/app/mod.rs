@@ -1401,6 +1401,15 @@ struct ImeSwipe {
     moved: bool,
 }
 
+/// A sideways drag on the recent-page stack: where it started and which
+/// card was in front when it began.
+#[derive(Clone, Copy)]
+struct RecentsSwipe {
+    start_x: f32,
+    start_y: f32,
+    focus: usize,
+}
+
 enum Drag {
     Idle,
     /// Finger down and not yet past the touch slop. `edge` is set when the
@@ -2166,6 +2175,8 @@ pub struct App {
     bottom_gesture: Option<(f32, bool)>,
     /// A finger on the pinyin candidate bar, if it may scroll it.
     ime_swipe: Option<ImeSwipe>,
+    /// A finger on the recent-page stack, if it may turn a card.
+    recents_swipe: Option<RecentsSwipe>,
     /// The field of the editor's bar a finger is on, if it is putting the
     /// caret there.
     field: Option<widgets::TextBox>,
@@ -2354,6 +2365,7 @@ impl App {
             drag: Drag::Idle,
             bottom_gesture: None,
             ime_swipe: None,
+            recents_swipe: None,
             field: None,
             tracker: Tracker::default(),
             fling: None,

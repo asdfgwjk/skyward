@@ -643,6 +643,34 @@ mod tests {
     }
 
     #[test]
+    fn the_background_cards_stack_and_keep_more_than_four_pages() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        for (n, screen) in [Screen::Settings, Screen::Files, Screen::Theme, Screen::Root, Screen::Search].into_iter().enumerate() {
+            app.act(Action::Open(screen), n as u64 * 1000);
+            let _ = app.frame(&f, &i);
+            bottom_swipe(&mut app, &f, n as u64 * 1000 + 100);
+        }
+        assert_eq!(app.state.recents.len(), 5, "five pages stay behind the home page");
+        bottom_swipe(&mut app, &f, 6000);
+        assert!(app.state.recents_open);
+        assert_eq!(app.state.recents_focus, 0, "the newest card is in front");
+        let frame = app.frame(&f, &i);
+        let menu = frame.menu.as_ref().expect("the stack is open");
+        assert!(menu.hits.iter().any(|h| h.action == Action::RecentPick(0)));
+        assert!(menu.hits.iter().any(|h| h.action == Action::RecentPick(1)), "the next card shows its title edge");
+        let (x, y) = (W as f32 * 0.8, H as f32 / 2.0);
+        let dx = app.theme().m.dp(100.0);
+        app.touch(Touch::Down(x, y), &f, 7000);
+        app.touch(Touch::Move(x + dx, y), &f, 7016);
+        app.touch(Touch::Up, &f, 7016);
+        assert_eq!(app.state.recents_focus, 1, "a rightward drag brings the older card forward");
+        assert!(app.state.recents_open);
+        let frame = app.frame(&f, &i);
+        assert!(frame.menu.as_ref().expect("still open").hits.iter().any(|h| h.action == Action::RecentPick(1)));
+    }
+
+    #[test]
     fn the_home_wallpaper_is_chosen_and_kept() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Theme, W, H, PPD);
