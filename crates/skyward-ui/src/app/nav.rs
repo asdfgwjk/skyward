@@ -6,6 +6,8 @@ use super::*;
 impl App {
     /// Open `screen` over the page shown, sliding in over it.
     pub(super) fn open(&mut self, screen: Screen) {
+        self.state.recents.retain(|recent| recent.screen != screen);
+        self.state.recents_open = false;
         if self.split_active() {
             self.split.as_mut().expect("split active").key_pane = Pane::Detail;
         }
@@ -39,6 +41,8 @@ impl App {
     }
 
     pub(super) fn push(&mut self, screen: Screen) {
+        self.state.recents.retain(|recent| recent.screen != screen);
+        self.state.recents_open = false;
         if screen == Screen::Control {
             self.arm_control();
         }
@@ -119,22 +123,59 @@ impl App {
     /// stopped; while a package is being read or written, the page stays.
     /// In the file manager, back climbs a folder until it reaches the root,
     /// and in a place, until it reaches the place's top.
-    /// Hide the browser below the page it came from, keeping its page and
-    /// worker alive. The address bar and the web keyboard go with it.
-    pub(super) fn minimize_browser(&mut self) {
-        if self.screen() != Screen::BrowserPage || self.stack.len() <= 1 || self.split_active() {
+    /// Return to the home page from a page, leaving the page's workers and
+    /// tasks running. The page's menus and keyboard go, and the home pop-up
+    /// it came from stays open.
+    pub(super) fn background_home(&mut self) {
+        self.state.typing = false;
+        self.state.recents_open = false;
+        self.keys_off();
+        if self.screen() == Screen::BrowserPage {
+            let b = &mut self.state.browser;
+            b.menu = false;
+            b.editing_url = false;
+            b.web_keyboard = false;
+        }
+        self.go_home();
+    }
+
+    /// Put the page shown into the background: its title and last picture
+    /// go to the front of the recent-page cards, and its screen is what
+    /// the cards open again.
+    pub(super) fn remember_recent_page(&mut self) {
+        let screen = self.screen();
+        if matches!(screen, Screen::Home | Screen::Lock | Screen::LockCredential | Screen::Control) {
             return;
         }
-        let b = &mut self.state.browser;
-        b.menu = false;
-        b.editing_url = false;
-        b.web_keyboard = false;
-        self.state.typing = false;
-        self.keys_off();
-        self.leave(true);
-        self.stack.pop();
-        self.settle_page();
-        self.refresh();
+        let title = self.frame.as_ref().map(|fr| fr.title.to_string()).unwrap_or_default();
+        let preview = self.recent_preview();
+        if let Some(at) = self.state.recents.iter().position(|recent| recent.screen == screen) {
+            self.state.recents.remove(at);
+        }
+        self.state.recents.insert(0, RecentPage { screen, title, preview });
+        self.state.recents.truncate(RECENTS_MAX);
+    }
+
+    /// The last picture the page drew, fitted into the size the cards use.
+    fn recent_preview(&self) -> Vec<u8> {
+        let Some(frame) = self.frame.as_ref() else { return Vec::new() };
+        let screen_h = self.full_theme().m.h;
+        let rows = frame.canvas.held();
+        let cols = frame.canvas.cols();
+        let (x0, y0) = (cols.start, rows.start);
+        let sw = cols.end.saturating_sub(x0);
+        let sh = rows.end.min(screen_h).saturating_sub(y0);
+        if sw == 0 || sh == 0 {
+            return Vec::new();
+        }
+        let shot = frame.canvas.crop(x0, y0, sw, sh);
+        let scale = (RECENT_PREVIEW_W as f32 / sw as f32).min(RECENT_PREVIEW_H as f32 / sh as f32);
+        let w = ((sw as f32 * scale).round() as u32).clamp(1, RECENT_PREVIEW_W);
+        let h = ((sh as f32 * scale).round() as u32).clamp(1, RECENT_PREVIEW_H);
+        let pixels = crate::canvas::scaled(&shot.data, sw, sh, w, h);
+        let mut out = crate::canvas::Canvas::new(RECENT_PREVIEW_W, RECENT_PREVIEW_H);
+        out.blit_rgba(((RECENT_PREVIEW_W - w) / 2) as i32, ((RECENT_PREVIEW_H - h) / 2) as i32, w, h, w, h, &pixels);
+        out.data.clone()
     }
 
     pub(super) fn back(&mut self, now: u64) -> Vec<Effect> {
@@ -150,6 +191,11 @@ impl App {
     fn back_with(&mut self, now: u64, climb: bool) -> Vec<Effect> {
         let mut fx = Vec::new();
         let lifted = 0.0;
+        if self.screen() == Screen::Home && self.state.recents_open {
+            self.state.recents_open = false;
+            self.refresh();
+            return fx;
+        }
         if self.screen() == Screen::Home && self.state.home_group.take().is_some() {
             self.forget_home_return();
             self.refresh();

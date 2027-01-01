@@ -617,6 +617,12 @@ pub enum Action {
     HomeGroupPick(Entry),
     /// Close the home page's open pop-up.
     HomeGroupClose,
+    /// Open one of the background pages the recent-page cards show.
+    RecentPick(usize),
+    /// Close every background page and put the recent-page cards away.
+    RecentClear,
+    /// Put the recent-page cards away.
+    RecentClose,
     /// Take this accent colour, or the theme's own where none is given.
     Accent(Option<(u8, u8, u8)>),
     /// Start or stop offering the transfer folder to the network.
@@ -979,8 +985,6 @@ pub enum Action {
     BrowserHome,
     /// Add the page shown to the bookmarks, or take it out.
     BrowserToggleBookmark,
-    /// Hide the browser, keeping its page and worker alive.
-    BrowserMinimize,
     /// Open the bookmark at this place.
     BrowserOpenBookmark(usize),
     /// Open the history entry at this place.
@@ -1413,8 +1417,6 @@ enum Drag {
     /// Dragging over the page the browser draws: the rectangle it fills,
     /// and where the finger last was in the page's own coordinates.
     BrowserView { rect: Rect, last: (i32, i32) },
-    /// A bottom-edge swipe-up that will minimize the browser.
-    BrowserMinimize { start_y: f32 },
     /// A finger on the media player's timeline, and the timeline's track.
     MediaSeek { track: Rect },
     /// Scrolling a terminal's screen back through what the shell wrote, or
@@ -1582,6 +1584,10 @@ const FOLD_SETTLE: f32 = 0.5;
 const FOLD_PERIOD: f32 = 0.354;
 /// How far, in dp, a swipe from an edge has to come in to go back.
 const BACK_SWIPE_DP: f32 = 56.0;
+/// How close to the bottom edge a swipe-up gesture has to start, in dp.
+const BOTTOM_GESTURE_EDGE_DP: f32 = 24.0;
+/// How far a bottom-edge swipe-up has to travel, in dp.
+const BOTTOM_GESTURE_SWIPE_DP: f32 = 64.0;
 /// The back cue sits this far, in dp, above where the finger came down,
 /// and stays at that height however the finger then wanders.
 const CUE_LIFT_DP: f32 = 9.0;
@@ -2141,6 +2147,11 @@ pub struct App {
     /// the decrypt page's grid, is wiped from it.
     pattern_wipe: Option<u64>,
     drag: Drag,
+    /// A finger that came down in the bottom edge, and whether the gesture
+    /// it may make is the home one (from the home page or its pop-up) or
+    /// the page-to-home one. It goes when the finger lifts or swipes far
+    /// enough.
+    bottom_gesture: Option<(f32, bool)>,
     /// The field of the editor's bar a finger is on, if it is putting the
     /// caret there.
     field: Option<widgets::TextBox>,
@@ -2327,6 +2338,7 @@ impl App {
             local_volume: 0.30,
             pattern_wipe: None,
             drag: Drag::Idle,
+            bottom_gesture: None,
             field: None,
             tracker: Tracker::default(),
             fling: None,
@@ -2578,6 +2590,7 @@ impl App {
     }
 
     pub(super) fn go_home(&mut self) {
+        self.state.recents_open = false;
         if self.split.is_some() {
             let outgoing = (!self.split_active()).then(|| self.snapshot_turn(true)).flatten();
             let sp = self.split.as_mut().expect("checked above");

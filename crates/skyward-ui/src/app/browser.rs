@@ -10,10 +10,6 @@ pub const FRAME_HEIGHT: u32 = 2100;
 /// The browser's start page, served by the recovery on loopback for the
 /// AERA browser's home button.
 pub const BROWSER_HOME_URL: &str = "http://127.0.0.1:38999/start.html";
-/// How close to the bottom edge a swipe-up starts, in dp.
-pub const BROWSER_MINIMIZE_EDGE_DP: f32 = 24.0;
-/// How far a bottom-edge swipe has to travel before it minimizes, in dp.
-pub const BROWSER_MINIMIZE_SWIPE_DP: f32 = 64.0;
 /// The steps the browser settings page offers for the default page zoom.
 pub const BROWSER_ZOOM_STEPS: [u32; 8] = [50, 75, 100, 125, 150, 200, 250, 300];
 
@@ -766,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn bottom_edge_swipe_minimizes_without_stopping_the_browser() {
+    fn bottom_edge_swipe_goes_home_without_stopping_the_browser() {
         let (f, i) = (fonts(), info());
         let mut app = ready_browser(&f, &i);
         let x = W as f32 / 2.0;
@@ -776,9 +772,30 @@ mod tests {
         app.touch(Touch::Up, &f, 16);
         assert_eq!(app.screen(), Screen::Home);
         assert_eq!(app.state.browser.phase, BrowserPhase::Ready);
+        assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::BrowserPage));
         // Opening the browser again resumes the page instead of starting it over.
         assert!(tap(&mut app, &f, &i, Action::Open(Screen::BrowserPage)).is_empty());
         assert_eq!(app.screen(), Screen::BrowserPage);
+    }
+
+    #[test]
+    fn clearing_the_cards_stops_a_background_browser() {
+        let (f, i) = (fonts(), info());
+        let mut app = ready_browser(&f, &i);
+        let x = W as f32 / 2.0;
+        let y = H as f32 - app.theme().m.dp(12.0);
+        app.touch(Touch::Down(x, y), &f, 0);
+        app.touch(Touch::Move(x, y - app.theme().m.dp(80.0)), &f, 16);
+        app.touch(Touch::Up, &f, 16);
+        app.touch(Touch::Down(x, y), &f, 32);
+        app.touch(Touch::Move(x, y - app.theme().m.dp(80.0)), &f, 48);
+        app.touch(Touch::Up, &f, 48);
+        assert!(app.state.recents_open);
+        let effects = tap(&mut app, &f, &i, Action::RecentClear);
+        assert!(effects.contains(&Effect::StopBrowser), "{effects:?}");
+        assert_eq!(app.state.browser.phase, BrowserPhase::Idle);
+        assert!(app.state.recents.is_empty());
+        assert!(!app.state.recents_open);
     }
 
     #[test]

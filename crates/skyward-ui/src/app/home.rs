@@ -288,8 +288,15 @@ pub fn flattened(sections: &[Section]) -> Vec<Entry> {
 mod tests {
     use super::*;
     use crate::app::testing::*;
-    use crate::app::{Action, App, Cap, Drag, Effect, Field, Screen, Shrink, Touch};
+    use crate::app::{Action, App, Cap, Drag, Effect, Field, RECENT_PREVIEW_H, RECENT_PREVIEW_W, Screen, Shrink, Touch};
     use crate::canvas::Canvas;
+
+    fn bottom_swipe(app: &mut App, f: &crate::font::Fonts, now: u64) {
+        let y = H as f32 - app.theme().m.dp(12.0);
+        app.touch(Touch::Down(W as f32 / 2.0, y), f, now);
+        app.touch(Touch::Move(W as f32 / 2.0, y - app.theme().m.dp(80.0)), f, now + 16);
+        app.touch(Touch::Up, f, now + 16);
+    }
 
     #[test]
     fn home_groups_open_as_a_popup_and_pick_an_entry() {
@@ -528,6 +535,79 @@ mod tests {
         // page colour that used to show once the first screen had passed.
         assert!(grey_at(&out, 2.0, H as f32 - 2.0) < 100, "the wallpaper reaches the bottom of the screen");
         assert!(grey_at(&out, 2.0, 2.0) < 100, "the wallpaper shows behind the status bar");
+    }
+
+    #[test]
+    fn bottom_swipe_backgrounds_a_page_and_home_swipe_shows_its_card() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
+        assert_eq!(app.screen(), Screen::Root);
+        let _ = app.frame(&f, &i);
+        bottom_swipe(&mut app, &f, 0);
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.state.home_group.is_some(), "the page returns to the popup it came from");
+        assert!(!app.state.recents_open);
+        assert_eq!(app.state.recents.len(), 1);
+        assert_eq!(app.state.recents[0].screen, Screen::Root);
+        assert_eq!(app.state.recents[0].preview.len(), (RECENT_PREVIEW_W * RECENT_PREVIEW_H * 4) as usize);
+        assert!(!app.state.recents[0].title.is_empty());
+        bottom_swipe(&mut app, &f, 1000);
+        assert!(app.state.recents_open);
+        assert!(app.state.home_group.is_some(), "the popup is still behind the cards");
+        let frame = app.frame(&f, &i);
+        let menu = frame.menu.as_ref().expect("the background cards cover the home page");
+        assert!(menu.hits.iter().any(|h| h.action == Action::RecentPick(0)));
+        assert!(menu.hits.iter().any(|h| h.action == Action::RecentClose));
+        app.act(Action::Back, 2000);
+        assert!(!app.state.recents_open);
+        assert!(app.state.home_group.is_some(), "back returns from the cards to the home popup");
+        bottom_swipe(&mut app, &f, 3000);
+        tap(&mut app, &f, &i, Action::RecentPick(0));
+        assert_eq!(app.screen(), Screen::Root);
+        assert!(app.state.recents.is_empty(), "an open page is no longer in the background");
+        assert!(app.state.home_group.is_some());
+    }
+
+    #[test]
+    fn a_home_swipe_with_no_pages_shows_an_empty_card_manager() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        bottom_swipe(&mut app, &f, 0);
+        assert!(app.state.recents_open);
+        let frame = app.frame(&f, &i);
+        let menu = frame.menu.as_ref().expect("the manager is still shown");
+        assert!(menu.hits.iter().all(|h| h.action != Action::RecentClear), "nothing to clear");
+        app.act(Action::Back, 1000);
+        assert!(!app.state.recents_open);
+    }
+
+    #[test]
+    fn clearing_the_background_cards_returns_home() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
+        let _ = app.frame(&f, &i);
+        bottom_swipe(&mut app, &f, 0);
+        bottom_swipe(&mut app, &f, 1000);
+        assert!(!app.state.recents.is_empty());
+        tap(&mut app, &f, &i, Action::RecentClear);
+        assert!(app.state.recents.is_empty());
+        assert!(!app.state.recents_open);
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.state.home_group.is_some(), "the home popup is back under the cleared cards");
+    }
+
+    #[test]
+    fn a_bottom_swipe_from_a_keyboard_page_still_backgrounds_it() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Search, W, H, PPD);
+        let _ = app.frame(&f, &i);
+        bottom_swipe(&mut app, &f, 0);
+        assert_eq!(app.screen(), Screen::Home);
+        assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::Search));
     }
 
     #[test]

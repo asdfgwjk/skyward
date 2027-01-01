@@ -813,6 +813,43 @@ impl App {
                 self.remember_home_return(entry);
                 return self.act(entry.action(), now);
             }
+            Action::RecentPick(at) => {
+                if let Some(recent) = self.state.recents.get(at).cloned() {
+                    self.state.recents.remove(at);
+                    self.state.recents_open = false;
+                    return self.act(Action::Open(recent.screen), now);
+                }
+            }
+            Action::RecentClear => {
+                let browser = self.state.recents.iter().any(|recent| {
+                    matches!(
+                        recent.screen,
+                        Screen::BrowserPage
+                            | Screen::BrowserDownloads
+                            | Screen::BrowserBookmarks
+                            | Screen::BrowserHistory
+                            | Screen::BrowserSettings
+                    )
+                });
+                let media = self.state.recents.iter().any(|recent| matches!(recent.screen, Screen::Media | Screen::MediaViewer));
+                self.state.recents.clear();
+                self.state.recents_open = false;
+                let mut fx = Vec::new();
+                if browser {
+                    self.state.browser.reset_session();
+                    fx.push(Effect::StopBrowser);
+                }
+                if media {
+                    self.state.media.reset_session();
+                    fx.push(Effect::StopMedia);
+                }
+                self.refresh();
+                return fx;
+            }
+            Action::RecentClose => {
+                self.state.recents_open = false;
+                self.refresh();
+            }
             Action::RootManagerInstall | Action::RootManagerDownload | Action::RootManagerRemove => {
                 if self.state.data != Data::Open {
                     self.say(l.among("请先打开数据分区", "請先開啟資料分割區", "Open the data partition first"), now);
@@ -1970,7 +2007,6 @@ impl App {
             }
             Action::BrowserHome => return self.browser_open_url(crate::app::BROWSER_HOME_URL.to_string()),
             Action::BrowserToggleBookmark => self.browser_toggle_bookmark(),
-            Action::BrowserMinimize => self.minimize_browser(),
             Action::BrowserOpenBookmark(at) => {
                 let Some(url) = self.state.browser_bookmarks.get(at).cloned() else { return Vec::new() };
                 let mut fx = if self.screen() != Screen::BrowserPage { self.back(now) } else { Vec::new() };

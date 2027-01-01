@@ -69,6 +69,19 @@ impl App {
         Some(cue)
     }
 
+    /// A bottom-edge swipe up: the home page and its pop-up open the
+    /// background task cards; every other page goes home with its work
+    /// still running and waits in those cards.
+    fn trigger_bottom_gesture(&mut self, home: bool) {
+        if home {
+            self.state.recents_open = true;
+            self.refresh();
+        } else {
+            self.remember_recent_page();
+            self.background_home();
+        }
+    }
+
     pub fn touch(&mut self, mut ev: Touch, f: &Fonts, now: u64) -> Vec<Effect> {
         // A finger on the dark panel lights nothing, as on the phone's own
         // system, where the power key lights it.
@@ -112,6 +125,43 @@ impl App {
             self.end_turn();
         }
         self.stir(now);
+        // A finger landing in the bottom strip may swipe up: from a page
+        // that returns home with the page in the background, from the home
+        // page or its pop-up it opens the background cards. A tap still
+        // belongs to whatever is there, so only the upward travel takes the
+        // gesture.
+        if matches!(ev, Touch::Up) {
+            self.bottom_gesture = None;
+        } else if let Touch::Down(_, y) = ev {
+            self.bottom_gesture = None;
+            if !self.split_active() && !matches!(self.screen(), Screen::Lock | Screen::Control) {
+                let m = self.full_theme().m;
+                if y >= m.h as f32 - m.dp(super::BOTTOM_GESTURE_EDGE_DP) {
+                    self.bottom_gesture = Some((y, self.screen() == Screen::Home));
+                }
+            }
+        }
+        if let Touch::Move(_, y) = ev
+            && let Some((start_y, home)) = self.bottom_gesture
+            && start_y - y >= self.full_theme().m.dp(super::BOTTOM_GESTURE_SWIPE_DP)
+        {
+            self.bottom_gesture = None;
+            let mut fx = Vec::new();
+            if let Drag::BrowserView { last, .. } = &self.drag {
+                fx.push(Effect::BrowserCommand(BrowserCmd::TouchUp(last.0, last.1)));
+            }
+            self.drag = Drag::Idle;
+            self.sheet_body_touch = false;
+            self.sheet_header_touch = false;
+            self.sheet_outside_touch = false;
+            self.sheet_edge_touch = false;
+            self.row_press = None;
+            self.row_art = None;
+            self.tile_hold = None;
+            self.state.held = None;
+            self.trigger_bottom_gesture(home);
+            return fx;
+        }
         let split = self.split_active();
         let sidebar_w = if split {
             let sp = self.split.as_mut().expect("split active");
@@ -327,15 +377,6 @@ impl App {
         }
         let t = self.theme();
         let m = t.m;
-        if self.screen() == Screen::BrowserPage
-            && !self.state.browser.menu
-            && !split
-            && let Touch::Down(_, y) = ev
-            && y >= m.h as f32 - m.dp(super::BROWSER_MINIMIZE_EDGE_DP)
-        {
-            self.drag = Drag::BrowserMinimize { start_y: y };
-            return Vec::new();
-        }
         let (slop, edge) = (m.dp(8.0), m.dp(20.0));
         let scroll = self.top().1;
         let mut fx = Vec::new();
@@ -666,14 +707,6 @@ impl App {
                 Drag::Tiles { tile } => {
                     self.reorder_tile(tile, x, y, scroll);
                     self.drag = Drag::Tiles { tile };
-                }
-                Drag::BrowserMinimize { start_y } => {
-                    if start_y - y >= m.dp(super::BROWSER_MINIMIZE_SWIPE_DP) {
-                        fx.extend(self.act(Action::BrowserMinimize, now));
-                        self.drag = Drag::Idle;
-                    } else {
-                        self.drag = Drag::BrowserMinimize { start_y };
-                    }
                 }
                 Drag::Idle => {}
             },

@@ -9,6 +9,7 @@ use crate::app::{
     Install, ItemState, JobEnd, Keep, KernelSuEnd,
     Keys, LOGS, LeftOutWhy, Log, MEDIA_PART,
     MediaPhase, Menu, Pick, Place, Region,
+    RECENT_PREVIEW_H, RECENT_PREVIEW_W,
     Rows, SCREEN_OFF, Screen, Serving, SkywardCheck,
     SkywardEnd, SkywardJob, SkywardStage, Slider, Source,
     SearchScope, State, Switch, SystemsWork, TARGETS, TIME_ZONES,
@@ -578,6 +579,88 @@ fn home_group_menu(t: &Theme, f: &Fonts, l: Lang, heading: &str, entries: &[Entr
     hits.push(Hit { rect: Rect::new(close_x, close_y, close, close), action: Action::HomeGroupClose });
     hits.push(Hit { rect: Rect::new(card_x, card_y, card_w, card_h), action: Action::HomeGroup(group) });
     Menu { canvas, at: (0, 0), hits, outside_closes: false }
+}
+
+/// The home page's background-task cards: a dimmed home page, the pages
+/// left through the bottom-edge home gesture, and the way to open, close or
+/// clear them.
+fn recents_menu(t: &Theme, f: &Fonts, s: &State, l: Lang) -> Menu {
+    let m = &t.m;
+    let (w, h) = (m.w as f32, m.h as f32);
+    let mut c = Canvas::new(m.w, m.h);
+    c.fill_rect(0.0, 0.0, w, h, t.pal.bg.with_alpha(235));
+    let title = l.among("后台任务", "後台工作", "Background tasks");
+    let clear = l.among("清除", "清除", "Clear");
+    let empty = l.among("没有后台页面", "沒有後台頁面", "No background pages");
+    let close = m.dp(36.0);
+    let top = m.status_cy + m.dp(24.0);
+    let close_x = w - m.margin - close;
+    let title_cy = top + close / 2.0;
+    c.text_vc(&f.heading, title, m.margin, title_cy, m.dp(22.0), t.pal.text, Some((close_x - m.dp(10.0) - m.margin).max(0.0)));
+    c.fill_round_rect(close_x, top, close, close, close / 2.0, t.pal.card);
+    let (cx, cy, r, sw) = (close_x + close / 2.0, title_cy, m.dp(6.0), m.chevron_stroke);
+    c.line(cx - r, cy - r, cx + r, cy + r, sw, t.pal.text);
+    c.line(cx + r, cy - r, cx - r, cy + r, sw, t.pal.text);
+    let mut hits = vec![Hit { rect: Rect::new(close_x, top, close, close), action: Action::RecentClose }];
+    let clear_h = m.dp(44.0);
+    let clear_y = h - m.dp(24.0 + 12.0) - clear_h;
+    let cards_top = top + close + m.dp(14.0);
+    let cards_bottom = clear_y - m.dp(14.0);
+    let n = s.recents.len();
+    if n == 0 {
+        c.text_center(&f.heading, empty, w / 2.0, (cards_top + cards_bottom) / 2.0, m.dp(18.0), t.pal.text);
+    } else {
+        let gap = m.dp(12.0);
+        let cols = if n == 1 { 1 } else { 2 };
+        let rows = n.div_ceil(cols);
+        let card_w = if n == 1 {
+            (w - 2.0 * m.margin).min(m.dp(260.0))
+        } else {
+            (w - 2.0 * m.margin - gap) / 2.0
+        };
+        let card_h = if rows == 1 {
+            (cards_bottom - cards_top).min(card_w * RECENT_PREVIEW_H as f32 / RECENT_PREVIEW_W as f32)
+        } else {
+            ((cards_bottom - cards_top) - gap) / 2.0
+        };
+        let grid_w = cols as f32 * card_w + (cols as f32 - 1.0) * gap;
+        let grid_h = rows as f32 * card_h + (rows as f32 - 1.0) * gap;
+        let grid_x = (w - grid_w) / 2.0;
+        let grid_y = cards_top + ((cards_bottom - cards_top - grid_h) / 2.0).max(0.0);
+        for (k, recent) in s.recents.iter().enumerate() {
+            let x = grid_x + (k % cols) as f32 * (card_w + gap);
+            let y = grid_y + (k / cols) as f32 * (card_h + gap);
+            let (cw, ch) = (card_w.round() as u32, card_h.round() as u32);
+            if cw == 0 || ch == 0 {
+                continue;
+            }
+            let mut card = Canvas::new(cw, ch);
+            card.fill_rect(0.0, 0.0, cw as f32, ch as f32, t.pal.card);
+            if recent.preview.len() == (RECENT_PREVIEW_W * RECENT_PREVIEW_H * 4) as usize {
+                card.blit_rgba(0, 0, cw, ch, RECENT_PREVIEW_W, RECENT_PREVIEW_H, &recent.preview);
+            } else {
+                icons::glyph(&mut card, Icon::Layers, cw as f32 / 2.0, ch as f32 / 2.0 - m.dp(16.0), m.dp(38.0), t.pal.accent);
+            }
+            let band = m.dp(34.0).min(ch as f32);
+            card.fill_rect(0.0, ch as f32 - band, cw as f32, band, Rgba::rgb(0, 0, 0));
+            let name = if recent.title.is_empty() {
+                l.among("页面", "頁面", "Page")
+            } else {
+                recent.title.as_str()
+            };
+            card.text_vc(&f.heading, name, m.dp(10.0), ch as f32 - band / 2.0, m.dp(14.0), Rgba::rgb(255, 255, 255), Some(cw as f32 - m.dp(20.0)));
+            c.lay_rounded(&card, x as i32, y as i32, m.card_radius);
+            hits.push(Hit { rect: Rect::new(x, y, card_w, card_h), action: Action::RecentPick(k) });
+        }
+    }
+    if n > 0 {
+        let clear_w = (w - 2.0 * m.margin).min(m.dp(210.0));
+        let clear_x = (w - clear_w) / 2.0;
+        c.fill_round_rect(clear_x, clear_y, clear_w, clear_h, clear_h / 2.0, t.pal.card);
+        c.text_center(&f.heading, clear, w / 2.0, clear_y + clear_h / 2.0, m.sub_px, t.pal.text);
+        hits.push(Hit { rect: Rect::new(clear_x, clear_y, clear_w, clear_h), action: Action::RecentClear });
+    }
+    Menu { canvas: c, at: (0, 0), hits, outside_closes: false }
 }
 
 /// The entries the new home page lays out itself, rather than leaving them
@@ -1674,47 +1757,51 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
     // older home page or a test opened. Its entries follow the arrangement
     // the home layout page keeps.
     let data_text = fmt::data(l, &cx.state.data).to_string();
-    let menu = cx.state.home_group.and_then(|group| {
-        let (heading, entries): (String, Vec<Entry>) = match group {
-            HomeGroupId::Fixed => (
-                home_fixed_group_label(l).to_string(),
-                crate::app::fixed_actions()
-                    .into_iter()
-                    .filter(|entry| cx.state.offers(entry.screen()))
-                    .collect(),
-            ),
-            HomeGroupId::Section(at) => {
-                let sections = crate::app::default_sections();
-                let section = sections.get(at)?;
-                let entries: Vec<Entry> = section
-                    .entries
-                    .iter()
-                    .copied()
-                    .filter(|entry| !home_fixed(*entry) && cx.state.offers(entry.screen()))
-                    .collect();
-                if entries.is_empty() {
-                    return None;
+    let menu = if cx.state.recents_open {
+        Some(recents_menu(t, f, cx.state, l))
+    } else {
+        cx.state.home_group.and_then(|group| {
+            let (heading, entries): (String, Vec<Entry>) = match group {
+                HomeGroupId::Fixed => (
+                    home_fixed_group_label(l).to_string(),
+                    crate::app::fixed_actions()
+                        .into_iter()
+                        .filter(|entry| cx.state.offers(entry.screen()))
+                        .collect(),
+                ),
+                HomeGroupId::Section(at) => {
+                    let sections = crate::app::default_sections();
+                    let section = sections.get(at)?;
+                    let entries: Vec<Entry> = section
+                        .entries
+                        .iter()
+                        .copied()
+                        .filter(|entry| !home_fixed(*entry) && cx.state.offers(entry.screen()))
+                        .collect();
+                    if entries.is_empty() {
+                        return None;
+                    }
+                    let heading = if section.name.is_empty() {
+                        l.among("更多", "更多", "More")
+                    } else {
+                        crate::app::section_name(l, &section.name)
+                    };
+                    (heading.to_string(), entries)
                 }
-                let heading = if section.name.is_empty() {
-                    l.among("更多", "更多", "More")
-                } else {
-                    crate::app::section_name(l, &section.name)
-                };
-                (heading.to_string(), entries)
+                HomeGroupId::More => (
+                    l.pick(texts::page::MORE_TOOLS).to_string(),
+                    crate::app::flattened(&crate::app::default_sections())
+                        .into_iter()
+                        .filter(|entry| !home_on_page(*entry) && cx.state.offers(entry.screen()))
+                        .collect(),
+                ),
+            };
+            if entries.is_empty() {
+                return None;
             }
-            HomeGroupId::More => (
-                l.pick(texts::page::MORE_TOOLS).to_string(),
-                crate::app::flattened(&crate::app::default_sections())
-                    .into_iter()
-                    .filter(|entry| !home_on_page(*entry) && cx.state.offers(entry.screen()))
-                    .collect(),
-            ),
-        };
-        if entries.is_empty() {
-            return None;
-        }
-        Some(home_group_menu(t, f, l, &heading, &entries, group, &data_text))
-    });
+            Some(home_group_menu(t, f, l, &heading, &entries, group, &data_text))
+        })
+    };
     // However little it holds, the page scrolls far enough to fold its bar away.
     let height = fitted(t, bottom);
     let mut frame = Frame::new(t, c.crop_height(height), out, title, cards_top);
