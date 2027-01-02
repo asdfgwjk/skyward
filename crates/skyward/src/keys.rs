@@ -9,6 +9,7 @@ use skyward_config::Service;
 use skyward_programs::naming::{self, Does};
 use skyward_programs::phone::{self, Partition, Phone, PARTITIONS};
 use skyward_programs::secure::{self, Driver, Step};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -42,6 +43,63 @@ pub fn found(slot: skyward_vab::Slot, libraries: Option<&Path>, leave_out: &[Str
         phone = read(slot, libraries, leave_out)?;
     }
     Ok(Found { described: phone.told_of(), steps: secure::steps(&phone) })
+}
+
+/// Where the recovery carries the vendor/keymint programs for a slot that
+/// has no logical partitions of its own, and the archive they come from.
+const EMBEDDED_ROOT: &str = "/skyward/embedded";
+const EMBEDDED_ARCHIVE: &str = "/skyward/vendor-keymint.tar.xz";
+
+/// Make the embedded vendor/keymint tree available at [`EMBEDDED_ROOT`],
+/// packing it out of the archive the first time this boot needs it. It is
+/// only needed on a slot without a system of its own, and the roots and
+/// files of the archive are those of the phone's own vendor.
+pub fn extract_embedded() -> Result<PathBuf> {
+    let root = Path::new(EMBEDDED_ROOT);
+    let programs = [
+        "vendor/bin/qseecomd",
+        "vendor/bin/hw/android.hardware.security.keymint-service-qti",
+        "vendor/bin/hw/android.hardware.gatekeeper-service-qti",
+        "vendor/bin/hw/android.hardware.boot-service.qti",
+    ];
+    if programs.iter().all(|p| root.join(p).is_file()) {
+        return Ok(root.to_path_buf());
+    }
+    let file = std::fs::File::open(EMBEDDED_ARCHIVE).with_context(|| format!("open {EMBEDDED_ARCHIVE}"))?;
+    std::fs::create_dir_all(root).with_context(|| format!("make {}", root.display()))?;
+    let mut archive = tar::Archive::new(liblzma::read::XzDecoder::new(std::io::BufReader::new(file)));
+    archive.set_preserve_permissions(true);
+    archive.unpack(root).with_context(|| format!("unpack {EMBEDDED_ARCHIVE}"))?;
+    skyward_sys::kmsg(&format!("the embedded vendor/keymint is unpacked at {}", root.display()))?;
+    Ok(root.to_path_buf())
+}
+
+/// The phone's key services taken from the vendor/keymint tree in the
+/// recovery itself, at `root`, rather than from an installed system. The
+/// tree's own libraries come first on every program's path so this copy is
+/// used even where the other slot's vendor is mounted beside it.
+pub fn found_embedded(root: &Path, mut properties: HashMap<String, String>, leave_out: &[String]) -> Result<Found> {
+    let vendor = root.join("vendor");
+    let libs = root.join("lib64");
+    // OrangeFox's prop.default sets this before the gatekeeper is enabled;
+    // the recovery's property area does not carry it on its own.
+    properties.insert("vendor.gatekeeper.is_security_level_spu".into(), "0".into());
+    let mut phone = Phone::read(
+        vec![Partition { name: "vendor".into(), mounted: vendor.clone(), at: vendor }],
+        properties,
+        Some(&libs),
+    )?;
+    phone.services.retain(|service| !leave_out.iter().any(|prefix| service.described.package.starts_with(prefix)));
+    let mut steps = secure::steps(&phone)?;
+    let libs = libs.to_string_lossy().into_owned();
+    for step in &mut steps {
+        if let Step::Start(program) = step {
+            let path = &mut program.service.libraries;
+            path.retain(|p| p != &libs);
+            path.insert(0, libs.clone());
+        }
+    }
+    Ok(Found { described: phone.told_of(), steps: Ok(steps) })
 }
 
 /// The phone as the partitions of the slot's installed system describe it,
