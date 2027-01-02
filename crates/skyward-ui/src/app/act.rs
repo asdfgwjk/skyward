@@ -701,7 +701,7 @@ impl App {
                 // The file manager was opened from the transfer page: leave
                 // it for the page under it rather than climbing its folders.
                 let mut fx = Vec::new();
-                if !self.try_leave(Screen::Files, false, now, &mut fx) {
+                if !self.try_leave(Screen::Files, false, now, &mut fx, false) {
                     return fx;
                 }
                 self.leave(true);
@@ -730,7 +730,7 @@ impl App {
                 // The file manager was opened from the wallpaper page: leave
                 // it for the page under it rather than climbing its folders.
                 let mut fx = Vec::new();
-                if !self.try_leave(Screen::Files, false, now, &mut fx) {
+                if !self.try_leave(Screen::Files, false, now, &mut fx, false) {
                     return fx;
                 }
                 self.leave(true);
@@ -820,7 +820,9 @@ impl App {
                     self.state.recents_open = false;
                     self.state.recents_from_page = false;
                     self.recents_slide = None;
-                    return self.act(Action::Open(recent.screen), now);
+                    let effects = self.act(Action::Open(recent.screen), now);
+                    self.state.resumed_from_recents = true;
+                    return effects;
                 }
             }
             Action::RecentClear => {
@@ -838,6 +840,7 @@ impl App {
                 self.state.recents.clear();
                 self.state.recents_open = false;
                 self.state.recents_from_page = false;
+                self.state.resumed_from_recents = false;
                 self.state.recents_focus = 0;
                 self.state.recents_pos = 0.0;
                 self.recents_slide = None;

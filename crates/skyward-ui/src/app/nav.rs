@@ -10,6 +10,7 @@ impl App {
         self.state.recents.retain(|recent| recent.screen != screen);
         self.state.recents_open = false;
         self.state.recents_from_page = false;
+        self.state.resumed_from_recents = false;
         if self.split_active() {
             self.split.as_mut().expect("split active").key_pane = Pane::Detail;
         }
@@ -46,6 +47,7 @@ impl App {
         self.state.recents.retain(|recent| recent.screen != screen);
         self.state.recents_open = false;
         self.state.recents_from_page = false;
+        self.state.resumed_from_recents = false;
         if screen == Screen::Control {
             self.arm_control();
         }
@@ -133,6 +135,7 @@ impl App {
         self.state.typing = false;
         self.state.recents_open = false;
         self.state.recents_from_page = false;
+        self.state.resumed_from_recents = false;
         self.keys_off();
         if self.screen() == Screen::BrowserPage {
             let b = &mut self.state.browser;
@@ -198,6 +201,7 @@ impl App {
             return self.act(Action::RecentPick(0), now);
         }
         self.state.recents_from_page = false;
+        self.state.resumed_from_recents = false;
         self.state.recents_open = false;
         self.recents_slide = None;
         self.recents_swipe = None;
@@ -260,17 +264,34 @@ impl App {
         if self.stack.len() <= 1 {
             return fx;
         }
-        let morph = !self.split_active()
-            && self.screen() == Screen::Search
+        let left = self.screen();
+        let keep = climb
+            && self.state.resumed_from_recents
+            && !self.split_active()
+            && left != Screen::Home
+            && self.stack.len() >= 2
+            && self.stack[self.stack.len() - 2].0 == Screen::Home;
+        let morph = !keep
+            && !self.split_active()
+            && left == Screen::Search
             && self.stack[self.stack.len() - 2].0 == Screen::Home
             && self.morph.is_some();
         if morph {
             self.start_morph(false, now);
         }
-        let left = self.screen();
-        if !self.try_leave(left, climb, now, &mut fx) {
+        if !self.try_leave(left, climb, now, &mut fx, keep) {
             return fx;
         }
+        if keep {
+            // A page reopened from the task cards keeps running when it is
+            // left for the page (or pop-up) behind it; it goes back into the
+            // cards, not out of them.
+            self.remember_recent_page();
+            self.state.resumed_from_recents = false;
+            self.background_home();
+            return fx;
+        }
+        self.state.resumed_from_recents = false;
         let next = if self.stack.len() >= 2 { Some(self.stack[self.stack.len() - 2].0) } else { None };
         let card_transition = !self.split_active()
             && (sheet_screen(left) || next.is_some_and(sheet_screen));
@@ -341,48 +362,59 @@ impl App {
     /// Check whether `screen` can be left and clear its transient state.
     /// When `climb` is true, in-page sub-navigation (`Files`, `Choose`,
     /// `WlanAdd`) steps up one level instead of leaving; returns `false` when
-    /// leaving is blocked or handled in place.
-    pub(super) fn try_leave(&mut self, screen: Screen, climb: bool, now: u64, fx: &mut Vec<Effect>) -> bool {
+    /// leaving is blocked or handled in place. With `keep`, a page leaving
+    /// to the background keeps what it is doing instead of being closed.
+    pub(super) fn try_leave(&mut self, screen: Screen, climb: bool, now: u64, fx: &mut Vec<Effect>, keep: bool) -> bool {
         let l = self.state.lang;
         match screen {
-            Screen::Mount => self.state.mount_failure = None,
+            Screen::Mount if !keep => self.state.mount_failure = None,
             // Leaving the browser stops it, and what it has under way.
             Screen::BrowserPage => {
-                self.state.browser.reset_session();
-                fx.push(Effect::StopBrowser);
+                if !keep {
+                    self.state.browser.reset_session();
+                    fx.push(Effect::StopBrowser);
+                }
             }
             // Leaving the library stops the media runtime and its player.
             Screen::Media => {
-                self.state.media.reset_session();
-                fx.push(Effect::StopMedia);
+                if !keep {
+                    self.state.media.reset_session();
+                    fx.push(Effect::StopMedia);
+                }
             }
             // Closing the viewer always pauses what may still be opening or
             // playing and keeps the library's runtime alive; the page under
             // it is the library again.
             Screen::MediaViewer => {
-                fx.push(Effect::MediaCommand(MediaCmd::Pause));
-                self.state.media.reset_viewer();
+                if !keep {
+                    fx.push(Effect::MediaCommand(MediaCmd::Pause));
+                    self.state.media.reset_viewer();
+                }
             }
             // A slot picked and not switched to is put down.
-            Screen::Slot => self.state.next_slot = None,
+            Screen::Slot if !keep => self.state.next_slot = None,
             // So is a system; the page stays while the boot partitions are
             // being written, which nothing may cut short.
             Screen::Systems => {
-                if self.state.systems_work.is_some() {
-                    self.say(l.pick(texts::toast::back::WRITING), now);
-                    return false;
+                if !keep {
+                    if self.state.systems_work.is_some() {
+                        self.say(l.pick(texts::toast::back::WRITING), now);
+                        return false;
+                    }
+                    self.state.system_pick = None;
+                    self.state.asking_delete = false;
                 }
-                self.state.system_pick = None;
-                self.state.asking_delete = false;
             }
-            Screen::ModuleInfo => self.state.module_at = None,
+            Screen::ModuleInfo if !keep => self.state.module_at = None,
             Screen::Files => {
                 let folder = &self.state.files;
                 if climb && let Some(up) = folder.up().filter(|up| crate::files::climbs(&folder.path, up)) {                    fx.push(Effect::ReadDir(up));
                     return false;
                 }
                 // Leaving the file manager puts a picked entry down.
-                self.state.clip = None;
+                if !keep {
+                    self.state.clip = None;
+                }
             }
             Screen::Choose(place) => {
                 let folder = self.state.folder(Screen::Choose(place));
@@ -398,7 +430,7 @@ impl App {
                     return false;
                 }
             }
-            Screen::FileInfo => {
+            Screen::FileInfo if !keep => {
                 self.state.file = None;
                 self.state.asking_delete = false;
             }
@@ -429,16 +461,18 @@ impl App {
                     }
                     return false;
                 }
-                self.state.editor = None;
+                if !keep {
+                    self.state.editor = None;
+                }
             }
             // Turning the choice down leaves the entry picked, for another
             // folder.
-            Screen::Clash => self.state.clash = None,
-            Screen::WlanPassword => {
+            Screen::Clash if !keep => self.state.clash = None,
+            Screen::WlanPassword if !keep => {
                 self.state.joining = None;
                 self.state.password.clear();
             }
-            Screen::WlanNetwork => self.state.details = None,
+            Screen::WlanNetwork if !keep => self.state.details = None,
             // A list open over the page closes first.
             Screen::WlanAdd => {
                 if climb && let Some(a) = self.state.adding.as_mut().filter(|a| a.choosing) {
@@ -446,8 +480,10 @@ impl App {
                     self.refresh();
                     return false;
                 }
-                self.state.adding = None;
-                self.state.password.clear();
+                if !keep {
+                    self.state.adding = None;
+                    self.state.password.clear();
+                }
             }
             // The default-data chooser closes before the page is left.
             Screen::Cellular => {
@@ -460,12 +496,12 @@ impl App {
             // The work carries on in its own page, which the tasks page
             // leads back to: leaving it does not stop it.
             Screen::FileJob => {
-                if self.state.job.as_ref().is_some_and(|j| j.outcome.is_some()) {
+                if !keep && self.state.job.as_ref().is_some_and(|j| j.outcome.is_some()) {
                     self.state.job = None;
                 }
             }
             Screen::Relabel => {
-                if self.state.relabel.as_ref().is_some_and(|j| j.outcome.is_some()) {
+                if !keep && self.state.relabel.as_ref().is_some_and(|j| j.outcome.is_some()) {
                     self.state.relabel = None;
                 }
             }
@@ -473,12 +509,12 @@ impl App {
             // partition may hold another filesystem, and what is to be done
             // to it is chosen afresh.
             Screen::PartWork => {
-                if self.state.part_work.as_ref().is_some_and(|w| w.outcome.is_some()) {
+                if !keep && self.state.part_work.as_ref().is_some_and(|w| w.outcome.is_some()) {
                     self.state.part_work = None;
                     self.state.fs_action = FsAction::Repair;
                 }
             }
-            Screen::RestoreBackup => {
+            Screen::RestoreBackup if !keep => {
                 self.state.restore = None;
                 self.state.asking_delete = false;
             }
@@ -489,9 +525,11 @@ impl App {
             Screen::SkywardUpdate => {}
             // A restore that has begun writing cannot be stopped.
             Screen::BackupJob => {
-                let job = self.state.backup_job.as_ref().expect("the backup page shows work");
-                if job.outcome.is_some() {
-                    self.state.backup_job = None;
+                if !keep {
+                    let job = self.state.backup_job.as_ref().expect("the backup page shows work");
+                    if job.outcome.is_some() {
+                        self.state.backup_job = None;
+                    }
                 }
             }
             _ => {}
@@ -501,7 +539,7 @@ impl App {
         // Work that writes carries on when its page is left, and the tasks
         // page leads back to it; rescue, the computer's session, ends with
         // its page, but for an erase, which runs to its end.
-        if screen == Screen::Installing {
+        if screen == Screen::Installing && !keep {
             match self.state.install {
                 Install::Starting
                 | Install::Opening

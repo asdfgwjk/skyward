@@ -624,7 +624,7 @@ impl App {
         }
         let branch: Vec<Screen> = self.stack[1..].iter().rev().map(|&(s, _, _)| s).collect();
         for s in branch {
-            if !self.try_leave(s, false, now, &mut fx) {
+            if !self.try_leave(s, false, now, &mut fx, false) {
                 return fx;
             }
         }

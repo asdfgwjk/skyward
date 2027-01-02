@@ -667,6 +667,18 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_media_viewer_does_not_pause_or_forget_its_item() {
+        let mut app = App::new(Screen::MediaViewer, W, H, PPD);
+        app.state.media.current = Some(0);
+        app.state.media.playing = true;
+        let mut fx = Vec::new();
+        assert!(app.try_leave(Screen::MediaViewer, true, 0, &mut fx, true));
+        assert!(!fx.iter().any(|effect| matches!(effect, Effect::MediaCommand(MediaCmd::Pause))), "a backgrounded viewer keeps playing: {fx:?}");
+        assert_eq!(app.state.media.current, Some(0));
+        assert!(app.state.media.playing);
+    }
+
+    #[test]
     fn dragging_the_timeline_seeks_relative_to_where_playback_was() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::MediaViewer, W, H, PPD);

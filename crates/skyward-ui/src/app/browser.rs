@@ -780,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn back_from_the_cards_returns_to_the_browser() {
+    fn back_from_the_cards_returns_to_the_running_browser() {
         let (f, i) = (fonts(), info());
         let mut app = ready_browser(&f, &i);
         let x = W as f32 / 2.0;
@@ -794,6 +794,22 @@ mod tests {
         assert!(!app.state.recents_open);
         assert!(app.state.recents.is_empty(), "the page in front is no longer in the cards");
         assert_eq!(app.state.browser.phase, BrowserPhase::Ready);
+        let effects = app.act(Action::Back, 48);
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(!app.state.recents_open);
+        assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::BrowserPage), "the resumed browser stays in the cards");
+        assert!(!effects.iter().any(|effect| matches!(effect, Effect::StopBrowser)), "the browser keeps running: {effects:?}");
+        assert_eq!(app.state.browser.phase, BrowserPhase::Ready);
+    }
+
+    #[test]
+    fn a_normal_counter_back_still_stops_the_browser() {
+        let (f, i) = (fonts(), info());
+        let mut app = ready_browser(&f, &i);
+        let effects = app.act(Action::Back, 0);
+        assert!(effects.contains(&Effect::StopBrowser), "a page that was not kept running closes: {effects:?}");
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.state.recents.is_empty());
     }
 
     #[test]

@@ -2635,6 +2635,7 @@ impl App {
     pub(super) fn go_home(&mut self) {
         self.state.recents_open = false;
         self.state.recents_from_page = false;
+        self.state.resumed_from_recents = false;
         if self.split.is_some() {
             let outgoing = (!self.split_active()).then(|| self.snapshot_turn(true)).flatten();
             let sp = self.split.as_mut().expect("checked above");

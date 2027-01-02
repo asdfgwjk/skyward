@@ -590,6 +590,23 @@ mod tests {
     }
 
     #[test]
+    fn leaving_a_resumed_page_back_to_the_popup_keeps_it_in_the_cards() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
+        let _ = app.frame(&f, &i);
+        bottom_swipe(&mut app, &f, 0);
+        app.act(Action::Back, 1000);
+        assert_eq!(app.screen(), Screen::Root, "the card returns to the page");
+        let _ = app.act(Action::Back, 2000);
+        assert_eq!(app.screen(), Screen::Home, "the page goes back to its pop-up");
+        assert!(app.state.home_group.is_some(), "the pop-up is still open");
+        assert!(!app.state.recents_open);
+        assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::Root), "the page stays in the background cards");
+    }
+
+    #[test]
     fn a_home_swipe_with_no_pages_shows_an_empty_card_manager() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);

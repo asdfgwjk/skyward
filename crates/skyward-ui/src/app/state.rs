@@ -276,6 +276,9 @@ pub struct State {
     /// The cards were opened by swiping up from a page, so closing them
     /// returns to that page rather than to the pop-up under it.
     pub recents_from_page: bool,
+    /// The page in front was reopened from the task cards. Leaving it keeps
+    /// it running in the background instead of closing it.
+    pub resumed_from_recents: bool,
     /// Which card of the stack is in front; 0 is the newest.
     pub recents_focus: usize,
     /// Where the stack is between cards while a finger or the slide is
@@ -735,6 +738,7 @@ impl Default for State {
             recents: Vec::new(),
             recents_open: false,
             recents_from_page: false,
+            resumed_from_recents: false,
             recents_focus: 0,
             recents_pos: 0.0,
             recents_cards: RecentsCards::default(),
