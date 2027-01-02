@@ -813,6 +813,25 @@ mod tests {
     }
 
     #[test]
+    fn a_browser_opened_from_the_popup_is_kept_without_an_up_swipe() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.state.wlan = Some(Wlan::default());
+        app.act(Action::HomeGroup(HomeGroupId::Section(1)), 0);
+        let _ = app.frame(&f, &i);
+        let effects = tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Browser));
+        assert!(effects.contains(&Effect::StartBrowser), "{effects:?}");
+        assert_eq!(app.screen(), Screen::BrowserPage);
+        app.state.browser.phase = BrowserPhase::Ready;
+        let effects = app.act(Action::Back, 1000);
+        assert_eq!(app.screen(), Screen::Home);
+        assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::BrowserPage), "the pop-up browser is already a background task");
+        assert!(!effects.iter().any(|effect| matches!(effect, Effect::StopBrowser)), "the browser keeps running: {effects:?}");
+        assert_eq!(app.state.browser.phase, BrowserPhase::Ready);
+        assert!(app.state.home_group.is_some(), "the pop-up remains under the browser");
+    }
+
+    #[test]
     fn clearing_the_cards_stops_a_background_browser() {
         let (f, i) = (fonts(), info());
         let mut app = ready_browser(&f, &i);

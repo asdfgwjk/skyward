@@ -10,7 +10,7 @@ impl App {
         self.state.recents.retain(|recent| recent.screen != screen);
         self.state.recents_open = false;
         self.state.recents_from_page = false;
-        self.state.resumed_from_recents = false;
+        self.state.keep_on_back = false;
         if self.split_active() {
             self.split.as_mut().expect("split active").key_pane = Pane::Detail;
         }
@@ -47,7 +47,7 @@ impl App {
         self.state.recents.retain(|recent| recent.screen != screen);
         self.state.recents_open = false;
         self.state.recents_from_page = false;
-        self.state.resumed_from_recents = false;
+        self.state.keep_on_back = false;
         if screen == Screen::Control {
             self.arm_control();
         }
@@ -135,7 +135,7 @@ impl App {
         self.state.typing = false;
         self.state.recents_open = false;
         self.state.recents_from_page = false;
-        self.state.resumed_from_recents = false;
+        self.state.keep_on_back = false;
         self.keys_off();
         if self.screen() == Screen::BrowserPage {
             let b = &mut self.state.browser;
@@ -201,7 +201,7 @@ impl App {
             return self.act(Action::RecentPick(0), now);
         }
         self.state.recents_from_page = false;
-        self.state.resumed_from_recents = false;
+        self.state.keep_on_back = false;
         self.state.recents_open = false;
         self.recents_slide = None;
         self.recents_swipe = None;
@@ -266,7 +266,7 @@ impl App {
         }
         let left = self.screen();
         let keep = climb
-            && self.state.resumed_from_recents
+            && self.state.keep_on_back
             && !self.split_active()
             && left != Screen::Home
             && self.stack.len() >= 2
@@ -283,15 +283,15 @@ impl App {
             return fx;
         }
         if keep {
-            // A page reopened from the task cards keeps running when it is
-            // left for the page (or pop-up) behind it; it goes back into the
-            // cards, not out of them.
+            // A page that is already a background task keeps running when
+            // it is left for the page (or pop-up) behind it; it goes back
+            // into the cards, not out of them.
             self.remember_recent_page();
-            self.state.resumed_from_recents = false;
+            self.state.keep_on_back = false;
             self.background_home();
             return fx;
         }
-        self.state.resumed_from_recents = false;
+        self.state.keep_on_back = false;
         let next = if self.stack.len() >= 2 { Some(self.stack[self.stack.len() - 2].0) } else { None };
         let card_transition = !self.split_active()
             && (sheet_screen(left) || next.is_some_and(sheet_screen));

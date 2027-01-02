@@ -82,7 +82,7 @@ impl App {
             self.background_home();
         }
         self.state.recents_from_page = from_page;
-        self.state.resumed_from_recents = false;
+        self.state.keep_on_back = false;
         self.state.recents_open = true;
         self.recents_slide = None;
         self.recents_swipe = None;

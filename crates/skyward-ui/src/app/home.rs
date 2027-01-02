@@ -340,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_closes_back_to_its_home_popup() {
+    fn a_page_backs_to_its_home_popup_and_keeps_its_task() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         let mut out = crate::canvas::Canvas::new(W, H);
@@ -355,6 +355,7 @@ mod tests {
         assert!(app.turn.is_none(), "the card does not slide back");
         assert!(app.shrink.is_none(), "the card closes rather than folding into its tile");
         assert!(app.frame(&f, &i).menu.is_some(), "the pop-up is open under the card");
+        assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::Root), "the page stays as a background task");
         app.act(Action::Back, 1800);
         assert!(app.state.home_group.is_none());
         assert!(app.frame(&f, &i).menu.is_none());
@@ -374,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_swipe_closes_a_card_page_to_its_home_popup() {
+    fn an_edge_swipe_backs_a_page_to_its_home_popup_and_keeps_its_task() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Home, W, H, PPD);
         let mut out = crate::canvas::Canvas::new(W, H);
@@ -391,6 +392,7 @@ mod tests {
         assert!(app.shrink.is_none(), "the card closes rather than folding into its tile");
         assert!(app.state.home_group.is_some(), "the pop-up stays open");
         assert!(app.frame(&f, &i).menu.is_some());
+        assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::Root), "the page stays as a background task");
     }
 
     #[test]
@@ -604,6 +606,21 @@ mod tests {
         assert!(app.state.home_group.is_some(), "the pop-up is still open");
         assert!(!app.state.recents_open);
         assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::Root), "the page stays in the background cards");
+    }
+
+    #[test]
+    fn a_page_opened_from_the_popup_is_a_task_without_an_up_swipe() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
+        assert_eq!(app.screen(), Screen::Root);
+        let _ = app.frame(&f, &i);
+        app.act(Action::Back, 1000);
+        assert_eq!(app.screen(), Screen::Home);
+        assert!(app.state.home_group.is_some(), "the pop-up is back under the page");
+        assert!(!app.state.recents_open, "the cards were not opened by a swipe");
+        assert_eq!(app.state.recents.first().map(|recent| recent.screen), Some(Screen::Root), "the page is already a background task");
     }
 
     #[test]

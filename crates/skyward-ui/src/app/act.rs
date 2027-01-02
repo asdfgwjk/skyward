@@ -810,9 +810,15 @@ impl App {
             Action::HomeGroupPick(entry) => {
                 // The popup belongs to the home page it was opened on. A page
                 // chosen from it opens with the popup still under it, and
-                // going back folds the page into the tile it came from.
+                // going back folds the page into the tile it came from. The
+                // page is also a task from the moment it opens: backing out
+                // leaves it running in the task cards without a swipe up.
                 self.remember_home_return(entry);
-                return self.act(entry.action(), now);
+                let effects = self.act(entry.action(), now);
+                if self.screen() != Screen::Home {
+                    self.state.keep_on_back = true;
+                }
+                return effects;
             }
             Action::RecentPick(at) => {
                 if let Some(recent) = self.state.recents.get(at).cloned() {
@@ -821,7 +827,7 @@ impl App {
                     self.state.recents_from_page = false;
                     self.recents_slide = None;
                     let effects = self.act(Action::Open(recent.screen), now);
-                    self.state.resumed_from_recents = true;
+                    self.state.keep_on_back = true;
                     return effects;
                 }
             }
@@ -840,7 +846,7 @@ impl App {
                 self.state.recents.clear();
                 self.state.recents_open = false;
                 self.state.recents_from_page = false;
-                self.state.resumed_from_recents = false;
+                self.state.keep_on_back = false;
                 self.state.recents_focus = 0;
                 self.state.recents_pos = 0.0;
                 self.recents_slide = None;
