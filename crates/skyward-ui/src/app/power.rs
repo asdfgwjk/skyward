@@ -121,8 +121,10 @@ impl App {
 
     /// Turn the panel off: the content goes dark under the backlight it has
     /// now, then the panel goes off. A finger on the glass lets go of what
-    /// it held, and the page stops where it is.
-    pub(super) fn sleep(&mut self, now: u64) {
+    /// it held, and the page stops where it is. A playing media session is
+    /// paused with it, so audio and video do not keep running behind the
+    /// lock screen.
+    pub(super) fn sleep(&mut self, now: u64) -> Vec<Effect> {
         let ambient = self.state.lock_skin.aod;
         // AOD is the clock alone.  A credential page left open would keep its
         // keyboard under the always-on frame (and on the panel's last frame);
@@ -169,6 +171,11 @@ impl App {
         if ambient {
             self.dirty = true;
         }
+        if self.state.media.playing || self.state.media.current.is_some() {
+            vec![Effect::MediaCommand(MediaCmd::Pause)]
+        } else {
+            Vec::new()
+        }
     }
 
     /// A page sliding over another comes to rest at once.
@@ -208,6 +215,25 @@ mod tests {
         app.key(Key::Power, 3000);
         app.tick(3000 + POWER_MENU_MS);
         assert!(app.power_menu_open(), "held on, the power menu opens");
+    }
+
+    #[test]
+    fn locking_the_screen_pauses_a_playing_media_session() {
+        let mut app = App::new(Screen::MediaViewer, W, H, PPD);
+        app.state.media.current = Some(0);
+        app.state.media.playing = true;
+        let effects = press(&mut app, Key::Power, 1000);
+        assert!(effects.contains(&Effect::MediaCommand(MediaCmd::Pause)), "the player pauses with the panel: {effects:?}");
+        assert!(!app.display_on());
+    }
+
+    #[test]
+    fn the_sleep_tile_pauses_a_playing_media_session() {
+        let mut app = App::new(Screen::MediaViewer, W, H, PPD);
+        app.state.media.current = Some(0);
+        app.state.media.playing = true;
+        let effects = app.act(Action::Sleep, 1000);
+        assert!(effects.contains(&Effect::MediaCommand(MediaCmd::Pause)), "the tile pauses the player: {effects:?}");
     }
 
     #[test]

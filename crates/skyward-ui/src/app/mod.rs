@@ -2634,6 +2634,7 @@ impl App {
 
     pub(super) fn go_home(&mut self) {
         self.state.recents_open = false;
+        self.state.recents_from_page = false;
         if self.split.is_some() {
             let outgoing = (!self.split_active()).then(|| self.snapshot_turn(true)).flatten();
             let sp = self.split.as_mut().expect("checked above");
@@ -3003,7 +3004,7 @@ impl App {
         if let (true, Some(after)) = (self.display_on, SCREEN_OFF[self.state.screen_off]) {
             let idle = now.saturating_sub(active);
             if idle >= after {
-                self.sleep(now);
+                fx.extend(self.sleep(now));
             } else if idle >= after - dim_span(after) {
                 self.bright.set(false, now);
             }
@@ -3013,7 +3014,7 @@ impl App {
         if self.display_on && self.charging.as_ref().is_some_and(|c| c.shown.on && now >= c.since + CHARGE_MS) {
             let c = self.charging.as_mut().expect("the charging screen shows");
             if c.dark_after {
-                self.sleep(now);
+                fx.extend(self.sleep(now));
             } else {
                 c.shown.set(false, now);
             }

@@ -273,6 +273,9 @@ pub struct State {
     pub recents: Vec<RecentPage>,
     /// The recent-page cards are open over the home page.
     pub recents_open: bool,
+    /// The cards were opened by swiping up from a page, so closing them
+    /// returns to that page rather than to the pop-up under it.
+    pub recents_from_page: bool,
     /// Which card of the stack is in front; 0 is the newest.
     pub recents_focus: usize,
     /// Where the stack is between cards while a finger or the slide is
@@ -731,6 +734,7 @@ impl Default for State {
             home_group: None,
             recents: Vec::new(),
             recents_open: false,
+            recents_from_page: false,
             recents_focus: 0,
             recents_pos: 0.0,
             recents_cards: RecentsCards::default(),

@@ -780,6 +780,23 @@ mod tests {
     }
 
     #[test]
+    fn back_from_the_cards_returns_to_the_browser() {
+        let (f, i) = (fonts(), info());
+        let mut app = ready_browser(&f, &i);
+        let x = W as f32 / 2.0;
+        let y = H as f32 - app.theme().m.dp(12.0);
+        app.touch(Touch::Down(x, y), &f, 0);
+        app.touch(Touch::Move(x, y - app.theme().m.dp(80.0)), &f, 16);
+        app.touch(Touch::Up, &f, 16);
+        assert!(app.state.recents_open);
+        app.act(Action::Back, 32);
+        assert_eq!(app.screen(), Screen::BrowserPage);
+        assert!(!app.state.recents_open);
+        assert!(app.state.recents.is_empty(), "the page in front is no longer in the cards");
+        assert_eq!(app.state.browser.phase, BrowserPhase::Ready);
+    }
+
+    #[test]
     fn clearing_the_cards_stops_a_background_browser() {
         let (f, i) = (fonts(), info());
         let mut app = ready_browser(&f, &i);

@@ -622,7 +622,7 @@ mod tests {
 
         let mut app = opened(Screen::Search, &f, &i);
         down(&mut app, &f, &i, 0, key('a'), 1000);
-        app.sleep(1100);
+        let _ = app.sleep(1100);
         assert_eq!(app.state.held, [], "no key shows held on the page lit again");
         app.wake(5000);
         app.touch(Touch::Up(0), &f, 9000);

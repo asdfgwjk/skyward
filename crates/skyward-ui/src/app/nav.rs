@@ -9,6 +9,7 @@ impl App {
         let screen = if screen == Screen::Decrypt && self.state.data == Data::Open { Screen::DecryptStatus } else { screen };
         self.state.recents.retain(|recent| recent.screen != screen);
         self.state.recents_open = false;
+        self.state.recents_from_page = false;
         if self.split_active() {
             self.split.as_mut().expect("split active").key_pane = Pane::Detail;
         }
@@ -44,6 +45,7 @@ impl App {
     pub(super) fn push(&mut self, screen: Screen) {
         self.state.recents.retain(|recent| recent.screen != screen);
         self.state.recents_open = false;
+        self.state.recents_from_page = false;
         if screen == Screen::Control {
             self.arm_control();
         }
@@ -130,6 +132,7 @@ impl App {
     pub(super) fn background_home(&mut self) {
         self.state.typing = false;
         self.state.recents_open = false;
+        self.state.recents_from_page = false;
         self.keys_off();
         if self.screen() == Screen::BrowserPage {
             let b = &mut self.state.browser;
@@ -186,6 +189,22 @@ impl App {
         (out.data.clone(), w, h)
     }
 
+    /// Put the background task cards away. A page that was swiped into the
+    /// background comes back to the front; cards opened from the home page
+    /// close to the page under them.
+    pub(super) fn close_recents(&mut self, now: u64) -> Vec<Effect> {
+        if self.state.recents_from_page && !self.state.recents.is_empty() {
+            self.state.recents_from_page = false;
+            return self.act(Action::RecentPick(0), now);
+        }
+        self.state.recents_from_page = false;
+        self.state.recents_open = false;
+        self.recents_slide = None;
+        self.recents_swipe = None;
+        self.refresh();
+        Vec::new()
+    }
+
     pub(super) fn back(&mut self, now: u64) -> Vec<Effect> {
         self.back_with(now, true)
     }
@@ -200,9 +219,7 @@ impl App {
         let mut fx = Vec::new();
         let lifted = 0.0;
         if self.screen() == Screen::Home && self.state.recents_open {
-            self.state.recents_open = false;
-            self.refresh();
-            return fx;
+            return self.close_recents(now);
         }
         if self.screen() == Screen::Home && self.state.home_group.take().is_some() {
             self.forget_home_return();

@@ -562,13 +562,31 @@ mod tests {
         assert!(menu.canvas.data.chunks_exact(4).all(|pixel| pixel[3] == 255), "the card layer is opaque");
         assert!(menu.hits.iter().any(|h| h.action == Action::RecentPick(0)));
         app.act(Action::Back, 2000);
+        assert_eq!(app.screen(), Screen::Root, "back returns to the page the cards were opened from");
         assert!(!app.state.recents_open);
-        assert!(app.state.home_group.is_some(), "back returns from the cards to the home popup");
+        assert!(app.state.recents.is_empty(), "the page in front is no longer in the background");
+        assert!(app.state.home_group.is_some(), "its pop-up is still under the page");
         bottom_swipe(&mut app, &f, 3000);
         tap(&mut app, &f, &i, Action::RecentPick(0));
         assert_eq!(app.screen(), Screen::Root);
         assert!(app.state.recents.is_empty(), "an open page is no longer in the background");
         assert!(app.state.home_group.is_some());
+    }
+
+    #[test]
+    fn a_second_up_swipe_returns_to_the_page_it_backgrounded() {
+        let (f, i) = (fonts(), info());
+        let mut app = App::new(Screen::Home, W, H, PPD);
+        app.act(Action::HomeGroup(HomeGroupId::Section(2)), 0);
+        tap(&mut app, &f, &i, Action::HomeGroupPick(Entry::Root));
+        let _ = app.frame(&f, &i);
+        bottom_swipe(&mut app, &f, 0);
+        assert!(app.state.recents_open);
+        bottom_swipe(&mut app, &f, 1000);
+        assert_eq!(app.screen(), Screen::Root);
+        assert!(!app.state.recents_open);
+        assert!(app.state.recents.is_empty());
+        assert!(app.state.home_group.is_some(), "the pop-up stays under the page");
     }
 
     #[test]

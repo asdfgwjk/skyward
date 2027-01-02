@@ -818,6 +818,7 @@ impl App {
                 if let Some(recent) = self.state.recents.get(at).cloned() {
                     self.state.recents.remove(at);
                     self.state.recents_open = false;
+                    self.state.recents_from_page = false;
                     self.recents_slide = None;
                     return self.act(Action::Open(recent.screen), now);
                 }
@@ -836,6 +837,7 @@ impl App {
                 let media = self.state.recents.iter().any(|recent| matches!(recent.screen, Screen::Media | Screen::MediaViewer));
                 self.state.recents.clear();
                 self.state.recents_open = false;
+                self.state.recents_from_page = false;
                 self.state.recents_focus = 0;
                 self.state.recents_pos = 0.0;
                 self.recents_slide = None;
@@ -1173,8 +1175,9 @@ impl App {
             // power key does; it does not go through the key's chord, which
             // has no release to end it here.
             Action::Sleep => {
-                self.sleep(now);
-                return vec![Effect::Ticks];
+                let mut fx = self.sleep(now);
+                fx.push(Effect::Ticks);
+                return fx;
             }
             Action::Slider(Slider::LockBlur) => {}
             Action::MountToggle(i) => {

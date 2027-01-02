@@ -70,21 +70,25 @@ impl App {
     }
 
     /// A bottom-edge swipe up: any page goes into the background and the
-    /// task cards come up at once. On the home page and over the cards, the
-    /// next swipe puts the cards away, as the phone's own overview does.
-    fn trigger_bottom_gesture(&mut self, home: bool) {
-        if !home {
+    /// task cards come up at once. Closing the cards returns to that page,
+    /// while cards opened from the home page close to what is under them.
+    fn trigger_bottom_gesture(&mut self, home: bool, now: u64) -> Vec<Effect> {
+        if self.state.recents_open {
+            return self.close_recents(now);
+        }
+        let from_page = !home;
+        if from_page {
             self.remember_recent_page();
             self.background_home();
         }
-        self.state.recents_open = !self.state.recents_open;
+        self.state.recents_from_page = from_page;
+        self.state.recents_open = true;
         self.recents_slide = None;
         self.recents_swipe = None;
-        if self.state.recents_open {
-            self.state.recents_focus = 0;
-            self.state.recents_pos = 0.0;
-        }
+        self.state.recents_focus = 0;
+        self.state.recents_pos = 0.0;
         self.refresh();
+        Vec::new()
     }
 
     pub fn touch(&mut self, mut ev: Touch, f: &Fonts, now: u64) -> Vec<Effect> {
@@ -164,7 +168,7 @@ impl App {
             self.row_art = None;
             self.tile_hold = None;
             self.state.held = None;
-            self.trigger_bottom_gesture(home);
+            fx.extend(self.trigger_bottom_gesture(home, now));
             return fx;
         }
         let split = self.split_active();
@@ -1121,8 +1125,11 @@ impl App {
                     // Turning the screen off, the key ticks the motor.
                     None => {
                         self.button = Some((key, Press::Spent));
-                        self.sleep(now);
-                        return if !self.detailed_haptics || self.state.vibrate { vec![Effect::Ticks] } else { Vec::new() };
+                        let mut fx = self.sleep(now);
+                        if !self.detailed_haptics || self.state.vibrate {
+                            fx.push(Effect::Ticks);
+                        }
+                        return fx;
                     }
                 }
                 Vec::new()
